@@ -271,7 +271,7 @@ impl<'b> Assembly<'b> {
 
     async fn finalize(self, image: bool) -> Result<Media, MediaError> {
         let declared = self.declared.ok_or(MediaError::Incomplete)?;
-        let (data, actual) = digest(self.data).await;
+        let (data, actual) = digest(self.data).await?;
         if actual != declared.sha256 {
             return Err(MediaError::Integrity);
         }
@@ -290,15 +290,16 @@ impl<'b> Assembly<'b> {
     }
 }
 
-async fn digest(data: Vec<u8>) -> (Vec<u8>, String) {
+async fn digest(data: Vec<u8>) -> Result<(Vec<u8>, String), MediaError> {
     if MEDIA_WORK.fits_inline(data.len()) {
         let hex = sha256_hex(&data);
-        return (data, hex);
+        return Ok((data, hex));
     }
     MEDIA_WORK
-        .run(move || {
+        .try_run(move || {
             let hex = sha256_hex(&data);
             (data, hex)
         })
         .await
+        .map_err(|_| MediaError::Canceled)
 }

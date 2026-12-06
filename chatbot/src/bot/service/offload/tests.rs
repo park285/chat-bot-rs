@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use tokio::task::JoinSet;
 
-use super::Offload;
+use super::{Canceled, Offload, resolve_join};
 
 static BOUNDED: Offload = Offload::new(16, 2);
 static SHARED: Offload = Offload::new(0, 2);
@@ -25,7 +25,7 @@ async fn work_past_the_permit_bound_waits_until_a_permit_returns() {
         .expect("hold every permit");
     let started = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&started);
-    let mut waiting = Box::pin(BOUNDED.run(move || counted.fetch_add(1, Ordering::SeqCst) + 1));
+    let mut waiting = Box::pin(BOUNDED.try_run(move || counted.fetch_add(1, Ordering::SeqCst) + 1));
     tokio::select! {
         biased;
         _ = &mut waiting => panic!("work ran while every permit was held"),
@@ -33,7 +33,7 @@ async fn work_past_the_permit_bound_waits_until_a_permit_returns() {
     }
     assert_eq!(started.load(Ordering::SeqCst), 0);
     drop(held);
-    assert_eq!(waiting.await, 1);
+    assert_eq!(waiting.await, Ok(1));
     assert_eq!(BOUNDED.permits.available_permits(), 2);
 }
 
@@ -46,7 +46,7 @@ async fn concurrent_work_never_exceeds_the_permit_bound() {
     for _ in 0..12 {
         let running = Arc::clone(&running);
         let peak = Arc::clone(&peak);
-        tasks.spawn(SHARED.run(move || {
+        tasks.spawn(SHARED.try_run(move || {
             let now = running.fetch_add(1, Ordering::SeqCst) + 1;
             peak.fetch_max(now, Ordering::SeqCst);
             std::thread::sleep(Duration::from_millis(5));
@@ -54,7 +54,7 @@ async fn concurrent_work_never_exceeds_the_permit_bound() {
         }));
     }
     while let Some(task) = tasks.join_next().await {
-        task.expect("offloaded work");
+        assert_eq!(task.expect("offloaded work"), Ok(()));
     }
     assert!(peak.load(Ordering::SeqCst) <= 2);
     assert!(started.elapsed() < Duration::from_secs(5));
@@ -64,10 +64,17 @@ async fn concurrent_work_never_exceeds_the_permit_bound() {
 async fn a_panic_in_offloaded_work_reaches_the_caller_once() {
     let runs = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&runs);
-    let caller = tokio::spawn(FAILING.run(move || {
+    let caller = tokio::spawn(FAILING.try_run(move || {
         counted.fetch_add(1, Ordering::SeqCst);
         panic!("offloaded work failed");
     }));
     assert!(caller.await.expect_err("panic propagates").is_panic());
     assert_eq!(runs.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_canceled_join_error_returns_canceled_without_panicking() {
+    let handle = tokio::spawn(std::future::pending::<()>());
+    handle.abort();
+    assert_eq!(resolve_join(handle.await), Err(Canceled));
 }

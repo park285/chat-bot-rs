@@ -79,8 +79,9 @@ pub async fn validate_chunk_response(
         decode_payload(&encoded, frame)
     } else {
         MEDIA_WORK
-            .run(move || decode_payload(&encoded, frame))
+            .try_run(move || decode_payload(&encoded, frame))
             .await
+            .map_err(|_| MediaError::Canceled)?
     }?;
     Ok(ValidatedChunk { data, metadata })
 }

@@ -33,9 +33,7 @@ pub fn sent_observation(context: &MessageContext, times: NoticeTimes) -> FirstPr
 }
 
 fn measured(context: &MessageContext, times: NoticeTimes) -> Option<FirstProgressObservation> {
-    let source_ms = u64::try_from(context.source_created_at_ms)
-        .ok()
-        .filter(|ms| *ms > 0)?;
+    let source_ms = context.source_created_at_ms?.get();
     let source = UNIX_EPOCH.checked_add(Duration::from_millis(source_ms))?;
     let admitted = context.inbox_admitted_at?;
     let started = context.processing_started_at?;

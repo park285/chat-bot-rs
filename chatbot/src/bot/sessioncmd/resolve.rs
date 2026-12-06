@@ -146,8 +146,5 @@ fn owned_by(metadata: &SessionMetadata, context: &MessageContext) -> bool {
 
 fn adopt(context: &mut MessageContext, metadata: SessionMetadata) {
     context.active_session_id = metadata.session_id;
-    metadata
-        .thread_id
-        .trim()
-        .clone_into(&mut context.session_origin_thread_id);
+    context.session_origin_thread_id = MessageContext::trimmed_non_empty(&metadata.thread_id);
 }

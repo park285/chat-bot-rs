@@ -27,7 +27,10 @@ async fn thread_metadata_wins_over_the_room_selection() {
         .await
         .expect("resolve");
     assert_eq!(message.active_session_id, threaded);
-    assert_eq!(message.session_origin_thread_id, "webhook-thread");
+    assert_eq!(
+        message.session_origin_thread_id.as_deref(),
+        Some("webhook-thread")
+    );
     assert_eq!(fixture.active().await.as_deref(), Some(threaded.as_str()));
     fixture.state.close().await;
 }
@@ -42,7 +45,10 @@ async fn unknown_thread_gets_a_new_session() {
         .await
         .expect("resolve");
     assert!(validate_session_id(&message.active_session_id));
-    assert_eq!(message.session_origin_thread_id, "fresh-thread");
+    assert_eq!(
+        message.session_origin_thread_id.as_deref(),
+        Some("fresh-thread")
+    );
     let thread: String = fixture.scalar(THREAD_OF, &message.active_session_id).await;
     assert_eq!(thread, "fresh-thread");
     fixture.state.close().await;
@@ -60,7 +66,10 @@ async fn root_messages_use_the_room_selection() {
         .await
         .expect("resolve");
     assert_eq!(message.active_session_id, selected);
-    assert_eq!(message.session_origin_thread_id, "origin-thread");
+    assert_eq!(
+        message.session_origin_thread_id.as_deref(),
+        Some("origin-thread")
+    );
     fixture.state.close().await;
 }
 

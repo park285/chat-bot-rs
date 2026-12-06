@@ -195,8 +195,8 @@ impl EvaluationWalk<'_> {
     }
 }
 
-pub fn walk_evaluation_segments(
-    text: &str,
+pub fn walk_evaluation_parts(
+    parts: &[&str],
     prefilter: &AggregatePrefilter,
     visit: SegmentVisitor<'_>,
 ) {
@@ -207,7 +207,7 @@ pub fn walk_evaluation_segments(
         first: None,
         initialized: false,
     };
-    for part in text.split(GUARD_BOUNDARY_MARKER) {
+    for part in parts {
         walk_text_segments(part, &mut |segment| walk.segment(segment));
     }
 }

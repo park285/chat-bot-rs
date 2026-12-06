@@ -185,7 +185,7 @@ fn preflight_reasons_are_bounded() {
 fn first_progress_uses_only_non_model_phases() {
     let source = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
     let context = MessageContext {
-        source_created_at_ms: 1_700_000_000_000,
+        source_created_at_ms: std::num::NonZeroU64::new(1_700_000_000_000),
         inbox_admitted_at: Some(source + Duration::from_secs(1)),
         processing_started_at: Some(source + Duration::from_secs(2)),
         ..MessageContext::default()
@@ -223,7 +223,7 @@ fn first_progress_rejects_invalid_source_timing() {
         ms(now - Duration::from_hours(25)),
     ] {
         let context = MessageContext {
-            source_created_at_ms: source_ms,
+            source_created_at_ms: MessageContext::positive_ms(source_ms),
             inbox_admitted_at: Some(now),
             processing_started_at: Some(now),
             ..MessageContext::default()

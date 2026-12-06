@@ -11,7 +11,7 @@ use crate::platform::observability::Event;
 use crate::platform::observability::labels::{ArtifactFormat, ArtifactStatus};
 
 use super::mention::mentioned_answer_target;
-use super::offload::Offload;
+use super::offload::{Canceled, Offload};
 use super::reply::Replies;
 use super::split::split_reply_text;
 
@@ -49,12 +49,12 @@ impl<'a> Outgoing<'a> {
 
 static SPLITS: Offload = Offload::new(32 << 10, 2);
 
-pub async fn split_off_runtime(text: &str) -> Vec<String> {
+pub async fn split_off_runtime(text: &str) -> Result<Vec<String>, Canceled> {
     if SPLITS.fits_inline(text.len()) {
-        return split_reply_text(text);
+        return Ok(split_reply_text(text));
     }
     let owned = text.to_owned();
-    SPLITS.run(move || split_reply_text(&owned)).await
+    SPLITS.try_run(move || split_reply_text(&owned)).await
 }
 
 impl Confirmed {
@@ -187,7 +187,14 @@ impl<T: ReplyTransport> Replies<T> {
         outgoing: Outgoing<'_>,
     ) -> Delivery {
         let Outgoing { mention, latency } = outgoing;
-        let parts = split_off_runtime(&reply.reply_text).await;
+        let Ok(parts) = split_off_runtime(&reply.reply_text).await else {
+            tracing::warn!(
+                room = %reply.room_id,
+                client_request_id = %reply.client_request_id,
+                "split_reply_offload_canceled"
+            );
+            return Err(Unconfirmed::Unknown);
+        };
         let mut fresh = false;
         for (index, part) in parts.iter().enumerate() {
             let command = MarkdownReplyCommand {

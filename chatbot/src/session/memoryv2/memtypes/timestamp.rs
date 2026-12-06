@@ -3,6 +3,7 @@ use std::time::SystemTime;
 
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use time::format_description::well_known::Rfc3339;
 use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
 
 const NANOS_PER_MILLI: u32 = 1_000_000;
@@ -105,88 +106,29 @@ impl Timestamp {
 
     pub fn parse(text: &str) -> Result<Self, TimestampError> {
         let bytes = text.as_bytes();
-        if bytes.len() < 19 || !layout_matches(bytes) {
+        if bytes.len() < 20
+            || !layout_matches(bytes)
+            || &bytes[17..19] == b"60"
+            || bytes.ends_with(b"z")
+        {
             return Err(TimestampError::Syntax);
         }
-        let date = Date::from_calendar_date(
-            i32::from(number(&bytes[0..4])?),
-            Month::try_from(
-                u8::try_from(number(&bytes[5..7])?).map_err(|_| TimestampError::Syntax)?,
-            )
-            .map_err(|_| TimestampError::Syntax)?,
-            two_digits(&bytes[8..10])?,
-        )
-        .map_err(|_| TimestampError::Syntax)?;
-        let (nanos, rest) = fraction(&bytes[19..]);
-        let time = Time::from_hms_nano(
-            two_digits(&bytes[11..13])?,
-            two_digits(&bytes[14..16])?,
-            two_digits(&bytes[17..19])?,
-            nanos,
-        )
-        .map_err(|_| TimestampError::Syntax)?;
-        Ok(Self(
-            PrimitiveDateTime::new(date, time).assume_offset(offset(rest)?),
-        ))
+        OffsetDateTime::parse(text, &Rfc3339)
+            .map(Self)
+            .map_err(|_| TimestampError::Syntax)
     }
 }
 
 const fn layout_matches(bytes: &[u8]) -> bool {
-    bytes[4] == b'-'
+    bytes[0].is_ascii_digit()
+        && bytes[1].is_ascii_digit()
+        && bytes[2].is_ascii_digit()
+        && bytes[3].is_ascii_digit()
+        && bytes[4] == b'-'
         && bytes[7] == b'-'
         && bytes[10] == b'T'
         && bytes[13] == b':'
         && bytes[16] == b':'
-}
-
-fn number(digits: &[u8]) -> Result<u16, TimestampError> {
-    digits.iter().try_fold(0_u16, |total, &byte| {
-        if byte.is_ascii_digit() {
-            Ok(total * 10 + u16::from(byte - b'0'))
-        } else {
-            Err(TimestampError::Syntax)
-        }
-    })
-}
-
-fn two_digits(digits: &[u8]) -> Result<u8, TimestampError> {
-    u8::try_from(number(digits)?).map_err(|_| TimestampError::Syntax)
-}
-
-fn fraction(bytes: &[u8]) -> (u32, &[u8]) {
-    if bytes.len() < 2 || bytes[0] != b'.' || !bytes[1].is_ascii_digit() {
-        return (0, bytes);
-    }
-    let digits = bytes[1..]
-        .iter()
-        .take_while(|byte| byte.is_ascii_digit())
-        .count();
-    let mut nanos = 0_u32;
-    for position in 0..9 {
-        let digit = bytes
-            .get(1 + position)
-            .filter(|_| position < digits)
-            .map_or(0, |byte| byte - b'0');
-        nanos = nanos * 10 + u32::from(digit);
-    }
-    (nanos, &bytes[1 + digits..])
-}
-
-fn offset(rest: &[u8]) -> Result<UtcOffset, TimestampError> {
-    if rest == b"Z" {
-        return Ok(UtcOffset::UTC);
-    }
-    if rest.len() != 6 || !matches!(rest[0], b'+' | b'-') || rest[3] != b':' {
-        return Err(TimestampError::Syntax);
-    }
-    let hours = two_digits(&rest[1..3])?;
-    let minutes = two_digits(&rest[4..6])?;
-    if hours > 23 || minutes > 59 {
-        return Err(TimestampError::Syntax);
-    }
-    let seconds = (i32::from(hours) * 60 + i32::from(minutes)) * 60;
-    let signed = if rest[0] == b'-' { -seconds } else { seconds };
-    UtcOffset::from_whole_seconds(signed).map_err(|_| TimestampError::Syntax)
 }
 
 fn push_fraction(text: &mut String, nanos: u32) {

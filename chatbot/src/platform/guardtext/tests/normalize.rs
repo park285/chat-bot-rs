@@ -42,6 +42,13 @@ fn normalize_uses_unicode17_confusable_mapping() {
 }
 
 #[test]
+fn normalize_preserves_pua_characters_without_mapping_to_m() {
+    assert_eq!(normalize("\u{e000}\u{e001}"), "\u{e000}\u{e001}");
+    assert_eq!(normalize("ignore \u{e000}"), "ignore \u{e000}");
+    assert_eq!(normalize("mM \u{28d} rn"), "mm m rn");
+}
+
+#[test]
 fn fast_path_ascii_allowlist_spot_checks() {
     for value in ['0', '1', '"', '`', '%', '|'] {
         assert!(

@@ -1,4 +1,7 @@
+use time::OffsetDateTime;
+
 use super::roster::RoomNames;
+use crate::bot::types::in_kst;
 use crate::platform::civil::civil_from_days;
 use crate::platform::plaintext::strip_bidi_controls;
 
@@ -15,7 +18,21 @@ pub const fn normalize_event_timestamp(timestamp: i64) -> i64 {
 }
 
 pub fn format_history_timestamp(timestamp: i64) -> String {
-    let local = normalize_event_timestamp(timestamp).saturating_add(KST_OFFSET_SECONDS);
+    let unix = normalize_event_timestamp(timestamp);
+    if let Some(local) = OffsetDateTime::from_unix_timestamp(unix)
+        .ok()
+        .and_then(in_kst)
+    {
+        return format!(
+            "{:02}{:02}{:02} {:02}:{:02}",
+            local.year().unsigned_abs() % 100,
+            u8::from(local.month()),
+            local.day(),
+            local.hour(),
+            local.minute()
+        );
+    }
+    let local = unix.saturating_add(KST_OFFSET_SECONDS);
     let (year, month, day) = civil_from_days(local.div_euclid(SECONDS_PER_DAY));
     let second_of_day = local.rem_euclid(SECONDS_PER_DAY);
     format!(

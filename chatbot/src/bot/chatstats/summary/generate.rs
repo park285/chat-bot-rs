@@ -157,6 +157,7 @@ impl Summarizer {
             }),
         )
         .await?
+        .map_err(|_| SummaryError::OutputProtectionCanceled)?
         .map_err(SummaryError::Restricted)?;
         Ok(Summary {
             generated,

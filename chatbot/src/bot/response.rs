@@ -177,6 +177,8 @@ impl fmt::Display for Invalid {
     }
 }
 
+impl std::error::Error for Invalid {}
+
 #[derive(Debug)]
 pub enum Error {
     EmptyPayload,

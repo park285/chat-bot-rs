@@ -109,4 +109,27 @@ impl fmt::Display for SessionError {
     }
 }
 
-impl StdError for SessionError {}
+impl StdError for SessionError {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        match self {
+            Self::Storage(source) => source.source(),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error as StdError;
+
+    use super::SessionError;
+    use crate::platform::errorchain::Chain;
+    use crate::session::memoryv2::ContextError;
+
+    #[test]
+    fn storage_error_delegates_display_and_source_without_duplicating_chain() {
+        let error = SessionError::Storage(ContextError::Expired);
+        assert!(error.source().is_none());
+        assert_eq!(Chain(&error).to_string(), ContextError::Expired.to_string());
+    }
+}

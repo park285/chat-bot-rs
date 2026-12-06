@@ -17,7 +17,10 @@ async fn load_switches_to_the_numbered_session_and_binds_the_thread() {
     fixture.controller.load(&mut message, "3").await;
     assert_eq!(fixture.replies(), ["loaded 3"]);
     assert_eq!(message.active_session_id, target);
-    assert_eq!(message.session_origin_thread_id, "target-thread");
+    assert_eq!(
+        message.session_origin_thread_id.as_deref(),
+        Some("target-thread")
+    );
     assert_eq!(fixture.active().await.as_deref(), Some(target.as_str()));
     let owner = SessionOwner::new(ROOM, USER);
     let metadata = &fixture.controller.stores.metadata;
@@ -35,10 +38,10 @@ async fn load_of_a_root_session_clears_the_previous_origin_thread() {
     let fixture = Fixture::open(LIMITS).await;
     fixture.seed(1, "", "").await;
     let mut message = context("");
-    message.session_origin_thread_id = "stale-origin".to_owned();
+    message.session_origin_thread_id = Some("stale-origin".to_owned());
     fixture.controller.load(&mut message, "1").await;
     assert_eq!(fixture.replies(), ["loaded 1"]);
-    assert_eq!(message.session_origin_thread_id, "");
+    assert_eq!(message.session_origin_thread_id, None);
     fixture.state.close().await;
 }
 
@@ -191,7 +194,7 @@ async fn new_session_is_created_and_activated() {
     fixture.controller.create(&mut message).await;
     assert_eq!(fixture.replies(), ["new 1"]);
     assert!(validate_session_id(&message.active_session_id));
-    assert_eq!(message.session_origin_thread_id, "thread1");
+    assert_eq!(message.session_origin_thread_id.as_deref(), Some("thread1"));
     let active = fixture.active().await;
     assert_eq!(active.as_deref(), Some(message.active_session_id.as_str()));
     let thread: String = fixture

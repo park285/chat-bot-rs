@@ -18,6 +18,7 @@ pub enum MediaError {
     BudgetMismatch,
     AlreadyConsumed,
     Expired,
+    Canceled,
     Fetch(FetchError),
 }
 
@@ -39,6 +40,7 @@ impl fmt::Display for MediaError {
                 formatter.write_str("media index was already consumed in this batch")
             }
             Self::Expired => formatter.write_str("media assembly deadline exceeded"),
+            Self::Canceled => formatter.write_str("media offload work canceled"),
             Self::Fetch(_) => formatter.write_str("fetch Iris media chunk"),
         }
     }

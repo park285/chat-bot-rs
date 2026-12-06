@@ -32,7 +32,7 @@ fn eligible() -> MessageContext {
         .as_millis();
     MessageContext {
         question_progress_eligible: true,
-        source_created_at_ms: i64::try_from(millis).expect("millis"),
+        source_created_at_ms: std::num::NonZeroU64::new(u64::try_from(millis).expect("millis")),
         inbox_admitted_at: Some(now - Duration::from_secs(2)),
         processing_started_at: Some(now - Duration::from_secs(1)),
         ..context()

@@ -8,9 +8,7 @@ use super::{composer_with, recorded, recording_guard, session};
 use crate::ai::{Message, Role};
 use crate::bot::persona::PersonaId;
 use crate::bot::promptcomposer::{ComposeError, screen};
-use crate::platform::promptguard::{
-    CheckError, Decision, Enforcement, EvaluationEvent, Source, join_parts,
-};
+use crate::platform::promptguard::{CheckError, Decision, Enforcement, EvaluationEvent, Source};
 use crate::session::memoryv2::memtypes::Role as TurnRole;
 use crate::tests::support::guard;
 
@@ -176,8 +174,8 @@ async fn large_blueprint_with_assistant_context_is_allowed() {
             blueprint(12 << 10)
         ),
     );
-    let joined = join_parts(&[&messages[2].content, &messages[3].content]);
-    assert!(joined.len() > 8 << 10);
+    let total_len = messages[2].content.len() + messages[3].content.len();
+    assert!(total_len > 8 << 10);
     assert_eq!(screen::bundle(&guard(true, None), &messages).await, Ok(()));
 }
 

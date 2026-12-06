@@ -7,7 +7,7 @@ use crate::platform::guardtext::{
 };
 use crate::platform::plaintext;
 
-use super::aggregate::{Phase, walk_evaluation_segments};
+use super::aggregate::{Phase, walk_evaluation_parts};
 use super::engine::Engine;
 use super::evaluation::EvaluationState;
 use super::matching::{
@@ -91,6 +91,10 @@ impl<'e> Scan<'e> {
     }
 
     pub fn evaluate_text_segments(&self, input: &str) -> Evaluation {
+        self.evaluate_text_parts(&[input])
+    }
+
+    pub fn evaluate_text_parts(&self, parts: &[&str]) -> Evaluation {
         let rules = &self.engine.rules;
         let mut hits: Vec<RuleHits> = rules
             .iter()
@@ -100,7 +104,7 @@ impl<'e> Scan<'e> {
             })
             .collect();
         let cx = self.cx();
-        walk_evaluation_segments(input, &self.engine.aggregate, &mut |phase, segment| {
+        walk_evaluation_parts(parts, &self.engine.aggregate, &mut |phase, segment| {
             for (rule, entry) in rules.iter().zip(hits.iter_mut()) {
                 entry.observe(rule, (phase, segment), cx);
             }
@@ -196,6 +200,21 @@ impl<'e> Scan<'e> {
             }
         }
         witnesses
+    }
+
+    pub fn decoded_segments_with_parts(
+        &self,
+        parts: &[&str],
+        raw: &Evaluation,
+    ) -> (Segments, DecodeStatus) {
+        let mut all_segments = Vec::new();
+        let mut status = DecodeStatus::default();
+        for part in parts {
+            let (segments, part_status) = self.decoded_segments_with_raw(part, raw, None);
+            all_segments.extend(segments);
+            status |= part_status;
+        }
+        (all_segments, status)
     }
 
     pub fn decoded_segments_with_raw(

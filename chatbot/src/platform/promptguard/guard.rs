@@ -16,7 +16,7 @@ use super::evaluation::{
 use super::rulepack::{RULEPACK_VERSION, RulepackSource, load_rulepacks};
 use super::types::{
     Blocked, BlockedError, CheckError, CheckRequest, Decision, Evaluation, EvaluationEvent,
-    LoadError, Source,
+    LoadError, PartsCheckRequest, Source,
 };
 
 #[cfg(test)]
@@ -146,8 +146,16 @@ impl Guard {
     }
 
     pub fn check(&self, request: CheckRequest<'_>) -> Result<Evaluation, CheckError> {
+        self.check_parts(PartsCheckRequest {
+            parts: &[request.text],
+            source: request.source,
+            enforcement: request.enforcement,
+        })
+    }
+
+    pub fn check_parts(&self, request: PartsCheckRequest<'_>) -> Result<Evaluation, CheckError> {
         let active = self.active.as_ref().ok_or(CheckError::GuardUnavailable)?;
-        let evaluation = active.evaluate(request.text, request.source);
+        let evaluation = active.evaluate_parts(request.parts, request.source);
         if !request.enforcement.rejects(evaluation.decision) {
             return Ok(evaluation);
         }
@@ -167,35 +175,47 @@ fn blocked_error(evaluation: &Evaluation) -> BlockedError {
     }
 }
 
-fn cache_key(input: &str) -> String {
-    sha256_hex(input.as_bytes())
+fn cache_key_parts(parts: &[&str]) -> String {
+    if let [single] = parts {
+        return sha256_hex(single.as_bytes());
+    }
+    let payload_bytes: usize = parts.iter().map(|part| 8 + part.len()).sum();
+    let mut encoded = Vec::with_capacity(9 + payload_bytes);
+    encoded.push(0xff);
+    encoded.extend_from_slice(&u64::try_from(parts.len()).unwrap_or(u64::MAX).to_le_bytes());
+    for part in parts {
+        encoded.extend_from_slice(&u64::try_from(part.len()).unwrap_or(u64::MAX).to_le_bytes());
+        encoded.extend_from_slice(part.as_bytes());
+    }
+    sha256_hex(&encoded)
 }
 
 impl Active {
-    fn evaluate(&self, input: &str, source: Source) -> Evaluation {
-        if input.len() > self.max_input_bytes {
-            let evaluation = self.oversize_evaluation(source, input.len());
-            self.observe(&evaluation, false, input.len());
+    fn evaluate_parts(&self, parts: &[&str], source: Source) -> Evaluation {
+        let input_bytes: usize = parts.iter().map(|part| part.len()).sum();
+        if input_bytes > self.max_input_bytes {
+            let evaluation = self.oversize_evaluation(source, input_bytes);
+            self.observe(&evaluation, false, input_bytes);
             return evaluation;
         }
-        let key = cache_key(input);
+        let key = cache_key_parts(parts);
         if let Some(mut cached) = self.cache.get(&key, Instant::now()) {
             cached.source = Some(source);
-            self.observe(&cached, true, input.len());
+            self.observe(&cached, true, input_bytes);
             return cached;
         }
-        let mut evaluation = self.detect_once(&key, input);
+        let mut evaluation = self.detect_once(&key, parts);
         evaluation.source = Some(source);
-        self.observe(&evaluation, false, input.len());
+        self.observe(&evaluation, false, input_bytes);
         evaluation
     }
 
-    fn detect_once(&self, key: &str, input: &str) -> Evaluation {
+    fn detect_once(&self, key: &str, parts: &[&str]) -> Evaluation {
         self.single_flight(key, || {
             if let Some(cached) = self.cache.get(key, Instant::now()) {
                 return cached;
             }
-            let evaluation = self.engine.evaluate(input);
+            let evaluation = self.engine.evaluate_parts(parts);
             self.cache
                 .set(key.to_owned(), evaluation.clone(), Instant::now());
             evaluation

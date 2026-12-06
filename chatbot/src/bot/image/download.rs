@@ -105,6 +105,7 @@ fn media_reason(error: &MediaError) -> &'static str {
         MediaError::Format => "format",
         MediaError::Incomplete => "incomplete",
         MediaError::Expired => "timeout",
+        MediaError::Canceled => "canceled",
         MediaError::Fetch(source) => fetch_reason(source),
     }
 }

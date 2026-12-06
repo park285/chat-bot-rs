@@ -136,10 +136,13 @@ impl<K: Tracker> Escalation<K> {
         if !meta.thread_quote_prompt {
             return true;
         }
+        let Some(own_prompt) = meta.own_question_prompt.as_deref() else {
+            return false;
+        };
         let checked = self
             .guard
             .check(
-                meta.own_question_prompt.clone(),
+                own_prompt.to_owned(),
                 Source::UserPrompt,
                 Enforcement::Interactive,
             )

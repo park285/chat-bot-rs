@@ -46,13 +46,16 @@ pub(super) fn check_coordinates(meta: &MessageContext) -> Result<(), StateError>
         return Err(StateError::CoordinationKey);
     }
     [
-        ("room ID bytes", &meta.room_id),
-        ("thread ID bytes", &meta.thread_id),
-        ("observed thread ID bytes", &meta.observed_thread_id),
-        ("chat log ID bytes", &meta.chat_log_id),
-        ("room type bytes", &meta.room_type),
-        ("room link ID bytes", &meta.room_link_id),
-        ("user ID bytes", &meta.user_id),
+        ("room ID bytes", meta.room_id.as_str()),
+        ("thread ID bytes", meta.thread_id.as_str()),
+        ("observed thread ID bytes", meta.observed_thread_id.as_str()),
+        ("chat log ID bytes", meta.chat_log_id.as_str()),
+        ("room type bytes", meta.room_type.as_str()),
+        (
+            "room link ID bytes",
+            meta.room_link_id.as_deref().unwrap_or_default(),
+        ),
+        ("user ID bytes", meta.user_id.as_str()),
     ]
     .into_iter()
     .try_for_each(|(kind, value)| limit(kind, value.trim().len(), MAX_COORDINATION_FIELD_BYTES))

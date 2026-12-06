@@ -6,8 +6,6 @@ use super::escapes::{is_bare_hex_line, mark_readable_bare_hex};
 use super::{confusables, jamo, normal_form, unicode17};
 
 const JOIN_MAX_RUN: usize = 4;
-const LATIN_M_LOWER_PLACEHOLDER: char = '\u{e000}';
-const LATIN_M_UPPER_PLACEHOLDER: char = '\u{e001}';
 const COMPAT_JAMO_FIRST: char = '\u{3130}';
 const COMPAT_JAMO_LAST: char = '\u{318f}';
 
@@ -214,25 +212,19 @@ fn can_skip_non_korean(run: &str) -> bool {
     })
 }
 
-fn guard_ascii(run: &str) -> String {
-    run.chars()
-        .map(|value| match value {
-            'm' => LATIN_M_LOWER_PLACEHOLDER,
-            'M' => LATIN_M_UPPER_PLACEHOLDER,
-            'I' => 'i',
-            other => other,
-        })
-        .collect()
-}
-
-fn restore_ascii(text: &str) -> String {
-    text.chars()
-        .map(|value| match value {
-            LATIN_M_LOWER_PLACEHOLDER | '\u{28d}' => 'm',
-            LATIN_M_UPPER_PLACEHOLDER => 'M',
-            other => other,
-        })
-        .collect()
+fn push_confusable_slice(result: &mut String, slice: &str) {
+    if slice.is_empty() {
+        return;
+    }
+    let guarded = if slice.contains('I') {
+        Cow::Owned(slice.replace('I', "i"))
+    } else {
+        Cow::Borrowed(slice)
+    };
+    let skeleton = confusables::skeleton(&guarded);
+    for value in normal_form::nfkc(&skeleton).chars() {
+        result.push(if value == '\u{28d}' { 'm' } else { value });
+    }
 }
 
 fn push_non_korean(result: &mut String, buffer: &str) {
@@ -244,8 +236,13 @@ fn push_non_korean(result: &mut String, buffer: &str) {
         result.push_str(&run);
         return;
     }
-    let skeleton = confusables::skeleton(&guard_ascii(&run));
-    result.push_str(&restore_ascii(&normal_form::nfkc(&skeleton)));
+    let mut start = 0;
+    for (index, matched) in run.match_indices(['m', 'M']) {
+        push_confusable_slice(result, &run[start..index]);
+        result.push_str(matched);
+        start = index + matched.len();
+    }
+    push_confusable_slice(result, &run[start..]);
 }
 
 pub(super) fn preserve_korean(text: &str) -> String {

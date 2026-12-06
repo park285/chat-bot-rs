@@ -9,10 +9,6 @@ use super::rulepack::{LiteralSet, RequiredLiteralFilter};
 pub const GUARD_BOUNDARY_MARKER: &str = "\u{E100}";
 pub const BOUNDARY_WINDOW_CHARS: usize = 256;
 
-pub fn join_parts(parts: &[&str]) -> String {
-    parts.join(GUARD_BOUNDARY_MARKER)
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LiteralSlot {
     Norm,

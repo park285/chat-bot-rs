@@ -118,7 +118,7 @@ impl Case {
             room_id: self.room.clone(),
             thread_id: self.thread.clone(),
             user_id: self.user.clone(),
-            source_created_at_ms: self.source_ms,
+            source_created_at_ms: MessageContext::positive_ms(self.source_ms),
             inbox_admitted_at: self.admitted.map(at),
             processing_started_at: self.started.map(at),
             ..MessageContext::default()

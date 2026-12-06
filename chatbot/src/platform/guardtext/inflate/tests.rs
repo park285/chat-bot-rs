@@ -41,6 +41,7 @@ fn gzip_trailing_garbage_and_bad_checksum_are_incomplete() {
         "1f8b08000000000000ffcb4ccfcb2f4a5528284a2dcbcc2f2d56c8cc2b2e292a4d2ec9cccf2b0600ed7478511c00000078",
         "1f8b08000000000000ffcb4ccfcb2f4a5528284a2dcbcc2f2d56c8cc2b2e292a4d2ec9cccf2b0600000000001c000000",
         "789ccb4ccfcb2f4a5528284a2dcbcc2f2d56c8cc2b2e292a4d2ec9cccf2b060000000000",
+        "789ccb4ccfcb2f4a5528284a2dcbcc2f2d56c8cc2b2e292a4d2ec9cccf2b0600a35d0b77ff",
     ] {
         assert_eq!(
             inflate(fixture),
@@ -74,6 +75,14 @@ fn output_stops_one_byte_past_the_protected_limit() {
     let inflated = decompress(
         &zlib_stored(&vec![0; MAX_PROTECTED_DECODE_BYTES + 7]),
         LIMIT,
-    );
-    assert_eq!(inflated.map(|inflated| inflated.content.len()), Some(LIMIT));
+    )
+    .expect("inflated");
+    assert_eq!(inflated.content.len(), LIMIT);
+    assert!(!inflated.complete);
+}
+
+#[test]
+fn gzip_excessive_empty_members_are_bounded_and_incomplete() {
+    let empty_member = "1f8b08000000000000ff03000000000000000000";
+    assert_eq!(inflate(&empty_member.repeat(65)), Some((Vec::new(), false)));
 }

@@ -1,6 +1,8 @@
 use std::fmt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use time::OffsetDateTime;
+
 use crate::platform::civil::civil_from_days;
 use crate::session::memoryv2::memtypes::Timestamp;
 
@@ -60,6 +62,18 @@ pub(super) fn system_seconds(time: SystemTime) -> i64 {
 }
 
 pub(super) fn utc_seconds(seconds: i64) -> String {
+    if let Ok(at) = OffsetDateTime::from_unix_timestamp(seconds) {
+        let sign = if at.year() < 0 { "-" } else { "" };
+        return format!(
+            "{sign}{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+            at.year().unsigned_abs(),
+            u8::from(at.month()),
+            at.day(),
+            at.hour(),
+            at.minute(),
+            at.second()
+        );
+    }
     let (days, clock) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
     let (year, month, day) = civil_from_days(days);
     let sign = if year < 0 { "-" } else { "" };

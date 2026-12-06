@@ -423,7 +423,7 @@ async fn observed_follow_ups_answer_with_the_root_image() {
     let root = MessageContext {
         chat_log_id: "image-chat-log-1".to_owned(),
         room_type: "OD".to_owned(),
-        room_link_id: "open-chat-1".to_owned(),
+        room_link_id: Some("open-chat-1".to_owned()),
         ..context(USER)
     };
     let stored = [url("https://example.test/thread-root.png")];

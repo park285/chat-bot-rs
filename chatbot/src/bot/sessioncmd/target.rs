@@ -18,7 +18,7 @@ fn session_target(context: &MessageContext) -> Result<MessageContext, Error> {
         room_id: room_id.to_owned(),
         user_id: user_id.to_owned(),
         active_session_id: String::new(),
-        session_origin_thread_id: String::new(),
+        session_origin_thread_id: None,
         ..context.clone()
     })
 }

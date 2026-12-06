@@ -6,7 +6,7 @@ use std::time::Duration;
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
 
-use super::{CheckError, CheckRequest, Enforcement, Evaluation, Guard, Source};
+use super::{CheckError, CheckRequest, Enforcement, Evaluation, Guard, PartsCheckRequest, Source};
 
 #[cfg(test)]
 mod tests;
@@ -48,6 +48,37 @@ impl BlockingGuard {
         source: Source,
         enforcement: Enforcement,
     ) -> Result<Evaluation, CheckError> {
+        self.run_check(source, move |guard| {
+            guard.check(CheckRequest {
+                text: &text,
+                source,
+                enforcement,
+            })
+        })
+        .await
+    }
+
+    pub async fn check_parts(
+        &self,
+        parts: Vec<String>,
+        source: Source,
+        enforcement: Enforcement,
+    ) -> Result<Evaluation, CheckError> {
+        self.run_check(source, move |guard| {
+            let borrowed: Vec<&str> = parts.iter().map(String::as_str).collect();
+            guard.check_parts(PartsCheckRequest {
+                parts: &borrowed,
+                source,
+                enforcement,
+            })
+        })
+        .await
+    }
+
+    async fn run_check<F>(&self, source: Source, work: F) -> Result<Evaluation, CheckError>
+    where
+        F: FnOnce(&Guard) -> Result<Evaluation, CheckError> + Send + 'static,
+    {
         let Ok(Ok(permit)) =
             timeout(self.permit_wait, Arc::clone(&self.permits).acquire_owned()).await
         else {
@@ -57,11 +88,7 @@ impl BlockingGuard {
         let guard = Arc::clone(&self.guard);
         let checked = tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            guard.check(CheckRequest {
-                text: &text,
-                source,
-                enforcement,
-            })
+            work(&guard)
         })
         .await;
         match checked {
