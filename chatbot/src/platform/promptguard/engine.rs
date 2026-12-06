@@ -41,17 +41,22 @@ impl Engine {
         }
     }
 
-    pub fn evaluate(&self, input: &str) -> Evaluation {
-        self.evaluate_with_work(input).0
+    #[cfg(test)]
+    pub fn evaluate_with_work(&self, input: &str) -> (Evaluation, RegionWork) {
+        self.evaluate_parts_with_work(&[input])
     }
 
-    pub fn evaluate_with_work(&self, input: &str) -> (Evaluation, RegionWork) {
+    pub fn evaluate_parts(&self, parts: &[&str]) -> Evaluation {
+        self.evaluate_parts_with_work(parts).0
+    }
+
+    pub fn evaluate_parts_with_work(&self, parts: &[&str]) -> (Evaluation, RegionWork) {
         let scan = Scan::new(self);
-        let raw = scan.evaluate_text_segments(input);
-        if let Some(result) = scan.evaluate_decoded_regions(input, raw.clone()) {
+        let raw = scan.evaluate_text_parts(parts);
+        if let Some(result) = scan.evaluate_decoded_regions_parts(parts, raw.clone()) {
             return result;
         }
-        let (decoded, status) = scan.decoded_segments_with_raw(input, &raw, None);
+        let (decoded, status) = scan.decoded_segments_with_parts(parts, &raw);
         let mut evaluation = if decoded.is_empty() {
             raw
         } else {

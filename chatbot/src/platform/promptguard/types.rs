@@ -81,6 +81,13 @@ pub struct CheckRequest<'t> {
     pub enforcement: Enforcement,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct PartsCheckRequest<'t> {
+    pub parts: &'t [&'t str],
+    pub source: Source,
+    pub enforcement: Enforcement,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct EvaluationEvent {
     pub source: Option<Source>,

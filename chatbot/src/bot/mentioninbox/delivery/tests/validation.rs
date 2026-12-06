@@ -264,7 +264,7 @@ fn return_candidate_prefers_meta_and_reads_open_chat() {
     );
     let linked = MessageContext {
         room_type: String::new(),
-        room_link_id: "7".to_owned(),
+        room_link_id: Some("7".to_owned()),
         ..meta
     };
     assert_eq!(

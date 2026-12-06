@@ -16,7 +16,7 @@ use crate::bot::response::{self, AssistantResponse};
 use crate::platform::observability::answermetrics::{
     PromiseCorrectionObservation, PromiseCorrectionStatus,
 };
-use crate::prompt::GenerationProtection;
+use crate::prompt::{GenerationProtection, ProtectionError};
 
 pub type ParsedResult = Option<Result<AssistantResponse, response::Error>>;
 
@@ -88,6 +88,7 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
         )
         .await
         .map_err(|_| GenerationFailure::Deadline)?
+        .map_err(|_| GenerationFailure::Protection(ProtectionError::Canceled))?
         .map_err(GenerationFailure::Restricted)?;
         if is_promise {
             return Err(GenerationFailure::PromiseOnly);
@@ -187,7 +188,9 @@ const fn correction_status(checked: &Result<(), GenerationFailure>) -> PromiseCo
     match checked {
         Ok(()) => PromiseCorrectionStatus::Success,
         Err(GenerationFailure::Restricted(_)) => PromiseCorrectionStatus::Restricted,
-        Err(GenerationFailure::Deadline) => PromiseCorrectionStatus::Unavailable,
+        Err(
+            GenerationFailure::Deadline | GenerationFailure::Protection(ProtectionError::Canceled),
+        ) => PromiseCorrectionStatus::Unavailable,
         Err(_) => PromiseCorrectionStatus::StillPromise,
     }
 }

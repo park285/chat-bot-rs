@@ -192,6 +192,20 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
         }
     }
 
+    async fn handle_output_error(&self, inquiry: &Inquiry<'_>, error: &OutputError) {
+        if matches!(error, OutputError::Canceled) {
+            tracing::warn!(
+                room = %inquiry.question.context.room_id,
+                "answer_output_offload_canceled"
+            );
+            self.runtime
+                .report_usage_failure(inquiry.question.context)
+                .await;
+            return;
+        }
+        self.answer_blocked(inquiry, error).await;
+    }
+
     async fn publish(&self, inquiry: &Inquiry<'_>, mut generated: Generated) {
         let observer: Arc<dyn Observer> = Arc::clone(&self.parts.metrics) as Arc<dyn Observer>;
         let latency = Tracker::start(observer);
@@ -200,7 +214,7 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
         latency.since(DeliveryPhase::OutputPrepare, started);
         let output = match output {
             Ok(output) => output,
-            Err(error) => return self.answer_blocked(inquiry, &error).await,
+            Err(error) => return self.handle_output_error(inquiry, &error).await,
         };
         let staging = self.staging(inquiry.question.context, output, &generated.answer);
         let context = inquiry.question.context;
@@ -241,7 +255,7 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
         let prompt = question.prompt.to_owned();
         let completion = completion.clone();
         PRESENTATION
-            .run(move || {
+            .try_run(move || {
                 let presenter = Presenter {
                     renderer: &renderer,
                     now,
@@ -252,6 +266,7 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
                 presenter.prepare_with(&completion, parsed)
             })
             .await
+            .map_err(|_| OutputError::Canceled)?
     }
 
     async fn output(
@@ -266,7 +281,8 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
             let checked = validate(protection, &output);
             (output, checked)
         })
-        .await;
+        .await
+        .map_err(|_| OutputError::Canceled)?;
         checked?;
         if should_mention(question.kind, true) && output.artifact.is_none() {
             output.reply_text = self

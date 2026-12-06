@@ -6,7 +6,7 @@ use super::super::types::{
     Blocked, BlockedError, CheckError, CheckRequest, Decision, Enforcement, Evaluation,
     EvaluationEvent, Source,
 };
-use super::{Config, DEFAULT_MAX_INPUT_BYTES, Guard, OnEvaluation, cache_key};
+use super::{Config, DEFAULT_MAX_INPUT_BYTES, Guard, OnEvaluation, cache_key_parts};
 
 const EMBEDDED_POLICY_DIGEST: &str =
     "7f009f5f9ef162ed5a08be8a52ef801b691657ecca523120a05e93a81f4a8ec2";
@@ -355,13 +355,22 @@ fn under_cap_input_is_evaluated_and_cached() {
 
 #[test]
 fn cache_key_is_a_full_lowercase_sha256_hex_digest() {
-    let key = cache_key("cache-key-input");
+    let key = cache_key_parts(&["cache-key-input"]);
     assert_eq!(key.len(), 64);
     assert!(
         key.bytes()
             .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
     );
-    assert_ne!(key, cache_key("cache-key-input "));
+    assert_ne!(key, cache_key_parts(&["cache-key-input "]));
+    assert_ne!(
+        cache_key_parts(&["a", "b"]),
+        cache_key_parts(&["a\u{e100}b"])
+    );
+    assert_ne!(cache_key_parts(&[]), cache_key_parts(&["\0\0\0\0\0\0\0\0"]));
+    assert_ne!(
+        cache_key_parts(&["a", "b"]),
+        cache_key_parts(&["\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0a\x01\0\0\0\0\0\0\0b"])
+    );
 }
 
 #[test]

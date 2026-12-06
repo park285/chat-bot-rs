@@ -39,6 +39,7 @@ impl fmt::Display for CompactError {
 impl std::error::Error for CompactError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::Storage(source) => source.source(),
             Self::Invalid(error) => Some(error),
             _ => None,
         }
@@ -88,6 +89,7 @@ impl fmt::Display for StoreError {
 impl std::error::Error for StoreError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::Storage(source) => source.source(),
             Self::Compact(error) => Some(error),
             _ => None,
         }
@@ -110,3 +112,25 @@ impl fmt::Display for CloseError {
 }
 
 impl std::error::Error for CloseError {}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error as StdError;
+
+    use super::{CompactError, StoreError};
+    use crate::platform::errorchain::Chain;
+    use crate::session::memoryv2::ContextError;
+
+    #[test]
+    fn store_and_compact_storage_errors_do_not_duplicate_chain_output() {
+        let compact = CompactError::Storage(ContextError::Expired);
+        let store = StoreError::Storage(ContextError::Expired);
+        assert!(compact.source().is_none());
+        assert!(store.source().is_none());
+        assert_eq!(
+            Chain(&compact).to_string(),
+            ContextError::Expired.to_string()
+        );
+        assert_eq!(Chain(&store).to_string(), ContextError::Expired.to_string());
+    }
+}

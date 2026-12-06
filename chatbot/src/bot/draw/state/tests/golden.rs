@@ -45,7 +45,7 @@ fn meta(
         thread_id: thread.1.to_owned(),
         chat_log_id: chat_log_id.to_owned(),
         room_type: room_type.to_owned(),
-        room_link_id: room_link_id.to_owned(),
+        room_link_id: MessageContext::trimmed_non_empty(room_link_id),
         ..MessageContext::default()
     }
 }

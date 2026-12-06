@@ -67,6 +67,8 @@ impl fmt::Display for CountError {
     }
 }
 
+impl Error for CountError {}
+
 pub fn status_reason(status: u16, code: &str) -> InputTokenPreflightReason {
     match status {
         404 => InputTokenPreflightReason::NotFound,

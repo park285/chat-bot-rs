@@ -220,7 +220,10 @@ async fn large_replies_split_off_the_runtime_like_inline() {
     let text = format!("{paragraph}\n\n").repeat(40);
     assert!(text.len() > 64 << 10);
     let started = Instant::now();
-    assert_eq!(split_off_runtime(&text).await, split_reply_text(&text));
+    assert_eq!(
+        split_off_runtime(&text).await.expect("split reply text"),
+        split_reply_text(&text)
+    );
     assert!(started.elapsed() < Duration::from_secs(5));
 }
 
@@ -237,7 +240,9 @@ async fn oversized_reference_attachments_parse_off_the_runtime_like_inline() {
         ..IncomingMessage::default()
     };
     let started = Instant::now();
-    let parsed = parse_off_runtime(&message, ReferencedReply::parse).await;
+    let parsed = parse_off_runtime(&message, ReferencedReply::parse)
+        .await
+        .expect("parse referenced reply");
     assert_eq!(parsed, ReferencedReply::parse(&message));
     assert!(parsed.is_some());
     assert!(started.elapsed() < Duration::from_secs(5));
@@ -478,7 +483,7 @@ fn service_events_render_under_the_previous_metric_names() {
 async fn unbroken_megabyte_replies_split_without_losing_text() {
     let text = "x".repeat(1 << 20);
     let started = Instant::now();
-    let parts = split_off_runtime(&text).await;
+    let parts = split_off_runtime(&text).await.expect("split reply text");
     assert!(started.elapsed() < Duration::from_secs(5));
     assert!(parts.len() > 1);
     assert_eq!(parts.concat(), text);
@@ -500,7 +505,9 @@ async fn reference_attachments_at_the_size_cap_parse_within_budget() {
         ..IncomingMessage::default()
     };
     let started = Instant::now();
-    let parsed = parse_off_runtime(&message, ReferencedReply::parse).await;
+    let parsed = parse_off_runtime(&message, ReferencedReply::parse)
+        .await
+        .expect("parse referenced reply");
     assert!(started.elapsed() < Duration::from_secs(5));
     assert_eq!(parsed, ReferencedReply::parse(&message));
     assert!(parsed.is_some());

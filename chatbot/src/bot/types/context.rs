@@ -1,3 +1,4 @@
+use std::num::NonZeroU64;
 use std::time::SystemTime;
 
 use iris_client::webhook::OPEN_CHAT_ROOM_TYPE_PREFIX;
@@ -12,22 +13,22 @@ pub struct MessageContext {
     pub room_id: String,
     pub thread_id: String,
     pub active_session_id: String,
-    pub session_origin_thread_id: String,
+    pub session_origin_thread_id: Option<String>,
     pub thread_scope: i64,
     pub observed_thread_id: String,
     pub chat_log_id: String,
     pub room_type: String,
-    pub room_link_id: String,
+    pub room_link_id: Option<String>,
     pub user_id: String,
     pub sender_name: String,
     pub mentions: Vec<IncomingMentionTarget>,
     pub canonical_message_id: String,
-    pub source_created_at_ms: i64,
+    pub source_created_at_ms: Option<NonZeroU64>,
     pub inbox_admitted_at: Option<SystemTime>,
     pub processing_started_at: Option<SystemTime>,
     pub question_progress_eligible: bool,
     pub thread_quote_prompt: bool,
-    pub own_question_prompt: String,
+    pub own_question_prompt: Option<String>,
     pub thread_replies: Option<bool>,
     pub persona_id: Option<String>,
     pub execution_partition: Option<ExecutionPartition>,
@@ -35,6 +36,18 @@ pub struct MessageContext {
 }
 
 impl MessageContext {
+    pub fn trimmed_non_empty(value: &str) -> Option<String> {
+        let trimmed = value.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    }
+
+    pub const fn positive_ms(raw: i64) -> Option<NonZeroU64> {
+        if raw <= 0 {
+            return None;
+        }
+        NonZeroU64::new(raw.cast_unsigned())
+    }
+
     pub fn from_incoming(message: &IncomingMessage) -> Self {
         let thread_id = message.thread_id.trim();
         let mut context = Self {
@@ -42,13 +55,13 @@ impl MessageContext {
             user_id: message.user_id.trim().to_owned(),
             chat_log_id: message.chat_log_id.trim().to_owned(),
             room_type: message.room_type.trim().to_owned(),
-            room_link_id: message.room_link_id.trim().to_owned(),
+            room_link_id: Self::trimmed_non_empty(&message.room_link_id),
             thread_id: thread_id.to_owned(),
             observed_thread_id: thread_id.to_owned(),
             sender_name: message.sender_name.trim().to_owned(),
             mentions: mentions::normalized_targets(&message.mentions),
             canonical_message_id: message.canonical_message_id.trim().to_owned(),
-            source_created_at_ms: message.source_created_at_ms,
+            source_created_at_ms: Self::positive_ms(message.source_created_at_ms),
             inbox_admitted_at: message.inbox_admitted_at,
             processing_started_at: message.processing_started_at,
             execution_partition: message.execution_partition.clone(),
@@ -89,6 +102,10 @@ impl MessageContext {
         let open_room_type = room_type.chars().next().is_some_and(|first| {
             OPEN_CHAT_ROOM_TYPE_PREFIX.starts_with(first.to_ascii_uppercase())
         });
-        open_room_type || !self.room_link_id.trim().is_empty()
+        open_room_type
+            || self
+                .room_link_id
+                .as_deref()
+                .is_some_and(|link| !link.trim().is_empty())
     }
 }

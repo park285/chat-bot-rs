@@ -496,7 +496,9 @@ async fn oversized_attachments_parse_off_the_runtime_within_budget() {
             ..message("991", "!질문 이거 뭐야")
         };
         let started = std::time::Instant::now();
-        let parsed = parse_off_runtime(&message, Attachment::parse).await;
+        let parsed = parse_off_runtime(&message, Attachment::parse)
+            .await
+            .expect("parse attachment");
         assert!(started.elapsed() < Duration::from_secs(10), "{kind}");
         drop(parsed);
     }

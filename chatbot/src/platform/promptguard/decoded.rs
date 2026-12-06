@@ -112,6 +112,13 @@ impl RuleEvidence {
         }
     }
 
+    fn commit_part(&mut self, max: usize) {
+        let remaining = max.saturating_sub(self.base.len());
+        let take = remaining.min(self.best.len());
+        self.base.extend(self.best.drain(..take));
+        self.best.clear();
+    }
+
     fn record_region(&mut self, start: usize, end: usize, matches: &[Match]) {
         if let Some(region) = self
             .regions
@@ -225,34 +232,46 @@ struct DecodedRegions<'s, 'e> {
 }
 
 impl Scan<'_> {
-    pub fn evaluate_decoded_regions(
+    pub fn evaluate_decoded_regions_parts(
         &self,
-        input: &str,
+        parts: &[&str],
         base: Evaluation,
     ) -> Option<(Evaluation, RegionWork)> {
-        if !has_independent_rule_regions(input) {
+        if !parts.iter().any(|part| has_independent_rule_regions(part)) {
             return None;
         }
         let may = |candidate: &str| self.candidate_may_contribute(candidate);
-        let (prepared, semantic) = prepare_rule_input(input, Some(&may));
+        let mut prepared_parts = Vec::with_capacity(parts.len());
+        let mut status = DecodeStatus::default();
         let mut base = base;
-        if !semantic.candidates.is_empty() {
-            let (mut scored, overflow) = partition(&semantic);
-            scored.extend(self.blocking_overflow_segments(&base, &scored, &overflow));
-            base = self.evaluate_segments_with_base(&base, &scored);
+        for part in parts {
+            let (prepared, semantic) = prepare_rule_input(part, Some(&may));
+            status |= semantic.status;
+            if !semantic.candidates.is_empty() {
+                let (mut scored, overflow) = partition(&semantic);
+                scored.extend(self.blocking_overflow_segments(&base, &scored, &overflow));
+                base = self.evaluate_segments_with_base(&base, &scored);
+            }
+            prepared_parts.push(prepared);
         }
         let mut scan = DecodedRegions {
             scan: self,
             rules: self.decode_evidence(&base),
             decoder: RuleRegionDecoder::new(),
-            status: semantic.status,
+            status,
             memo: HashMap::new(),
             proof_steps: HashMap::new(),
             work: RegionWork::default(),
             rule_matches: Cell::new(0),
         };
-        for root in rule_decode_inputs(&prepared) {
-            scan.evaluate_root(&root);
+        for prepared in &prepared_parts {
+            for root in rule_decode_inputs(prepared) {
+                scan.evaluate_root(&root);
+            }
+            for rule in 0..scan.rules.len() {
+                let max = scan.max(rule);
+                scan.rules[rule].commit_part(max);
+            }
         }
         Some(scan.evaluation())
     }

@@ -112,7 +112,7 @@ impl From<&MessageContext> for RecordMeta {
             observed_thread_id: meta.observed_thread_id.clone(),
             chat_log_id: meta.chat_log_id.clone(),
             room_type: meta.room_type.clone(),
-            room_link_id: meta.room_link_id.clone(),
+            room_link_id: meta.room_link_id.clone().unwrap_or_default(),
             user_id: meta.user_id.clone(),
         }
     }
@@ -127,7 +127,7 @@ impl RecordMeta {
             observed_thread_id: self.observed_thread_id,
             chat_log_id: self.chat_log_id,
             room_type: self.room_type,
-            room_link_id: self.room_link_id,
+            room_link_id: MessageContext::trimmed_non_empty(&self.room_link_id),
             user_id: self.user_id,
             ..MessageContext::default()
         }

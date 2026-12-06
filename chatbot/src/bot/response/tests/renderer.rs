@@ -224,6 +224,20 @@ fn renders_timestamp_header_in_kst() {
         rendered(&renderer, &answer("Body", None, &[]), "en"),
         "[18:11:18] KST\n\nBody"
     );
+    let max_kst = std::time::UNIX_EPOCH + std::time::Duration::from_secs(253_402_300_799);
+    let out_of_range = std::time::UNIX_EPOCH + std::time::Duration::from_hours(70_389_528);
+    for (at, expected) in [(max_kst, "08:59:59"), (out_of_range, "09:00:00")] {
+        let out = renderer
+            .render(
+                &answer("Body", None, &[]),
+                &super::super::RenderContext {
+                    locale: "en".to_owned(),
+                    current_time: Some(at),
+                },
+            )
+            .expect("render");
+        assert_eq!(out, format!("[{expected}] KST\n\nBody"));
+    }
 }
 
 #[test]

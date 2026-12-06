@@ -118,7 +118,12 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
                 self.generation_succeeded(inquiry, started, &generated.answer);
                 Some(generated)
             }
-            Err(failure @ GenerationFailure::Unprotected(_)) => {
+            Err(failure @ GenerationFailure::Unprotected(_))
+                if !matches!(
+                    failure,
+                    GenerationFailure::Unprotected(crate::prompt::ProtectionError::Canceled)
+                ) =>
+            {
                 self.answer_blocked(inquiry, &failure).await;
                 None
             }

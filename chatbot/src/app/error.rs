@@ -61,6 +61,8 @@ impl fmt::Display for CleanupFailure {
     }
 }
 
+impl Error for CleanupFailure {}
+
 #[derive(Debug)]
 pub struct StartError {
     failure: Box<StartFailure>,
@@ -142,6 +144,8 @@ impl fmt::Display for RunFailure {
         }
     }
 }
+
+impl Error for RunFailure {}
 
 #[derive(Debug)]
 pub struct RunError {

@@ -3,11 +3,11 @@ use crate::bot::image::{self, Origin, url_sources};
 use crate::bot::media::ImageSource;
 use crate::bot::parse::{Command, CommandKind};
 use crate::bot::types::{IncomingMessage, MessageContext};
-use crate::inbox::Processing;
+use crate::inbox::{Outcome, Processing};
 
 use super::assembly::Service;
 use super::observation::{AttachedImages, store_outcome};
-use super::offload::Offload;
+use super::offload::{Canceled, Offload};
 use super::ports::Ports;
 use super::referenced::{Reference, ReferencedReply, SourceType};
 use super::scope::Attribution;
@@ -17,12 +17,12 @@ static ATTACHMENT_PARSES: Offload = Offload::new(4 << 10, 2);
 pub async fn parse_off_runtime<T: Send + 'static>(
     message: &IncomingMessage,
     parse: fn(&IncomingMessage) -> T,
-) -> T {
+) -> Result<T, Canceled> {
     if ATTACHMENT_PARSES.fits_inline(message.attachment.len()) {
-        return parse(message);
+        return Ok(parse(message));
     }
     let owned = message.clone();
-    ATTACHMENT_PARSES.run(move || parse(&owned)).await
+    ATTACHMENT_PARSES.try_run(move || parse(&owned)).await
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -233,7 +233,11 @@ impl<P: Ports> Service<P> {
     }
 
     pub async fn observe_observer(&self, message: &IncomingMessage) {
-        let images = parse_off_runtime(message, AttachedImages::parse).await;
+        let Ok(images) = parse_off_runtime(message, AttachedImages::parse).await else {
+            tracing::warn!("observer_attachment_parse_offload_canceled");
+            Attribution::report(Outcome::Failed);
+            return;
+        };
         if let Some(outcome) = images.parse_outcome() {
             return Attribution::report(outcome);
         }

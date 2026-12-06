@@ -51,13 +51,20 @@ where
         at: Instant::now(),
     };
     let emoticons = Arc::clone(emoticons);
-    match EMOTICON_WORK.run(move || emoticons.respond(&request)).await {
-        Response::Text(reply) => {
+    match EMOTICON_WORK
+        .try_run(move || emoticons.respond(&request))
+        .await
+    {
+        Ok(Response::Text(reply)) => {
             replies
                 .send_reply_with_policy(&meta, &reply.text, policy(reply.failure_log))
                 .await
         }
-        Response::Image(image) => send_image(replies, &meta, &image).await,
+        Ok(Response::Image(image)) => send_image(replies, &meta, &image).await,
+        Err(_) => {
+            tracing::warn!(room = %meta.room_id, "emoticon_offload_canceled");
+            false
+        }
     }
 }
 

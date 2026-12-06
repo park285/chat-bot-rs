@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::time::{Duration, SystemTime};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 use time::OffsetDateTime;
@@ -7,12 +7,12 @@ use time::OffsetDateTime;
 use super::citations::{compact_citation_links, compact_sources};
 use super::text;
 use super::{AssistantResponse, Error, LabelCatalog, Labels, SearchStatus, Source};
+use crate::bot::types::in_kst;
 use crate::platform::plaintext;
 use crate::platform::yamldoc::first_document;
 use crate::youtube;
 
 const DEFAULT_SECTION_ORDER: [&str; 3] = ["answer_body", "sources", "search_status"];
-const KST_OFFSET: Duration = Duration::from_hours(9);
 
 #[derive(Debug, Clone, Default)]
 pub struct RenderContext {
@@ -216,15 +216,36 @@ fn join_sections(header: &[String], body: &[String]) -> String {
     }
 }
 
+fn kst_hms(now: SystemTime) -> (u8, u8, u8) {
+    let unix_seconds = match now.duration_since(UNIX_EPOCH) {
+        Ok(after) => i64::try_from(after.as_secs()).unwrap_or(i64::MAX),
+        Err(before) => {
+            let duration = before.duration();
+            let whole = i64::try_from(duration.as_secs()).unwrap_or(i64::MAX);
+            if duration.subsec_nanos() == 0 {
+                whole.saturating_neg()
+            } else {
+                whole.saturating_neg().saturating_sub(1)
+            }
+        }
+    };
+    if let Some(local) = OffsetDateTime::from_unix_timestamp(unix_seconds)
+        .ok()
+        .and_then(in_kst)
+    {
+        return (local.hour(), local.minute(), local.second());
+    }
+    let local_secs = unix_seconds.saturating_add(9 * 3_600).rem_euclid(86_400);
+    (
+        u8::try_from(local_secs / 3_600).unwrap_or(0),
+        u8::try_from(local_secs / 60 % 60).unwrap_or(0),
+        u8::try_from(local_secs % 60).unwrap_or(0),
+    )
+}
+
 fn render_timestamp(format: &str, current_time: Option<SystemTime>) -> String {
-    let now = current_time.unwrap_or_else(SystemTime::now);
-    let local = OffsetDateTime::from(now + KST_OFFSET);
-    let clock = format!(
-        "{:02}:{:02}:{:02}",
-        local.hour(),
-        local.minute(),
-        local.second()
-    );
+    let (hour, minute, second) = kst_hms(current_time.unwrap_or_else(SystemTime::now));
+    let clock = format!("{hour:02}:{minute:02}:{second:02}");
     format.replace("{currentTime}", &clock)
 }
 

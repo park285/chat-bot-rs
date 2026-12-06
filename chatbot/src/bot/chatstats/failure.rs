@@ -39,6 +39,8 @@ impl fmt::Display for StatsError {
     }
 }
 
+impl Error for StatsError {}
+
 #[derive(Debug)]
 pub enum SummaryError {
     InvalidRoomId,
@@ -48,6 +50,7 @@ pub enum SummaryError {
     Protection(ProtectionError),
     Generation(GenerationError),
     Restricted(Restricted),
+    OutputProtectionCanceled,
     Deadline,
 }
 
@@ -83,12 +86,17 @@ impl fmt::Display for SummaryError {
                 "generate chat summary answer: validate chat summary output: {}",
                 Chain(source)
             ),
+            Self::OutputProtectionCanceled => {
+                formatter.write_str("generate chat summary answer: validate chat summary output: canceled")
+            }
             Self::Deadline => {
                 formatter.write_str("generate chat summary answer: deadline exceeded")
             }
         }
     }
 }
+
+impl Error for SummaryError {}
 
 #[derive(Debug)]
 pub enum Failure {

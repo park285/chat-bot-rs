@@ -446,7 +446,7 @@ async fn guard_blocks_are_attributed_only_to_the_asking_user() {
     );
     let quoted = MessageContext {
         thread_quote_prompt: true,
-        own_question_prompt: "오늘 날씨 알려줘".to_owned(),
+        own_question_prompt: Some("오늘 날씨 알려줘".to_owned()),
         ..meta()
     };
     assert_eq!(

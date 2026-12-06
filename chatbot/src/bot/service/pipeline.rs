@@ -173,7 +173,13 @@ impl<P: Ports> Service<P> {
             .as_ref()
             .and_then(Command::prompt)
             .unwrap_or_default();
-        let Attachment { reference, images } = parse_off_runtime(message, Attachment::parse).await;
+        let Ok(Attachment { reference, images }) =
+            parse_off_runtime(message, Attachment::parse).await
+        else {
+            tracing::warn!(room = %meta.room_id, "attachment_parse_offload_canceled");
+            Attribution::report(Outcome::Failed);
+            return;
+        };
         let mut incoming = Incoming {
             message,
             question: own.to_owned(),
@@ -191,7 +197,7 @@ impl<P: Ports> Service<P> {
             incoming.question = quoted;
             if incoming.thread_reference().is_some() {
                 meta.thread_quote_prompt = true;
-                own.clone_into(&mut meta.own_question_prompt);
+                meta.own_question_prompt = MessageContext::trimmed_non_empty(own);
             }
         }
         if self.screened(&incoming, &meta).await {

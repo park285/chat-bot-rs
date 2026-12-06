@@ -36,6 +36,7 @@ pub enum OutputError {
     Reply(Restricted),
     Storage(Restricted),
     ArtifactContent(Restricted),
+    Canceled,
 }
 
 impl fmt::Display for OutputError {
@@ -49,6 +50,7 @@ impl fmt::Display for OutputError {
             Self::Reply(_) => formatter.write_str("validate reply text"),
             Self::Storage(_) => formatter.write_str("validate storage text"),
             Self::ArtifactContent(_) => formatter.write_str("validate artifact content"),
+            Self::Canceled => formatter.write_str("output processing canceled"),
         }
     }
 }
@@ -63,7 +65,7 @@ impl std::error::Error for OutputError {
             Self::Reply(source) | Self::Storage(source) | Self::ArtifactContent(source) => {
                 Some(source)
             }
-            Self::Nul => None,
+            Self::Nul | Self::Canceled => None,
         }
     }
 }

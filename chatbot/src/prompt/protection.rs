@@ -13,6 +13,7 @@ pub struct GenerationProtection {
 pub enum ProtectionError {
     NoInstructions,
     InvalidInstructions(InvalidProtectedTexts),
+    Canceled,
 }
 
 impl fmt::Display for ProtectionError {
@@ -24,6 +25,7 @@ impl fmt::Display for ProtectionError {
             Self::InvalidInstructions(_) => {
                 formatter.write_str("generation protection unavailable")
             }
+            Self::Canceled => formatter.write_str("generation protection work canceled"),
         }
     }
 }
@@ -31,7 +33,7 @@ impl fmt::Display for ProtectionError {
 impl std::error::Error for ProtectionError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::NoInstructions => None,
+            Self::NoInstructions | Self::Canceled => None,
             Self::InvalidInstructions(source) => Some(source),
         }
     }

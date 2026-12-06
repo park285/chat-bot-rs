@@ -113,7 +113,7 @@ fn open_chat_is_detected_by_room_type_prefix_or_link() {
     ] {
         let context = MessageContext {
             room_type: room_type.to_owned(),
-            room_link_id: link.to_owned(),
+            room_link_id: MessageContext::trimmed_non_empty(link),
             ..MessageContext::default()
         };
         assert_eq!(context.is_open_chat(), want, "{room_type:?} {link:?}");

@@ -69,10 +69,8 @@ impl<R: Runtime> Controller<R> {
             }
             Activation::Done => {
                 context.active_session_id = metadata.session_id;
-                metadata
-                    .thread_id
-                    .trim()
-                    .clone_into(&mut context.session_origin_thread_id);
+                context.session_origin_thread_id =
+                    MessageContext::trimmed_non_empty(&metadata.thread_id);
                 let message = self.messages.get("bot.session.load_done", &[("Seq", &seq)]);
                 self.reply(context, &message, "send_session_load_done_message_failed")
                     .await;
@@ -227,7 +225,7 @@ impl<R: Runtime> Controller<R> {
             .await
             .map_err(Error::from_write)?;
         context.active_session_id = new.session_id;
-        context.session_origin_thread_id = new.thread_id;
+        context.session_origin_thread_id = MessageContext::trimmed_non_empty(&new.thread_id);
         Ok(seq)
     }
 }
