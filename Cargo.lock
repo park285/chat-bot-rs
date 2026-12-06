@@ -1209,9 +1209,9 @@ dependencies = [
 
 [[package]]
 name = "iris-shared-envutil"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4586db15d85e94ab9905d039064cc54eadff765c2006fecd209f702d4b7d7c85"
+checksum = "296c7e7e076c29d868f4927e8707d8cd3bdef63d248762e42cebd0d4cb5c0dfc"
 dependencies = [
  "rustix",
  "thiserror",
