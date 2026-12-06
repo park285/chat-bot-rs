@@ -5,7 +5,7 @@ use reqwest::Client;
 use super::support::{Reply, serve, serve_recording};
 use crate::bot::media::{
     ContentTypeError, DownloadError, DownloadLimit, ImageDownloader, MAX_IMAGE_BYTES, UrlError,
-    download_with_client, image_content_type, image_http_client, validate_image_download_url,
+    download_with_client, image_content_type, test_image_http_client, validate_image_download_url,
 };
 use crate::platform::useragent::KAKAOTALK_ANDROID;
 
@@ -88,7 +88,7 @@ async fn redirects_are_refused_by_the_image_client() {
         delay: Duration::ZERO,
     })
     .await;
-    let client = image_http_client().expect("image client");
+    let client = test_image_http_client().expect("image client");
     let result = download_with_client(
         &client,
         &format!("{base}/img.jpg"),
@@ -141,7 +141,7 @@ async fn image_content_types_are_returned_verbatim() {
 async fn image_downloads_send_the_kakaotalk_in_app_user_agent() {
     let (base, heads) = serve_recording(Reply::ok("image/png", b"fake-png-data")).await;
     download_with_client(
-        &image_http_client().expect("client"),
+        &test_image_http_client().expect("client"),
         &format!("{base}/img.png"),
         DownloadLimit::DEFAULT,
         image_content_type,

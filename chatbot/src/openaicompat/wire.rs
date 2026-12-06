@@ -46,37 +46,252 @@ impl<T> List<Object<T>> {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub struct Exact<T>(pub Option<T>);
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Checked<T> {
+    #[default]
+    Absent,
+    Valid(T),
+    Invalid,
+}
 
-impl<T> Default for Exact<T> {
-    fn default() -> Self {
-        Self(None)
+impl<T> Checked<T> {
+    pub const fn as_ref(&self) -> Option<&T> {
+        match self {
+            Self::Valid(value) => Some(value),
+            Self::Absent | Self::Invalid => None,
+        }
+    }
+
+    pub const fn is_invalid(&self) -> bool {
+        matches!(self, Self::Invalid)
+    }
+
+    pub const fn is_absent(&self) -> bool {
+        matches!(self, Self::Absent)
+    }
+
+    pub fn into_option(self) -> Option<T> {
+        match self {
+            Self::Valid(value) => Some(value),
+            Self::Absent | Self::Invalid => None,
+        }
     }
 }
 
-struct ExactVisitor<T>(PhantomData<T>);
+pub type CheckedText = Checked<String>;
+pub type CheckedInt = Checked<i64>;
+pub type CheckedList<T> = Checked<Vec<T>>;
 
-impl<'de, T: Deserialize<'de>> Visitor<'de> for ExactVisitor<T> {
-    type Value = Exact<T>;
+impl CheckedText {
+    pub fn as_str(&self) -> Option<&str> {
+        self.as_ref().map(String::as_str)
+    }
+}
+
+struct CheckedObjectVisitor<T>(PhantomData<T>);
+
+impl<'de, T: Deserialize<'de>> Visitor<'de> for CheckedObjectVisitor<T> {
+    type Value = Checked<T>;
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a JSON object or null")
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
-        T::deserialize(MapAccessDeserializer::new(map)).map(|value| Exact(Some(value)))
+        formatter.write_str("any JSON value")
     }
 
     fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
-        Ok(Exact(None))
+        Ok(Checked::Absent)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        T::deserialize(MapAccessDeserializer::new(map)).map(Checked::Valid)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(Checked::Invalid)
+    }
+
+    fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(Checked::Invalid)
+    }
+
+    fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(Checked::Invalid)
+    }
+
+    fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(Checked::Invalid)
+    }
+
+    fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(Checked::Invalid)
+    }
+
+    fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(Checked::Invalid)
     }
 }
 
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for Exact<T> {
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Checked<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_any(ExactVisitor(PhantomData))
+        deserializer.deserialize_any(CheckedObjectVisitor(PhantomData))
     }
+}
+
+struct CheckedTextVisitor;
+
+impl<'de> Visitor<'de> for CheckedTextVisitor {
+    type Value = CheckedText;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("any JSON value")
+    }
+
+    fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+        Ok(Checked::Absent)
+    }
+
+    fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+        Ok(Checked::Valid(value.to_owned()))
+    }
+
+    fn visit_string<E: serde::de::Error>(self, value: String) -> Result<Self::Value, E> {
+        Ok(Checked::Valid(value))
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(Checked::Invalid)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+        Ok(Checked::Invalid)
+    }
+
+    fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(Checked::Invalid)
+    }
+
+    fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(Checked::Invalid)
+    }
+
+    fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(Checked::Invalid)
+    }
+
+    fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(Checked::Invalid)
+    }
+}
+
+pub fn deserialize_checked_text<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<CheckedText, D::Error> {
+    deserializer.deserialize_any(CheckedTextVisitor)
+}
+
+struct CheckedIntVisitor;
+
+impl<'de> Visitor<'de> for CheckedIntVisitor {
+    type Value = CheckedInt;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("any JSON value")
+    }
+
+    fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+        Ok(Checked::Absent)
+    }
+
+    fn visit_i64<E: serde::de::Error>(self, value: i64) -> Result<Self::Value, E> {
+        Ok(Checked::Valid(value))
+    }
+
+    fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<Self::Value, E> {
+        Ok(i64::try_from(value).map_or(Checked::Invalid, Checked::Valid))
+    }
+
+    fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(Checked::Invalid)
+    }
+
+    fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(Checked::Invalid)
+    }
+
+    fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(Checked::Invalid)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(Checked::Invalid)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+        Ok(Checked::Invalid)
+    }
+}
+
+pub fn deserialize_checked_int<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<CheckedInt, D::Error> {
+    deserializer.deserialize_any(CheckedIntVisitor)
+}
+
+struct CheckedListVisitor<T>(PhantomData<T>);
+
+impl<'de, T: Deserialize<'de>> Visitor<'de> for CheckedListVisitor<T> {
+    type Value = CheckedList<T>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("any JSON value")
+    }
+
+    fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+        Ok(Checked::Absent)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        let mut items = Vec::new();
+        while let Some(item) = seq.next_element::<T>()? {
+            items.push(item);
+        }
+        Ok(Checked::Valid(items))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+        Ok(Checked::Invalid)
+    }
+
+    fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(Checked::Invalid)
+    }
+
+    fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(Checked::Invalid)
+    }
+
+    fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(Checked::Invalid)
+    }
+
+    fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(Checked::Invalid)
+    }
+
+    fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(Checked::Invalid)
+    }
+}
+
+pub fn deserialize_checked_list<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<CheckedList<T>, D::Error> {
+    deserializer.deserialize_any(CheckedListVisitor(PhantomData))
 }
 
 static EMPTY_ITEM: OutputItem = OutputItem {
@@ -88,11 +303,11 @@ static EMPTY_ITEM: OutputItem = OutputItem {
     result: Text(None),
 };
 
-pub fn output_items(items: Option<&Vec<Exact<OutputItem>>>) -> impl Iterator<Item = &OutputItem> {
+pub fn output_items(items: Option<&[Checked<OutputItem>]>) -> impl Iterator<Item = &OutputItem> {
     items
         .into_iter()
         .flatten()
-        .map(|item| item.0.as_ref().unwrap_or(&EMPTY_ITEM))
+        .map(|item| item.as_ref().unwrap_or(&EMPTY_ITEM))
 }
 
 const SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;

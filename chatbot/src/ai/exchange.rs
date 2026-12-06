@@ -14,7 +14,7 @@ use serde::{Deserialize, Deserializer};
 use crate::ai::attempt::{Abandonment, Probe, retry_after};
 use crate::ai::{StatusError, TransportError};
 use crate::platform::analytics::{Observation, Outcome, Recorder, Usage};
-use crate::platform::jsonstrict::{JsonObject, reject_duplicate_names};
+use crate::platform::jsonstrict::{self, JsonObject};
 use crate::platform::sse::{self, Decoder, Event, Limits};
 
 const EVENT_TYPE_BYTES: NonZeroUsize = NonZeroUsize::new(64).expect("non-zero");
@@ -44,8 +44,7 @@ where
 pub fn strict_json<'de, T: Deserialize<'de>>(
     raw: &'de [u8],
 ) -> Result<Option<T>, serde_json::Error> {
-    reject_duplicate_names(raw)?;
-    serde_json::from_slice::<Option<JsonObject<T>>>(raw)
+    jsonstrict::from_slice::<Option<JsonObject<T>>>(raw)
         .map(|value| value.map(|JsonObject(value)| value))
 }
 

@@ -6,7 +6,7 @@ use super::super::identity::canonical_positive_id;
 use crate::bot::mentions::normalized_targets;
 use crate::bot::types::IncomingMentionTarget;
 use crate::platform::irisroute::Role;
-use crate::platform::jsonstrict::{JsonObject, reject_duplicate_names};
+use crate::platform::jsonstrict::{self, JsonObject};
 use crate::platform::plaintext::display_name;
 
 const THREAD_SCOPE: i64 = 2;
@@ -109,10 +109,7 @@ pub(in super::super) fn is_system_profile_event(
     let Some(payload) = event_payload.filter(|payload| !payload.is_empty()) else {
         return false;
     };
-    if reject_duplicate_names(payload.as_bytes()).is_err() {
-        return false;
-    }
-    let Ok(JsonObject(EventType { kind })) = serde_json::from_str(payload) else {
+    let Ok(JsonObject(EventType { kind })) = jsonstrict::from_str(payload) else {
         return false;
     };
     match kind {

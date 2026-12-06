@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use super::JsonObject;
+use super::{JsonObject, from_str};
 
 #[derive(Deserialize)]
 struct Quote {
@@ -15,7 +15,7 @@ fn json_numbers_parse_to_the_nearest_f64() {
         "0.15632850922312117107e17",
     ] {
         let JsonObject(quote) =
-            serde_json::from_str::<JsonObject<Quote>>(&format!("{{\"price\": {text}}}")).unwrap();
+            from_str::<JsonObject<Quote>>(&format!("{{\"price\": {text}}}")).unwrap();
         let nearest: f64 = text.parse().unwrap();
         assert_eq!(quote.price.to_bits(), nearest.to_bits(), "{text}");
     }

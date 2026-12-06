@@ -2,7 +2,7 @@ use serde::{Deserialize, Deserializer};
 
 use super::{Error, MAX_MANIFEST_CATEGORIES, MAX_MANIFEST_ITEMS};
 use crate::platform::errorchain::Chain;
-use crate::platform::jsonstrict::{JsonObject, reject_duplicate_names};
+use crate::platform::jsonstrict::{self, JsonObject};
 
 #[derive(Default, Deserialize)]
 pub struct Manifest {
@@ -53,8 +53,7 @@ impl Manifest {
         let invalid = |error: serde_json::Error| {
             Error::InvalidManifest(format!("decode json: {error}", error = Chain(&error)))
         };
-        reject_duplicate_names(raw).map_err(invalid)?;
-        let manifest = match serde_json::from_slice::<Option<JsonObject<Self>>>(raw) {
+        let manifest = match jsonstrict::from_slice::<Option<JsonObject<Self>>>(raw) {
             Ok(Some(JsonObject(manifest))) => manifest,
             Ok(None) => Self::default(),
             Err(error) => return Err(invalid(error)),

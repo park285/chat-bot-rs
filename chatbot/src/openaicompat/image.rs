@@ -7,11 +7,14 @@ use super::meter::Receipt;
 use super::payload::input_image;
 use super::preset::{self, select_completion};
 use super::stream::{
-    Bounded, Envelope, Handler, OUTPUT_TEXT_DELTA, RESPONSE_COMPLETED, delta_text, parse,
-    refusal_code,
+    Bounded, EnvelopeView, Handler, OUTPUT_TEXT_DELTA, RESPONSE_COMPLETED, delta_text,
+    refusal_from_code,
 };
-use super::wire::{Exact, Object, OutputItem, Parts, ResponseUsage, Text};
+use super::wire::{
+    Checked, CheckedText, Object, OutputItem, Parts, ResponseUsage, Text, deserialize_checked_text,
+};
 use crate::ai::{ImageGenerationRequest, ImageGenerationResult};
+use crate::platform::digest::sha256;
 
 const ITEM_DONE: &str = "response.output_item.done";
 const IMAGE_CALL: &str = "image_generation_call";
@@ -85,19 +88,21 @@ pub fn decode_base64(text: &str) -> Option<Vec<u8>> {
 }
 
 #[derive(Deserialize)]
-struct ItemDone {
-    #[serde(rename = "type", default)]
-    kind: Option<String>,
+pub struct ImageEvent {
+    #[serde(
+        rename = "type",
+        default,
+        deserialize_with = "deserialize_checked_text"
+    )]
+    kind: CheckedText,
     #[serde(default)]
-    item: Exact<OutputItem>,
-}
-
-#[derive(Deserialize)]
-struct Completed {
-    #[serde(rename = "type", default)]
-    kind: Option<String>,
+    delta: Option<Value>,
     #[serde(default)]
-    response: Exact<CompletedResponse>,
+    error: Option<Value>,
+    #[serde(default)]
+    item: Checked<OutputItem>,
+    #[serde(default)]
+    response: Checked<CompletedResponse>,
 }
 
 #[derive(Deserialize)]
@@ -119,7 +124,7 @@ pub struct ImageStream<'r> {
     mime_type: &'static str,
     text: Bounded,
     image: Vec<u8>,
-    image_result: String,
+    image_result_digest: Option<[u8; 32]>,
     completed: bool,
     suppressed: bool,
     pub refusal: Option<String>,
@@ -132,25 +137,27 @@ impl<'r> ImageStream<'r> {
             mime_type: mime_type(output_format),
             text: Bounded::default(),
             image: Vec::new(),
-            image_result: String::new(),
+            image_result_digest: None,
             completed: false,
             suppressed: false,
             refusal: None,
         }
     }
 
-    fn item_done(&mut self, payload: &[u8]) -> Result<(), Error> {
-        let event = parse::<ItemDone>(payload)
-            .filter(|event| event.kind.as_deref() == Some(ITEM_DONE))
-            .ok_or(Error::Malformed(Malformed::Image))?;
-        let Some(item) = event.item.0 else {
-            return Ok(());
+    fn item_done(&mut self, event: ImageEvent) -> Result<(), Error> {
+        if event.kind.as_str() != Some(ITEM_DONE) {
+            return Err(Error::Malformed(Malformed::Image));
+        }
+        let item = match event.item {
+            Checked::Valid(item) => item,
+            Checked::Absent => return Ok(()),
+            Checked::Invalid => return Err(Error::Malformed(Malformed::Image)),
         };
         if item.is(IMAGE_CALL) {
             if final_result(&item) {
                 self.image = decode_base64(item.result.as_str())
                     .ok_or(Error::Malformed(Malformed::Image))?;
-                item.result.as_str().clone_into(&mut self.image_result);
+                self.image_result_digest = Some(sha256(item.result.as_str().as_bytes()));
             }
             return Ok(());
         }
@@ -168,16 +175,18 @@ impl<'r> ImageStream<'r> {
         Ok(())
     }
 
-    fn completed(&mut self, payload: &[u8]) -> Result<bool, Error> {
-        let response = parse::<Completed>(payload)
-            .filter(|event| event.kind.as_deref() == Some(RESPONSE_COMPLETED))
-            .and_then(|event| event.response.0)
-            .filter(|response| {
-                !response.id.as_str().trim().is_empty()
+    fn completed(&mut self, event: ImageEvent) -> Result<bool, Error> {
+        let response = match event.response {
+            Checked::Valid(response)
+                if event.kind.as_str() == Some(RESPONSE_COMPLETED)
+                    && !response.id.as_str().trim().is_empty()
                     && response.status.as_str() == COMPLETED
-                    && response.output.0.is_some()
-            })
-            .ok_or(Error::Malformed(Malformed::Completed))?;
+                    && response.output.0.is_some() =>
+            {
+                response
+            }
+            _ => return Err(Error::Malformed(Malformed::Completed)),
+        };
         let items: Vec<&OutputItem> = response.output.0.iter().flatten().collect();
         let selection = select_completion(&items);
         if selection.provided {
@@ -193,7 +202,7 @@ impl<'r> ImageStream<'r> {
         if self.text.as_str().is_empty() {
             self.text.push(&selection.text)?;
         }
-        if let Some(image) = completed_image(&items, &self.image_result)?
+        if let Some(image) = completed_image(&items, self.image_result_digest)?
             && self.image.is_empty()
         {
             self.image = image;
@@ -231,7 +240,10 @@ fn final_result(item: &OutputItem) -> bool {
     (status.is_empty() || status == COMPLETED) && !item.result.as_str().trim().is_empty()
 }
 
-fn completed_image(items: &[&OutputItem], received: &str) -> Result<Option<Vec<u8>>, Error> {
+fn completed_image(
+    items: &[&OutputItem],
+    received: Option<[u8; 32]>,
+) -> Result<Option<Vec<u8>>, Error> {
     let mut image = None;
     for item in items.iter().filter(|item| item.is(IMAGE_CALL)) {
         let result = item.result.as_str();
@@ -244,7 +256,7 @@ fn completed_image(items: &[&OutputItem], received: &str) -> Result<Option<Vec<u
         if result.trim().is_empty() {
             return Err(Error::Malformed(Malformed::Image));
         }
-        if result == received {
+        if received.is_some_and(|digest| sha256(result.as_bytes()) == digest) {
             continue;
         }
         let decoded = decode_base64(result).ok_or(Error::Malformed(Malformed::Image))?;
@@ -254,22 +266,32 @@ fn completed_image(items: &[&OutputItem], received: &str) -> Result<Option<Vec<u
 }
 
 impl Handler for ImageStream<'_> {
+    type Packet = ImageEvent;
+
+    fn view(packet: &Self::Packet) -> EnvelopeView<'_> {
+        EnvelopeView {
+            kind: packet.kind.as_str(),
+            delta: packet.delta.as_ref(),
+            error: packet.error.as_ref(),
+        }
+    }
+
     fn handles(&self, kind: &str) -> bool {
         matches!(kind, OUTPUT_TEXT_DELTA | ITEM_DONE | RESPONSE_COMPLETED)
     }
 
-    fn handle(&mut self, kind: &str, envelope: &Envelope, payload: &[u8]) -> Result<bool, Error> {
+    fn handle(&mut self, kind: &str, packet: Self::Packet) -> Result<bool, Error> {
         match kind {
-            RESPONSE_COMPLETED => self.completed(payload),
-            ITEM_DONE => self.item_done(payload).map(|()| false),
+            RESPONSE_COMPLETED => self.completed(packet),
+            ITEM_DONE => self.item_done(packet).map(|()| false),
             _ => {
-                self.text.push(delta_text(envelope)?)?;
+                self.text.push(delta_text(&Self::view(&packet))?)?;
                 Ok(false)
             }
         }
     }
 
-    fn failure(&mut self, payload: &[u8]) {
-        self.refusal = refusal_code(payload);
+    fn failure(&mut self, _payload: &[u8], code: Option<&str>) {
+        self.refusal = refusal_from_code(code);
     }
 }

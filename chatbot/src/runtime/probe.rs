@@ -4,7 +4,6 @@ use std::time::Duration;
 use http::{HeaderValue, Method, Request, StatusCode, Uri};
 use iris_h3::{Client, ClientOptions, QuicSettings};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
 use tokio::time::Instant;
 
 use super::cli::Invocation;
@@ -14,7 +13,7 @@ use crate::admin::{Authorizer, HEADER_ADMIN_TOKEN, HEADER_ADMIN_USER_ID};
 use crate::config::Config;
 use crate::platform::errorchain::Chain;
 use crate::platform::hostport;
-use crate::platform::jsonstrict::reject_duplicate_names;
+use crate::platform::jsonstrict::{self, JsonObject};
 
 pub(super) const COMMAND: &str = "probe-ready-runtime";
 const PATH: &str = "/ready/runtime";
@@ -80,13 +79,7 @@ pub(super) struct Report {
 
 impl Report {
     pub(super) fn decode(status: StatusCode, body: &[u8]) -> Result<Self, String> {
-        let decoded = reject_duplicate_names(body)
-            .and_then(|()| serde_json::from_slice::<Option<Map<String, Value>>>(body))
-            .and_then(|object| {
-                object
-                    .map(|object| Body::deserialize(Value::Object(object)))
-                    .transpose()
-            })
+        let decoded = jsonstrict::from_slice::<Option<JsonObject<Body>>>(body)
             .map_err(|error| {
                 format!(
                     "decode {PATH} status {}: {error}",
@@ -94,7 +87,7 @@ impl Report {
                     error = Chain(&error)
                 )
             })?
-            .unwrap_or_default();
+            .map_or_default(|JsonObject(body)| body);
         Ok(Self {
             http_status: status.as_u16(),
             status: decoded.status,

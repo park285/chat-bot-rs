@@ -1,8 +1,11 @@
 use std::time::Duration;
 
+use reqwest::redirect::Policy;
+
 use crate::bot::longtext::download::{attachment_url, fetch_text};
 use crate::bot::longtext::payload::Attachment;
-use crate::bot::longtext::{LongTextError, MAX_BYTES, longtext_http_client};
+use crate::bot::longtext::{LongTextError, MAX_BYTES};
+use crate::bot::media::test_http_client;
 use crate::bot::media::tests::support::{Reply, serve, serve_recording};
 
 const LONG_TEXT_MIME: &str = "longtext/plain";
@@ -41,7 +44,7 @@ fn attachment(path: &str, size: i64) -> Attachment {
 
 async fn fetch(reply: Reply, size: i64) -> Result<String, LongTextError> {
     let base = serve(reply).await;
-    let client = longtext_http_client().expect("client");
+    let client = test_http_client(Policy::none()).expect("client");
     let metadata = attachment("/private/capability.txt", size);
     fetch_text(
         &client,
@@ -177,7 +180,7 @@ async fn redirects_are_not_followed() {
 async fn declared_size_must_match_the_body() {
     let body = "preview with full text";
     let base = serve(Reply::ok(LONG_TEXT_MIME, body.as_bytes())).await;
-    let client = longtext_http_client().expect("client");
+    let client = test_http_client(Policy::none()).expect("client");
     let size = i64::try_from(body.len()).expect("size");
     for (declared, want) in [
         (size + 1, Err(LongTextError::Content)),
@@ -200,7 +203,7 @@ async fn full_text_is_returned_for_parameterized_long_text() {
     let full = format!("{PREVIEW}{}마지막 질문", " 나머지 수식과 조건".repeat(4000));
     let reply = Reply::ok("longtext/plain; charset=utf-8", full.as_bytes());
     let (base, heads) = serve_recording(reply).await;
-    let client = longtext_http_client().expect("client");
+    let client = test_http_client(Policy::none()).expect("client");
     let metadata = attachment("/private/capability.txt", declared_size(full.as_bytes()));
     let got = fetch_text(
         &client,

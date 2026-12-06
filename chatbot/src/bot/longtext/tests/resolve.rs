@@ -7,10 +7,11 @@ use serde_json::{Value, json};
 
 use crate::bot::longtext::download::attachment_url;
 use crate::bot::longtext::payload::Attachment;
-use crate::bot::longtext::{
-    EventReader, LongTextError, RESOLVE_TIMEOUT, Resolver, is_candidate, longtext_http_client,
-};
+use reqwest::redirect::Policy;
+
+use crate::bot::longtext::{EventReader, LongTextError, RESOLVE_TIMEOUT, Resolver, is_candidate};
 use crate::bot::media::FetchError;
+use crate::bot::media::test_http_client;
 use crate::bot::types::IncomingMessage;
 
 type Mutation = fn(&mut IncomingMessage, &mut Stub, &mut Value);
@@ -76,7 +77,7 @@ fn resolver(mut stub: Stub, payload: &Value) -> Resolver<Stub> {
     stub.event.payload = payload.to_string();
     Resolver {
         events: stub,
-        client: longtext_http_client().expect("client"),
+        client: test_http_client(Policy::none()).expect("client"),
     }
 }
 

@@ -16,9 +16,12 @@ use crate::bot::service::offload::Offload;
 pub use broker::{Assembler, BatchBudget, ChunkFetcher, Media, Reservation};
 pub use download::{
     ClientError, ContentTypeError, DownloadError, DownloadLimit, IMAGE_DOWNLOAD_ALLOWED_SUFFIXES,
-    IMAGE_DOWNLOAD_TIMEOUT, ImageDownloader, UrlError, download_with_client, image_content_type,
-    image_http_client, is_allowed_image_host, media_http_client, validate_image_download_url,
+    IMAGE_DOWNLOAD_TIMEOUT, ImageDownloader, UrlError, VerifiedUrl, download_verified_with_client,
+    image_content_type, image_http_client, is_allowed_image_host, is_public_ip, media_http_client,
+    validate_image_download_url,
 };
+#[cfg(test)]
+pub(crate) use download::{download_with_client, test_http_client, test_image_http_client};
 pub use error::{FetchError, MediaError};
 pub use marker::{
     CapabilityIdentity, InvalidMediaMarker, MarkerResult, attachment_declares,

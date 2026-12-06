@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use hyper::body::Bytes;
 use reqwest::Response;
-use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderName, HeaderValue};
+use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
 use tokio::time::Instant;
 
 use crate::ai::DeadlineExceeded;
@@ -32,9 +32,7 @@ use request::{Built, Kind};
 use response::{StreamFailure, Streamed};
 use stream::{ApiError, Chunk, CountBody, ScanError, Scanner};
 
-pub use auth::{
-    Credentials, CredentialsError, RsaSigner, ServiceAccount, SignError, Signer, TokenError, Tokens,
-};
+pub use auth::{Credentials, CredentialsError, TokenError, Tokens};
 pub use error::{
     ClientError, CompleteError, CompleteFailure, CountError, DurationError, Invalid, ProviderError,
     RequestFailure, VideoCountError,
@@ -53,7 +51,6 @@ const GEMINI_VERSION: &str = "v1beta";
 const GEMINI_BASE_URL: &str = "https://generativelanguage.googleapis.com/";
 const GLOBAL_BASE_URL: &str = "https://aiplatform.googleapis.com/";
 const SHARED_REQUEST_TYPE: &str = "x-vertex-ai-llm-shared-request-type";
-const QUOTA_PROJECT: &str = "x-goog-user-project";
 const SERVER_TIMEOUT: &str = "x-server-timeout";
 const API_KEY_HEADER: &str = "x-goog-api-key";
 const AGENTIC_REJECTION: &str = "Agentic video processing is not enabled";
@@ -420,16 +417,13 @@ impl Client {
         body: Bytes,
         deadline: Instant,
     ) -> Result<Response, ProviderError> {
-        let (name, credential, quota_project) = match &self.auth {
-            Auth::Key(key) => (HeaderName::from_static(API_KEY_HEADER), key.clone(), None),
-            Auth::Tokens(tokens) => (
-                AUTHORIZATION,
-                tokens
-                    .authorization(&self.http)
-                    .await
-                    .map_err(ProviderError::Token)?,
-                tokens.quota_project(),
-            ),
+        let auth_headers = match &self.auth {
+            Auth::Key(key) => {
+                let mut headers = HeaderMap::new();
+                headers.insert(HeaderName::from_static(API_KEY_HEADER), key.clone());
+                headers
+            }
+            Auth::Tokens(tokens) => tokens.headers().await.map_err(ProviderError::Token)?,
         };
         let remaining = deadline.saturating_duration_since(Instant::now());
         let timeout = remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0);
@@ -438,12 +432,9 @@ impl Client {
             .post(url)
             .header(CONTENT_TYPE, "application/json")
             .header(SERVER_TIMEOUT, timeout.max(1).to_string())
-            .header(name, credential);
+            .headers(auth_headers);
         if self.priority {
             builder = builder.header(SHARED_REQUEST_TYPE, "priority");
-        }
-        if let Some(project) = quota_project {
-            builder = builder.header(QUOTA_PROJECT, project.clone());
         }
         builder
             .body(body)

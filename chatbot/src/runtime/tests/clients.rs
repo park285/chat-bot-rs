@@ -189,7 +189,7 @@ async fn chat_generator_follows_the_configured_provider() {
 }
 
 #[tokio::test]
-async fn vertex_requires_a_service_account_file() {
+async fn vertex_requires_valid_credentials_file() {
     let mut vertex = fixture();
     vertex
         .set("CHAT_PROVIDER", "vertex")
@@ -205,16 +205,16 @@ async fn vertex_requires_a_service_account_file() {
         missing,
         "build chat generator: select chat generator: create native vertex ai generator: GOOGLE_APPLICATION_CREDENTIALS is required"
     );
-    let user = vertex.file("adc.json", r#"{"type":"authorized_user"}"#);
+    let incomplete = vertex.file("adc.json", r#"{"type":"authorized_user"}"#);
     let Err(wrong) = Clients::build(Inputs {
         config: &config,
         metrics: &metrics,
         recorder: Arc::new(Discard),
-        credentials: Some(user.into()),
+        credentials: Some(incomplete.into()),
     })
     .await
     else {
-        panic!("authorized_user credentials accepted");
+        panic!("incomplete credentials accepted");
     };
     assert!(
         wrong.starts_with(

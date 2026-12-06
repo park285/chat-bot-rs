@@ -8,7 +8,7 @@ use super::types::{
     KrMarketDay, ListedStock, Market, Price, ProviderCode, SecurityType, Session, StockInfo,
     StockStatus, UsMarketCalendar, UsMarketDay,
 };
-use crate::platform::jsonstrict::{JsonObject, reject_duplicate_names};
+use crate::platform::jsonstrict::{self, JsonObject};
 
 pub(super) const REQUIRED_FIELD_EMPTY: &str = "required field is empty";
 
@@ -19,8 +19,7 @@ pub(super) trait Validate {
 }
 
 pub(super) fn decode<T: DeserializeOwned>(body: &[u8]) -> Result<Option<T>, serde_json::Error> {
-    reject_duplicate_names(body)?;
-    serde_json::from_slice::<Option<JsonObject<T>>>(body)
+    jsonstrict::from_slice::<Option<JsonObject<T>>>(body)
         .map(|value| value.map(|JsonObject(value)| value))
 }
 

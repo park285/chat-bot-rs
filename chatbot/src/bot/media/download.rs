@@ -1,11 +1,14 @@
+mod dns;
 #[cfg(test)]
 mod tests;
 
 use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::header::CONTENT_TYPE;
 use reqwest::redirect::Policy;
+use reqwest::tls::Version;
 use reqwest::{Client, StatusCode, Url};
 use tokio_util::bytes::Bytes;
 use url::{Host, ParseError};
@@ -15,11 +18,30 @@ use crate::bot::types::ImageDownloadResult;
 use crate::platform::useragent::KAKAOTALK_ANDROID;
 use crate::platform::weburl::{self, Authority};
 use crate::platform::workerbudget::REFERENCED_IMAGE_DOWNLOAD_TIMEOUT;
+pub use dns::is_public_ip;
 
 pub const IMAGE_DOWNLOAD_TIMEOUT: Duration = REFERENCED_IMAGE_DOWNLOAD_TIMEOUT;
 pub const IMAGE_DOWNLOAD_ALLOWED_SUFFIXES: [&str; 2] = [".kakao.com", ".kakaocdn.net"];
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const IMAGE_MIME_PREFIX: &str = "image/";
 const REDIRECT_REFUSED: &str = "image download redirect not allowed";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedUrl(Url);
+
+impl VerifiedUrl {
+    pub fn parse(raw: &str) -> Result<Self, UrlError> {
+        validate_image_download_url(raw).map(Self)
+    }
+
+    pub const fn as_url(&self) -> &Url {
+        &self.0
+    }
+
+    pub fn into_url(self) -> Url {
+        self.0
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DownloadLimit(usize);
@@ -218,6 +240,20 @@ pub fn image_content_type(raw: &str, _data: &[u8]) -> Result<String, ContentType
 
 pub fn media_http_client(redirect: Policy) -> Result<Client, ClientError> {
     Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(IMAGE_DOWNLOAD_TIMEOUT)
+        .https_only(true)
+        .min_tls_version(Version::TLS_1_2)
+        .dns_resolver(Arc::new(dns::PublicDnsResolver))
+        .redirect(redirect)
+        .user_agent(KAKAOTALK_ANDROID)
+        .build()
+        .map_err(ClientError)
+}
+
+#[cfg(test)]
+pub fn test_http_client(redirect: Policy) -> Result<Client, ClientError> {
+    Client::builder()
         .timeout(IMAGE_DOWNLOAD_TIMEOUT)
         .redirect(redirect)
         .user_agent(KAKAOTALK_ANDROID)
@@ -227,6 +263,11 @@ pub fn media_http_client(redirect: Policy) -> Result<Client, ClientError> {
 
 pub fn image_http_client() -> Result<Client, ClientError> {
     media_http_client(Policy::custom(|attempt| attempt.error(REDIRECT_REFUSED)))
+}
+
+#[cfg(test)]
+pub fn test_image_http_client() -> Result<Client, ClientError> {
+    test_http_client(Policy::custom(|attempt| attempt.error(REDIRECT_REFUSED)))
 }
 
 #[derive(Clone, Debug)]
@@ -253,11 +294,21 @@ impl ImageDownloader {
         limit: DownloadLimit,
         resolve: impl FnOnce(&str, &[u8]) -> Result<String, E>,
     ) -> Result<ImageDownloadResult, DownloadError<E>> {
-        let url = validate_image_download_url(url).map_err(DownloadError::Url)?;
-        fetch(&self.client, url, limit, resolve).await
+        let url = VerifiedUrl::parse(url).map_err(DownloadError::Url)?;
+        fetch(&self.client, url.into_url(), limit, resolve).await
     }
 }
 
+pub async fn download_verified_with_client<E>(
+    client: &Client,
+    url: VerifiedUrl,
+    limit: DownloadLimit,
+    resolve: impl FnOnce(&str, &[u8]) -> Result<String, E>,
+) -> Result<ImageDownloadResult, DownloadError<E>> {
+    fetch(client, url.into_url(), limit, resolve).await
+}
+
+#[cfg(test)]
 pub async fn download_with_client<E>(
     client: &Client,
     url: &str,
@@ -284,13 +335,20 @@ async fn fetch<E>(
     if response.status() != StatusCode::OK {
         return Err(DownloadError::Status(response.status().as_u16()));
     }
+    let max_bytes = limit.bytes();
+    if response
+        .content_length()
+        .is_some_and(|declared| declared > u64::try_from(max_bytes).unwrap_or(u64::MAX))
+    {
+        return Err(DownloadError::TooLarge { limit: max_bytes });
+    }
     let content_type = response
         .headers()
         .get(CONTENT_TYPE)
         .map_or_else(String::new, |value| {
             String::from_utf8_lossy(value.as_bytes()).into_owned()
         });
-    let data = read_limited(response, limit.bytes()).await?;
+    let data = read_limited(response, max_bytes).await?;
     let mime_type = resolve(&content_type, &data).map_err(DownloadError::ContentType)?;
     Ok(ImageDownloadResult { data, mime_type })
 }

@@ -309,8 +309,8 @@ fn gemini_failure(api_key: &str, model: &str, thinking_level: &str) -> Option<St
         .map(|error| error.to_string())
 }
 
-#[test]
-fn constructors_reject_invalid_settings_before_any_request() {
+#[tokio::test]
+async fn constructors_reject_invalid_settings_before_any_request() {
     let thinking = "vertex ai thinking level must be low, medium, or high";
     assert_eq!(vertex_failure("max", "", "p").as_deref(), Some(thinking));
     assert_eq!(

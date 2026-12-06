@@ -2,7 +2,7 @@ use http::HeaderMap;
 use http::header::CONTENT_TYPE;
 use serde::Deserialize;
 
-use crate::platform::jsonstrict::{JsonObject, reject_duplicate_names};
+use crate::platform::jsonstrict::{self, JsonObject};
 use crate::platform::mediatype::parse_media_type;
 
 pub const MAX_BODY_BYTES: usize = 64 << 10;
@@ -39,11 +39,7 @@ pub(super) fn decode_reset(headers: &HeaderMap, body: &[u8]) -> Result<ResetBody
     if body.len() > MAX_BODY_BYTES {
         return Err(BodyError::TooLarge);
     }
-    reject_duplicate_names(body).map_err(|_| BodyError::Invalid)?;
-    if body.trim_ascii() == b"null" {
-        return Ok(ResetBody::default());
-    }
-    serde_json::from_slice::<JsonObject<ResetBody>>(body)
-        .map(|JsonObject(body)| body)
+    jsonstrict::from_slice::<Option<JsonObject<ResetBody>>>(body)
+        .map(|body| body.map_or_default(|JsonObject(body)| body))
         .map_err(|_| BodyError::Invalid)
 }

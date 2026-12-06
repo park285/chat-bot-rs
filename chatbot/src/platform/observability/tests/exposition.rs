@@ -133,6 +133,7 @@ fn every_family_has_one_header_pair_and_contiguous_samples() {
         "iris_stack_logging_stdout_dropped_total",
         "iris_stack_logging_stdout_truncated_total",
         "iris_stack_logging_file_write_failed_total",
+        "iris_stack_logging_file_dropped_total",
     ] {
         assert!(families.contains_key(name), "{name} missing");
     }

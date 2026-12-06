@@ -6,7 +6,7 @@ use base64ct::{Base64, Encoding};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use super::{FixedSigner, token_reply};
+use super::token_reply;
 use crate::ai::exchange::SharedRecorder;
 use crate::ai::exchange::tests::support::{Recorded, Reply, Stub, deadline, http, policy};
 use crate::ai::{
@@ -17,8 +17,8 @@ use crate::platform::analytics::Observation;
 use crate::platform::errorchain::Chain;
 use crate::tests::support::json::canonical;
 use crate::vertexai::{
-    Client, CountError, DurationError, GeminiSettings, Invalid, ProviderError, ServiceAccount,
-    Tokens, VertexSettings, VideoCountError,
+    Client, CountError, DurationError, GeminiSettings, Invalid, ProviderError, VertexSettings,
+    VideoCountError,
 };
 
 const GOLDEN: &str = include_str!("../testdata/golden.jsonl");
@@ -218,12 +218,6 @@ fn client(case: &Case, base: &str, token_url: &str) -> Client {
         };
         return Client::gemini(settings, http(), policy(1, None)).expect("gemini client");
     }
-    let account = ServiceAccount::new(
-        "probe@probe-project.iam.gserviceaccount.com",
-        "probe-key-id",
-        &format!("{token_url}/token"),
-        Arc::new(FixedSigner),
-    );
     let settings = VertexSettings {
         base_url: base,
         project: "probe-project",
@@ -236,13 +230,8 @@ fn client(case: &Case, base: &str, token_url: &str) -> Client {
         thinking_level: &case.thinking,
         service_tier: &case.tier,
     };
-    Client::vertex(
-        settings,
-        http(),
-        policy(1, None),
-        Arc::new(Tokens::new(account)),
-    )
-    .expect("vertex client")
+    Client::vertex(settings, http(), policy(1, None), super::tokens(token_url))
+        .expect("vertex client")
 }
 
 fn chain<'a>(error: &'a (dyn Error + 'static)) -> impl Iterator<Item = &'a (dyn Error + 'static)> {

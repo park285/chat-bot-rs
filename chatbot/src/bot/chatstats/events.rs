@@ -1,7 +1,7 @@
 use iris_client::RoomEventRecord;
 use serde::Deserialize;
 
-use crate::platform::jsonstrict::{JsonObject, reject_duplicate_names};
+use crate::platform::jsonstrict::{self, JsonObject};
 use crate::platform::plaintext;
 
 pub const EVENT_PAGE_LIMIT: usize = 500;
@@ -147,10 +147,7 @@ struct Payload {
 
 impl Payload {
     fn decode(raw: &str) -> Self {
-        if reject_duplicate_names(raw.as_bytes()).is_err() {
-            return Self::default();
-        }
-        serde_json::from_str::<JsonObject<Self>>(raw).map_or_default(|JsonObject(payload)| payload)
+        jsonstrict::from_str::<JsonObject<Self>>(raw).map_or_default(|JsonObject(payload)| payload)
     }
 }
 

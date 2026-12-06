@@ -199,9 +199,8 @@ pub fn message_id(body: &[u8], requested: &str) -> Result<String, String> {
         return Err("stdin JSON body is required".to_owned());
     }
     let invalid = || "stdin must be valid JSON with a string messageId".to_owned();
-    chatbot::platform::jsonstrict::reject_duplicate_names(body).map_err(|_| invalid())?;
     let payload: Option<JsonObject<Payload>> =
-        serde_json::from_slice(body).map_err(|_| invalid())?;
+        chatbot::platform::jsonstrict::from_slice(body).map_err(|_| invalid())?;
     let id = payload
         .and_then(|JsonObject(payload)| payload.message_id)
         .unwrap_or_default();

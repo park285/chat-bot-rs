@@ -11,7 +11,8 @@ use crate::bot::types::MessageContext;
 use crate::platform::digest::sha256_hex;
 use crate::tests::support::TempState;
 
-const ROWS: &str = "SELECT count(*) FROM draw_image_context";
+const BLOB_ROWS: &str = "SELECT count(*) FROM draw_image_blobs";
+const SCOPE_ROWS: &str = "SELECT count(*) FROM draw_image_scopes";
 
 fn later() -> SystemTime {
     probe_time() + Duration::from_mins(5)
@@ -21,16 +22,24 @@ fn next_day() -> SystemTime {
     probe_time() + Duration::from_hours(25)
 }
 
-async fn rows(state: &TempState) -> i64 {
+async fn count_rows(state: &TempState, sql: &'static str) -> i64 {
     state
         .db
-        .read(|connection| {
+        .read(move |connection| {
             connection
-                .query_row(ROWS, [], |row| row.get(0))
+                .query_row(sql, [], |row| row.get(0))
                 .map_err(|source| StateError::Sql("count", source))
         })
         .await
         .expect("count rows")
+}
+
+async fn blob_rows(state: &TempState) -> i64 {
+    count_rows(state, BLOB_ROWS).await
+}
+
+async fn scope_rows(state: &TempState) -> i64 {
+    count_rows(state, SCOPE_ROWS).await
 }
 
 fn thread(meta: &MessageContext, thread_id: &str) -> MessageContext {
@@ -50,7 +59,8 @@ async fn stored_state_is_found_through_every_alias_until_it_expires() {
         .store(image_state("prompt", PNG.to_vec()), &meta)
         .await
         .expect("store");
-    assert_eq!(rows(&state).await, 2);
+    assert_eq!(blob_rows(&state).await, 1);
+    assert_eq!(scope_rows(&state).await, 2);
     let found = store.get(&meta).await.expect("get").expect("state");
     assert_eq!((found.prompt.as_str(), found.edit_count), ("prompt", 1));
     assert_eq!(found.stored_at, probe_time());
@@ -68,7 +78,30 @@ async fn stored_state_is_found_through_every_alias_until_it_expires() {
         .write(WriteOptions::default(), |tx| prune_expired(tx, 10))
         .await
         .expect("prune");
-    assert_eq!(pruned, 2);
+    assert_eq!(pruned, 1);
+    assert_eq!(blob_rows(&state).await, 0);
+    assert_eq!(scope_rows(&state).await, 0);
+    state.close().await;
+}
+
+#[tokio::test]
+async fn overwriting_a_scope_prunes_the_replaced_orphan_blob() {
+    let state = TempState::open().await;
+    let meta = open_chat_meta();
+    let initial = StateStore::new(state.db.clone()).with_clock(probe_time);
+    initial
+        .store(image_state("first", PNG.to_vec()), &meta)
+        .await
+        .expect("first");
+    let updated = StateStore::new(state.db.clone()).with_clock(later);
+    updated
+        .store(image_state("second", PNG.to_vec()), &meta)
+        .await
+        .expect("second");
+    assert_eq!(blob_rows(&state).await, 1);
+    assert_eq!(scope_rows(&state).await, 2);
+    let found = updated.get(&meta).await.expect("get").expect("state");
+    assert_eq!(found.prompt, "second");
     state.close().await;
 }
 
@@ -92,19 +125,21 @@ async fn an_older_write_never_replaces_a_newer_state() {
 }
 
 #[tokio::test]
-async fn per_user_capacity_rejects_both_aliases_together() {
+async fn per_user_capacity_counts_unique_blobs_across_aliases() {
     let state = TempState::open().await;
     let store = StateStore::new(state.db.clone()).with_clock(probe_time);
     let meta = open_chat_meta();
-    for index in 0..4 {
+    for index in 0..8 {
         let scoped = thread(&meta, &format!("thread-{index}"));
         store
             .store(image_state("p", PNG.to_vec()), &scoped)
             .await
             .expect("within capacity");
     }
+    assert_eq!(blob_rows(&state).await, 8);
+    assert_eq!(scope_rows(&state).await, 16);
     let error = store
-        .store(image_state("p", PNG.to_vec()), &thread(&meta, "thread-4"))
+        .store(image_state("p", PNG.to_vec()), &thread(&meta, "thread-8"))
         .await
         .expect_err("over capacity");
     assert!(
@@ -112,13 +147,13 @@ async fn per_user_capacity_rejects_both_aliases_together() {
             error,
             StateError::Limit {
                 kind: "user record count",
-                actual: 10,
+                actual: 9,
                 limit: 8
             }
         ),
         "{error}"
     );
-    assert_eq!(rows(&state).await, 8);
+    assert_eq!(blob_rows(&state).await, 8);
     state.close().await;
 }
 
@@ -127,7 +162,7 @@ async fn global_capacity_counts_other_users() {
     let state = TempState::open().await;
     state
         .exec(
-            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1999) INSERT INTO draw_image_context (scope_id, owner_id, payload, stored_at, expires_at, valid_until) SELECT randomblob(32), zeroblob(32), x'00', 1, ?1, ?1 FROM n",
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) INSERT INTO draw_image_blobs (blob_id, owner_id, image_data, mime_type, metadata_json, stored_at, expires_at, valid_until) SELECT randomblob(32), zeroblob(32), x'00', 'image/png', x'7b7d', 1, ?1, ?1 FROM n",
             vec![Value::Integer(i64::MAX)],
         )
         .await
@@ -147,7 +182,7 @@ async fn global_capacity_counts_other_users() {
         ),
         "{error}"
     );
-    assert_eq!(rows(&state).await, 1999);
+    assert_eq!(blob_rows(&state).await, 2000);
     state.close().await;
 }
 
@@ -172,7 +207,7 @@ async fn oversized_images_never_reach_the_database() {
         ),
         "{error}"
     );
-    assert_eq!(rows(&state).await, 0);
+    assert_eq!(blob_rows(&state).await, 0);
     state.close().await;
 }
 
@@ -186,17 +221,27 @@ async fn invalid_rows_are_skipped_or_reported() {
         .await
         .expect("store");
     state
-        .exec("UPDATE draw_image_context SET payload = x'7b7d' WHERE rowid = (SELECT min(rowid) FROM draw_image_context)", Vec::new())
-        .await
-        .expect("corrupt one alias");
-    assert!(store.get(&meta).await.expect("valid alias").is_some());
-    state
         .exec(
-            "UPDATE draw_image_context SET payload = x'7b7d'",
+            "INSERT INTO draw_image_blobs (blob_id, owner_id, image_data, mime_type, metadata_json, stored_at, expires_at, valid_until) SELECT zeroblob(32), owner_id, image_data, mime_type, x'7b7d', stored_at, expires_at, valid_until FROM draw_image_blobs LIMIT 1",
             Vec::new(),
         )
         .await
-        .expect("corrupt every alias");
+        .expect("seed corrupt blob");
+    state
+        .exec(
+            "UPDATE draw_image_scopes SET blob_id = zeroblob(32) WHERE rowid = (SELECT min(rowid) FROM draw_image_scopes)",
+            Vec::new(),
+        )
+        .await
+        .expect("point one alias to corrupt blob");
+    assert!(store.get(&meta).await.expect("valid alias").is_some());
+    state
+        .exec(
+            "UPDATE draw_image_blobs SET metadata_json = x'7b7d'",
+            Vec::new(),
+        )
+        .await
+        .expect("corrupt every blob");
     let error = store.get(&meta).await.expect_err("no valid candidate");
     assert!(matches!(error, StateError::NoValidCandidate(2)), "{error}");
     state.close().await;
@@ -218,7 +263,7 @@ async fn records_of_another_scope_are_rejected() {
     let scope = sha256_hex(scope_keys(&meta).expect("keys")[0].as_bytes());
     state
         .exec(
-            "INSERT INTO draw_image_context SELECT unhex(?1), owner_id, payload, stored_at, expires_at, valid_until FROM draw_image_context LIMIT 1",
+            "INSERT INTO draw_image_scopes SELECT unhex(?1), blob_id, owner_id, stored_at, expires_at, valid_until FROM draw_image_scopes LIMIT 1",
             vec![Value::Text(scope)],
         )
         .await

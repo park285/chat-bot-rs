@@ -1,4 +1,4 @@
-use chatbot::platform::jsonstrict::{JsonObject, reject_duplicate_names};
+use chatbot::platform::jsonstrict::{self, JsonObject};
 use iris_client::ReplyAcceptedResponse;
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -87,8 +87,7 @@ fn numbers<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<i64>, D::Er
 }
 
 pub fn decode(body: &[u8]) -> Option<ReplyWire> {
-    reject_duplicate_names(body).ok()?;
-    let reply: Option<JsonObject<ReplyWire>> = serde_json::from_slice(body).ok()?;
+    let reply: Option<JsonObject<ReplyWire>> = jsonstrict::from_slice(body).ok()?;
     Some(reply.map_or_else(ReplyWire::default, |JsonObject(reply)| reply))
 }
 

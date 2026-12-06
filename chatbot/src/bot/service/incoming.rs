@@ -4,7 +4,7 @@ use serde::Deserialize;
 
 use crate::bot::parse::webhook_execution_partition;
 use crate::bot::types::{IncomingMentionTarget, IncomingMessage};
-use crate::platform::jsonstrict::{JsonObject, reject_duplicate_names};
+use crate::platform::jsonstrict::{self, JsonObject};
 
 pub fn incoming_message(message: &Message) -> IncomingMessage {
     let json = &message.json;
@@ -14,8 +14,12 @@ pub fn incoming_message(message: &Message) -> IncomingMessage {
         Some(payload_type) if message_type.is_empty() => payload_type,
         _ => message_type,
     };
-    let text = nickname_update_text(json.event_payload.as_ref(), message_type)
-        .unwrap_or_else(|| message.msg.clone());
+    let text = nickname_update_text(
+        json.event_payload.as_ref(),
+        message_type,
+        payload_type.as_deref(),
+    )
+    .unwrap_or_else(|| message.msg.clone());
     IncomingMessage {
         text,
         route: json.route.trim().to_owned(),
@@ -67,10 +71,14 @@ fn mention_targets(mentions: &[WebhookMention]) -> Vec<IncomingMentionTarget> {
         .collect()
 }
 
-fn nickname_update_text(payload: Option<&EventPayload>, message_type: &str) -> Option<String> {
+fn nickname_update_text(
+    payload: Option<&EventPayload>,
+    message_type: &str,
+    payload_type: Option<&str>,
+) -> Option<String> {
     let payload = payload?;
     let declared = message_type == EVENT_TYPE_MEMBER_NICKNAME_UPDATED
-        || event_payload_type(payload).as_deref() == Some(EVENT_TYPE_MEMBER_NICKNAME_UPDATED);
+        || payload_type == Some(EVENT_TYPE_MEMBER_NICKNAME_UPDATED);
     let text = payload.get().trim();
     (declared && !text.is_empty()).then(|| text.to_owned())
 }
@@ -84,16 +92,12 @@ struct PayloadHeader {
 
 pub fn event_payload_type(payload: &EventPayload) -> Option<String> {
     let raw = payload.get().trim();
-    if raw.is_empty() || reject_duplicate_names(raw.as_bytes()).is_err() {
+    if raw.is_empty() {
         return None;
     }
-    let header = if raw == "null" {
-        PayloadHeader::default()
-    } else {
-        serde_json::from_str::<JsonObject<PayloadHeader>>(raw)
-            .ok()?
-            .0
-    };
+    let header = jsonstrict::from_str::<Option<JsonObject<PayloadHeader>>>(raw)
+        .ok()?
+        .map_or_default(|JsonObject(header)| header);
     let payload_type = header.payload_type.unwrap_or_default();
     let payload_type = payload_type.trim();
     (!payload_type.is_empty()).then(|| payload_type.to_owned())

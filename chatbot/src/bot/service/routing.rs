@@ -7,7 +7,7 @@ use serde::Deserialize;
 use crate::bot::types::IncomingMessage;
 use crate::inbox::{Job, Outcome};
 use crate::platform::irisroute::Role;
-use crate::platform::jsonstrict::{JsonObject, reject_duplicate_names};
+use crate::platform::jsonstrict::{self, JsonObject};
 use crate::platform::observability::labels::FeedDegraded;
 use crate::platform::observability::{Event, Metrics};
 
@@ -110,8 +110,7 @@ struct FeedEnvelope {
 }
 
 pub fn feed_type(payload: &str) -> Option<i64> {
-    reject_duplicate_names(payload.as_bytes()).ok()?;
-    serde_json::from_str::<JsonObject<FeedEnvelope>>(payload)
+    jsonstrict::from_str::<JsonObject<FeedEnvelope>>(payload)
         .ok()?
         .0
         .feed_type

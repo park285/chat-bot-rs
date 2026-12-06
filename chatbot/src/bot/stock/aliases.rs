@@ -7,7 +7,7 @@ use serde::Deserialize;
 use super::Resolution;
 use super::normalize::{MAX_QUERY_CHARS, MAX_SYMBOL_BYTES, is_symbol, normalize_name, search_key};
 use crate::integrations::tossinvest::Market;
-use crate::platform::jsonstrict::{JsonObject, reject_duplicate_names};
+use crate::platform::jsonstrict::{self, JsonObject};
 
 const SCHEMA_VERSION: i64 = 2;
 pub(super) const RULEPACK: &[u8] = include_bytes!("assets/aliases.json");
@@ -122,9 +122,8 @@ impl std::error::Error for AliasError {
 }
 
 pub(super) fn decode(json: &[u8]) -> Result<Rulepack, AliasError> {
-    reject_duplicate_names(json).map_err(AliasError::Decode)?;
     let JsonObject(rulepack) =
-        serde_json::from_slice::<JsonObject<Rulepack>>(json).map_err(AliasError::Decode)?;
+        jsonstrict::from_slice::<JsonObject<Rulepack>>(json).map_err(AliasError::Decode)?;
     if rulepack.schema_version != SCHEMA_VERSION {
         return Err(AliasError::Schema(rulepack.schema_version));
     }

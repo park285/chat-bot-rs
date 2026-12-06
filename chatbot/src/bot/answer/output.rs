@@ -93,10 +93,20 @@ pub struct Presenter<'a> {
 
 impl Presenter<'_> {
     pub fn prepare(&self, completion: &CompletionResult) -> Result<Output, OutputError> {
-        let mut parsed = response::parse(&completion.text).map_err(|error| {
-            self.fallback(Fallback::ParseFailed, &error);
-            OutputError::Parse(error)
-        })?;
+        self.prepare_with(completion, None)
+    }
+
+    pub fn prepare_with(
+        &self,
+        completion: &CompletionResult,
+        parsed: Option<Result<AssistantResponse, response::Error>>,
+    ) -> Result<Output, OutputError> {
+        let mut parsed = parsed
+            .unwrap_or_else(|| response::parse(&completion.text))
+            .map_err(|error| {
+                self.fallback(Fallback::ParseFailed, &error);
+                OutputError::Parse(error)
+            })?;
         apply_search_metadata(&mut parsed, completion);
         let Some(requested) = parsed
             .artifact

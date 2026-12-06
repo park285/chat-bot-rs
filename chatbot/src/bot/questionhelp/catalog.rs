@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use serde::Deserialize;
 
 use super::Error;
-use crate::platform::jsonstrict::reject_duplicate_names;
+use crate::platform::jsonstrict;
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(default)]
@@ -35,8 +35,7 @@ pub struct Catalog {
 }
 
 pub(super) fn parse(json: &str) -> Result<Catalog, Error> {
-    reject_duplicate_names(json.as_bytes()).map_err(Error::Parse)?;
-    let catalog: Catalog = serde_json::from_str(json).map_err(Error::Parse)?;
+    let catalog: Catalog = jsonstrict::from_str(json).map_err(Error::Parse)?;
     catalog.validate().map_err(Error::Invalid)?;
     Ok(catalog)
 }

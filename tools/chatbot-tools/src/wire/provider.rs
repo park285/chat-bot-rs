@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use chatbot::platform::jsonstrict::{JsonObject, reject_duplicate_names};
+use chatbot::platform::jsonstrict::{self, JsonObject};
 use http::{Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Incoming;
@@ -128,8 +128,7 @@ struct Generation {
 }
 
 pub fn markers(body: &[u8]) -> Option<(bool, bool)> {
-    reject_duplicate_names(body).ok()?;
-    let request: Option<JsonObject<Generation>> = serde_json::from_slice(body).ok()?;
+    let request: Option<JsonObject<Generation>> = jsonstrict::from_slice(body).ok()?;
     let input = request
         .and_then(|JsonObject(request)| request.input)
         .map_or_else(String::new, |input| input.to_string());
