@@ -8,8 +8,10 @@ use super::error::{Error, InvalidRequest, Malformed};
 use super::image::{decode_base64, mime_type, output_format};
 use super::meter::Receipt;
 use super::payload::sniff_image;
-use super::stream::{Envelope, Handler, parse, refusal_code};
-use super::wire::Exact;
+use super::stream::{EnvelopeView, Handler, refusal_from_code};
+use super::wire::{
+    Checked, CheckedInt, CheckedText, deserialize_checked_int, deserialize_checked_text,
+};
 use crate::ai::{ImageGenerationRequest, ImageGenerationResult, InputImage, TokenUsage};
 use crate::platform::analytics::{Billing, ImageUsage};
 use crate::platform::mediatype::parse_media_type;
@@ -100,21 +102,31 @@ pub fn multipart(request: &ImageGenerationRequest, image: &InputImage) -> Result
 }
 
 #[derive(Deserialize)]
-struct EditCompleted {
+pub struct EditCompleted {
+    #[serde(
+        rename = "type",
+        default,
+        deserialize_with = "deserialize_checked_text"
+    )]
+    kind: CheckedText,
     #[serde(default)]
-    b64_json: Option<String>,
+    delta: Option<Value>,
     #[serde(default)]
-    usage: Exact<EditUsage>,
+    error: Option<Value>,
+    #[serde(default, deserialize_with = "deserialize_checked_text")]
+    b64_json: CheckedText,
+    #[serde(default)]
+    usage: Checked<EditUsage>,
 }
 
 #[derive(Deserialize)]
 struct EditUsage {
-    #[serde(default)]
-    input_tokens: Option<i64>,
-    #[serde(default)]
-    output_tokens: Option<i64>,
-    #[serde(default)]
-    total_tokens: Option<i64>,
+    #[serde(default, deserialize_with = "deserialize_checked_int")]
+    input_tokens: CheckedInt,
+    #[serde(default, deserialize_with = "deserialize_checked_int")]
+    output_tokens: CheckedInt,
+    #[serde(default, deserialize_with = "deserialize_checked_int")]
+    total_tokens: CheckedInt,
     #[serde(default)]
     input_tokens_details: Option<Value>,
 }
@@ -180,28 +192,53 @@ fn image_billing(details: Option<&Value>) -> Billing {
 }
 
 impl Handler for EditStream<'_> {
+    type Packet = EditCompleted;
+
+    fn view(packet: &Self::Packet) -> EnvelopeView<'_> {
+        EnvelopeView {
+            kind: packet.kind.as_str(),
+            delta: packet.delta.as_ref(),
+            error: packet.error.as_ref(),
+        }
+    }
+
     fn handles(&self, kind: &str) -> bool {
         kind == EDIT_COMPLETED
     }
 
-    fn handle(&mut self, _: &str, _: &Envelope, payload: &[u8]) -> Result<bool, Error> {
-        let event = parse::<EditCompleted>(payload).ok_or(Error::Malformed(Malformed::Image))?;
-        if let Some(usage) = event.usage.0 {
+    fn handle(&mut self, _: &str, event: Self::Packet) -> Result<bool, Error> {
+        let usage = match event.usage {
+            Checked::Valid(usage) => Some(usage),
+            Checked::Absent => None,
+            Checked::Invalid => return Err(Error::Malformed(Malformed::Image)),
+        };
+        if let Some(usage) = usage {
+            if usage.input_tokens.is_invalid()
+                || usage.output_tokens.is_invalid()
+                || usage.total_tokens.is_invalid()
+            {
+                return Err(Error::Malformed(Malformed::Image));
+            }
             self.receipt.usage = TokenUsage {
-                input: usage.input_tokens.unwrap_or_default(),
-                output: usage.output_tokens.unwrap_or_default(),
-                total: usage.total_tokens.unwrap_or_default(),
+                input: usage.input_tokens.into_option().unwrap_or_default(),
+                output: usage.output_tokens.into_option().unwrap_or_default(),
+                total: usage.total_tokens.into_option().unwrap_or_default(),
                 ..TokenUsage::default()
             };
             self.receipt.usage_reported = true;
             self.receipt.billing = image_billing(usage.input_tokens_details.as_ref());
             self.receipt.additional_cost_unknown = self.receipt.billing.image.is_none();
         }
-        self.image = Some(event.b64_json.unwrap_or_default());
+        let encoded = match event.b64_json {
+            Checked::Valid(encoded) => encoded,
+            Checked::Absent => String::new(),
+            Checked::Invalid => return Err(Error::Malformed(Malformed::Image)),
+        };
+        self.image = Some(encoded);
         Ok(true)
     }
 
-    fn failure(&mut self, payload: &[u8]) {
-        self.refusal = refusal_code(payload);
+    fn failure(&mut self, _payload: &[u8], code: Option<&str>) {
+        self.refusal = refusal_from_code(code);
     }
 }

@@ -16,7 +16,7 @@ use crate::bot::media::MAX_IMAGE_BYTES;
 use crate::bot::types::ImageDownloadResult;
 
 pub const STATE_TTL: Duration = Duration::from_hours(24);
-const MAX_ENCODED_RECORD_BYTES: usize = 28 << 20;
+const MAX_METADATA_BYTES: usize = 64 << 10;
 const MAX_STORE_KEYS: usize = 2;
 const MAX_USER_RECORDS: usize = 8;
 const MAX_USER_ENCODED_BYTES: usize = 112 << 20;

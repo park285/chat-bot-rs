@@ -6,7 +6,7 @@ use serde::Deserialize;
 use tokio_util::bytes::Bytes;
 
 use super::{ClientError, FetchError, MAX_RESPONSE_BYTES, Report, StationTemp};
-use crate::platform::jsonstrict::{JsonObject, reject_duplicate_names};
+use crate::platform::jsonstrict::{self, JsonObject};
 use crate::platform::plaintext::fold_eq_ascii;
 use crate::platform::useragent::KAKAOTALK_ANDROID;
 
@@ -119,8 +119,7 @@ async fn read_limited(response: reqwest::Response) -> Result<Bytes, FetchError> 
 }
 
 fn decode(body: &[u8]) -> Result<ApiResponse, serde_json::Error> {
-    reject_duplicate_names(body)?;
-    serde_json::from_slice::<Option<JsonObject<ApiResponse>>>(body)
+    jsonstrict::from_slice::<Option<JsonObject<ApiResponse>>>(body)
         .map(|response| response.map_or_default(|JsonObject(response)| response))
 }
 

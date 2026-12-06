@@ -20,7 +20,6 @@ use crate::bot::types::{MessageContext, resolve_stored_model};
 use crate::bot::usage::{Answer, Content, StoredReply, Tokens};
 use crate::platform::observability::answermetrics::DeliveryPhase;
 use crate::platform::promptguard::{Enforcement, Source};
-use crate::prompt::GenerationProtection;
 
 pub const IMAGE_DETAIL: &str = "auto";
 
@@ -189,24 +188,21 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
             Err(failure) => return self.compose_failed(inquiry, failure).await,
         };
         if let Some(generated) = self.generate(inquiry, plan, messages).await {
-            self.publish(inquiry, &generated).await;
+            self.publish(inquiry, generated).await;
         }
     }
 
-    async fn publish(&self, inquiry: &Inquiry<'_>, generated: &Generated) {
-        let completion = &generated.answer;
+    async fn publish(&self, inquiry: &Inquiry<'_>, mut generated: Generated) {
         let observer: Arc<dyn Observer> = Arc::clone(&self.parts.metrics) as Arc<dyn Observer>;
         let latency = Tracker::start(observer);
         let started = Instant::now();
-        let output = self
-            .output(inquiry.question, completion, &generated.protection)
-            .await;
+        let output = self.output(inquiry.question, &mut generated).await;
         latency.since(DeliveryPhase::OutputPrepare, started);
         let output = match output {
             Ok(output) => output,
             Err(error) => return self.answer_blocked(inquiry, &error).await,
         };
-        let staging = self.staging(inquiry.question.context, output, completion);
+        let staging = self.staging(inquiry.question.context, output, &generated.answer);
         let context = inquiry.question.context;
         let started = Instant::now();
         let staged = self.runtime.stage_reply(context, staging).await;
@@ -224,6 +220,9 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
         &self,
         question: &Question<'_>,
         completion: &CompletionResult,
+        parsed: Option<
+            Result<crate::bot::response::AssistantResponse, crate::bot::response::Error>,
+        >,
     ) -> Result<Output, OutputError> {
         let now = (self.parts.clock)();
         let kind = question.kind;
@@ -235,7 +234,7 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
                 prompt: question.prompt,
                 kind,
             };
-            return presenter.prepare(completion);
+            return presenter.prepare_with(completion, parsed);
         }
         let renderer = Arc::clone(&self.parts.renderer);
         let context = question.context.clone();
@@ -250,7 +249,7 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
                     prompt: &prompt,
                     kind,
                 };
-                presenter.prepare(&completion)
+                presenter.prepare_with(&completion, parsed)
             })
             .await
     }
@@ -258,11 +257,12 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
     async fn output(
         &self,
         question: Question<'_>,
-        completion: &CompletionResult,
-        protection: &Arc<GenerationProtection>,
+        generated: &mut Generated,
     ) -> Result<Output, OutputError> {
-        let output = self.present(&question, completion).await?;
-        let (mut output, checked) = guarded::check(protection, move |protection| {
+        let output = self
+            .present(&question, &generated.answer, generated.parsed.take())
+            .await?;
+        let (mut output, checked) = guarded::check(&generated.protection, move |protection| {
             let checked = validate(protection, &output);
             (output, checked)
         })

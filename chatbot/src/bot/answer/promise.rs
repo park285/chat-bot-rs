@@ -1,11 +1,10 @@
-use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use regex::Regex;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use crate::platform::jsonstrict;
+use crate::platform::jsonstrict::{self, JsonObject};
 use crate::platform::outputguard::Restricted;
 use crate::prompt::GenerationProtection;
 
@@ -47,41 +46,63 @@ pub fn promise_only(raw: &str) -> bool {
     if raw.len() > MAX_PROMISE_SCAN_BYTES {
         return false;
     }
-    let body = answer_body(raw);
-    let text = body.trim();
+    let trimmed = raw.trim();
+    let parsed_body = envelope::<Body>(trimmed).and_then(|body| body.answer_body);
+    is_promise_body(trimmed, parsed_body.as_deref())
+}
+
+pub(super) fn is_promise_body(raw: &str, parsed_body: Option<&str>) -> bool {
+    if raw.len() > MAX_PROMISE_SCAN_BYTES {
+        return false;
+    }
+    let trimmed = raw.trim();
+    let text = match parsed_body {
+        Some(body) if !body.trim().is_empty() => body.trim(),
+        _ => trimmed,
+    };
     !text.is_empty()
         && text.chars().count() <= MAX_PROMISE_CHARS
         && !text.contains("\n\n")
         && PATTERNS.iter().any(|pattern| pattern.is_match(text))
 }
 
-fn answer_body(raw: &str) -> Cow<'_, str> {
-    let trimmed = raw.trim();
-    match envelope::<Body>(trimmed).and_then(|body| body.answer_body) {
-        Some(body) if !body.trim().is_empty() => Cow::Owned(body),
-        _ => Cow::Borrowed(trimmed),
-    }
-}
-
 fn envelope<T: DeserializeOwned>(trimmed: &str) -> Option<T> {
     if !trimmed.starts_with('{') {
         return None;
     }
-    jsonstrict::reject_duplicate_names(trimmed.as_bytes()).ok()?;
-    serde_json::from_str(trimmed).ok()
+    jsonstrict::from_str::<JsonObject<T>>(trimmed)
+        .ok()
+        .map(|JsonObject(value)| value)
 }
 
 pub fn validate_corrected(protection: &GenerationProtection, raw: &str) -> Result<(), Restricted> {
     let Some(corrected) = envelope::<Corrected>(raw.trim()) else {
         return protection.validate(raw);
     };
-    let body = corrected.answer_body.unwrap_or_default();
+    validate_parts(
+        protection,
+        raw,
+        corrected.answer_body.as_deref(),
+        corrected
+            .artifact
+            .as_ref()
+            .and_then(|artifact| artifact.content.as_deref()),
+    )
+}
+
+pub(super) fn validate_parts(
+    protection: &GenerationProtection,
+    raw: &str,
+    answer_body: Option<&str>,
+    artifact_content: Option<&str>,
+) -> Result<(), Restricted> {
+    let body = answer_body.unwrap_or_default();
     if body.trim().is_empty() {
         return protection.validate(raw);
     }
-    protection.validate(&body)?;
-    match corrected.artifact.and_then(|artifact| artifact.content) {
-        Some(content) if !content.trim().is_empty() => protection.validate(&content),
+    protection.validate(body)?;
+    match artifact_content {
+        Some(content) if !content.trim().is_empty() => protection.validate(content),
         _ => Ok(()),
     }
 }

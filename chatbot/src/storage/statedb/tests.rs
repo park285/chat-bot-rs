@@ -233,7 +233,7 @@ async fn close_waits_for_reads_whose_callers_stopped_waiting() {
 async fn seed_legacy_chatbotgo_state(path: &Path) {
     let pre_rename: Vec<_> = migrations()
         .into_iter()
-        .filter(|migration| migration.name != "0003_rename_scope_chatbotrs.sql")
+        .take_while(|migration| migration.name != "0003_rename_scope_chatbotrs.sql")
         .collect();
     assert_eq!(pre_rename.len(), 2);
 
@@ -350,5 +350,47 @@ async fn migration_0003_renames_inbox_scope_without_data_loss() {
         .await
         .expect("new chatbotrs scope must succeed");
     assert_eq!(next_id, 5);
+    upgraded.close().await.expect("close upgraded database");
+}
+
+#[tokio::test]
+async fn migration_0004_normalizes_draw_image_context_tables() {
+    let directory = tempfile::tempdir().expect("create temporary directory");
+    let path = directory.path().join("state").join("chatbotrs-state.db");
+    let pre_0004: Vec<_> = migrations()
+        .into_iter()
+        .take_while(|migration| migration.name != "0004_normalize_draw_image_context.sql")
+        .collect();
+    assert_eq!(pre_0004.len(), 3);
+
+    let db_path = sqlitedb::DbPath::try_from(path.as_path()).expect("valid db path");
+    let db = sqlitedb::Db::open(db_path, super::options())
+        .await
+        .expect("open pre-0004 database");
+    db.migrate(&pre_0004)
+        .await
+        .expect("apply migrations through 0003");
+    db.close().await.expect("close pre-0004 database");
+
+    let upgraded = super::StateDb::open(path)
+        .await
+        .expect("apply 0004 migration");
+    let counts = upgraded
+        .read(|connection| {
+            let legacy: i64 = connection.query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'draw_image_context'",
+                [],
+                |row| row.get(0),
+            )?;
+            let normalized: i64 = connection.query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('draw_image_blobs', 'draw_image_scopes')",
+                [],
+                |row| row.get(0),
+            )?;
+            Ok::<_, sqlitedb::Error>((legacy, normalized))
+        })
+        .await
+        .expect("inspect migrated tables");
+    assert_eq!(counts, (0, 2));
     upgraded.close().await.expect("close upgraded database");
 }

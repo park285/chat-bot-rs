@@ -14,7 +14,7 @@ use crate::youtube;
 
 pub use labels::{LabelCatalog, Labels};
 pub use locale::resolve_locale;
-pub use parser::parse;
+pub use parser::{Inspected, inspect, parse};
 pub use renderer::{RenderContext, Renderer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

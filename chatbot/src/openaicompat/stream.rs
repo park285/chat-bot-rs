@@ -2,11 +2,12 @@
 mod tests;
 
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::error::{Error, Malformed};
-use super::wire::Exact;
-use crate::platform::jsonstrict::{JsonObject, reject_duplicate_names};
+use super::wire::{Checked, CheckedText, deserialize_checked_text};
+use crate::platform::jsonstrict::{self, JsonObject};
 use crate::platform::sse::Event;
 
 pub const MAX_TEXT_BYTES: usize = 1 << 20;
@@ -23,12 +24,22 @@ const FAILURE_TYPES: [&str; 4] = [
 const MAX_FAILURE_CODE_BYTES: usize = 64;
 const REFUSAL_CODES: [&str; 2] = ["moderation_blocked", "image_content_policy_violation"];
 
-pub trait Handler {
-    fn handles(&self, kind: &str) -> bool;
-    fn handle(&mut self, kind: &str, envelope: &Envelope, payload: &[u8]) -> Result<bool, Error>;
-    fn failure(&mut self, payload: &[u8]);
+pub struct EnvelopeView<'a> {
+    pub kind: Option<&'a str>,
+    pub delta: Option<&'a Value>,
+    pub error: Option<&'a Value>,
 }
 
+pub trait Handler {
+    type Packet: DeserializeOwned;
+
+    fn view(packet: &Self::Packet) -> EnvelopeView<'_>;
+    fn handles(&self, kind: &str) -> bool;
+    fn handle(&mut self, kind: &str, packet: Self::Packet) -> Result<bool, Error>;
+    fn failure(&mut self, payload: &[u8], code: Option<&str>);
+}
+
+#[cfg(test)]
 #[derive(Default, Deserialize)]
 pub struct Envelope {
     #[serde(rename = "type", default)]
@@ -36,7 +47,18 @@ pub struct Envelope {
     #[serde(default)]
     pub delta: Option<Value>,
     #[serde(default)]
-    error: Option<Value>,
+    pub error: Option<Value>,
+}
+
+#[cfg(test)]
+impl Envelope {
+    pub fn view(&self) -> EnvelopeView<'_> {
+        EnvelopeView {
+            kind: self.kind.as_deref(),
+            delta: self.delta.as_ref(),
+            error: self.error.as_ref(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -67,18 +89,19 @@ impl Order {
     }
 }
 
-fn process(
+fn process<H: Handler>(
     header: Option<&str>,
     payload: &[u8],
-    handler: &mut impl Handler,
+    handler: &mut H,
 ) -> Result<bool, Error> {
     if let Some(kind) = header.filter(|kind| FAILURE_TYPES.contains(kind)) {
         return Err(fail(handler, kind, payload));
     }
-    let envelope = parse::<Envelope>(payload).ok_or(Error::Malformed(Malformed::Event))?;
-    let kind = envelope.kind.as_deref().unwrap_or_default().trim();
+    let packet = parse::<H::Packet>(payload).ok_or(Error::Malformed(Malformed::Event))?;
+    let view = H::view(&packet);
+    let kind = view.kind.unwrap_or_default().trim();
     if kind.is_empty() {
-        return if matches!(envelope.error, Some(Value::Object(_))) {
+        return if matches!(view.error, Some(Value::Object(_))) {
             Err(fail(handler, BARE_ERROR, payload))
         } else {
             Err(Error::Malformed(Malformed::Event))
@@ -91,7 +114,8 @@ fn process(
         return Err(fail(handler, kind, payload));
     }
     if handler.handles(kind) {
-        return handler.handle(kind, &envelope, payload);
+        let kind = kind.to_owned();
+        return handler.handle(&kind, packet);
     }
     if payload.trim_ascii_start().first() == Some(&b'{') {
         Ok(false)
@@ -101,80 +125,110 @@ fn process(
 }
 
 pub fn parse<'a, T: Deserialize<'a>>(payload: &'a [u8]) -> Option<T> {
-    reject_duplicate_names(payload).ok()?;
-    serde_json::from_slice::<JsonObject<T>>(payload)
+    jsonstrict::from_slice::<JsonObject<T>>(payload)
         .ok()
         .map(|JsonObject(value)| value)
 }
 
-fn fail(handler: &mut impl Handler, kind: &str, payload: &[u8]) -> Error {
-    handler.failure(payload);
-    Error::StreamFailed(describe_failure(kind, payload))
+fn fail<H: Handler>(handler: &mut H, kind: &str, payload: &[u8]) -> Error {
+    let code = failure_code(payload);
+    handler.failure(payload, code.as_deref());
+    Error::StreamFailed(format_failure(kind, code.as_deref()))
 }
 
-pub fn describe_failure(kind: &str, payload: &[u8]) -> String {
-    failure_code(payload).map_or_else(|| kind.to_owned(), |code| format!("{kind} ({code})"))
+pub fn format_failure(kind: &str, code: Option<&str>) -> String {
+    code.map_or_else(|| kind.to_owned(), |code| format!("{kind} ({code})"))
 }
 
+pub fn refusal_from_code(code: Option<&str>) -> Option<String> {
+    code.filter(|code| REFUSAL_CODES.contains(code))
+        .map(str::to_owned)
+}
+
+#[cfg(test)]
 pub fn refusal_code(payload: &[u8]) -> Option<String> {
-    failure_code(payload).filter(|code| REFUSAL_CODES.contains(&code.as_str()))
+    refusal_from_code(failure_code(payload).as_deref())
 }
 
 #[derive(Default, Deserialize)]
 struct FailureEnvelope {
+    #[serde(default, deserialize_with = "deserialize_checked_text")]
+    code: CheckedText,
+    #[serde(
+        default,
+        rename = "message",
+        deserialize_with = "deserialize_checked_text"
+    )]
+    _message: CheckedText,
     #[serde(default)]
-    code: Option<String>,
-    #[serde(default, rename = "message")]
-    _message: Option<String>,
+    error: Checked<Described>,
     #[serde(default)]
-    error: Exact<Described>,
-    #[serde(default)]
-    response: Exact<FailureResponse>,
+    response: Checked<FailureResponse>,
 }
 
 #[derive(Default, Deserialize)]
 struct Described {
-    #[serde(default)]
-    code: Option<String>,
-    #[serde(default, rename = "message")]
-    _message: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_checked_text")]
+    code: CheckedText,
+    #[serde(
+        default,
+        rename = "message",
+        deserialize_with = "deserialize_checked_text"
+    )]
+    _message: CheckedText,
 }
 
 #[derive(Default, Deserialize)]
 struct Coded {
-    #[serde(default)]
-    code: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_checked_text")]
+    code: CheckedText,
 }
 
 #[derive(Default, Deserialize)]
 struct FailureResponse {
     #[serde(default)]
-    error: Exact<Coded>,
+    error: Checked<Coded>,
     #[serde(default)]
-    incomplete_details: Exact<Incomplete>,
+    incomplete_details: Checked<Incomplete>,
 }
 
 #[derive(Default, Deserialize)]
 struct Incomplete {
-    #[serde(default)]
-    reason: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_checked_text")]
+    reason: CheckedText,
 }
 
 fn failure_code(payload: &[u8]) -> Option<String> {
     let envelope = parse::<FailureEnvelope>(payload)?;
-    let response = envelope.response.0.unwrap_or_default();
+    let response = envelope.response.into_option().unwrap_or_default();
     [
-        envelope.code,
-        envelope.error.0.and_then(|error| error.code),
-        response.error.0.and_then(|error| error.code),
+        envelope.code.into_option(),
+        envelope
+            .error
+            .into_option()
+            .and_then(|error| error.code.into_option()),
+        response
+            .error
+            .into_option()
+            .and_then(|error| error.code.into_option()),
         response
             .incomplete_details
-            .0
-            .and_then(|details| details.reason),
+            .into_option()
+            .and_then(|details| details.reason.into_option()),
     ]
     .into_iter()
     .flatten()
     .find_map(|code| sanitize_code(&code))
+}
+
+pub fn code_from_error_value(code: Option<&str>, error: Option<&Value>) -> Option<String> {
+    code.and_then(sanitize_code).or_else(|| {
+        error
+            .and_then(Value::as_object)
+            .and_then(|map| map.get("code"))
+            .and_then(Value::as_str)
+            .and_then(sanitize_code)
+    })
 }
 
 fn sanitize_code(code: &str) -> Option<String> {
@@ -208,11 +262,11 @@ impl Bounded {
     }
 }
 
-pub fn delta_text(envelope: &Envelope) -> Result<&str, Error> {
-    if envelope.kind.as_deref() != Some(OUTPUT_TEXT_DELTA) {
+pub fn delta_text<'a>(view: &EnvelopeView<'a>) -> Result<&'a str, Error> {
+    if view.kind != Some(OUTPUT_TEXT_DELTA) {
         return Err(Error::Malformed(Malformed::Delta));
     }
-    match &envelope.delta {
+    match view.delta {
         None => Ok(""),
         Some(Value::String(delta)) => Ok(delta),
         Some(_) => Err(Error::Malformed(Malformed::Delta)),

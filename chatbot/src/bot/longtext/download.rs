@@ -2,7 +2,9 @@ use reqwest::Client;
 
 use super::payload::Attachment;
 use super::{LongTextError, MAX_BYTES};
-use crate::bot::media::{DownloadError, DownloadLimit, download_with_client};
+#[cfg(test)]
+use crate::bot::media::download_with_client;
+use crate::bot::media::{DownloadError, DownloadLimit, VerifiedUrl, download_verified_with_client};
 use crate::platform::mediatype::parse_media_type;
 
 const ORIGIN: &str = "https://dn-m.talk.kakao.com";
@@ -66,6 +68,27 @@ pub fn validate_content(
     }
 }
 
+pub async fn fetch_verified_text(
+    client: &Client,
+    endpoint: VerifiedUrl,
+    metadata: &Attachment,
+    preview: &str,
+) -> Result<String, LongTextError> {
+    let downloaded = download_verified_with_client(
+        client,
+        endpoint,
+        DownloadLimit::new(MAX_BYTES),
+        |raw, body| validate_content(raw, body, metadata.size, preview),
+    )
+    .await;
+    match downloaded {
+        Ok(result) => String::from_utf8(result.data.into()).map_err(|_| LongTextError::Content),
+        Err(DownloadError::ContentType(ContentInvalid)) => Err(LongTextError::Content),
+        Err(_) => Err(LongTextError::Download),
+    }
+}
+
+#[cfg(test)]
 pub async fn fetch_text(
     client: &Client,
     endpoint: &str,

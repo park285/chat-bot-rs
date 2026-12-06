@@ -18,6 +18,7 @@ use crate::ai::{
 };
 use crate::bot::persona::PersonaId;
 use crate::bot::promptcomposer::ComposeError;
+use crate::bot::response::{self, AssistantResponse};
 use crate::prompt::GenerationProtection;
 use crate::session::{Session, StoreError};
 
@@ -68,6 +69,7 @@ pub struct Steps {
 pub struct Generated {
     pub answer: CompletionResult,
     pub protection: Arc<GenerationProtection>,
+    pub parsed: Option<Result<AssistantResponse, response::Error>>,
 }
 
 pub struct Engine<'a, R, M> {
@@ -223,17 +225,21 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
     ) -> Result<Generated, GenerationFailure> {
         let protection = self.protect(&request.messages).await?;
         let answer = self.generate(request).await?;
-        let (mut answer, corrected) = if steps.correct_promise {
+        let (mut answer, parsed, corrected) = if steps.correct_promise {
             self.correct_promise_only(request, answer).await?
         } else {
-            (answer, None)
+            (answer, None, None)
         };
         if steps.fill_input_tokens {
             let sent = corrected.as_ref().map_or(request, |(sent, _)| sent);
             self.fill_missing_input_tokens(sent, &mut answer).await;
         }
         let protection = corrected.map_or(protection, |(_, corrected)| corrected);
-        Ok(Generated { answer, protection })
+        Ok(Generated {
+            answer,
+            protection,
+            parsed,
+        })
     }
 }
 

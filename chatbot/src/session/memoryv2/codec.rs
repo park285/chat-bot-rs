@@ -7,7 +7,7 @@ use serde_json::error::Category;
 
 use super::memtypes::{CanonicalState, Patch, Turn};
 use crate::platform::digest::sha256_hex;
-use crate::platform::jsonstrict::{JsonObject, reject_duplicate_names};
+use crate::platform::jsonstrict::{self, JsonObject};
 
 pub const MAX_PATCH_OUTPUT_BYTES: usize = 1 << 20;
 pub const MAX_PATCH_JSON_DEPTH: usize = 8;
@@ -65,12 +65,12 @@ pub fn encode<T: Serialize>(value: &T) -> Result<String, serde_json::Error> {
 }
 
 pub fn decode<T: DeserializeOwned + Default>(raw: &str) -> Result<T, serde_json::Error> {
-    serde_json::from_str::<Option<JsonObject<T>>>(raw)
+    jsonstrict::from_str::<Option<JsonObject<T>>>(raw)
         .map(|value| value.map_or_else(T::default, |JsonObject(value)| value))
 }
 
 pub fn decode_turn(raw: &str) -> Result<Turn, serde_json::Error> {
-    serde_json::from_str::<JsonObject<Turn>>(raw).map(|JsonObject(turn)| turn)
+    jsonstrict::from_str::<JsonObject<Turn>>(raw).map(|JsonObject(turn)| turn)
 }
 
 pub fn encode_state(state: &CanonicalState) -> Result<(String, String), serde_json::Error> {
@@ -86,7 +86,6 @@ pub fn decode_patch(text: &str) -> Result<Patch, PatchDecodeError> {
     if nesting_depth(text.as_bytes()) > MAX_PATCH_JSON_DEPTH {
         return Err(PatchDecodeError::TooDeep);
     }
-    reject_duplicate_names(text.as_bytes()).map_err(|source| PatchDecodeError::json(&source))?;
     decode(text).map_err(|source| PatchDecodeError::json(&source))
 }
 

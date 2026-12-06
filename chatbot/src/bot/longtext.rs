@@ -12,9 +12,9 @@ use reqwest::Client;
 use reqwest::redirect::Policy;
 use tokio::time::{Instant, timeout_at};
 
-use self::download::{attachment_url, fetch_text};
+use self::download::{attachment_url, fetch_verified_text};
 use self::payload::{Attachment, SourceIdentity, SourcePayload};
-use crate::bot::media::{ClientError, FetchError, media_http_client};
+use crate::bot::media::{ClientError, FetchError, VerifiedUrl, media_http_client};
 use crate::bot::types::IncomingMessage;
 
 pub const PREVIEW_UNITS: usize = 3999;
@@ -93,7 +93,8 @@ impl<E: EventReader> Resolver<E> {
             return Ok(message.text.clone());
         };
         let endpoint = attachment_url(&metadata)?;
-        let fetched = fetch_text(&self.client, &endpoint, &metadata, &message.text);
+        let verified = VerifiedUrl::parse(&endpoint).map_err(|_| LongTextError::Attachment)?;
+        let fetched = fetch_verified_text(&self.client, verified, &metadata, &message.text);
         timeout_at(deadline, fetched)
             .await
             .unwrap_or(Err(LongTextError::Download))

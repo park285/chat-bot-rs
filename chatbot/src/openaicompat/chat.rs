@@ -8,9 +8,9 @@ use super::Preset;
 use super::error::{Error, Malformed};
 use super::meter::Receipt;
 use super::payload::data_url;
-use super::stream::{Bounded, describe_failure, parse};
+use super::stream::{Bounded, code_from_error_value, format_failure, parse};
 use super::text::validated;
-use super::wire::{Count, List, Object, Text, present};
+use super::wire::{CheckedText, Count, List, Object, Text, deserialize_checked_text};
 use crate::ai::{
     CompletionRequest, CompletionResult, InputImage, Message, ResponseFormat, Role, TokenUsage,
 };
@@ -146,8 +146,10 @@ struct Chunk {
     choices: List<Object<Choice>>,
     #[serde(default)]
     usage: Object<Usage>,
-    #[serde(default, deserialize_with = "present")]
-    error: Option<Text>,
+    #[serde(default, deserialize_with = "deserialize_checked_text")]
+    code: CheckedText,
+    #[serde(default)]
+    error: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -269,8 +271,15 @@ impl<'r> ChatStream<'r> {
             return Ok(true);
         }
         let chunk = parse::<Chunk>(data).ok_or(Error::Malformed(Malformed::Chunk))?;
-        if chunk.error.is_some() {
-            return Err(Error::StreamFailed(describe_failure("error", data)));
+        if let Some(error) = chunk.error.as_ref() {
+            let code = code_from_error_value(chunk.code.as_str(), Some(error));
+            return Err(Error::StreamFailed(format_failure(
+                "error",
+                code.as_deref(),
+            )));
+        }
+        if chunk.code.is_invalid() {
+            return Err(Error::Malformed(Malformed::Chunk));
         }
         self.add(&chunk)?;
         self.capture(&chunk);

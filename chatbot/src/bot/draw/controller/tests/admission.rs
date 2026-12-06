@@ -107,7 +107,7 @@ async fn corrupt_stored_state_falls_back_to_generation() {
     harness
         .state
         .exec(
-            "UPDATE draw_image_context SET payload = x'7b7d'",
+            "UPDATE draw_image_blobs SET metadata_json = x'7b7d'",
             Vec::new(),
         )
         .await

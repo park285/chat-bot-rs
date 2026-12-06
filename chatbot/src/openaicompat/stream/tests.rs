@@ -1,4 +1,6 @@
-use super::{Bounded, Envelope, Handler, MAX_TEXT_BYTES, Order, delta_text, refusal_code};
+use super::{
+    Bounded, Envelope, EnvelopeView, Handler, MAX_TEXT_BYTES, Order, delta_text, refusal_code,
+};
 use crate::openaicompat::error::Error;
 use crate::platform::sse::Event;
 
@@ -9,16 +11,22 @@ struct Recorder {
 }
 
 impl Handler for Recorder {
+    type Packet = Envelope;
+
+    fn view(packet: &Self::Packet) -> EnvelopeView<'_> {
+        packet.view()
+    }
+
     fn handles(&self, kind: &str) -> bool {
         matches!(kind, "response.output_text.delta" | "response.completed")
     }
 
-    fn handle(&mut self, kind: &str, _: &Envelope, _: &[u8]) -> Result<bool, Error> {
+    fn handle(&mut self, kind: &str, _: Self::Packet) -> Result<bool, Error> {
         self.handled.push(kind.to_owned());
         Ok(kind == "response.completed")
     }
 
-    fn failure(&mut self, _: &[u8]) {
+    fn failure(&mut self, _: &[u8], _: Option<&str>) {
         self.failures += 1;
     }
 }
@@ -220,20 +228,31 @@ fn bounded_text_rejects_overflow() {
 fn delta_must_be_string() {
     let envelope = |data: &str| serde_json::from_str::<Envelope>(data).expect("envelope");
     assert_eq!(
-        delta_text(&envelope(
-            r#"{"type":"response.output_text.delta","delta":"x"}"#
-        ))
-        .expect("delta"),
+        delta_text(&envelope(r#"{"type":"response.output_text.delta","delta":"x"}"#).view())
+            .expect("delta"),
         "x"
     );
     assert_eq!(
-        delta_text(&envelope(r#"{"type":"response.output_text.delta"}"#)).expect("absent"),
+        delta_text(&envelope(r#"{"type":"response.output_text.delta"}"#).view()).expect("absent"),
         ""
     );
     assert!(
-        delta_text(&envelope(
-            r#"{"type":"response.output_text.delta","delta":3}"#
-        ))
-        .is_err()
+        delta_text(&envelope(r#"{"type":"response.output_text.delta","delta":3}"#).view()).is_err()
     );
+}
+
+#[test]
+fn failure_envelope_ignores_non_string_fields_without_losing_object_code() {
+    assert_eq!(
+        refusal_code(br#"{"type":"error","code":429,"error":{"code":"moderation_blocked"}}"#)
+            .as_deref(),
+        Some("moderation_blocked")
+    );
+    check(&[(
+        &[(
+            "",
+            r#"{"type":"response.failed","response":{"model":123,"error":{"code":"server_error"}}}"#,
+        )],
+        "failed response.failed (server_error) after 1",
+    )]);
 }

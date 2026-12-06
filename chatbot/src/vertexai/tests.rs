@@ -8,7 +8,7 @@ mod seam;
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{Client, GeminiSettings, ServiceAccount, SignError, Signer, Tokens, VertexSettings};
+use super::{Client, Credentials, GeminiSettings, Tokens, VertexSettings};
 use crate::ai::attempt::Policy;
 use crate::ai::exchange::SharedRecorder;
 use crate::ai::exchange::tests::support::{Recorded, Reply, http, policy};
@@ -16,18 +16,9 @@ use crate::ai::{CompletionRequest, Message, Role};
 
 const PROJECT: &str = "test-project";
 const MODEL: &str = "gemini-test-model";
-const ACCOUNT: &str = "bot@test-project.iam.gserviceaccount.com";
 const ACCESS: &str = "test-access";
 const GEMINI_KEY: &str = "test-gemini-key";
 const OK_CHUNK: &str = "{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":1,\"totalTokenCount\":6,\"thoughtsTokenCount\":2,\"promptTokensDetails\":[{\"modality\":\"VIDEO\",\"tokenCount\":30}],\"trafficType\":\"ON_DEMAND_PRIORITY\"},\"modelVersion\":\"served-model\"}";
-
-struct FixedSigner;
-
-impl Signer for FixedSigner {
-    fn sign(&self, _: &[u8]) -> Result<Vec<u8>, SignError> {
-        Ok(b"signed".to_vec())
-    }
-}
 
 fn token_reply(expires_in: u64) -> Reply {
     Reply::json(
@@ -38,13 +29,15 @@ fn token_reply(expires_in: u64) -> Reply {
     )
 }
 
-fn account(token_url: &str) -> ServiceAccount {
-    ServiceAccount::new(
-        ACCOUNT,
-        "key-1",
-        &format!("{token_url}/token"),
-        Arc::new(FixedSigner),
-    )
+fn account(token_url: &str) -> Credentials {
+    let raw = serde_json::json!({
+        "type": "authorized_user",
+        "client_id": "test-client-id",
+        "client_secret": "test-client-secret",
+        "refresh_token": "test-refresh-token",
+        "token_uri": format!("{token_url}/token"),
+    });
+    Credentials::from_json(raw.to_string().as_bytes()).expect("authorized user credentials")
 }
 
 fn tokens(token_url: &str) -> Arc<Tokens> {

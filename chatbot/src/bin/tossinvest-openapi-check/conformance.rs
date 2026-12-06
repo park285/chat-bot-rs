@@ -9,7 +9,7 @@ use std::path::Path;
 
 use chatbot::integrations::tossinvest::pinned_routes;
 use chatbot::platform::digest::sha256_hex;
-use chatbot::platform::jsonstrict::{JsonObject, reject_duplicate_names};
+use chatbot::platform::jsonstrict::{self, JsonObject};
 use chatbot::platform::plaintext::quoted;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -82,9 +82,7 @@ pub fn decode_provenance(raw: &[u8]) -> Result<Provenance, String> {
             raw.len()
         ));
     }
-    reject_duplicate_names(raw)
-        .map_err(|error| format!("decode Toss OpenAPI provenance: {error}"))?;
-    let JsonObject(provenance) = serde_json::from_slice::<JsonObject<Provenance>>(raw)
+    let JsonObject(provenance) = jsonstrict::from_slice::<JsonObject<Provenance>>(raw)
         .map_err(|error| format!("decode Toss OpenAPI provenance: {error}"))?;
     let complete = provenance.schema_version == 1
         && provenance.source_url == OFFICIAL_SOURCE_URL
@@ -147,9 +145,8 @@ pub fn check_spec(path: &Path, provenance: &Provenance) -> Result<(), String> {
 }
 
 fn decode_document(spec: &[u8]) -> Result<Document, String> {
-    reject_duplicate_names(spec).map_err(|error| error.to_string())?;
     let document: Option<JsonObject<Document>> =
-        serde_json::from_slice(spec).map_err(|error| error.to_string())?;
+        jsonstrict::from_slice(spec).map_err(|error| error.to_string())?;
     Ok(document.map_or_else(Document::default, |JsonObject(document)| document))
 }
 

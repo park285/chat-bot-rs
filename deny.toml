@@ -32,6 +32,8 @@ skip = [
     { crate = "syn@2.0.119", reason = "x509-parser derives remain on syn 2 while the latest macro stack uses syn 3; remove when those chains converge" },
     { crate = "miniz_oxide@0.8.9", reason = "png 0.18 under tiny-skia decodes with miniz_oxide 0.8 while flate2 already uses 0.9; remove when png moves" },
     { crate = "synstructure@0.13.2", reason = "x509-parser's asn1-rs-derive remains on synstructure 0.13 while the icu stack under reqwest/url uses 0.14; remove when asn1-rs-derive moves" },
+    { crate = "jiff@0.2.46", reason = "google-cloud-auth 1.19 depends on jiff 0.2 while iris-shared-logging already uses jiff 1.1; remove when google-cloud-auth moves" },
+    { crate = "jiff-core@0.1.8", reason = "transitive split paired with jiff 0.2.46 under google-cloud-auth 1.19; remove when google-cloud-auth moves" },
 ]
 
 [bans.build]
@@ -45,6 +47,7 @@ allow-build-scripts = [
     { crate = "aws-lc-sys" },
     { crate = "crc32fast" },
     { crate = "getrandom@0.4.3" },
+    { crate = "google-cloud-auth" },
     { crate = "httparse" },
     { crate = "icu_normalizer_data" },
     { crate = "icu_properties_data" },
@@ -71,6 +74,8 @@ allow-build-scripts = [
 bypass = [
     { crate = "aws-lc-rs", allow-globs = ["scripts/*.sh", "util/process-criterion-csv.rs"] },
     { crate = "aws-lc-sys", allow-globs = ["aws-lc/crypto/**/*.pl", "aws-lc/crypto/err/err_data_generate.go", "builder/*.bat", "builder/*.sh"] },
+    { crate = "darling", allow-globs = ["compiletests.sh"] },
+    { crate = "rustls-platform-verifier", allow-globs = ["src/tests/verification_mock/ca.go"] },
     { crate = "tracing", allow-globs = ["test-macros/bin/*.sh"] },
     { crate = "untrusted", allow-globs = ["mk/*"] },
     { crate = "vcpkg", allow-globs = ["*.sh", "tests/*.sh"] },

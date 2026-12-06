@@ -28,6 +28,7 @@ aws-lc-rs = { version = "1.18.1", default-features = false, features = ["aws-lc-
 base64ct = { version = "1.8.3", features = ["alloc"] }
 envutil = { package = "iris-shared-envutil", version = "0.2.0" }
 flate2 = "1.1.11"
+google-cloud-auth = { version = "1.19.0", default-features = false, features = ["default-rustls-provider"] }
 healthprobe = { package = "iris-shared-healthprobe", version = "0.2.0" }
 html5ever = "0.40.1"
 http = "1.5.0"

@@ -104,8 +104,7 @@ impl SchemaStore {
             name: name.to_owned(),
             source,
         };
-        jsonstrict::reject_duplicate_names(&raw).map_err(json_error)?;
-        let schema: Map<String, Value> = serde_json::from_slice(&raw).map_err(json_error)?;
+        let schema: Map<String, Value> = jsonstrict::from_slice(&raw).map_err(json_error)?;
         if schema.is_empty() {
             return Err(SchemaError::Empty(name.to_owned()));
         }

@@ -1,32 +1,24 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use base64ct::{Base64, Encoding};
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
+use tokio_util::bytes::Bytes;
 
 use super::keys::check_coordinates;
 use super::{
-    ImageState, MAX_ENCODED_RECORD_BYTES, MAX_FUTURE_SKEW, StateError, check_image, truncate_prompt,
+    ImageState, MAX_FUTURE_SKEW, MAX_METADATA_BYTES, StateError, check_image, truncate_prompt,
 };
 use crate::bot::types::{ImageDownloadResult, MessageContext};
+use crate::platform::jsonstrict;
 
 #[derive(Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
-struct Record {
+struct RecordMetadata {
     prompt: String,
-    image: RecordImage,
     edit_count: u32,
     meta: RecordMeta,
     stored_at: String,
-}
-
-#[derive(Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase", default)]
-struct RecordImage {
-    #[serde(serialize_with = "encode_data", deserialize_with = "decode_data")]
-    data: Vec<u8>,
-    mime_type: String,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -42,18 +34,10 @@ struct RecordMeta {
     user_id: String,
 }
 
+#[derive(Clone)]
 pub(super) struct Decoded {
     pub(super) state: ImageState,
     pub(super) meta: MessageContext,
-}
-
-fn encode_data<S: Serializer>(data: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
-    serializer.serialize_str(&Base64::encode_string(data))
-}
-
-fn decode_data<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
-    let text = String::deserialize(deserializer)?;
-    Base64::decode_vec(&text).map_err(serde::de::Error::custom)
 }
 
 fn rfc3339(at: SystemTime) -> Option<String> {
@@ -70,38 +54,40 @@ fn parse_time(text: &str) -> Option<SystemTime> {
     Some(UNIX_EPOCH + Duration::from_nanos(nanos))
 }
 
-pub(super) fn encode(
-    state: ImageState,
+pub(super) fn encode_metadata(
+    prompt: &str,
+    edit_count: u32,
     meta: &MessageContext,
     now: SystemTime,
 ) -> Result<Vec<u8>, StateError> {
-    let record = Record {
-        prompt: truncate_prompt(&state.prompt),
-        image: RecordImage {
-            mime_type: state.image.mime_type.trim().to_owned(),
-            data: state.image.data.into(),
-        },
-        edit_count: state.edit_count,
+    let record = RecordMetadata {
+        prompt: truncate_prompt(prompt),
+        edit_count,
         meta: RecordMeta::from(meta),
         stored_at: rfc3339(now).ok_or(StateError::Encoding)?,
     };
     let raw = serde_json::to_vec(&record).map_err(|_| StateError::Encoding)?;
-    super::limit("encoded record bytes", raw.len(), MAX_ENCODED_RECORD_BYTES)?;
+    super::limit("metadata bytes", raw.len(), MAX_METADATA_BYTES)?;
     Ok(raw)
 }
 
-pub(super) fn decode(raw: &[u8], now: SystemTime) -> Result<Decoded, StateError> {
-    super::limit("encoded record bytes", raw.len(), MAX_ENCODED_RECORD_BYTES)?;
-    let record: Record =
-        serde_json::from_slice(raw).map_err(|_| StateError::Invalid("malformed record"))?;
+pub(super) fn decode(
+    image_data: Vec<u8>,
+    mime_type: &str,
+    metadata_json: &[u8],
+    now: SystemTime,
+) -> Result<Decoded, StateError> {
+    super::limit("metadata bytes", metadata_json.len(), MAX_METADATA_BYTES)?;
+    let record: RecordMetadata = jsonstrict::from_slice(metadata_json)
+        .map_err(|_| StateError::Invalid("malformed record"))?;
     let stored_at = parse_time(&record.stored_at)
         .filter(|at| *at > UNIX_EPOCH && *at <= now + MAX_FUTURE_SKEW)
         .ok_or(StateError::Invalid(
             "stored time is missing or in the future",
         ))?;
     let image = ImageDownloadResult {
-        data: record.image.data.into(),
-        mime_type: record.image.mime_type,
+        data: Bytes::from(image_data),
+        mime_type: mime_type.trim().to_owned(),
     };
     check_image(&image)?;
     let meta = record.meta.context();

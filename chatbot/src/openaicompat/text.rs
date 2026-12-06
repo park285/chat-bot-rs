@@ -2,16 +2,20 @@
 mod tests;
 
 use serde::Deserialize;
+use serde_json::Value;
 
 use super::citations::{extract, strip_tracking_params};
 use super::error::{Error, Malformed};
 use super::meter::Receipt;
 use super::preset::{self, looks_like_tool_call_envelope, select_completion};
 use super::stream::{
-    Bounded, Envelope, Handler, MAX_TEXT_BYTES, OUTPUT_TEXT_DELTA, RESPONSE_COMPLETED, delta_text,
-    parse,
+    Bounded, EnvelopeView, Handler, MAX_TEXT_BYTES, OUTPUT_TEXT_DELTA, RESPONSE_COMPLETED,
+    delta_text, parse,
 };
-use super::wire::{Exact, OutputItem, ResponseUsage, Text, output_items, present};
+use super::wire::{
+    Checked, CheckedList, CheckedText, OutputItem, ResponseUsage, Text, deserialize_checked_list,
+    deserialize_checked_text, output_items, present,
+};
 use crate::ai::llm::OutputError;
 use crate::ai::{Citation, CompletionResult};
 
@@ -20,42 +24,61 @@ const REFUSAL: &str = "refusal";
 
 #[derive(Deserialize)]
 pub struct CompletedEvent {
-    #[serde(rename = "type", default)]
-    pub kind: Option<String>,
+    #[serde(
+        rename = "type",
+        default,
+        deserialize_with = "deserialize_checked_text"
+    )]
+    pub kind: CheckedText,
     #[serde(default)]
-    pub response: Exact<CompletedResponse>,
+    pub delta: Option<Value>,
+    #[serde(default)]
+    pub error: Option<Value>,
+    #[serde(default)]
+    pub response: Checked<CompletedResponse>,
 }
 
 #[derive(Deserialize)]
 pub struct CompletedResponse {
-    #[serde(default)]
-    pub model: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_checked_text")]
+    pub model: CheckedText,
     #[serde(default, deserialize_with = "present")]
     pub status: Option<Text>,
     #[serde(default)]
-    pub usage: Exact<ResponseUsage>,
-    #[serde(default)]
-    pub service_tier: Option<String>,
-    #[serde(default)]
-    pub output: Option<Vec<Exact<OutputItem>>>,
+    pub usage: Checked<ResponseUsage>,
+    #[serde(default, deserialize_with = "deserialize_checked_text")]
+    pub service_tier: CheckedText,
+    #[serde(default, deserialize_with = "deserialize_checked_list")]
+    pub output: CheckedList<Checked<OutputItem>>,
 }
 
 impl CompletedResponse {
     pub fn items(&self) -> Vec<&OutputItem> {
-        output_items(self.output.as_ref()).collect()
+        output_items(self.output.as_ref().map(Vec::as_slice)).collect()
+    }
+
+    pub fn has_invalid_shape(&self) -> bool {
+        self.model.is_invalid()
+            || self.service_tier.is_invalid()
+            || self.usage.is_invalid()
+            || self.output.is_invalid()
+            || self
+                .output
+                .as_ref()
+                .is_some_and(|items| items.iter().any(Checked::is_invalid))
     }
 
     pub fn capture(&self, receipt: &mut Receipt) {
         let items = self.items();
-        let usage = self.usage.0.as_ref();
+        let usage = self.usage.as_ref();
         receipt.usage = preset::token_usage(usage);
         receipt.usage_reported = preset::usage_reported(usage);
         receipt.search_requests = preset::completed_search_calls(&items);
         let (billing, unknown) =
-            preset::billing(self.service_tier.as_deref().unwrap_or_default(), &items);
+            preset::billing(self.service_tier.as_str().unwrap_or_default(), &items);
         receipt.billing = billing;
         receipt.additional_cost_unknown = unknown;
-        receipt.adopt_model(self.model.as_deref().unwrap_or_default());
+        receipt.adopt_model(self.model.as_str().unwrap_or_default());
     }
 
     pub fn completed(&self) -> bool {
@@ -86,14 +109,18 @@ impl<'r> TextStream<'r> {
         }
     }
 
-    fn completed(&mut self, payload: &[u8]) -> Result<bool, Error> {
-        let event =
-            parse::<CompletedEvent>(payload).ok_or(Error::Malformed(Malformed::Completed))?;
-        let response = event
+    fn completed(&mut self, event: CompletedEvent) -> Result<bool, Error> {
+        let Checked::Valid(response) = event
             .response
-            .0
-            .filter(|_| event.kind.as_deref() == Some(RESPONSE_COMPLETED))
-            .ok_or(Error::Malformed(Malformed::Completed))?;
+            .into_option()
+            .filter(|_| event.kind.as_str() == Some(RESPONSE_COMPLETED))
+            .map_or(Checked::Absent, Checked::Valid)
+        else {
+            return Err(Error::Malformed(Malformed::Completed));
+        };
+        if response.has_invalid_shape() {
+            return Err(Error::Malformed(Malformed::Completed));
+        }
         response.capture(self.receipt);
         if !response.completed() {
             return Err(Error::Malformed(Malformed::Completed));
@@ -154,25 +181,35 @@ pub fn validated(text: &str, searched: bool) -> Result<String, Error> {
 }
 
 impl Handler for TextStream<'_> {
+    type Packet = CompletedEvent;
+
+    fn view(packet: &Self::Packet) -> EnvelopeView<'_> {
+        EnvelopeView {
+            kind: packet.kind.as_str(),
+            delta: packet.delta.as_ref(),
+            error: packet.error.as_ref(),
+        }
+    }
+
     fn handles(&self, kind: &str) -> bool {
         matches!(kind, OUTPUT_TEXT_DELTA | RESPONSE_COMPLETED)
     }
 
-    fn handle(&mut self, kind: &str, envelope: &Envelope, payload: &[u8]) -> Result<bool, Error> {
+    fn handle(&mut self, kind: &str, packet: Self::Packet) -> Result<bool, Error> {
         if kind == RESPONSE_COMPLETED {
-            return self.completed(payload);
+            return self.completed(packet);
         }
-        self.text.push(delta_text(envelope)?)?;
+        self.text.push(delta_text(&Self::view(&packet))?)?;
         Ok(false)
     }
 
-    fn failure(&mut self, payload: &[u8]) {
-        let Some(response) = parse::<CompletedEvent>(payload).and_then(|event| event.response.0)
+    fn failure(&mut self, payload: &[u8], _code: Option<&str>) {
+        let Some(Checked::Valid(response)) = parse::<CompletedEvent>(payload).map(|e| e.response)
         else {
             return;
         };
         response.capture(self.receipt);
-        if response.output.is_none() {
+        if response.output.is_absent() {
             self.receipt.additional_cost_unknown = true;
         }
     }
