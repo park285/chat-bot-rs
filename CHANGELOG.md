@@ -6,6 +6,10 @@
 
 ## 미출시
 
+## r1.0.34 - 2026-12-08
+
+- **릴리즈 버전 범프:** `r1.0.33` 이후 추가 코드 변경 없이 요청에 따라 버전 번호를 `1.0.34`로 올렸습니다. Fallback delta: none.
+
 ## r1.0.33 - 2026-12-07
 
 - **이모티콘(`!팩콘`) SQLite 상태 DB 편입 및 핫 패스 최적화:** 호스트 파일 경로(`EMOTICON_DIR`, `/app/state/emoticons`) 의존성과 `EMOTICON_WORK` 오프로드 스레드 풀을 제거하고, `0005_emoticon_packs.sql` 마이그레이션(`STRICT, WITHOUT ROWID` 메타데이터 테이블 + 콘텐츠 주소 지정 `emoticon_blobs` + `idx_emoticon_items_blob`)으로 이모티콘 데이터를 `chatbotrs-state.db`에 일원화했습니다. 적재 시 사전 트랜스코딩(`transcode::smaller`, APNG `acTL` 보존)으로 정본 127장 용량을 15MB → 3.89MB로 절감하고, zero-`unsafe` O(1) SIEVE 캐시·`AtomicU64` 리비전 확인·단일 읽기 스냅샷(`unchecked_transaction`)·취소 안전 Async SingleFlight·사전 포맷팅 캐시·라이브 동기화 중 `MissingBlob` 자동 리로드 재시도를 적용했습니다. `chat-bot sync-emoticons` 서브커맨드와 `chatbotrs-redeploy.sh --emoticons-dir`(심볼릭 링크·비일반 파일 사전 차단, `cp -RP`, 최소 권한, 시그널 정리 트랩)을 추가했습니다. Fallback delta: none.
@@ -17,7 +21,3 @@
 - **오류 체인 보존 및 `thiserror::Error` 전환:** `workerbudget`·`bot/service`·`irisreply/transport`·`draw/controller/admit`·`runtime/error`·`stock/render`·`question/pruner`에서 문자열 평탄화를 제거해 타입화된 `Error::source()` 체인을 보존했고, 호환 오류 타입을 `#[derive(thiserror::Error)]`로 전환하면서 `valkey::ConfigError` 접두사·`ai::transport::ClientError` 중복 방지·`StageError` 이중 실패 포맷 계약을 맞췄습니다. Fallback delta: none.
 - **도메인 뉴타입 도입 및 빈 문자열 센티널 제거:** `SessionId`·`RoomId`·`UserId`·`ThreadId`를 `admin::Target`·`chatstats::Scope`·`quota::DrawRequest` 경계에 적용하고, `image_model`·`MessageContext` 스레드 키·`irisreply::identity`·`StatusError`·`tossinvest::ApiError`·`load_session_target`·`Reply::columns`의 빈 문자열 센티널을 `Option`으로 치환했습니다. Fallback delta: none.
 - **`Default` 초기화 축소 및 기간 유틸리티 정리:** 무효 센티널을 생성하던 프로덕션 `Default` 구현을 제거하거나 `#[cfg_attr(test, derive(Default))]`로 제한하고 `MessageContext::with_scope`·`ReplyPolicy::new` 등 명시 생성자로 전환했으며, `platform/duration.rs`에 `parse_non_negative`를 추가하고 외부 계약이 없는 내부 로그 출력만 표준 `Duration` 형식으로 정리했습니다(`platform/numeric.rs` 계약 보존). Fallback delta: none.
-
-## r1.0.31 - 2026-12-07
-
-- **`iris-shared-envutil 0.2.1` 갱신으로 `0440`·`0640` 그룹 읽기 시크릿 파일 수용 복구:** `shared-rs` `v0.2.1`(`envutil::secret::check` `0o7137` 권한 마스크)을 반영해 `0400`·`0600`뿐 아니라 `root:chatbotrs-runtime` `0440`·`0640` 시크릿 파일 계약도 정상 수용하도록 복구했습니다. Fallback delta: none.
