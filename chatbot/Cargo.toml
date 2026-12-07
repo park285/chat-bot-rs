@@ -24,17 +24,17 @@ name = "tossinvest-openapi-check"
 path = "src/bin/tossinvest-openapi-check/main.rs"
 
 [dependencies]
-aws-lc-rs = { version = "1.18.1", default-features = false, features = ["aws-lc-sys"] }
+aws-lc-rs = { version = "1.19.0", default-features = false, features = ["aws-lc-sys"] }
 base64ct = { version = "1.8.3", features = ["alloc"] }
 envutil = { package = "iris-shared-envutil", version = "0.2.1" }
 flate2 = "1.1.11"
 google-cloud-auth = { version = "1.19.0", default-features = false, features = ["default-rustls-provider"] }
 healthprobe = { package = "iris-shared-healthprobe", version = "0.3.0" }
 html5ever = "0.40.1"
-http = "1.5.0"
+http = "1.6.0"
 http-body-util = "0.1.5"
 httputil = { package = "iris-shared-httputil", version = "0.2.0" }
-hyper = { version = "1.12.0", default-features = false, features = ["http1", "server"] }
+hyper = { version = "1.13.0", default-features = false, features = ["http1", "server"] }
 hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
 icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 iris-client = { package = "iris-client-rs", version = "0.3.0" }
@@ -44,7 +44,7 @@ jsonv = { package = "iris-shared-jsonv", version = "0.2.0" }
 kakaoformat = { package = "iris-shared-kakaoformat", version = "0.2.0" }
 logging = { package = "iris-shared-logging", version = "0.2.1" }
 markup5ever_rcdom = "0.40.1"
-redis = { version = "1.8.3", default-features = false, features = ["connection-manager", "tokio-rustls-comp"] }
+redis = { version = "1.8.4", default-features = false, features = ["connection-manager", "tokio-rustls-comp"] }
 regex = "1.13.2"
 regex-automata = "0.4.19"
 regex-syntax = "0.8.12"
@@ -53,7 +53,7 @@ rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs
 ryu = "1.0.23"
 skrifa = { version = "0.50.0", default-features = false, features = ["std"] }
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 sqlitedb = { package = "iris-shared-sqlitedb", version = "0.2.0" }
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting", "parsing"] }
