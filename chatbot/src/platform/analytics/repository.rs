@@ -1,10 +1,10 @@
-use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use sqlitedb::rusqlite::{self, Connection, params};
 use sqlitedb::{WriteError, WriteOptions};
+use thiserror::Error;
 use tokio::time::Instant;
 use uuid::Uuid;
 
@@ -313,73 +313,32 @@ fn is_observation_id(id: &str) -> bool {
     Uuid::parse_str(id).is_ok() && (!urn || id.starts_with(URN_PREFIX))
 }
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum RecordError {
+    #[error("analytics observation is invalid")]
     Invalid,
-    Billing(serde_json::Error),
-    Write(WriteError<rusqlite::Error>),
+    #[error("encode analytics billing")]
+    Billing(#[source] serde_json::Error),
+    #[error("insert observation")]
+    Write(#[source] WriteError<rusqlite::Error>),
 }
 
-impl fmt::Display for RecordError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Invalid => formatter.write_str("analytics observation is invalid"),
-            Self::Billing(_) => formatter.write_str("encode analytics billing"),
-            Self::Write(_) => formatter.write_str("insert observation"),
-        }
-    }
-}
-
-impl std::error::Error for RecordError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Invalid => None,
-            Self::Billing(source) => Some(source),
-            Self::Write(source) => Some(source),
-        }
-    }
-}
-
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum ReadError {
-    Unavailable(sqlitedb::Error),
-    Sql(&'static str, rusqlite::Error),
+    #[error("read admin analytics")]
+    Unavailable(#[from] sqlitedb::Error),
+    #[error("read admin analytics: {0}")]
+    Sql(&'static str, #[source] rusqlite::Error),
+    #[error("read admin analytics: deadline expired")]
     Expired,
-    Aggregate(AggregateError),
+    #[error("aggregate admin analytics")]
+    Aggregate(#[source] AggregateError),
+    #[error("analytics exceeds display limits")]
     DisplayLimits,
 }
 
 impl ReadError {
     fn sql(action: &'static str) -> impl FnOnce(rusqlite::Error) -> Self {
         move |source| Self::Sql(action, source)
-    }
-}
-
-impl From<sqlitedb::Error> for ReadError {
-    fn from(source: sqlitedb::Error) -> Self {
-        Self::Unavailable(source)
-    }
-}
-
-impl fmt::Display for ReadError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Unavailable(_) => formatter.write_str("read admin analytics"),
-            Self::Sql(action, _) => write!(formatter, "read admin analytics: {action}"),
-            Self::Expired => formatter.write_str("read admin analytics: deadline expired"),
-            Self::Aggregate(_) => formatter.write_str("aggregate admin analytics"),
-            Self::DisplayLimits => formatter.write_str("analytics exceeds display limits"),
-        }
-    }
-}
-
-impl std::error::Error for ReadError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Unavailable(source) => Some(source),
-            Self::Sql(_, source) => Some(source),
-            Self::Aggregate(source) => Some(source),
-            Self::Expired | Self::DisplayLimits => None,
-        }
     }
 }

@@ -1,5 +1,6 @@
 use std::collections::HashSet;
-use std::fmt;
+
+use thiserror::Error;
 
 use super::memtypes::{CanonicalState, GoalPatch, Patch, PatchItem, Turn};
 use super::rank::{
@@ -14,24 +15,15 @@ pub const MAX_PATCH_SUMMARY_BYTES: usize = 6000;
 pub const MAX_PATCH_ITEMS_PER_SECTION: usize = 64;
 pub const MAX_EVIDENCE_TURN_IDS: usize = 32;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum PatchError {
+    #[error("invalid patch schema")]
     Schema,
+    #[error("invalid patch evidence")]
     Evidence,
+    #[error("invalid patch target")]
     Target,
 }
-
-impl fmt::Display for PatchError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Schema => "invalid patch schema",
-            Self::Evidence => "invalid patch evidence",
-            Self::Target => "invalid patch target",
-        })
-    }
-}
-
-impl std::error::Error for PatchError {}
 
 pub fn validate_patch(
     patch: &Patch,

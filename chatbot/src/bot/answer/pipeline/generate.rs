@@ -236,11 +236,12 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
         images: Vec<InputImage>,
     ) -> Result<Generated, GenerationFailure> {
         let settings = &self.controller.settings;
-        let model = if settings.image_model.is_empty() {
-            &settings.chat_model
-        } else {
-            &settings.image_model
-        };
+        let model = settings
+            .image_model
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(&settings.chat_model);
         let mut request = self.request(messages, model);
         request.input_images = images;
         self.complete_question(&mut request, Vec::new(), Steps::default())

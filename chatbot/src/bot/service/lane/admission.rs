@@ -1,38 +1,25 @@
 use std::collections::BTreeMap;
-use std::fmt;
 use std::time::Duration;
 
+use thiserror::Error;
 use tokio::time::Instant;
 use workercontract::{MAX_CONFIGURED_WORKERS, MAX_QUEUE_CAPACITY_ITEMS};
 
 use super::LaneSettings;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum SettingsError {
+    #[error("managed worker pool: workers must be in 1..4096")]
     Workers,
+    #[error("managed worker pool: queue size must be in 1..1048576")]
     QueueCapacity,
+    #[error("managed worker pool: finalize timeout must be positive")]
     CleanupTimeout,
+    #[error("managed worker pool: finalize concurrency must be in 1..4096")]
     FinalizeConcurrency,
+    #[error("managed worker pool: finalize queue size must be in finalize concurrency..1048576")]
     FinalizeCapacity,
 }
-
-impl fmt::Display for SettingsError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Workers => "managed worker pool: workers must be in 1..4096",
-            Self::QueueCapacity => "managed worker pool: queue size must be in 1..1048576",
-            Self::CleanupTimeout => "managed worker pool: finalize timeout must be positive",
-            Self::FinalizeConcurrency => {
-                "managed worker pool: finalize concurrency must be in 1..4096"
-            }
-            Self::FinalizeCapacity => {
-                "managed worker pool: finalize queue size must be in finalize concurrency..1048576"
-            }
-        })
-    }
-}
-
-impl std::error::Error for SettingsError {}
 
 impl LaneSettings {
     pub fn validate(&self) -> Result<(), SettingsError> {

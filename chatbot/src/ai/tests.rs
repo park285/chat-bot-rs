@@ -258,10 +258,10 @@ fn status_error_keeps_only_token_metadata() {
     let safe = StatusError {
         operation: "input token".to_owned(),
         status: 400,
-        code: "unknown_parameter".to_owned(),
-        error_type: "invalid_request_error".to_owned(),
-        param: "input[0].content".to_owned(),
-        request_id: "req_011CS".to_owned(),
+        code: Some("unknown_parameter".to_owned()),
+        error_type: Some("invalid_request_error".to_owned()),
+        param: Some("input[0].content".to_owned()),
+        request_id: Some("req_011CS".to_owned()),
         retry_after: None,
         failure: None,
     };
@@ -275,10 +275,10 @@ fn status_error_keeps_only_token_metadata() {
     let leaky = StatusError {
         operation: "claude".to_owned(),
         status: 429,
-        code: "unknown parameter".to_owned(),
-        error_type: "echo user prompt secret".to_owned(),
-        param: "제1원리".to_owned(),
-        request_id: "a".repeat(65),
+        code: Some("unknown parameter".to_owned()),
+        error_type: Some("echo user prompt secret".to_owned()),
+        param: Some("제1원리".to_owned()),
+        request_id: Some("a".repeat(65)),
         retry_after: None,
         failure: None,
     };

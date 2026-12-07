@@ -2,10 +2,10 @@ mod admission;
 #[cfg(test)]
 mod tests;
 
-use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use thiserror::Error;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until, timeout_at};
@@ -37,22 +37,11 @@ pub struct LaneSettings {
     pub finalize_capacity: usize,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[error("stop {lane} pool: close deadline exceeded")]
 pub struct CloseError {
     pub lane: &'static str,
 }
-
-impl fmt::Display for CloseError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "stop {} pool: close deadline exceeded",
-            self.lane
-        )
-    }
-}
-
-impl std::error::Error for CloseError {}
 
 #[derive(Clone)]
 pub struct Lane(Arc<Shared>);

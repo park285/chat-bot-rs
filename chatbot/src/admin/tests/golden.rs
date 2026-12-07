@@ -2,7 +2,7 @@ use serde_json::Value;
 
 use super::super::{
     DependencySnapshot, DependencyStatus, Paging, Principal, Role, RuntimeSummary, Since, Target,
-    preview_text, render_session_chat, render_status_chat,
+    preview_text, render_session_chat, render_session_chat_fields, render_status_chat,
 };
 use super::support::{Fake, SessionFault, TOKEN, handler, turn};
 use crate::session::{Session, Turn};
@@ -197,7 +197,13 @@ fn observed(response: &http::Response<tokio_util::bytes::Bytes>) -> Value {
 fn reset_rows(resets: &[Target]) -> Value {
     resets
         .iter()
-        .map(|target| serde_json::json!([target.room_id, target.thread_id, target.user_id]))
+        .map(|target| {
+            serde_json::json!([
+                target.room_id.as_str(),
+                target.thread_id_str(),
+                target.user_id.as_str()
+            ])
+        })
         .collect()
 }
 
@@ -255,20 +261,18 @@ fn session_render_golden_cases_replay() {
             offset: usize::try_from(case["offset"].as_u64().expect("offset")).expect("offset"),
             since: (!since.is_empty()).then(|| Since::parse(since).expect("since")),
         };
-        let target = Target {
-            room_id: text(&case["room"]).to_owned(),
-            thread_id: text(&case["thread"]).to_owned(),
-            user_id: text(&case["user"]).to_owned(),
-        };
+        let room = text(&case["room"]);
+        let thread = text(&case["thread"]);
+        let user = text(&case["user"]);
         let session = Session {
             summary: String::new(),
             turns,
         };
-        assert_eq!(
-            render_session_chat(&target, &session, &paging),
-            text(&case["expect"]),
-            "{case}"
+        let actual = Target::parse(room, thread, user).map_or_else(
+            || render_session_chat_fields([room, thread, user], &session, &paging),
+            |target| render_session_chat(&target, &session, &paging),
         );
+        assert_eq!(actual, text(&case["expect"]), "{case}");
     }
 }
 

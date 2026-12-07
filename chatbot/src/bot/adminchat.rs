@@ -11,7 +11,7 @@ use crate::admin::{
     StatusSource, Target, render_session_chat, render_status_chat,
 };
 use crate::bot::parse::{AdminAction, AdminCommand};
-use crate::bot::types::{MessageContext, PolicyReplier, ReplyPolicy};
+use crate::bot::types::{MessageContext, PolicyReplier, ReplyPolicy, RoomId, ThreadId, UserId};
 use crate::messages::Catalog;
 use crate::platform::digest::log_ref;
 use failure::Failure;
@@ -97,10 +97,7 @@ impl<R: Runtime> Controller<R> {
                 (reply, "send_admin_failure_message_failed")
             }
         };
-        let policy = ReplyPolicy {
-            failure_log,
-            ..ReplyPolicy::default()
-        };
+        let policy = ReplyPolicy::new(failure_log);
         self.runtime
             .send_reply_with_policy(context, &message, policy)
             .await;
@@ -142,24 +139,24 @@ impl<R: Runtime> Controller<R> {
     }
 
     async fn session(&self, command: &AdminCommand<'_>) -> Result<String, Failure> {
-        let room_id = lookup(command, "roomId", 0);
-        if room_id.is_empty() {
+        let Some(room_id) = RoomId::parse(lookup(command, "roomId", 0)) else {
             return Err(Failure::Invalid("roomId is required"));
-        }
-        let paging = paging(command)?;
-        let target = Target {
-            room_id: room_id.to_owned(),
-            thread_id: option(command, "threadId").to_owned(),
-            user_id: option(command, "userId").to_owned(),
         };
-        if target.user_id.is_empty() {
+        let paging = paging(command)?;
+        let Some(user_id) = UserId::parse(option(command, "userId")) else {
             return Err(Failure::UserRequired);
-        }
+        };
+        let target = Target {
+            room_id,
+            thread_id: ThreadId::parse(option(command, "threadId")),
+            user_id,
+        };
         let session = self
             .runtime
             .load_session_target(&target)
             .await
-            .map_err(Failure::SessionLoad)?;
+            .map_err(Failure::SessionLoad)?
+            .unwrap_or_default();
         Ok(render_session_chat(&target, &session, &paging))
     }
 
@@ -171,18 +168,17 @@ impl<R: Runtime> Controller<R> {
         if !principal.role.allows(Role::Operator) {
             return Err(Failure::Forbidden);
         }
-        let room_id = lookup(command, "roomId", 0);
-        if room_id.is_empty() {
+        let Some(room_id) = RoomId::parse(lookup(command, "roomId", 0)) else {
             return Err(Failure::Invalid("roomId is required"));
-        }
-        let target = Target {
-            room_id: room_id.to_owned(),
-            thread_id: lookup(command, "threadId", 1).to_owned(),
-            user_id: lookup(command, "userId", 2).to_owned(),
         };
-        if target.user_id.is_empty() {
+        let Some(user_id) = UserId::parse(lookup(command, "userId", 2)) else {
             return Err(Failure::UserRequired);
-        }
+        };
+        let target = Target {
+            room_id,
+            thread_id: ThreadId::parse(lookup(command, "threadId", 1)),
+            user_id,
+        };
         self.runtime
             .reset_session_target(&target)
             .await
@@ -190,7 +186,9 @@ impl<R: Runtime> Controller<R> {
         self.record_reset(principal, &target).await;
         Ok(format!(
             "세션 리셋 완료: room={} thread={} user={}",
-            target.room_id, target.thread_id, target.user_id
+            target.room_id,
+            target.thread_id_str(),
+            target.user_id
         ))
     }
 
@@ -198,9 +196,9 @@ impl<R: Runtime> Controller<R> {
         let event = audit::Event {
             action: "session_reset".to_owned(),
             admin_user_id: principal.user_id.clone(),
-            room_id: target.room_id.clone(),
-            thread_id: target.thread_id.clone(),
-            user_id: target.user_id.clone(),
+            room_id: target.room_id.as_str().to_owned(),
+            thread_id: target.thread_id_str().to_owned(),
+            user_id: target.user_id.as_str().to_owned(),
         };
         if let Err(error) = self.runtime.append_audit(event).await {
             tracing::warn!(

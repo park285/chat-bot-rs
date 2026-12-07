@@ -2,7 +2,6 @@ mod dns;
 #[cfg(test)]
 mod tests;
 
-use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,6 +9,7 @@ use reqwest::header::CONTENT_TYPE;
 use reqwest::redirect::Policy;
 use reqwest::tls::Version;
 use reqwest::{Client, StatusCode, Url};
+use thiserror::Error;
 use tokio_util::bytes::Bytes;
 use url::{Host, ParseError};
 
@@ -68,94 +68,47 @@ impl Default for DownloadLimit {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum UrlError {
+    #[error("parse image url: invalid URL")]
     Invalid,
+    #[error("image download requires https")]
     NotHttps,
+    #[error("image download url must not carry credentials")]
     Credentials,
+    #[error("image download host not allowed: {0}")]
     HostDenied(String),
 }
 
-impl fmt::Display for UrlError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Invalid => formatter.write_str("parse image url: invalid URL"),
-            Self::NotHttps => formatter.write_str("image download requires https"),
-            Self::Credentials => {
-                formatter.write_str("image download url must not carry credentials")
-            }
-            Self::HostDenied(host) => write!(formatter, "image download host not allowed: {host}"),
-        }
-    }
-}
-
-impl std::error::Error for UrlError {}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error("image download unexpected content type: {0}")]
 pub struct ContentTypeError(pub String);
 
-impl fmt::Display for ContentTypeError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "image download unexpected content type: {}",
-            self.0
-        )
-    }
-}
-
-impl std::error::Error for ContentTypeError {}
-
-#[derive(Debug)]
+#[derive(Debug, Error)]
+#[error("build media HTTP client: {0}")]
 pub struct ClientError(reqwest::Error);
 
-impl fmt::Display for ClientError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "build media HTTP client: {}", self.0)
-    }
-}
-
-impl std::error::Error for ClientError {}
-
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum DownloadError<E> {
-    Url(UrlError),
+    #[error("validate image url")]
+    Url(#[source] UrlError),
+    #[error("{}", REDIRECT_REFUSED)]
     Redirect,
-    Request(reqwest::Error),
+    #[error("download image")]
+    Request(#[source] reqwest::Error),
+    #[error("download image status {0}")]
     Status(u16),
+    #[error("image exceeds {limit} bytes")]
     TooLarge { limit: usize },
-    Body(reqwest::Error),
-    ContentType(E),
+    #[error("read image body")]
+    Body(#[source] reqwest::Error),
+    #[error("resolve image content type")]
+    ContentType(#[source] E),
 }
 
 impl<E> DownloadError<E> {
     pub fn is_timeout(&self) -> bool {
         matches!(self, Self::Request(source) | Self::Body(source) if source.is_timeout())
-    }
-}
-
-impl<E: fmt::Display> fmt::Display for DownloadError<E> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Url(_) => formatter.write_str("validate image url"),
-            Self::Redirect => formatter.write_str(REDIRECT_REFUSED),
-            Self::Request(_) => formatter.write_str("download image"),
-            Self::Status(status) => write!(formatter, "download image status {status}"),
-            Self::TooLarge { limit } => write!(formatter, "image exceeds {limit} bytes"),
-            Self::Body(_) => formatter.write_str("read image body"),
-            Self::ContentType(_) => formatter.write_str("resolve image content type"),
-        }
-    }
-}
-
-impl<E: std::error::Error + 'static> std::error::Error for DownloadError<E> {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Url(source) => Some(source),
-            Self::Request(source) | Self::Body(source) => Some(source),
-            Self::ContentType(source) => Some(source),
-            Self::Redirect | Self::Status(_) | Self::TooLarge { .. } => None,
-        }
     }
 }
 

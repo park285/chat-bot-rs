@@ -1,6 +1,7 @@
-use std::fmt;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
+
+use thiserror::Error;
 
 use reqwest::StatusCode;
 use reqwest::header::{HeaderMap, RETRY_AFTER};
@@ -12,22 +13,11 @@ pub(super) const MAX_COOLDOWN: Duration = Duration::from_hours(1);
 pub(super) const MAX_WAIT: Duration = Duration::from_secs(60);
 const DEFAULT_RATE_LIMIT_COOLDOWN: Duration = Duration::from_secs(1);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[error("rate limit cooldown of {wait:?} exceeds the {MAX_WAIT:?} wait budget")]
 pub struct Throttled {
     pub wait: Duration,
 }
-
-impl fmt::Display for Throttled {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "rate limit cooldown of {:?} exceeds the {:?} wait budget",
-            self.wait, MAX_WAIT
-        )
-    }
-}
-
-impl std::error::Error for Throttled {}
 
 #[derive(Debug)]
 pub(super) struct Limiter {

@@ -1,8 +1,8 @@
-use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Map, Value};
+use thiserror::Error;
 use tokio::time::Instant;
 
 use super::codec::{MAX_PATCH_OUTPUT_BYTES, PatchDecodeError, decode_patch, encode};
@@ -20,44 +20,22 @@ pub const PATCH_SCHEMA_JSON: &str = include_str!("prompts/session_memory_patch_s
 pub const PATCH_RESPONSE_FORMAT: &str = "session_memory_patch";
 pub const PATCH_OPERATION: &str = "context_memory";
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum PatchGenerationError {
-    Schema(serde_json::Error),
-    Protection(ProtectionError),
-    Encode(serde_json::Error),
-    Prompt(TemplateError),
-    Generation(GenerationError),
+    #[error("decode patch schema")]
+    Schema(#[source] serde_json::Error),
+    #[error("create patch generation protection")]
+    Protection(#[source] ProtectionError),
+    #[error("build patch prompt data")]
+    Encode(#[source] serde_json::Error),
+    #[error("render patch user prompt")]
+    Prompt(#[source] TemplateError),
+    #[error("complete patch generation")]
+    Generation(#[source] GenerationError),
+    #[error("validate patch generation output: protected instructions")]
     Restricted,
-    Decode(PatchDecodeError),
-}
-
-impl fmt::Display for PatchGenerationError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Schema(_) => formatter.write_str("decode patch schema"),
-            Self::Protection(_) => formatter.write_str("create patch generation protection"),
-            Self::Encode(_) => formatter.write_str("build patch prompt data"),
-            Self::Prompt(_) => formatter.write_str("render patch user prompt"),
-            Self::Generation(_) => formatter.write_str("complete patch generation"),
-            Self::Restricted => {
-                formatter.write_str("validate patch generation output: protected instructions")
-            }
-            Self::Decode(_) => formatter.write_str("decode patch generation output"),
-        }
-    }
-}
-
-impl std::error::Error for PatchGenerationError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Schema(source) | Self::Encode(source) => Some(source),
-            Self::Protection(source) => Some(source),
-            Self::Prompt(source) => Some(source),
-            Self::Generation(source) => Some(source),
-            Self::Decode(source) => Some(source),
-            Self::Restricted => None,
-        }
-    }
+    #[error("decode patch generation output")]
+    Decode(#[source] PatchDecodeError),
 }
 
 #[derive(Clone, Copy)]

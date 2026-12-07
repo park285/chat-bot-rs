@@ -1,4 +1,4 @@
-use std::fmt;
+use thiserror::Error;
 
 use crate::ai::{Message, Role};
 use crate::platform::outputguard::{InvalidProtectedTexts, ProtectedGuard, Restricted};
@@ -9,34 +9,14 @@ pub struct GenerationProtection {
     protected_text_count: usize,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum ProtectionError {
+    #[error("generation protection unavailable: no system or developer instructions")]
     NoInstructions,
-    InvalidInstructions(InvalidProtectedTexts),
+    #[error("generation protection unavailable")]
+    InvalidInstructions(#[source] InvalidProtectedTexts),
+    #[error("generation protection work canceled")]
     Canceled,
-}
-
-impl fmt::Display for ProtectionError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NoInstructions => formatter.write_str(
-                "generation protection unavailable: no system or developer instructions",
-            ),
-            Self::InvalidInstructions(_) => {
-                formatter.write_str("generation protection unavailable")
-            }
-            Self::Canceled => formatter.write_str("generation protection work canceled"),
-        }
-    }
-}
-
-impl std::error::Error for ProtectionError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::NoInstructions | Self::Canceled => None,
-            Self::InvalidInstructions(source) => Some(source),
-        }
-    }
 }
 
 impl GenerationProtection {

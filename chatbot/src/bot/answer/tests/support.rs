@@ -557,7 +557,7 @@ pub fn settings() -> Settings {
         append_timeout: Duration::from_secs(5),
         image_vision_min_budget: Duration::ZERO,
         chat_model: CHAT_MODEL.to_owned(),
-        image_model: IMAGE_MODEL.to_owned(),
+        image_model: Some(IMAGE_MODEL.to_owned()),
         native_web_search: false,
         response_schema: schema,
     }

@@ -1,26 +1,38 @@
-use std::fmt;
-
 use sqlitedb::{WriteError, rusqlite};
+use thiserror::Error as DeriveError;
 
 use crate::bot::types::LockScope;
 use crate::bot::usage;
 use crate::session::{SessionError, SessionIdError};
 
-#[derive(Debug)]
+#[derive(Debug, DeriveError)]
 pub enum Error {
-    Session(SessionError),
-    Replies(usage::Error),
-    SessionId(SessionIdError),
+    #[error("managed session")]
+    Session(#[from] SessionError),
+    #[error("session reply guard")]
+    Replies(#[from] usage::Error),
+    #[error("create session id")]
+    SessionId(#[source] SessionIdError),
+    #[error("resolve active session: metadata scope mismatch")]
     ScopeMismatch,
+    #[error("resolve active session: exact metadata thread mismatch")]
     ExactThreadMismatch,
+    #[error("session max count reached: max={0}")]
     MaxCount(usize),
+    #[error("resolve question session: inbound thread and root identity are unavailable")]
     MissingThreadIdentity,
+    #[error("session target room is required")]
     TargetRoomRequired,
+    #[error("session target user is required")]
     TargetUserRequired,
+    #[error("session target busy: {0} lock")]
     TargetBusy(LockScope),
-    Database(sqlitedb::Error),
+    #[error("session write")]
+    Database(#[source] sqlitedb::Error),
+    #[error("session write deadline expired")]
     Expired,
-    CommitUnknown(rusqlite::Error),
+    #[error("session commit outcome unknown")]
+    CommitUnknown(#[source] rusqlite::Error),
 }
 
 impl Error {
@@ -34,57 +46,6 @@ impl Error {
             }
             WriteError::Aborted(source) => source,
             WriteError::CommitUnknown(source) => Self::CommitUnknown(source),
-        }
-    }
-}
-
-impl From<SessionError> for Error {
-    fn from(source: SessionError) -> Self {
-        Self::Session(source)
-    }
-}
-
-impl From<usage::Error> for Error {
-    fn from(source: usage::Error) -> Self {
-        Self::Replies(source)
-    }
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Session(_) => formatter.write_str("managed session"),
-            Self::Replies(_) => formatter.write_str("session reply guard"),
-            Self::SessionId(_) => formatter.write_str("create session id"),
-            Self::ScopeMismatch => {
-                formatter.write_str("resolve active session: metadata scope mismatch")
-            }
-            Self::ExactThreadMismatch => {
-                formatter.write_str("resolve active session: exact metadata thread mismatch")
-            }
-            Self::MaxCount(max) => write!(formatter, "session max count reached: max={max}"),
-            Self::MissingThreadIdentity => formatter.write_str(
-                "resolve question session: inbound thread and root identity are unavailable",
-            ),
-            Self::TargetRoomRequired => formatter.write_str("session target room is required"),
-            Self::TargetUserRequired => formatter.write_str("session target user is required"),
-            Self::TargetBusy(scope) => write!(formatter, "session target busy: {scope} lock"),
-            Self::Database(_) => formatter.write_str("session write"),
-            Self::Expired => formatter.write_str("session write deadline expired"),
-            Self::CommitUnknown(_) => formatter.write_str("session commit outcome unknown"),
-        }
-    }
-}
-
-impl std::error::Error for Error {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Session(source) => Some(source),
-            Self::Replies(source) => Some(source),
-            Self::SessionId(source) => Some(source),
-            Self::Database(source) => Some(source),
-            Self::CommitUnknown(source) => Some(source),
-            _ => None,
         }
     }
 }

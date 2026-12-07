@@ -31,9 +31,9 @@ use crate::bot::sessioncmd::{self, Limits};
 use crate::bot::types::normalize_string_set;
 use crate::bot::usage;
 use crate::config::{self, Config, WebSearch as SearchMode};
-use crate::platform::errorchain::Chain;
 use crate::platform::promptguard::BlockingGuard;
 use crate::platform::ttlwindow::ValkeyStore;
+use crate::runtime::error::StageError;
 use crate::runtime::{Assets, Clients, WebSearch};
 use crate::session::{
     self, Catalog as SessionCatalog, CompactionSettings, MemoryOptions, MetadataRepo,
@@ -50,8 +50,11 @@ pub(super) struct Builder<'a> {
     guard: BlockingGuard,
 }
 
-fn created(error: &dyn std::fmt::Display) -> String {
-    format!("build bot core: create bot service: {error}")
+fn created<E: std::error::Error + Send + Sync + 'static>(error: E) -> StageError {
+    StageError::wrap(
+        "build bot core",
+        StageError::wrap("create bot service", error),
+    )
 }
 
 impl<'a> Builder<'a> {
@@ -85,7 +88,7 @@ impl<'a> Builder<'a> {
         Arc::clone(&self.foundation.db)
     }
 
-    pub(super) fn memory(&self) -> Result<session::Store, String> {
+    pub(super) fn memory(&self) -> Result<session::Store, StageError> {
         let config = self.config();
         let options = MemoryOptions {
             generator: Some(Arc::clone(&self.clients.generator)),
@@ -100,9 +103,9 @@ impl<'a> Builder<'a> {
             compaction: CompactionSettings::from(&config.workers.compaction),
         };
         session::Store::start(self.db(), config.session.ttl, options).map_err(|error| {
-            format!(
-                "build bot core: configure session compaction worker: {error}",
-                error = Chain(&error)
+            StageError::wrap(
+                "build bot core",
+                StageError::wrap("configure session compaction worker", error),
             )
         })
     }
@@ -111,7 +114,7 @@ impl<'a> Builder<'a> {
         &self,
         mut loaded: Loaded,
         memory: &session::Store,
-    ) -> Result<Service<Bot>, String> {
+    ) -> Result<Service<Bot>, StageError> {
         let options = self.options(std::mem::take(&mut loaded.schema));
         let attached = Attached {
             mention_repository: options.mention_inbox,
@@ -120,7 +123,7 @@ impl<'a> Builder<'a> {
         };
         options
             .validate(attached)
-            .map_err(|error| created(&Chain(&StartError::Options(error))))?;
+            .map_err(|error| created(StartError::Options(error)))?;
         let metadata = Arc::new(MetadataRepo::new(self.db()));
         let quota = self.quota();
         let wiring = self.wiring(self.stores(memory, &metadata, quota.clone()))?;
@@ -129,7 +132,7 @@ impl<'a> Builder<'a> {
             metadata,
         };
         let parts = self.parts(loaded, memory, quota.as_ref())?;
-        Service::start(wiring, parts, options).map_err(|error| created(&Chain(&error)))
+        Service::start(wiring, parts, options).map_err(created)
     }
 
     fn options(&self, schema: Map<String, Value>) -> Options {
@@ -162,7 +165,13 @@ impl<'a> Builder<'a> {
             append_timeout: config.session.append_timeout,
             image_vision_min_budget: config.image.vision_min_budget,
             chat_model: config.ai.chat_model.clone(),
-            image_model: config.image.vision_model.clone().unwrap_or_default(),
+            image_model: config
+                .image
+                .vision_model
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned),
             native_web_search: matches!(self.clients.web_search, WebSearch::Native),
             response_schema: schema,
         }
@@ -230,13 +239,13 @@ impl<'a> Builder<'a> {
         ValkeyStore::new(self.foundation.valkey.connection())
     }
 
-    fn wiring(&self, stores: Stores) -> Result<Wiring<Bot>, String> {
+    fn wiring(&self, stores: Stores) -> Result<Wiring<Bot>, StageError> {
         let config = self.config();
         let (access, quota) = (&config.access, &config.image.quota);
         let media = ImageDownloader::new().map_err(|error| {
-            format!(
-                "build bot core: create image downloader: {error}",
-                error = Chain(&error)
+            StageError::wrap(
+                "build bot core",
+                StageError::wrap("create image downloader", error),
             )
         })?;
         Ok(Wiring {
@@ -262,7 +271,7 @@ impl<'a> Builder<'a> {
         loaded: Loaded,
         memory: SessionMemory,
         quota: Option<&Arc<Enforcer>>,
-    ) -> Result<Parts<Bot>, String> {
+    ) -> Result<Parts<Bot>, StageError> {
         Ok(Parts {
             answer: self.answer(loaded.composer, loaded.renderer, memory),
             draw: self.drawing(loaded.creator, quota),
@@ -320,11 +329,13 @@ impl<'a> Builder<'a> {
         })
     }
 
-    fn summarizer(&self) -> Result<Summarizer, String> {
+    fn summarizer(&self) -> Result<Summarizer, StageError> {
         let config = self.config();
         let pool = &config.workers.summary;
         let limits = JobLimits::new(pool.attempt_timeout, pool.max_queue_age).ok_or_else(|| {
-            created(&"validate service options: validate worker options: summary job timeout and max queue age must be positive and bounded")
+            created(StageError::leaf(
+                "validate service options: validate worker options: summary job timeout and max queue age must be positive and bounded",
+            ))
         })?;
         Ok(Summarizer {
             generator: Arc::clone(&self.clients.generator),
@@ -373,12 +384,12 @@ impl<'a> Builder<'a> {
         })
     }
 
-    fn retention(&self) -> Result<Arc<Retention>, String> {
+    fn retention(&self) -> Result<Arc<Retention>, StageError> {
         let usage = &self.config().ai_usage;
         let policy = Policy::new(usage.retention_days, usage.prune_timeout).map_err(|error| {
-            created(&format!(
-                "validate service options: validate worker options: {error}",
-                error = Chain(&error)
+            created(StageError::wrap(
+                "validate service options",
+                StageError::wrap("validate worker options", error),
             ))
         })?;
         let observer: Arc<dyn SaturationObserver> = self.foundation.metrics.clone();

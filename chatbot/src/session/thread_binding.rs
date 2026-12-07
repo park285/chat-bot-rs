@@ -14,7 +14,7 @@ use crate::storage::statedb::{Tx, unix_ms};
 
 pub const THREAD_BINDINGS_PER_OWNER: i64 = 200;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThreadBinding {
     pub room_id: String,
     pub user_id: String,

@@ -61,10 +61,7 @@ impl<R: Runtime> Controller<R> {
     }
 
     async fn reply(&self, context: &MessageContext, message: &str, failure_log: &'static str) {
-        let policy = ReplyPolicy {
-            failure_log,
-            ..ReplyPolicy::default()
-        };
+        let policy = ReplyPolicy::new(failure_log);
         self.runtime
             .send_reply_with_policy(context, message, policy)
             .await;

@@ -9,6 +9,8 @@ mod tests;
 
 use std::fmt;
 
+use thiserror::Error as DeriveError;
+
 use crate::platform::plaintext;
 use crate::youtube;
 
@@ -139,45 +141,23 @@ impl AssistantResponse {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, DeriveError)]
 pub enum Invalid {
+    #[error("invalid response_mode {0:?}")]
     Mode(String),
+    #[error("answer_body must not be empty")]
     EmptyAnswerBody,
+    #[error("validate response artifact: artifact must be absent unless response_mode is artifact")]
     UnexpectedArtifact,
+    #[error("validate response artifact: artifact is required for artifact response_mode")]
     MissingArtifact,
+    #[error("validate response artifact: artifact.{0} must not be empty")]
     EmptyArtifactField(&'static str),
+    #[error("sources[{0}].title must not be empty")]
     EmptySourceTitle(usize),
+    #[error("sources[{0}].url must not be empty")]
     EmptySourceUrl(usize),
 }
-
-impl fmt::Display for Invalid {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let artifact = "validate response artifact";
-        match self {
-            Self::Mode(mode) => write!(formatter, "invalid response_mode {mode:?}"),
-            Self::EmptyAnswerBody => formatter.write_str("answer_body must not be empty"),
-            Self::UnexpectedArtifact => write!(
-                formatter,
-                "{artifact}: artifact must be absent unless response_mode is artifact"
-            ),
-            Self::MissingArtifact => write!(
-                formatter,
-                "{artifact}: artifact is required for artifact response_mode"
-            ),
-            Self::EmptyArtifactField(field) => {
-                write!(formatter, "{artifact}: artifact.{field} must not be empty")
-            }
-            Self::EmptySourceTitle(index) => {
-                write!(formatter, "sources[{index}].title must not be empty")
-            }
-            Self::EmptySourceUrl(index) => {
-                write!(formatter, "sources[{index}].url must not be empty")
-            }
-        }
-    }
-}
-
-impl std::error::Error for Invalid {}
 
 #[derive(Debug)]
 pub enum Error {

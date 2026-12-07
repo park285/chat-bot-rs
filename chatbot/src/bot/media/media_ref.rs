@@ -1,8 +1,7 @@
-use std::fmt;
-
 use iris_client::MediaChunkRequest;
 use iris_client::webhook::{MESSAGE_TYPE_FILE, MESSAGE_TYPE_MULTI_PHOTO, MESSAGE_TYPE_PHOTO};
 use serde::Serialize;
+use thiserror::Error;
 
 use super::json::{self, Members};
 use super::{MAX_CHUNK_BYTES, MAX_MEDIA_COUNT, MEDIA_REF_VERSION};
@@ -42,34 +41,23 @@ impl MediaKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum InvalidMediaRef {
+    #[error("invalid media ref: ref JSON is invalid")]
     Json,
+    #[error("invalid media ref: ref JSON is missing identity")]
     MissingIdentity,
+    #[error("invalid media ref: unsupported version")]
     Version,
+    #[error("invalid media ref: source identity is incomplete")]
     Identity,
+    #[error("invalid media ref: media index/count is invalid")]
     IndexCount,
+    #[error("invalid media ref: single media type requires index 0 and count 1")]
     SingleMedia,
+    #[error("invalid media ref: unsupported message type")]
     Kind,
 }
-
-impl fmt::Display for InvalidMediaRef {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Json => "invalid media ref: ref JSON is invalid",
-            Self::MissingIdentity => "invalid media ref: ref JSON is missing identity",
-            Self::Version => "invalid media ref: unsupported version",
-            Self::Identity => "invalid media ref: source identity is incomplete",
-            Self::IndexCount => "invalid media ref: media index/count is invalid",
-            Self::SingleMedia => {
-                "invalid media ref: single media type requires index 0 and count 1"
-            }
-            Self::Kind => "invalid media ref: unsupported message type",
-        })
-    }
-}
-
-impl std::error::Error for InvalidMediaRef {}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

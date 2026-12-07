@@ -146,8 +146,14 @@ impl<T: ReplyTransport> Sender<T> {
             .iter()
             .map(|command| command.image_data.clone())
             .collect();
-        let options = image_options(&first.thread_id, &batch_client_request_id(commands), "")
-            .map_err(|error| DeliveryError::Admission(TransportError::from(error)))?;
+        let options = image_options(
+            &first.thread_id,
+            batch_client_request_id(commands)
+                .as_deref()
+                .unwrap_or_default(),
+            "",
+        )
+        .map_err(|error| DeliveryError::Admission(TransportError::from(error)))?;
         let delivery = Delivery {
             transport: &self.transport,
             room: &first.room_id,

@@ -1,6 +1,8 @@
 use std::error::Error;
 use std::fmt;
 
+use thiserror::Error as DeriveError;
+
 use super::auth::TokenError;
 use super::request::BuildError;
 use super::stream::ChunkFailure;
@@ -13,66 +15,40 @@ use crate::youtube;
 const PROVIDER_FAILED: &str = "vertex ai provider request failed";
 const INVALID: &str = "vertex ai response is invalid";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, DeriveError)]
 pub enum ClientError {
+    #[error("vertex ai project is required")]
     ProjectRequired,
+    #[error("vertex ai location is required")]
     LocationRequired,
+    #[error("vertex ai model is required")]
     ModelRequired,
+    #[error("gemini api key is required")]
     GeminiKeyRequired,
+    #[error("gemini api model is required")]
     GeminiModelRequired,
+    #[error("vertex ai thinking level must be low, medium, or high")]
     ThinkingLevel,
+    #[error("vertex ai service tier must be standard or priority")]
     ServiceTier,
+    #[error("gemini api key is not a valid header value")]
     InvalidApiKey,
+    #[error("vertex ai base URL must be an absolute http or https URL")]
     BaseUrl,
 }
 
-impl fmt::Display for ClientError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::ProjectRequired => "vertex ai project is required",
-            Self::LocationRequired => "vertex ai location is required",
-            Self::ModelRequired => "vertex ai model is required",
-            Self::GeminiKeyRequired => "gemini api key is required",
-            Self::GeminiModelRequired => "gemini api model is required",
-            Self::ThinkingLevel => "vertex ai thinking level must be low, medium, or high",
-            Self::ServiceTier => "vertex ai service tier must be standard or priority",
-            Self::InvalidApiKey => "gemini api key is not a valid header value",
-            Self::BaseUrl => "vertex ai base URL must be an absolute http or https URL",
-        })
-    }
-}
-
-impl Error for ClientError {}
-
-#[derive(Debug)]
+#[derive(Debug, DeriveError)]
 pub enum RequestFailure {
+    #[error("vertex ai model parameter is invalid")]
     Model,
-    Body(BodyError),
-    Chunk(ChunkFailure),
+    #[error("read vertex ai response body")]
+    Body(#[source] BodyError),
+    #[error("decode vertex ai stream chunk")]
+    Chunk(#[source] ChunkFailure),
+    #[error("vertex ai stream exceeds limit")]
     StreamTooLarge,
+    #[error("decode vertex ai token count")]
     CountBody,
-}
-
-impl fmt::Display for RequestFailure {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Model => formatter.write_str("vertex ai model parameter is invalid"),
-            Self::Body(_) => formatter.write_str("read vertex ai response body"),
-            Self::Chunk(_) => formatter.write_str("decode vertex ai stream chunk"),
-            Self::StreamTooLarge => formatter.write_str("vertex ai stream exceeds limit"),
-            Self::CountBody => formatter.write_str("decode vertex ai token count"),
-        }
-    }
-}
-
-impl Error for RequestFailure {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::Body(error) => Some(error),
-            Self::Chunk(error) => Some(error),
-            Self::CountBody | Self::Model | Self::StreamTooLarge => None,
-        }
-    }
 }
 
 #[derive(Debug)]
@@ -114,49 +90,21 @@ impl Error for ProviderError {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, DeriveError)]
 pub enum Invalid {
+    #[error("terminal finish reason {}: {INVALID}", quoted(.0))]
     FinishReason(String),
+    #[error("empty visible text: {INVALID}")]
     EmptyText,
+    #[error("prompt blocked ({0}): {INVALID}")]
     PromptBlocked(String),
+    #[error("native static video input has no positive VIDEO prompt usage: {INVALID}")]
     StaticVideo,
+    #[error("native agentic video input has no media navigation evidence: {INVALID}")]
     AgenticVideo,
+    #[error("required Google Search was not observed: {INVALID}")]
     SearchMissing,
 }
-
-impl fmt::Display for Invalid {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::FinishReason(reason) => {
-                write!(
-                    formatter,
-                    "terminal finish reason {}: {INVALID}",
-                    quoted(reason)
-                )
-            }
-            Self::EmptyText => write!(formatter, "empty visible text: {INVALID}"),
-            Self::PromptBlocked(reason) => {
-                write!(formatter, "prompt blocked ({reason}): {INVALID}")
-            }
-            Self::StaticVideo => write!(
-                formatter,
-                "native static video input has no positive VIDEO prompt usage: {INVALID}"
-            ),
-            Self::AgenticVideo => write!(
-                formatter,
-                "native agentic video input has no media navigation evidence: {INVALID}"
-            ),
-            Self::SearchMissing => {
-                write!(
-                    formatter,
-                    "required Google Search was not observed: {INVALID}"
-                )
-            }
-        }
-    }
-}
-
-impl Error for Invalid {}
 
 #[derive(Debug)]
 pub enum CompleteFailure {
@@ -210,55 +158,22 @@ impl Error for CompleteError {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, DeriveError)]
 pub enum CountError {
-    Build(BuildError),
-    Provider(ProviderError),
+    #[error("build vertex ai token count request")]
+    Build(#[source] BuildError),
+    #[error("count vertex ai input tokens")]
+    Provider(#[source] ProviderError),
+    #[error("count tokens: {INVALID}")]
     Invalid,
 }
 
-impl fmt::Display for CountError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Build(_) => formatter.write_str("build vertex ai token count request"),
-            Self::Provider(_) => formatter.write_str("count vertex ai input tokens"),
-            Self::Invalid => write!(formatter, "count tokens: {INVALID}"),
-        }
-    }
-}
-
-impl Error for CountError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::Build(error) => Some(error),
-            Self::Provider(error) => Some(error),
-            Self::Invalid => None,
-        }
-    }
-}
-
-#[derive(Debug)]
+#[derive(Debug, DeriveError)]
 pub enum VideoCountError {
-    Provider(ProviderError),
+    #[error("count vertex ai video tokens")]
+    Provider(#[source] ProviderError),
+    #[error("count video tokens: {INVALID}")]
     Invalid,
-}
-
-impl fmt::Display for VideoCountError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Provider(_) => formatter.write_str("count vertex ai video tokens"),
-            Self::Invalid => write!(formatter, "count video tokens: {INVALID}"),
-        }
-    }
-}
-
-impl Error for VideoCountError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::Provider(error) => Some(error),
-            Self::Invalid => None,
-        }
-    }
 }
 
 #[derive(Debug)]

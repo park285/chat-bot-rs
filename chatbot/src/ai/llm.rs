@@ -56,22 +56,13 @@ impl fmt::Display for SequenceError {
 
 impl std::error::Error for SequenceError {}
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum OutputError {
+    #[error("llm: openai empty output")]
     Empty,
+    #[error("llm: openai refusal output")]
     Refusal,
 }
-
-impl fmt::Display for OutputError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Empty => "llm: openai empty output",
-            Self::Refusal => "llm: openai refusal output",
-        })
-    }
-}
-
-impl std::error::Error for OutputError {}
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Phase {

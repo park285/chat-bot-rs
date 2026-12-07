@@ -1,3 +1,5 @@
+use thiserror::Error;
+
 use super::json::{self, Members, member};
 use super::media_ref::{MediaKind, MediaRef, MediaRefParts, canonical_positive_decimal};
 use super::source::ImageSource;
@@ -61,18 +63,11 @@ impl CapabilityIdentity {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[error("invalid media marker")]
 pub struct InvalidMediaMarker {
     pub declared: bool,
 }
-
-impl std::fmt::Display for InvalidMediaMarker {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("invalid media marker")
-    }
-}
-
-impl std::error::Error for InvalidMediaMarker {}
 
 const DECLARED_INVALID: InvalidMediaMarker = InvalidMediaMarker { declared: true };
 

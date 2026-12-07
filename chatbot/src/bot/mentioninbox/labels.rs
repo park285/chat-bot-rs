@@ -2,6 +2,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use sqlitedb::rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
+use thiserror::Error;
 
 macro_rules! labels {
     ($name:ident { $($variant:ident => $label:literal),+ $(,)? }) => {
@@ -49,16 +50,9 @@ macro_rules! labels {
     };
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error("unknown mention inbox label {0:?}")]
 pub struct UnknownLabel(pub String);
-
-impl fmt::Display for UnknownLabel {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "unknown mention inbox label {:?}", self.0)
-    }
-}
-
-impl std::error::Error for UnknownLabel {}
 
 labels!(ItemState {
     Pending => "pending",

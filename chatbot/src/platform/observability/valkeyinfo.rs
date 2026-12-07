@@ -1,6 +1,7 @@
-use std::fmt;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use thiserror::Error;
 
 use super::text::{self, Family};
 use crate::platform::hostport;
@@ -59,24 +60,15 @@ const AOF_ENABLED: Family = Family::gauge(
     "Whether AOF persistence is enabled on the observed node.",
 );
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum InfoError {
+    #[error("valkey INFO reply exceeds the observation size limit")]
     Oversized,
+    #[error("valkey observation unavailable")]
     Malformed,
+    #[error("valkey observation endpoint is not a bounded host:port")]
     Endpoint,
 }
-
-impl fmt::Display for InfoError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Oversized => "valkey INFO reply exceeds the observation size limit",
-            Self::Malformed => "valkey observation unavailable",
-            Self::Endpoint => "valkey observation endpoint is not a bounded host:port",
-        })
-    }
-}
-
-impl std::error::Error for InfoError {}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NodeInfo {

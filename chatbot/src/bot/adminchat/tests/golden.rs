@@ -86,7 +86,13 @@ async fn deliver(
 fn target_rows(targets: &[crate::admin::Target]) -> Value {
     targets
         .iter()
-        .map(|target| serde_json::json!([target.room_id, target.thread_id, target.user_id]))
+        .map(|target| {
+            serde_json::json!([
+                target.room_id.as_str(),
+                target.thread_id_str(),
+                target.user_id.as_str()
+            ])
+        })
         .collect()
 }
 

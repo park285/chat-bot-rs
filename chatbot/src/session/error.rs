@@ -1,27 +1,36 @@
-use std::error::Error as StdError;
-use std::fmt;
-
 use sqlitedb::WriteError;
 use sqlitedb::rusqlite;
+use thiserror::Error;
 
 use super::memoryv2::ContextError;
 
 const THREAD_BINDING_CONFLICT_SQL_STATE: &str = "PTB01";
 const THREAD_BINDING_OWNER_SQL_STATE: &str = "PTB02";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum SessionError {
+    #[error("session metadata not found")]
     MetadataNotFound,
+    #[error("session metadata identity is required")]
     IdentityRequired,
+    #[error("session thread binding requires room, user, thread, and session IDs")]
     ThreadBindingIncomplete,
+    #[error("session thread binding conflicts with an existing owner")]
     ThreadBindingConflict,
+    #[error("session thread binding owner is unavailable")]
     ThreadBindingOwnerUnavailable,
+    #[error("unknown thread resolution source")]
     UnknownResolutionSource,
+    #[error("invalid session id: not a ULID")]
     InvalidSessionId,
+    #[error("session owner missing or deletion in progress")]
     PublicationBlocked,
+    #[error("session deletion requires confirmed owner and tombstone")]
     DeletionUnconfirmed,
+    #[error("session catalog unavailable")]
     CatalogUnavailable,
-    Storage(ContextError),
+    #[error(transparent)]
+    Storage(#[from] ContextError),
 }
 
 impl SessionError {
@@ -78,43 +87,6 @@ impl SessionError {
 impl From<sqlitedb::Error> for SessionError {
     fn from(source: sqlitedb::Error) -> Self {
         Self::Storage(ContextError::from(source))
-    }
-}
-
-impl From<ContextError> for SessionError {
-    fn from(source: ContextError) -> Self {
-        Self::Storage(source)
-    }
-}
-
-impl fmt::Display for SessionError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::MetadataNotFound => "session metadata not found",
-            Self::IdentityRequired => "session metadata identity is required",
-            Self::ThreadBindingIncomplete => {
-                "session thread binding requires room, user, thread, and session IDs"
-            }
-            Self::ThreadBindingConflict => {
-                "session thread binding conflicts with an existing owner"
-            }
-            Self::ThreadBindingOwnerUnavailable => "session thread binding owner is unavailable",
-            Self::UnknownResolutionSource => "unknown thread resolution source",
-            Self::InvalidSessionId => "invalid session id: not a ULID",
-            Self::PublicationBlocked => "session owner missing or deletion in progress",
-            Self::DeletionUnconfirmed => "session deletion requires confirmed owner and tombstone",
-            Self::CatalogUnavailable => "session catalog unavailable",
-            Self::Storage(source) => return source.fmt(formatter),
-        })
-    }
-}
-
-impl StdError for SessionError {
-    fn source(&self) -> Option<&(dyn StdError + 'static)> {
-        match self {
-            Self::Storage(source) => source.source(),
-            _ => None,
-        }
     }
 }
 

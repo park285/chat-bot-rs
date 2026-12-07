@@ -18,7 +18,7 @@ use crate::storage::statedb::{StateDb, Tx};
 
 pub use catalog::{Catalog, SessionRef, delete_owned_session, owned_sessions, prune_expired};
 pub use error::SessionError;
-pub use id::{SessionIdError, new_session_id, validate_session_id};
+pub use id::{SessionId, SessionIdError};
 pub use metadata::{
     MetadataRepo, SessionMetadata, TurnApplication, TurnCountApplyResult, allocate_seq,
     insert_metadata, prune_turn_applications_before, reset_session_memory,

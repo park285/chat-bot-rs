@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use envutil::Env;
 use workercontract::LoadedProfile;
+use zeroize::Zeroizing;
 
 pub use self::access::{Access, Admin, AdminRole};
 pub use self::ai::{Ai, Anthropic, Breaker, Chat, ChatProvider, Gemini, Vertex};
@@ -34,10 +35,14 @@ pub const DOTENV_ENABLE_KEY: &str = "CHATBOTRS_LOAD_DOTENV";
 pub const DOTENV_PATH_KEY: &str = "CHATBOTRS_DOTENV_PATH";
 
 #[derive(Clone, Default, PartialEq, Eq)]
-pub struct Secret(String);
+pub struct Secret(Zeroizing<String>);
 
 impl Secret {
-    const fn new(value: String) -> Self {
+    pub fn new(value: String) -> Self {
+        Self(Zeroizing::new(value))
+    }
+
+    pub(crate) const fn from_zeroizing(value: Zeroizing<String>) -> Self {
         Self(value)
     }
 
@@ -45,7 +50,7 @@ impl Secret {
         &self.0
     }
 
-    pub const fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 }
@@ -60,26 +65,13 @@ impl fmt::Debug for Secret {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
+    #[error("load bot config: {}", .0.join("; "))]
     Load(Vec<String>),
+    #[error("validate loaded bot config: validate bot config: {}", .0.join("; "))]
     Invalid(Vec<String>),
 }
-
-impl fmt::Display for Error {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Load(failures) => write!(formatter, "load bot config: {}", failures.join("; ")),
-            Self::Invalid(problems) => write!(
-                formatter,
-                "validate loaded bot config: validate bot config: {}",
-                problems.join("; ")
-            ),
-        }
-    }
-}
-
-impl std::error::Error for Error {}
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -215,7 +207,13 @@ impl Config {
             command.image_timeout,
             self.image.vision_timeout,
         );
-        [ask.err(), image.err()].into_iter().flatten().collect()
+        [
+            ask.err().map(|error| Chain(&error).to_string()),
+            image.err().map(|error| Chain(&error).to_string()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
 }
 

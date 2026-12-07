@@ -1,12 +1,15 @@
-use std::fmt;
+use thiserror::Error as DeriveError;
 
 use crate::bot::usage;
 
-#[derive(Debug)]
+#[derive(Debug, DeriveError)]
 pub enum Error {
+    #[error("question reply requires canonical message, user and room identity")]
     IdentityRequired,
+    #[error("question reply lookup deadline expired")]
     LookupExpired,
-    Usage(usage::Error),
+    #[error("question reply")]
+    Usage(#[source] usage::Error),
 }
 
 impl Error {
@@ -22,33 +25,6 @@ impl Error {
     }
 }
 
-impl fmt::Display for Error {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::IdentityRequired => formatter
-                .write_str("question reply requires canonical message, user and room identity"),
-            Self::LookupExpired => formatter.write_str("question reply lookup deadline expired"),
-            Self::Usage(_) => formatter.write_str("question reply"),
-        }
-    }
-}
-
-impl std::error::Error for Error {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Usage(source) => Some(source),
-            Self::IdentityRequired | Self::LookupExpired => None,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, DeriveError)]
+#[error("question reply settlement failed and was logged")]
 pub struct SettlementFailed;
-
-impl fmt::Display for SettlementFailed {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("question reply settlement failed and was logged")
-    }
-}
-
-impl std::error::Error for SettlementFailed {}

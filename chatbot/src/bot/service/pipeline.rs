@@ -78,7 +78,7 @@ fn log_incoming(incoming: &Incoming<'_>, meta: &MessageContext) {
             tracing::$level!(
                 room = %meta.room_id,
                 thread_id = %meta.thread_id,
-                session_thread_id = %meta.session_thread_key(),
+                session_thread_id = %meta.session_thread_key().unwrap_or_default(),
                 thread_scope = meta.thread_scope,
                 user_id = %log_ref(&meta.user_id),
                 command_accepted = kind.is_some(),

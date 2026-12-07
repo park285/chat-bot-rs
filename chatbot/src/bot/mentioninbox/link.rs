@@ -1,37 +1,22 @@
-use std::fmt;
+use thiserror::Error;
 
 use super::identity::canonical_positive_id;
 
 const MENTION_LINK_BASE_URL: &str = "https://short.holoshi.com/k";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum LinkError {
+    #[error("mention message link requires positive numeric room and message identifiers")]
     MessageIdentity,
+    #[error("mention thread link requires positive numeric room, thread, and message identifiers")]
     ThreadIdentity,
+    #[error("unknown mention source context cannot carry a thread identifier")]
     UnknownWithThread,
+    #[error("ordinary mention source context cannot carry a thread identifier")]
     OrdinaryWithThread,
+    #[error("mention source thread scope {0} is invalid")]
     Scope(i64),
 }
-
-impl fmt::Display for LinkError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::MessageIdentity => formatter.write_str(
-                "mention message link requires positive numeric room and message identifiers",
-            ),
-            Self::ThreadIdentity => formatter.write_str(
-                "mention thread link requires positive numeric room, thread, and message identifiers",
-            ),
-            Self::UnknownWithThread => formatter
-                .write_str("unknown mention source context cannot carry a thread identifier"),
-            Self::OrdinaryWithThread => formatter
-                .write_str("ordinary mention source context cannot carry a thread identifier"),
-            Self::Scope(scope) => write!(formatter, "mention source thread scope {scope} is invalid"),
-        }
-    }
-}
-
-impl std::error::Error for LinkError {}
 
 pub fn build_message_link(room_id: &str, message_id: &str) -> Result<String, LinkError> {
     let (Some(room_id), Some(message_id)) = (

@@ -22,7 +22,8 @@ pub use error::ContextError;
 
 pub const DEFAULT_RECENT_EMERGENCY_CEILING: i64 = 400;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(test, derive(Default))]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppendParams {
     pub sid: String,
     pub room_id: String,

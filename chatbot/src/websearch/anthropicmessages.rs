@@ -309,68 +309,28 @@ pub(crate) fn resolve_endpoint(base_url: &str) -> Result<(Url, Provider), Endpoi
     Ok((url, provider))
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum EndpointError {
-    Parse(Rejection),
+    #[error("parse anthropic messages base url")]
+    Parse(#[source] Rejection),
+    #[error("anthropic messages base url must be an absolute http(s) url")]
     NotAbsoluteHttp,
+    #[error("anthropic messages base url must not carry credentials")]
     Credentials,
+    #[error("anthropic messages base url must not carry query or fragment")]
     QueryOrFragment,
 }
 
-impl fmt::Display for EndpointError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Parse(_) => formatter.write_str("parse anthropic messages base url"),
-            Self::NotAbsoluteHttp => {
-                formatter.write_str("anthropic messages base url must be an absolute http(s) url")
-            }
-            Self::Credentials => {
-                formatter.write_str("anthropic messages base url must not carry credentials")
-            }
-            Self::QueryOrFragment => {
-                formatter.write_str("anthropic messages base url must not carry query or fragment")
-            }
-        }
-    }
-}
-
-impl StdError for EndpointError {
-    fn source(&self) -> Option<&(dyn StdError + 'static)> {
-        match self {
-            Self::Parse(source) => Some(source),
-            Self::NotAbsoluteHttp | Self::Credentials | Self::QueryOrFragment => None,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ClientError {
-    Endpoint(EndpointError),
+    #[error("resolve anthropic messages endpoint")]
+    Endpoint(#[source] EndpointError),
+    #[error("anthropic messages api key is empty")]
     EmptyApiKey,
+    #[error("anthropic messages api key is not a valid header value")]
     InvalidApiKey,
+    #[error("anthropic messages model is empty")]
     EmptyModel,
-}
-
-impl fmt::Display for ClientError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Endpoint(_) => formatter.write_str("resolve anthropic messages endpoint"),
-            Self::EmptyApiKey => formatter.write_str("anthropic messages api key is empty"),
-            Self::InvalidApiKey => {
-                formatter.write_str("anthropic messages api key is not a valid header value")
-            }
-            Self::EmptyModel => formatter.write_str("anthropic messages model is empty"),
-        }
-    }
-}
-
-impl StdError for ClientError {
-    fn source(&self) -> Option<&(dyn StdError + 'static)> {
-        match self {
-            Self::Endpoint(source) => Some(source),
-            Self::EmptyApiKey | Self::InvalidApiKey | Self::EmptyModel => None,
-        }
-    }
 }
 
 #[derive(Debug)]

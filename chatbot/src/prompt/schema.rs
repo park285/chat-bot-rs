@@ -1,9 +1,9 @@
-use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
+use thiserror::Error;
 
 use crate::platform::jsonstrict;
 
@@ -14,64 +14,38 @@ pub struct SchemaStore {
     dir: PathBuf,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum SchemaError {
+    #[error("schema store dir is required")]
     MissingDir,
+    #[error("stat schema store dir {}", dir.display())]
     Dir {
         dir: PathBuf,
+        #[source]
         source: io::Error,
     },
+    #[error("schema store dir {} is not a directory", .0.display())]
     NotDir(PathBuf),
+    #[error("schema name is required")]
     MissingName,
+    #[error("schema name {0:?} must not contain path separators")]
     PathSeparator(String),
+    #[error("read schema {name:?}")]
     Read {
         name: String,
+        #[source]
         source: io::Error,
     },
+    #[error("schema {0:?} exceeds {MAX_SCHEMA_BYTES} bytes")]
     TooLarge(String),
+    #[error("unmarshal schema {name:?}")]
     Json {
         name: String,
+        #[source]
         source: serde_json::Error,
     },
+    #[error("schema {0:?} is empty")]
     Empty(String),
-}
-
-impl fmt::Display for SchemaError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::MissingDir => formatter.write_str("schema store dir is required"),
-            Self::Dir { dir, .. } => {
-                write!(formatter, "stat schema store dir {}", dir.display())
-            }
-            Self::NotDir(dir) => write!(
-                formatter,
-                "schema store dir {} is not a directory",
-                dir.display()
-            ),
-            Self::MissingName => formatter.write_str("schema name is required"),
-            Self::PathSeparator(name) => write!(
-                formatter,
-                "schema name {name:?} must not contain path separators"
-            ),
-            Self::Read { name, .. } => write!(formatter, "read schema {name:?}"),
-            Self::TooLarge(name) => write!(
-                formatter,
-                "schema {name:?} exceeds {MAX_SCHEMA_BYTES} bytes"
-            ),
-            Self::Json { name, .. } => write!(formatter, "unmarshal schema {name:?}"),
-            Self::Empty(name) => write!(formatter, "schema {name:?} is empty"),
-        }
-    }
-}
-
-impl std::error::Error for SchemaError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Dir { source, .. } | Self::Read { source, .. } => Some(source),
-            Self::Json { source, .. } => Some(source),
-            _ => None,
-        }
-    }
 }
 
 impl SchemaStore {

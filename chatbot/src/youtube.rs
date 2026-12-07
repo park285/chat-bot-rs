@@ -2,11 +2,11 @@
 mod tests;
 
 use std::borrow::Cow;
-use std::fmt;
 use std::net::Ipv6Addr;
 use std::sync::LazyLock;
 
 use regex::Regex;
+use thiserror::Error;
 use url::{Url, form_urlencoded};
 
 use crate::platform::weburl::{self, Authority};
@@ -34,24 +34,15 @@ static URL_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)https?://[^\t\n\f\r <>"'()\[\]{}]+"#).expect("YouTube URL pattern compiles")
 });
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum Error {
+    #[error("not a supported YouTube video URL")]
     NotVideo,
+    #[error("invalid YouTube video URL")]
     InvalidVideoUrl,
+    #[error("at most ten YouTube videos can be attached to one request")]
     TooManyVideos,
 }
-
-impl fmt::Display for Error {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::NotVideo => "not a supported YouTube video URL",
-            Self::InvalidVideoUrl => "invalid YouTube video URL",
-            Self::TooManyVideos => "at most ten YouTube videos can be attached to one request",
-        })
-    }
-}
-
-impl std::error::Error for Error {}
 
 pub fn extract(text: &str) -> Result<Vec<String>, Error> {
     let mut videos = Vec::new();

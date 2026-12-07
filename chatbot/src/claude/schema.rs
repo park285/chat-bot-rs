@@ -4,9 +4,9 @@ mod render;
 mod transform;
 
 use std::collections::BTreeMap;
-use std::fmt;
 
 use serde_json::{Map, Value, json};
+use thiserror::Error;
 
 use field::Field;
 
@@ -48,22 +48,13 @@ pub enum Slot {
     StrListMap(StringLists),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum SchemaError {
+    #[error("claude response JSON schema is empty")]
     Empty,
+    #[error("claude response JSON schema transform failed")]
     TransformFailed,
 }
-
-impl fmt::Display for SchemaError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Empty => "claude response JSON schema is empty",
-            Self::TransformFailed => "claude response JSON schema transform failed",
-        })
-    }
-}
-
-impl std::error::Error for SchemaError {}
 
 pub fn output_schema(schema: &Map<String, Value>) -> Result<Map<String, Value>, SchemaError> {
     if schema.is_empty() {

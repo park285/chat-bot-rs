@@ -23,13 +23,9 @@ pub fn truncated_hash(value: &str) -> String {
     digest
 }
 
-pub fn truncated_log_hash(value: &str) -> String {
+pub fn truncated_log_hash(value: &str) -> Option<String> {
     let normalized = value.split_whitespace().collect::<Vec<_>>().join(" ");
-    if normalized.is_empty() {
-        String::new()
-    } else {
-        truncated_hash(&normalized)
-    }
+    (!normalized.is_empty()).then(|| truncated_hash(&normalized))
 }
 
 fn canonical_message_id(meta: &MessageContext) -> Option<&str> {
@@ -40,26 +36,33 @@ pub fn content_reply_identity(meta: &MessageContext) -> Option<String> {
     canonical_message_id(meta).map(|id| format!("canonical\x1f{id}"))
 }
 
-pub fn client_request_id(meta: &MessageContext, phase: &str, ordinal: usize) -> String {
-    let Some(message_id) = canonical_message_id(meta) else {
-        return String::new();
-    };
+pub fn client_request_id_for_canonical(
+    message_id: &str,
+    phase: &str,
+    ordinal: usize,
+) -> Option<String> {
+    let message_id = message_id.trim();
+    if message_id.is_empty() {
+        return None;
+    }
     let candidate = format!("chatbotrs:v1:{message_id}:{phase}:{ordinal}");
-    if validate_client_request_id(&candidate).is_ok() {
+    Some(if validate_client_request_id(&candidate).is_ok() {
         candidate
     } else {
         sha256_hex(candidate.as_bytes())
-    }
+    })
 }
 
-pub fn answer_client_request_id(meta: &MessageContext) -> String {
+pub fn client_request_id(meta: &MessageContext, phase: &str, ordinal: usize) -> Option<String> {
+    client_request_id_for_canonical(&meta.canonical_message_id, phase, ordinal)
+}
+
+pub fn answer_client_request_id(meta: &MessageContext) -> Option<String> {
     client_request_id(meta, "answer", 0)
 }
 
-pub fn artifact_client_request_id(meta: &MessageContext, prepared: &Prepared) -> String {
-    let Some(seed) = content_reply_identity(meta) else {
-        return String::new();
-    };
+pub fn artifact_client_request_id(meta: &MessageContext, prepared: &Prepared) -> Option<String> {
+    let seed = content_reply_identity(meta)?;
     let digest = digest_of(&[
         prepared.format().as_str().as_bytes(),
         &[0],
@@ -67,15 +70,15 @@ pub fn artifact_client_request_id(meta: &MessageContext, prepared: &Prepared) ->
         &[0],
         prepared.content(),
     ]);
-    format!(
+    Some(format!(
         "chatbotrs:{}:artifact:{}",
-        truncated_log_hash(&seed),
+        truncated_log_hash(&seed).unwrap_or_default(),
         hex(&digest.as_ref()[..ARTIFACT_DIGEST_BYTES])
-    )
+    ))
 }
 
-pub fn draw_image_client_request_id(meta: &MessageContext, payload: &str) -> String {
-    canonical_message_id(meta).map_or_else(String::new, |seed| {
+pub fn draw_image_client_request_id(meta: &MessageContext, payload: &str) -> Option<String> {
+    canonical_message_id(meta).map(|seed| {
         format!(
             "chatbotrs:{}:image:{}",
             truncated_hash(seed),
@@ -84,12 +87,12 @@ pub fn draw_image_client_request_id(meta: &MessageContext, payload: &str) -> Str
     })
 }
 
-pub fn image_client_request_id(meta: &MessageContext, image_data: &[u8]) -> String {
-    content_reply_identity(meta).map_or_else(String::new, |seed| {
+pub fn image_client_request_id(meta: &MessageContext, image_data: &[u8]) -> Option<String> {
+    content_reply_identity(meta).map(|seed| {
         format!(
             "chatbotrs:{}:image:{}",
-            truncated_log_hash(&seed),
-            truncated_log_hash(&sha256_hex(image_data))
+            truncated_log_hash(&seed).unwrap_or_default(),
+            truncated_log_hash(&sha256_hex(image_data)).unwrap_or_default()
         )
     })
 }
@@ -101,20 +104,21 @@ pub fn image_reply_command(
 ) -> ImageReplyCommand {
     ImageReplyCommand {
         room_id: meta.room_id.clone(),
-        client_request_id: image_client_request_id(meta, &image_data),
-        thread_id: meta.outbound_thread().0.to_owned(),
+        client_request_id: image_client_request_id(meta, &image_data).unwrap_or_default(),
+        thread_id: meta
+            .outbound_thread()
+            .map_or("", |thread| thread.thread_id_str())
+            .to_owned(),
         image_data,
         mime_type,
     }
 }
 
-pub fn batch_client_request_id(commands: &[ImageReplyCommand]) -> String {
+pub fn batch_client_request_id(commands: &[ImageReplyCommand]) -> Option<String> {
     let ids: Option<Vec<&str>> = commands
         .iter()
         .map(|command| Some(command.client_request_id.trim()).filter(|id| !id.is_empty()))
         .collect();
-    match ids {
-        Some(ids) if !ids.is_empty() => format!("batch-{}", sha256_hex(ids.join("\n").as_bytes())),
-        _ => String::new(),
-    }
+    ids.filter(|ids| !ids.is_empty())
+        .map(|ids| format!("batch-{}", sha256_hex(ids.join("\n").as_bytes())))
 }

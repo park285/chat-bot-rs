@@ -10,6 +10,8 @@ mod work;
 
 use std::fmt;
 
+use thiserror::Error;
+
 use self::inspection::{Inspection, inspection_limit};
 use self::protected::ProtectedIndex;
 
@@ -130,16 +132,9 @@ impl fmt::Display for Restricted {
 
 impl std::error::Error for Restricted {}
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[error("outputguard: invalid protected texts")]
 pub struct InvalidProtectedTexts;
-
-impl fmt::Display for InvalidProtectedTexts {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("outputguard: invalid protected texts")
-    }
-}
-
-impl std::error::Error for InvalidProtectedTexts {}
 
 pub fn check(text: &str) -> Evaluation {
     evaluate(text, None)

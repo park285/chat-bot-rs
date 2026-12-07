@@ -1,5 +1,6 @@
-use std::fmt;
 use std::sync::Arc;
+
+use thiserror::Error;
 
 use crate::bot::irisreply::{
     DeliveryError, DeliveryOutcome, MarkdownTooLarge, ReplyTransport, Sender, TextReply,
@@ -20,17 +21,23 @@ pub fn reply_command(meta: &MessageContext, message: &str) -> ReplyCommand {
     ReplyCommand {
         room_id: meta.room_id.clone(),
         message: message.to_owned(),
-        client_request_id: client_request_id(meta, "reply", 0),
-        thread_id: meta.outbound_thread().0.to_owned(),
+        client_request_id: client_request_id(meta, "reply", 0).unwrap_or_default(),
+        thread_id: meta
+            .outbound_thread()
+            .map_or("", |thread| thread.thread_id_str())
+            .to_owned(),
         mention: None,
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum ReplyError {
-    Delivery(DeliveryError),
+    #[error("send iris reply")]
+    Delivery(#[source] DeliveryError),
+    #[error("confirm reply delivery: iris reported {}", .0.as_str())]
     Unconfirmed(DeliveryOutcome),
-    TooLarge(MarkdownTooLarge),
+    #[error("render iris markdown reply")]
+    TooLarge(#[source] MarkdownTooLarge),
 }
 
 impl ReplyError {
@@ -39,30 +46,6 @@ impl ReplyError {
             Self::Delivery(error) => error.is_permanent(),
             Self::Unconfirmed(_) => false,
             Self::TooLarge(_) => true,
-        }
-    }
-}
-
-impl fmt::Display for ReplyError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Delivery(_) => formatter.write_str("send iris reply"),
-            Self::Unconfirmed(outcome) => write!(
-                formatter,
-                "confirm reply delivery: iris reported {}",
-                outcome.as_str()
-            ),
-            Self::TooLarge(_) => formatter.write_str("render iris markdown reply"),
-        }
-    }
-}
-
-impl std::error::Error for ReplyError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Delivery(error) => Some(error),
-            Self::TooLarge(error) => Some(error),
-            Self::Unconfirmed(_) => None,
         }
     }
 }
@@ -147,7 +130,7 @@ impl<T: ReplyTransport> Replies<T> {
     ) -> Result<(), ReplyError> {
         let mut command = reply_command(meta, message);
         if !phase.is_empty() {
-            command.client_request_id = client_request_id(meta, phase, 0);
+            command.client_request_id = client_request_id(meta, phase, 0).unwrap_or_default();
         }
         self.send_command(&command).await
     }
@@ -169,8 +152,11 @@ impl<T: ReplyTransport> Replies<T> {
         let command = MarkdownReplyCommand {
             room_id: meta.room_id.clone(),
             markdown: markdown.to_owned(),
-            client_request_id: client_request_id(meta, "markdown", 0),
-            thread_id: meta.outbound_thread().0.to_owned(),
+            client_request_id: client_request_id(meta, "markdown", 0).unwrap_or_default(),
+            thread_id: meta
+                .outbound_thread()
+                .map_or("", |thread| thread.thread_id_str())
+                .to_owned(),
             mention: None,
             open_chat,
             plaintext: !open_chat,
@@ -195,10 +181,7 @@ impl<T: ReplyTransport> Replies<T> {
         key: &str,
         failure_log: &'static str,
     ) -> bool {
-        let policy = ReplyPolicy {
-            failure_log,
-            ..ReplyPolicy::default()
-        };
+        let policy = ReplyPolicy::new(failure_log);
         self.send_message_with_policy(meta, key, policy).await
     }
 

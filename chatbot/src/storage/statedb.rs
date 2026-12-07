@@ -1,7 +1,8 @@
-use std::fmt;
 use std::ops::Deref;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use thiserror::Error;
 
 use sqlitedb::rusqlite::{self, ErrorCode, OptionalExtension, Transaction, ffi};
 use sqlitedb::{Attached, Db, DbPath, Migration, Options, Owner, Role, WriteError, WriteOptions};
@@ -205,36 +206,12 @@ pub struct Origin {
     pub source_target_id: Option<String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum OriginError {
+    #[error("state database has no origin receipt; writer cannot start")]
     Missing,
-    Read(sqlitedb::Error),
-}
-
-impl From<sqlitedb::Error> for OriginError {
-    fn from(source: sqlitedb::Error) -> Self {
-        Self::Read(source)
-    }
-}
-
-impl fmt::Display for OriginError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Missing => {
-                formatter.write_str("state database has no origin receipt; writer cannot start")
-            }
-            Self::Read(_) => formatter.write_str("statedb: read origin receipt"),
-        }
-    }
-}
-
-impl std::error::Error for OriginError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Missing => None,
-            Self::Read(source) => Some(source),
-        }
-    }
+    #[error("statedb: read origin receipt")]
+    Read(#[from] sqlitedb::Error),
 }
 
 fn extended_code(error: &rusqlite::Error) -> Option<(ErrorCode, i32)> {

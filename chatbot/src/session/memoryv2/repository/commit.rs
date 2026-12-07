@@ -11,7 +11,7 @@ use super::queries::{
 use super::{refresh_expiry, save_json_part, save_part};
 use crate::storage::statedb::Tx;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommitParams {
     pub sid: String,
     pub new_state_json: String,

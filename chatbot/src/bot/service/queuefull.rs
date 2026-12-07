@@ -98,8 +98,7 @@ impl<W: Windows + Clone + Send + 'static> QueueFullNotices<W> {
         }));
         let policy = ReplyPolicy {
             request_phase: NOTICE_PHASE,
-            failure_log,
-            ..ReplyPolicy::default()
+            ..ReplyPolicy::new(failure_log)
         };
         if replies
             .send_message_with_policy(meta, message_key, policy)

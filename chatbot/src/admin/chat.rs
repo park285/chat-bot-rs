@@ -64,13 +64,26 @@ pub fn render_status_chat(
 }
 
 pub fn render_session_chat(target: &Target, session: &Session, paging: &Paging) -> String {
+    render_session_chat_fields(
+        [
+            target.room_id.as_str(),
+            target.thread_id_str(),
+            target.user_id.as_str(),
+        ],
+        session,
+        paging,
+    )
+}
+
+pub fn render_session_chat_fields(
+    [room_id, thread_id, user_id]: [&str; 3],
+    session: &Session,
+    paging: &Paging,
+) -> String {
     let turns = since_filtered(&session.turns, paging);
     let window = paging.window(&turns);
     let mut text = format!(
-        "세션 조회: room={} thread={} user={} returned={} total={} offset={} limit={}",
-        target.room_id,
-        target.thread_id,
-        target.user_id,
+        "세션 조회: room={room_id} thread={thread_id} user={user_id} returned={} total={} offset={} limit={}",
         window.len(),
         turns.len(),
         window.start,

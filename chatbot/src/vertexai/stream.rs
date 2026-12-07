@@ -1,5 +1,3 @@
-use std::fmt;
-
 use reqwest::Response;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
@@ -188,31 +186,16 @@ pub fn api_error(raw: &[u8]) -> Option<ApiError> {
     serde_json::from_slice::<ErrorEnvelope>(raw).ok()?.error
 }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum ChunkFailure {
+    #[error("decode vertex ai stream chunk")]
     Json,
+    #[error("vertex ai stream chunk has an unexpected shape")]
     Shape,
+    #[error("invalid vertex ai stream chunk")]
     Line,
+    #[error("vertex ai stream reported an error")]
     Api(ApiError),
-}
-
-impl fmt::Display for ChunkFailure {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Json => "decode vertex ai stream chunk",
-            Self::Shape => "vertex ai stream chunk has an unexpected shape",
-            Self::Line => "invalid vertex ai stream chunk",
-            Self::Api(_) => "vertex ai stream reported an error",
-        })
-    }
-}
-
-impl std::error::Error for ChunkFailure {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Json | Self::Shape | Self::Line | Self::Api(_) => None,
-        }
-    }
 }
 
 impl ChunkFailure {

@@ -10,7 +10,7 @@ use super::cli::Invocation;
 use super::flags::FlagSet;
 use super::report;
 use crate::admin::{Authorizer, HEADER_ADMIN_TOKEN, HEADER_ADMIN_USER_ID};
-use crate::config::Config;
+use crate::config::{Config, Secret};
 use crate::platform::errorchain::Chain;
 use crate::platform::hostport;
 use crate::platform::jsonstrict::{self, JsonObject};
@@ -106,7 +106,7 @@ impl Report {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct AdminHeaders {
-    pub token: String,
+    pub token: Secret,
     pub user: String,
 }
 
@@ -154,7 +154,7 @@ fn admin_identity(config: &Config) -> Result<Option<AdminHeaders>, String> {
         .viewer_user_id()
         .ok_or_else(|| format!("no configured admin user may read {PATH}"))?;
     Ok(Some(AdminHeaders {
-        token: token.to_owned(),
+        token: Secret::new(token.to_owned()),
         user: user.to_owned(),
     }))
 }
@@ -198,16 +198,20 @@ async fn exchange(client: &Client, target: &Target) -> Result<(StatusCode, Vec<u
     *request.method_mut() = Method::GET;
     *request.uri_mut() = target.uri()?;
     if let Some(AdminHeaders { token, user }) = &target.admin {
-        let header = |value: &str| {
-            HeaderValue::from_str(value)
-                .map_err(|error| format!("build request: {error}", error = Chain(&error)))
+        let header = |value: &str, sensitive: bool| -> Result<HeaderValue, String> {
+            let mut header = HeaderValue::from_str(value)
+                .map_err(|error| format!("build request: {error}", error = Chain(&error)))?;
+            if sensitive {
+                header.set_sensitive(true);
+            }
+            Ok(header)
         };
         request
             .headers_mut()
-            .insert(HEADER_ADMIN_TOKEN, header(token)?);
+            .insert(HEADER_ADMIN_TOKEN, header(token.expose(), true)?);
         request
             .headers_mut()
-            .insert(HEADER_ADMIN_USER_ID, header(user)?);
+            .insert(HEADER_ADMIN_USER_ID, header(user, false)?);
     }
     let failed = |error: &dyn std::fmt::Display| format!("GET {PATH}: {error}");
     let mut response = client

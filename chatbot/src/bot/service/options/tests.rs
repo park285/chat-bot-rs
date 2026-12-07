@@ -56,7 +56,7 @@ fn baseline() -> Options {
             append_timeout: secs(3),
             image_vision_min_budget: secs(30),
             chat_model: "chat".to_owned(),
-            image_model: "image".to_owned(),
+            image_model: Some("image".to_owned()),
             native_web_search: false,
             response_schema: schema,
         },

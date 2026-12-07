@@ -1,6 +1,7 @@
 use std::fmt;
 
 use serde::Serialize;
+use thiserror::Error;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -178,13 +179,6 @@ impl fmt::Display for CheckError {
 
 impl std::error::Error for CheckError {}
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error("promptguard: load rulepacks: {0}")]
 pub struct LoadError(pub(super) String);
-
-impl fmt::Display for LoadError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "promptguard: load rulepacks: {}", self.0)
-    }
-}
-
-impl std::error::Error for LoadError {}

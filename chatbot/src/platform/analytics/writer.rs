@@ -1,7 +1,7 @@
-use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use thiserror::Error;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -24,22 +24,13 @@ struct Running {
     task: JoinHandle<()>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum CloseError {
+    #[error("close analytics writer: queued observations outlived the deadline")]
     Expired,
+    #[error("close analytics writer: writer task panicked")]
     Panicked,
 }
-
-impl fmt::Display for CloseError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Expired => "close analytics writer: queued observations outlived the deadline",
-            Self::Panicked => "close analytics writer: writer task panicked",
-        })
-    }
-}
-
-impl std::error::Error for CloseError {}
 
 impl Writer {
     pub fn start(repository: Arc<Repository>) -> Self {

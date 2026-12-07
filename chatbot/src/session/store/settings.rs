@@ -1,6 +1,7 @@
-use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
+
+use thiserror::Error;
 
 use super::super::memoryv2::{MemoryGuard, PatchGenerationError, PatchGenerator};
 use crate::ai::{ContextWindowResolver, Generator};
@@ -38,39 +39,20 @@ pub struct MemoryOptions {
     pub compaction: CompactionSettings,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum ConfigError {
+    #[error("memoryv2 patch and compaction timeouts must be positive")]
     Timeouts,
+    #[error("memoryv2 default model is required")]
     DefaultModel,
+    #[error("configure compaction worker pool: compaction max queue age must be positive")]
     MaxQueueAge,
+    #[error("configure compaction worker pool: workers must be in 1..4096")]
     Workers,
+    #[error("configure compaction worker pool: queue size must be in 1..1048576")]
     QueueSize,
-    Generator(PatchGenerationError),
-}
-
-impl fmt::Display for ConfigError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let text = match self {
-            Self::Timeouts => "memoryv2 patch and compaction timeouts must be positive",
-            Self::DefaultModel => "memoryv2 default model is required",
-            Self::MaxQueueAge => {
-                "configure compaction worker pool: compaction max queue age must be positive"
-            }
-            Self::Workers => "configure compaction worker pool: workers must be in 1..4096",
-            Self::QueueSize => "configure compaction worker pool: queue size must be in 1..1048576",
-            Self::Generator(_) => "create memory patch generator",
-        };
-        formatter.write_str(text)
-    }
-}
-
-impl std::error::Error for ConfigError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Generator(source) => Some(source),
-            _ => None,
-        }
-    }
+    #[error("create memory patch generator")]
+    Generator(#[source] PatchGenerationError),
 }
 
 pub(super) struct Parts {

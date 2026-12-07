@@ -107,15 +107,15 @@ impl SessionTargets for Fake {
     fn load_session_target(
         &self,
         target: &Target,
-    ) -> impl Future<Output = Result<Session, TargetError>> + Send {
+    ) -> impl Future<Output = Result<Option<Session>, TargetError>> + Send {
         self.record().loads.push(target.clone());
         ready(if self.session_fault == SessionFault::Failed {
             Err(TargetError::Failed(Box::new(BackendDetail)))
         } else {
-            Ok(Session {
+            Ok((!self.turns.is_empty()).then(|| Session {
                 summary: String::new(),
                 turns: self.turns.clone(),
-            })
+            }))
         })
     }
 

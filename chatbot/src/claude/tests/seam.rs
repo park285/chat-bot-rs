@@ -197,7 +197,7 @@ async fn non_string_error_types_are_dropped() {
         .await
         .expect_err("bad request");
     let status = provider_status(&error).expect("status");
-    assert_eq!((status.status, status.error_type.as_str()), (400, ""));
+    assert_eq!((status.status, status.error_type.as_deref()), (400, None));
 }
 
 #[tokio::test]

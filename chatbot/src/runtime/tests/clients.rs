@@ -45,6 +45,7 @@ async fn build(config: &Config, metrics: &Arc<Metrics>) -> Result<Clients, Strin
         credentials: None,
     })
     .await
+    .map_err(|error| crate::platform::errorchain::Chain(&error).to_string())
 }
 
 fn metrics_text(metrics: &Metrics) -> String {
@@ -216,6 +217,7 @@ async fn vertex_requires_valid_credentials_file() {
     else {
         panic!("incomplete credentials accepted");
     };
+    let wrong = crate::platform::errorchain::Chain(&wrong).to_string();
     assert!(
         wrong.starts_with(
             "build chat generator: select chat generator: create native vertex ai generator: "
@@ -263,6 +265,7 @@ fn register(config: &Config, ids: &[&str]) -> Result<(), String> {
         &profile,
         ids.iter().copied().map(worker).collect(),
     )
+    .map_err(|error| crate::platform::errorchain::Chain(&error).to_string())
 }
 
 #[test]

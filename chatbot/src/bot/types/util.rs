@@ -1,11 +1,10 @@
 use std::collections::HashSet;
 
-pub fn resolve_stored_model<'a>(values: impl IntoIterator<Item = &'a str>) -> &'a str {
+pub fn resolve_stored_model<'a>(values: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
     values
         .into_iter()
         .map(str::trim)
         .find(|value| !value.is_empty())
-        .unwrap_or_default()
 }
 
 pub fn normalize_string_set<S: AsRef<str>>(values: impl IntoIterator<Item = S>) -> HashSet<String> {

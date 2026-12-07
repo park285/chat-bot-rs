@@ -8,9 +8,9 @@ use crate::bot::promptcomposer::Composer;
 use crate::bot::questionhelp::Help;
 use crate::bot::response::{LabelCatalog, Renderer};
 use crate::config::{self, Config};
-use crate::platform::errorchain::Chain;
 use crate::prompt::SchemaStore;
 use crate::runtime::Clients;
+use crate::runtime::error::StageError;
 
 type Schema = Map<String, Value>;
 
@@ -27,7 +27,7 @@ pub(super) struct Loaded {
 }
 
 impl Loaded {
-    pub(super) fn read(builder: &Builder<'_>) -> Result<Self, String> {
+    pub(super) fn read(builder: &Builder<'_>) -> Result<Self, StageError> {
         let creator = creator(builder.config(), builder.clients())?;
         let (schema, renderer) = structured(&builder.config().assets)?;
         let assets = builder.assets();
@@ -38,15 +38,15 @@ impl Loaded {
             builder.guard().clone(),
         )
         .map_err(|error| {
-            format!(
-                "build bot core: create prompt composer: {error}",
-                error = Chain(&error)
+            StageError::wrap(
+                "build bot core",
+                StageError::wrap("create prompt composer", error),
             )
         })?;
         let help = Help::embedded().map_err(|error| {
-            format!(
-                "build bot core: load question help: {error}",
-                error = Chain(&error)
+            StageError::wrap(
+                "build bot core",
+                StageError::wrap("load question help", error),
             )
         })?;
         Ok(Self {
@@ -59,12 +59,12 @@ impl Loaded {
     }
 }
 
-fn creator(config: &Config, clients: &Clients) -> Result<Option<Arc<Creator>>, String> {
+fn creator(config: &Config, clients: &Clients) -> Result<Option<Arc<Creator>>, StageError> {
     if !config.workers.draw.enabled {
         return Ok(None);
     }
     let (Some(images), Some(grounding)) = (&clients.openai, &clients.image_grounding) else {
-        return Err(DRAW_PROVIDER_REQUIRED.to_owned());
+        return Err(StageError::leaf(DRAW_PROVIDER_REQUIRED));
     };
     let image = &config.image;
     let settings = ImageSettings {
@@ -77,29 +77,35 @@ fn creator(config: &Config, clients: &Clients) -> Result<Option<Arc<Creator>>, S
     };
     match Creator::new(Arc::clone(images), Arc::clone(grounding), settings) {
         Ok(creator) => Ok(Some(Arc::new(creator))),
-        Err(CreatorError::ImageGenerationUnsupported) => Err(DRAW_PROVIDER_REQUIRED.to_owned()),
-        Err(error) => Err(format!(
-            "build image creator: {error}",
-            error = Chain(&error)
-        )),
+        Err(CreatorError::ImageGenerationUnsupported) => {
+            Err(StageError::leaf(DRAW_PROVIDER_REQUIRED))
+        }
+        Err(error) => Err(StageError::wrap("build image creator", error)),
     }
 }
 
-fn structured(paths: &config::Assets) -> Result<(Schema, Renderer), String> {
-    let failed = |stage: &str, error: &(dyn std::error::Error + 'static)| {
-        format!(
-            "build bot core: build structured output runtime: {stage}: {}",
-            Chain(error)
-        )
-    };
+fn structured(paths: &config::Assets) -> Result<(Schema, Renderer), StageError> {
     let schemas = SchemaStore::from_dir(&paths.response_schema_dir)
-        .map_err(|error| failed("load schema store", &error))?;
+        .map_err(|error| structured_failed("load schema store", error))?;
     let schema = schemas
         .load(BOT_SCHEMA)
-        .map_err(|error| failed("load bot schema", &error))?;
+        .map_err(|error| structured_failed("load bot schema", error))?;
     let labels = LabelCatalog::load(&paths.ui_labels)
-        .map_err(|error| failed("load response labels", &error))?;
+        .map_err(|error| structured_failed("load response labels", error))?;
     let renderer = Renderer::load(&paths.response_renderer, labels)
-        .map_err(|error| failed("load response renderer", &error))?;
+        .map_err(|error| structured_failed("load response renderer", error))?;
     Ok((schema, renderer))
+}
+
+fn structured_failed<E: std::error::Error + Send + Sync + 'static>(
+    stage: &'static str,
+    error: E,
+) -> StageError {
+    StageError::wrap(
+        "build bot core",
+        StageError::wrap(
+            "build structured output runtime",
+            StageError::wrap(stage, error),
+        ),
+    )
 }

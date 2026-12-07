@@ -1,19 +1,24 @@
-use std::error::Error as StdError;
-use std::fmt;
-
 use sqlitedb::WriteError;
 use sqlitedb::rusqlite;
+use thiserror::Error as DeriveError;
 
 use super::InvalidCursor;
 
-#[derive(Debug)]
+#[derive(Debug, DeriveError)]
 pub enum Error {
-    InvalidCursor(InvalidCursor),
-    Unavailable(sqlitedb::Error),
-    Sql(&'static str, rusqlite::Error),
-    CommitUnknown(rusqlite::Error),
-    InvalidStoredEntry(serde_json::Error),
-    Encode(serde_json::Error),
+    #[error("normalize audit list: decode audit cursor")]
+    InvalidCursor(#[source] InvalidCursor),
+    #[error("admin audit log unavailable")]
+    Unavailable(#[from] sqlitedb::Error),
+    #[error("admin audit log unavailable")]
+    Sql(&'static str, #[source] rusqlite::Error),
+    #[error("state commit outcome unknown")]
+    CommitUnknown(#[source] rusqlite::Error),
+    #[error("invalid stored admin audit entry")]
+    InvalidStoredEntry(#[source] serde_json::Error),
+    #[error("encode admin audit entry")]
+    Encode(#[source] serde_json::Error),
+    #[error("invalid admin audit creation time")]
     ClockOutOfRange,
 }
 
@@ -31,40 +36,5 @@ impl Error {
 
     pub(super) fn sql(action: &'static str) -> impl FnOnce(rusqlite::Error) -> Self {
         move |source| Self::Sql(action, source)
-    }
-}
-
-impl From<sqlitedb::Error> for Error {
-    fn from(source: sqlitedb::Error) -> Self {
-        Self::Unavailable(source)
-    }
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidCursor(_) => {
-                formatter.write_str("normalize audit list: decode audit cursor")
-            }
-            Self::Unavailable(_) | Self::Sql(..) => {
-                formatter.write_str("admin audit log unavailable")
-            }
-            Self::CommitUnknown(_) => formatter.write_str("state commit outcome unknown"),
-            Self::InvalidStoredEntry(_) => formatter.write_str("invalid stored admin audit entry"),
-            Self::Encode(_) => formatter.write_str("encode admin audit entry"),
-            Self::ClockOutOfRange => formatter.write_str("invalid admin audit creation time"),
-        }
-    }
-}
-
-impl StdError for Error {
-    fn source(&self) -> Option<&(dyn StdError + 'static)> {
-        match self {
-            Self::InvalidCursor(source) => Some(source),
-            Self::Unavailable(source) => Some(source),
-            Self::Sql(_, source) | Self::CommitUnknown(source) => Some(source),
-            Self::InvalidStoredEntry(source) | Self::Encode(source) => Some(source),
-            Self::ClockOutOfRange => None,
-        }
     }
 }

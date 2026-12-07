@@ -13,7 +13,7 @@ mod volume;
 mod tests;
 
 use crate::bot::irisreply::truncated_hash;
-use crate::bot::types::MessageContext;
+use crate::bot::types::{MessageContext, RoomId, ThreadId, UserId};
 
 pub use analytics::{Analytics, EventPage};
 pub use controller::{Controller, Runtime, Sources};
@@ -35,19 +35,19 @@ pub use summary::{
 };
 pub use volume::{TOP_MEMBERS, member_stats_request, render_volume};
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Scope {
-    room: String,
-    user: String,
-    thread: String,
+    room: Option<RoomId>,
+    user: Option<UserId>,
+    thread: Option<ThreadId>,
 }
 
 impl Scope {
     pub fn new(room_id: &str, user_id: &str, thread_id: &str) -> Self {
         Self {
-            room: room_id.trim().to_owned(),
-            user: user_id.trim().to_owned(),
-            thread: thread_id.trim().to_owned(),
+            room: RoomId::parse(room_id),
+            user: UserId::parse(user_id),
+            thread: ThreadId::parse(thread_id),
         }
     }
 
@@ -61,32 +61,28 @@ impl Scope {
     }
 
     pub fn room_id(&self) -> &str {
-        &self.room
+        self.room.as_ref().map_or("", RoomId::as_str)
     }
 
     pub fn user_id(&self) -> &str {
-        &self.user
+        self.user.as_ref().map_or("", UserId::as_str)
     }
 
     pub fn thread_id(&self) -> &str {
-        &self.thread
+        self.thread.as_ref().map_or("", ThreadId::as_str)
     }
 
     pub const fn is_addressable(&self) -> bool {
-        !self.room.is_empty() && !self.user.is_empty()
+        self.room.is_some() && self.user.is_some()
     }
 
     pub fn cache_key(&self) -> String {
-        let joined = format!("{}:{}:{}", self.room, self.user, self.thread);
+        let joined = format!("{}:{}:{}", self.room_id(), self.user_id(), self.thread_id());
         format!("chat-summary:{}", truncated_hash(&joined))
     }
 
-    pub const fn prompt_thread(&self) -> &str {
-        if self.thread.is_empty() {
-            "root"
-        } else {
-            self.thread.as_str()
-        }
+    pub fn prompt_thread(&self) -> &str {
+        self.thread.as_ref().map_or("root", ThreadId::as_str)
     }
 }
 

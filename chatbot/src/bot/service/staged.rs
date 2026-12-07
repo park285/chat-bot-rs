@@ -1,9 +1,9 @@
-use std::fmt;
+use thiserror::Error;
 
 use crate::bot::answer::deliverylatency::Tracker;
 use crate::bot::artifact::{Format, Prepared};
 use crate::bot::irisreply::{
-    DeliveryError, DeliveryOutcome, ReplyTransport, TextReply, client_request_id,
+    DeliveryError, DeliveryOutcome, ReplyTransport, TextReply, client_request_id_for_canonical,
 };
 use crate::bot::types::{FileReplyCommand, MarkdownReplyCommand, MessageContext, ReplyCommand};
 use crate::bot::usage::{Content, Reply};
@@ -125,11 +125,8 @@ fn part_client_request_id(reply: &Reply, total: usize, index: usize) -> String {
     if total == 1 {
         return reply.client_request_id.clone();
     }
-    let seed = MessageContext {
-        canonical_message_id: reply.canonical_message_id.clone(),
-        ..MessageContext::default()
-    };
-    client_request_id(&seed, "answer-part", index)
+    client_request_id_for_canonical(&reply.canonical_message_id, "answer-part", index)
+        .unwrap_or_default()
 }
 
 impl<T: ReplyTransport> Replies<T> {
@@ -330,38 +327,28 @@ impl<T: ReplyTransport> Replies<T> {
 }
 
 fn companion_notice(reply: &Reply) -> Reply {
-    let summary_seed = MessageContext {
-        canonical_message_id: reply.canonical_message_id.clone(),
-        ..MessageContext::default()
-    };
     Reply {
         canonical_message_id: reply.canonical_message_id.clone(),
         user_id: reply.user_id.clone(),
         room_id: reply.room_id.clone(),
         thread_id: reply.thread_id.clone(),
         thread_scope: reply.thread_scope,
-        client_request_id: client_request_id(&summary_seed, "artifact-summary", 0),
+        client_request_id: client_request_id_for_canonical(
+            &reply.canonical_message_id,
+            "artifact-summary",
+            0,
+        )
+        .unwrap_or_default(),
         rich_text: reply.rich_text,
         reply_text: reply.reply_text.clone(),
         content: Content::Notice,
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 enum PartFailure {
+    #[error("reply part client request id requires a canonical message id")]
     MissingRequestId,
+    #[error("delivery was not confirmed")]
     NotConfirmed,
 }
-
-impl fmt::Display for PartFailure {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::MissingRequestId => {
-                "reply part client request id requires a canonical message id"
-            }
-            Self::NotConfirmed => "delivery was not confirmed",
-        })
-    }
-}
-
-impl std::error::Error for PartFailure {}

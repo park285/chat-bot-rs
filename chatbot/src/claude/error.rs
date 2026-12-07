@@ -1,6 +1,8 @@
 use std::error::Error as StdError;
 use std::fmt;
 
+use thiserror::Error;
+
 use super::request::{BuildError, EffortError};
 use super::response::Invalid;
 use super::stream::AccumulateError;
@@ -10,73 +12,36 @@ use crate::ai::{CompletionResult, StatusError, TransportError};
 
 const PROVIDER_REQUEST_FAILED: &str = "claude provider request failed";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum ClientError {
+    #[error("claude api key is required")]
     EmptyApiKey,
+    #[error("claude api key is not a valid header value")]
     InvalidApiKey,
+    #[error("claude workspace id is not a valid header value")]
     InvalidWorkspaceId,
+    #[error("claude model is required")]
     EmptyModel,
-    Effort(EffortError),
+    #[error("configure claude effort")]
+    Effort(#[source] EffortError),
+    #[error(
+        "claude base url must be an absolute http(s) url without credentials, query or fragment"
+    )]
     BaseUrl,
 }
 
-impl fmt::Display for ClientError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::EmptyApiKey => formatter.write_str("claude api key is required"),
-            Self::InvalidApiKey => {
-                formatter.write_str("claude api key is not a valid header value")
-            }
-            Self::InvalidWorkspaceId => {
-                formatter.write_str("claude workspace id is not a valid header value")
-            }
-            Self::EmptyModel => formatter.write_str("claude model is required"),
-            Self::Effort(_) => formatter.write_str("configure claude effort"),
-            Self::BaseUrl => formatter.write_str(
-                "claude base url must be an absolute http(s) url without credentials, query or fragment",
-            ),
-        }
-    }
-}
-
-impl StdError for ClientError {
-    fn source(&self) -> Option<&(dyn StdError + 'static)> {
-        match self {
-            Self::Effort(source) => Some(source),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum RequestFailure {
-    Stream(StreamError),
-    Body(BodyError),
+    #[error("read claude stream")]
+    Stream(#[source] StreamError),
+    #[error("read claude response body")]
+    Body(#[source] BodyError),
+    #[error("decode claude stream event")]
     Event,
+    #[error("decode claude token count")]
     CountBody,
+    #[error("claude token count is not JSON")]
     NotJson,
-}
-
-impl fmt::Display for RequestFailure {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Stream(_) => formatter.write_str("read claude stream"),
-            Self::Body(_) => formatter.write_str("read claude response body"),
-            Self::Event => formatter.write_str("decode claude stream event"),
-            Self::CountBody => formatter.write_str("decode claude token count"),
-            Self::NotJson => formatter.write_str("claude token count is not JSON"),
-        }
-    }
-}
-
-impl StdError for RequestFailure {
-    fn source(&self) -> Option<&(dyn StdError + 'static)> {
-        match self {
-            Self::Stream(source) => Some(source),
-            Self::Body(source) => Some(source),
-            Self::Event | Self::CountBody | Self::NotJson => None,
-        }
-    }
 }
 
 #[derive(Debug)]
@@ -155,29 +120,12 @@ impl StdError for CompleteError {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum CountError {
-    Build(BuildError),
-    Provider(ProviderError),
+    #[error("build claude token count request")]
+    Build(#[source] BuildError),
+    #[error("count claude input tokens")]
+    Provider(#[source] ProviderError),
+    #[error("count tokens: claude response is invalid")]
     InvalidCount,
-}
-
-impl fmt::Display for CountError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Build(_) => formatter.write_str("build claude token count request"),
-            Self::Provider(_) => formatter.write_str("count claude input tokens"),
-            Self::InvalidCount => formatter.write_str("count tokens: claude response is invalid"),
-        }
-    }
-}
-
-impl StdError for CountError {
-    fn source(&self) -> Option<&(dyn StdError + 'static)> {
-        match self {
-            Self::Build(source) => Some(source),
-            Self::Provider(source) => Some(source),
-            Self::InvalidCount => None,
-        }
-    }
 }

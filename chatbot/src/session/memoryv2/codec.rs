@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
-use std::fmt;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::error::Category;
+use thiserror::Error;
 
 use super::memtypes::{CanonicalState, Patch, Turn};
 use crate::platform::digest::sha256_hex;
@@ -12,12 +12,16 @@ use crate::platform::jsonstrict::{self, JsonObject};
 pub const MAX_PATCH_OUTPUT_BYTES: usize = 1 << 20;
 pub const MAX_PATCH_JSON_DEPTH: usize = 8;
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum PatchDecodeError {
-    TooLarge {
-        bytes: usize,
-    },
+    #[error(
+        "patch output is {bytes} bytes; the limit is {}",
+        MAX_PATCH_OUTPUT_BYTES
+    )]
+    TooLarge { bytes: usize },
+    #[error("patch output nests deeper than {} levels", MAX_PATCH_JSON_DEPTH)]
     TooDeep,
+    #[error("decode patch response: {category:?} error at line {line} column {column}")]
     Json {
         category: Category,
         line: usize,
@@ -34,31 +38,6 @@ impl PatchDecodeError {
         }
     }
 }
-
-impl fmt::Display for PatchDecodeError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::TooLarge { bytes } => write!(
-                formatter,
-                "patch output is {bytes} bytes; the limit is {MAX_PATCH_OUTPUT_BYTES}"
-            ),
-            Self::TooDeep => write!(
-                formatter,
-                "patch output nests deeper than {MAX_PATCH_JSON_DEPTH} levels"
-            ),
-            Self::Json {
-                category,
-                line,
-                column,
-            } => write!(
-                formatter,
-                "decode patch response: {category:?} error at line {line} column {column}"
-            ),
-        }
-    }
-}
-
-impl std::error::Error for PatchDecodeError {}
 
 pub fn encode<T: Serialize>(value: &T) -> Result<String, serde_json::Error> {
     serde_json::to_string(value)

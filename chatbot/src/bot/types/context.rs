@@ -8,7 +8,23 @@ use crate::bot::mentions;
 
 const GRAFTED_THREAD_SCOPE: i64 = 2;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OutboundThread<'a> {
+    pub thread_id: Option<&'a str>,
+    pub scope: i64,
+}
+
+impl<'a> OutboundThread<'a> {
+    pub const fn thread_id_str(self) -> &'a str {
+        match self.thread_id {
+            Some(id) => id,
+            None => "",
+        }
+    }
+}
+
+#[cfg_attr(test, derive(Default))]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MessageContext {
     pub room_id: String,
     pub thread_id: String,
@@ -48,16 +64,42 @@ impl MessageContext {
         NonZeroU64::new(raw.cast_unsigned())
     }
 
+    pub fn with_scope(room_id: &str, thread_id: &str, user_id: &str) -> Self {
+        Self {
+            room_id: room_id.trim().to_owned(),
+            thread_id: thread_id.trim().to_owned(),
+            active_session_id: String::new(),
+            session_origin_thread_id: None,
+            thread_scope: 0,
+            observed_thread_id: String::new(),
+            chat_log_id: String::new(),
+            room_type: String::new(),
+            room_link_id: None,
+            user_id: user_id.trim().to_owned(),
+            sender_name: String::new(),
+            mentions: Vec::new(),
+            canonical_message_id: String::new(),
+            source_created_at_ms: None,
+            inbox_admitted_at: None,
+            processing_started_at: None,
+            question_progress_eligible: false,
+            thread_quote_prompt: false,
+            own_question_prompt: None,
+            thread_replies: None,
+            persona_id: None,
+            execution_partition: None,
+            thread_from_chat_log_graft: false,
+        }
+    }
+
     pub fn from_incoming(message: &IncomingMessage) -> Self {
         let thread_id = message.thread_id.trim();
         let mut context = Self {
-            room_id: message.room_id.trim().to_owned(),
-            user_id: message.user_id.trim().to_owned(),
+            thread_scope: message.thread_scope.max(0),
+            observed_thread_id: thread_id.to_owned(),
             chat_log_id: message.chat_log_id.trim().to_owned(),
             room_type: message.room_type.trim().to_owned(),
             room_link_id: Self::trimmed_non_empty(&message.room_link_id),
-            thread_id: thread_id.to_owned(),
-            observed_thread_id: thread_id.to_owned(),
             sender_name: message.sender_name.trim().to_owned(),
             mentions: mentions::normalized_targets(&message.mentions),
             canonical_message_id: message.canonical_message_id.trim().to_owned(),
@@ -65,8 +107,7 @@ impl MessageContext {
             inbox_admitted_at: message.inbox_admitted_at,
             processing_started_at: message.processing_started_at,
             execution_partition: message.execution_partition.clone(),
-            thread_scope: message.thread_scope.max(0),
-            ..Self::default()
+            ..Self::with_scope(&message.room_id, thread_id, &message.user_id)
         };
         context.graft_thread_from_chat_log();
         context
@@ -83,18 +124,24 @@ impl MessageContext {
         }
     }
 
-    pub fn outbound_thread(&self) -> (&str, i64) {
+    pub fn outbound_thread(&self) -> Option<OutboundThread<'_>> {
         if self.thread_replies == Some(false) {
-            return ("", 0);
+            None
+        } else {
+            let trimmed = self.thread_id.trim();
+            Some(OutboundThread {
+                thread_id: (!trimmed.is_empty()).then_some(trimmed),
+                scope: self.thread_scope,
+            })
         }
-        (self.thread_id.trim(), self.thread_scope)
     }
 
-    pub fn session_thread_key(&self) -> &str {
+    pub fn session_thread_key(&self) -> Option<&str> {
         if self.thread_from_chat_log_graft {
-            return "";
+            return None;
         }
-        self.thread_id.trim()
+        let trimmed = self.thread_id.trim();
+        (!trimmed.is_empty()).then_some(trimmed)
     }
 
     pub fn is_open_chat(&self) -> bool {

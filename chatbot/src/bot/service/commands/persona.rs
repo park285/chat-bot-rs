@@ -16,11 +16,8 @@ pub fn choice_list() -> String {
     PersonaId::ALL.map(PersonaId::display_name).join(" / ")
 }
 
-fn policy(failure_log: &'static str) -> ReplyPolicy {
-    ReplyPolicy {
-        failure_log,
-        ..ReplyPolicy::default()
-    }
+const fn policy(failure_log: &'static str) -> ReplyPolicy {
+    ReplyPolicy::new(failure_log)
 }
 
 pub async fn persona_status<T: ReplyTransport + Send + Sync>(
@@ -68,7 +65,7 @@ pub async fn persona_set<T: ReplyTransport + Send + Sync>(
         return Outcome::Success;
     };
     if let Err(error) = preferences.set_persona(meta, persona.stored()).await {
-        tracing::warn!(room = %meta.room_id, error = %error, "persona_preference_write_failed");
+        tracing::warn!(room = %meta.room_id, error = &error as &(dyn std::error::Error + 'static), "persona_preference_write_failed");
         replies
             .send_message(
                 meta,

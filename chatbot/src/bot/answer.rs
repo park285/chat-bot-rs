@@ -5,7 +5,7 @@ macro_rules! stage {
         tracing::$level!(
             room = %$context.room_id,
             thread_id = %$context.thread_id,
-            session_thread_id = %$context.session_thread_key(),
+            session_thread_id = %$context.session_thread_key().unwrap_or_default(),
             user_id = %$crate::platform::digest::log_ref(&$context.user_id),
             command_kind = $kind.as_str(),
             stage = $stage,
@@ -38,6 +38,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use serde_json::{Map, Value};
+use thiserror::Error;
 
 pub use cache::{SHARED_PROMPT_CACHE_KEY, prompt_cache_key};
 pub use finalize::Turn;
@@ -154,29 +155,18 @@ pub struct Settings {
     pub append_timeout: Duration,
     pub image_vision_min_budget: Duration,
     pub chat_model: String,
-    pub image_model: String,
+    pub image_model: Option<String>,
     pub native_web_search: bool,
     pub response_schema: Map<String, Value>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum SetupError {
+    #[error("answer {0} must be positive")]
     Timeout(&'static str),
+    #[error("structured output schema is required")]
     ResponseSchemaRequired,
 }
-
-impl fmt::Display for SetupError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Timeout(name) => write!(formatter, "answer {name} must be positive"),
-            Self::ResponseSchemaRequired => {
-                formatter.write_str("structured output schema is required")
-            }
-        }
-    }
-}
-
-impl std::error::Error for SetupError {}
 
 pub struct Controller<R, M = SessionMemory> {
     parts: Parts<M>,

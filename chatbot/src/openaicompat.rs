@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use reqwest::header::HeaderValue;
 use tokio::time::Instant;
+use zeroize::Zeroizing;
 
 use self::breaker::Breaker;
 use self::calls::{Exchange, JSON, Route};
@@ -76,24 +77,15 @@ pub struct Settings<'a> {
     pub breaker: Option<BreakerSettings>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SettingsError {
+    #[error("responses model is empty")]
     EmptyModel,
+    #[error("responses api key is empty")]
     EmptyApiKey,
+    #[error("api key is not a valid header value")]
     InvalidApiKey,
 }
-
-impl std::fmt::Display for SettingsError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(match self {
-            Self::EmptyModel => "responses model is empty",
-            Self::EmptyApiKey => "responses api key is empty",
-            Self::InvalidApiKey => "api key is not a valid header value",
-        })
-    }
-}
-
-impl std::error::Error for SettingsError {}
 
 #[derive(Debug)]
 struct Preset {
@@ -411,8 +403,10 @@ fn bearer(api_key: &str) -> Result<Option<HeaderValue>, SettingsError> {
     if api_key.is_empty() {
         return Ok(None);
     }
-    let mut value = HeaderValue::from_str(&format!("Bearer {api_key}"))
-        .map_err(|_| SettingsError::InvalidApiKey)?;
+    let mut raw = Zeroizing::new(String::with_capacity("Bearer ".len() + api_key.len()));
+    raw.push_str("Bearer ");
+    raw.push_str(api_key);
+    let mut value = HeaderValue::from_str(&raw).map_err(|_| SettingsError::InvalidApiKey)?;
     value.set_sensitive(true);
     Ok(Some(value))
 }

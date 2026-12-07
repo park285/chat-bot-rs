@@ -3,13 +3,13 @@ mod payload;
 #[cfg(test)]
 mod tests;
 
-use std::fmt;
 use std::future::Future;
 use std::time::Duration;
 
 use iris_client::{RoomEventRecord, RoomEventsQuery};
 use reqwest::Client;
 use reqwest::redirect::Policy;
+use thiserror::Error;
 use tokio::time::{Instant, timeout_at};
 
 use self::download::{attachment_url, fetch_verified_text};
@@ -22,26 +22,17 @@ pub const MAX_BYTES: usize = 256 << 10;
 pub const RESOLVE_TIMEOUT: Duration = Duration::from_secs(15);
 const TEXT_MESSAGE_TYPE: &str = "1";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum LongTextError {
+    #[error("long text source unavailable or mismatched")]
     Source,
+    #[error("long text attachment invalid")]
     Attachment,
+    #[error("long text download failed")]
     Download,
+    #[error("long text content invalid or incomplete")]
     Content,
 }
-
-impl fmt::Display for LongTextError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Source => "long text source unavailable or mismatched",
-            Self::Attachment => "long text attachment invalid",
-            Self::Download => "long text download failed",
-            Self::Content => "long text content invalid or incomplete",
-        })
-    }
-}
-
-impl std::error::Error for LongTextError {}
 
 pub trait EventReader: Sync {
     fn room_events(

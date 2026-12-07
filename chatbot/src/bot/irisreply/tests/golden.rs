@@ -39,7 +39,7 @@ fn check_artifact(record: &Value) -> bool {
         text(record, "content").as_bytes(),
     )
     .expect("restored artifact");
-    artifact_client_request_id(&meta(record), &prepared) == text(record, "out")
+    artifact_client_request_id(&meta(record), &prepared).unwrap_or_default() == text(record, "out")
 }
 
 fn check_batch(record: &Value) -> bool {
@@ -51,7 +51,7 @@ fn check_batch(record: &Value) -> bool {
             })
             .collect()
     });
-    batch_client_request_id(&commands) == text(record, "out")
+    batch_client_request_id(&commands).unwrap_or_default() == text(record, "out")
 }
 
 fn check_text(record: &Value) -> bool {
@@ -85,14 +85,23 @@ fn check(record: &Value) -> bool {
                 &meta(record),
                 text(record, "phase"),
                 ordinal.unwrap_or_default(),
-            ) == out
+            )
+            .unwrap_or_default()
+                == out
         }
         "artifact" => check_artifact(record),
-        "draw_image" => draw_image_client_request_id(&meta(record), text(record, "payload")) == out,
-        "image" => image_client_request_id(&meta(record), text(record, "data").as_bytes()) == out,
+        "draw_image" => {
+            draw_image_client_request_id(&meta(record), text(record, "payload")).unwrap_or_default()
+                == out
+        }
+        "image" => {
+            image_client_request_id(&meta(record), text(record, "data").as_bytes())
+                .unwrap_or_default()
+                == out
+        }
         "batch" => check_batch(record),
         "log_hash" => {
-            truncated_log_hash(text(record, "in")) == out
+            truncated_log_hash(text(record, "in")).unwrap_or_default() == out
                 && truncated_hash(text(record, "in")) == text(record, "hash")
         }
         "text" => check_text(record),

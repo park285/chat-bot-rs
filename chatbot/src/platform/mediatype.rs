@@ -1,5 +1,6 @@
 use std::collections::HashMap;
-use std::fmt;
+
+use thiserror::Error;
 
 use crate::platform::plaintext;
 
@@ -8,16 +9,9 @@ type Consumed<'a> = (Vec<u8>, &'a str);
 
 const TSPECIALS: &[u8] = b"()<>@,;:\\\"/[]?=";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[error("invalid media type")]
 pub struct InvalidMediaType;
-
-impl fmt::Display for InvalidMediaType {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("invalid media type")
-    }
-}
-
-impl std::error::Error for InvalidMediaType {}
 
 pub fn parse_media_type(value: &str) -> Result<String, InvalidMediaType> {
     let base = value.split_once(';').map_or(value, |(base, _)| base);

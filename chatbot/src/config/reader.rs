@@ -5,6 +5,8 @@ use std::time::Duration;
 
 use envutil::Env;
 
+use zeroize::Zeroizing;
+
 use super::Secret;
 
 use crate::platform::errorchain::Chain;
@@ -23,6 +25,12 @@ pub struct Reader<'a> {
     env: &'a Env,
     failures: Vec<String>,
     problems: Vec<String>,
+}
+
+fn copy_zeroizing(raw: &str) -> Zeroizing<String> {
+    let mut copy = Zeroizing::new(String::with_capacity(raw.len()));
+    copy.push_str(raw);
+    copy
 }
 
 impl<'a> Reader<'a> {
@@ -157,8 +165,8 @@ impl<'a> Reader<'a> {
         let value = self
             .env
             .secret(key)
-            .map(|secret| secret.map(|secret| secret.expose().to_owned()));
-        Secret::new(self.checked(key, value, None).unwrap_or_default())
+            .map(|secret| secret.map(|secret| copy_zeroizing(secret.expose())));
+        Secret::from_zeroizing(self.checked(key, value, None).unwrap_or_default())
     }
 
     pub fn file_only_secret(&mut self, key: &str) -> Secret {
@@ -179,7 +187,9 @@ impl<'a> Reader<'a> {
             }
         }
         match self.env.secret(key) {
-            Ok(value) => Secret::new(value.map_or_default(|secret| secret.expose().to_owned())),
+            Ok(value) => Secret::from_zeroizing(
+                value.map_or_default(|secret| copy_zeroizing(secret.expose())),
+            ),
             Err(error) => {
                 self.fail(
                     key,
@@ -190,11 +200,11 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn collection(&mut self, key: &str) -> String {
+    fn collection(&mut self, key: &str) -> Zeroizing<String> {
         let raw = self
             .env
             .secret(key)
-            .map(|secret| secret.map(|secret| secret.expose().to_owned()));
+            .map(|secret| secret.map(|secret| copy_zeroizing(secret.expose())));
         self.checked(key, raw, None).unwrap_or_default()
     }
 

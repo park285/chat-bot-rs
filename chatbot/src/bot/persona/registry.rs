@@ -1,4 +1,4 @@
-use std::fmt;
+use thiserror::Error;
 
 use crate::prompt::{PromptError, Store};
 
@@ -19,82 +19,41 @@ pub struct Registry {
     structured_developer: [DeveloperParts; PersonaId::ALL.len()],
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum SharedDeveloperError {
+    #[error("shared developer prompt is blank")]
     Blank,
+    #[error(
+        "shared developer prompt must not embed a persona role prefix {:?}",
+        ROLE_PREFIX
+    )]
     RolePrefix,
+    #[error("shared developer prompt must not embed persona identity {0:?}")]
     NamesPersona(&'static str),
 }
 
-impl fmt::Display for SharedDeveloperError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Blank => formatter.write_str("shared developer prompt is blank"),
-            Self::RolePrefix => write!(
-                formatter,
-                "shared developer prompt must not embed a persona role prefix {ROLE_PREFIX:?}"
-            ),
-            Self::NamesPersona(name) => write!(
-                formatter,
-                "shared developer prompt must not embed persona identity {name:?}"
-            ),
-        }
-    }
-}
-
-impl std::error::Error for SharedDeveloperError {}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum RegistryError {
-    Shared(SharedDeveloperError),
-    Keys(PromptError),
+    #[error("validate persona shared developer prompt")]
+    Shared(#[source] SharedDeveloperError),
+    #[error("validate persona keys")]
+    Keys(#[source] PromptError),
+    #[error("validate persona keys: persona keys = {0:?}, want {expected:?}", expected = expected_keys())]
     PersonaKeys(Vec<String>),
+    #[error(
+        "validate persona keys: persona {persona:?} keys = {fields:?}, want [{:?}]",
+        ANCHOR_FIELD
+    )]
     PersonaFields {
         persona: String,
         fields: Vec<String>,
     },
-    Anchor(PromptError),
+    #[error("load persona anchor")]
+    Anchor(#[source] PromptError),
+    #[error("load persona anchor {0:?}: anchor is empty")]
     BlankAnchor(String),
-    AnchorNamesOtherPersona {
-        key: String,
-        name: &'static str,
-    },
-}
-
-impl fmt::Display for RegistryError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Shared(_) => formatter.write_str("validate persona shared developer prompt"),
-            Self::Keys(_) => formatter.write_str("validate persona keys"),
-            Self::PersonaKeys(keys) => write!(
-                formatter,
-                "validate persona keys: persona keys = {keys:?}, want {:?}",
-                expected_keys()
-            ),
-            Self::PersonaFields { persona, fields } => write!(
-                formatter,
-                "validate persona keys: persona {persona:?} keys = {fields:?}, want [{ANCHOR_FIELD:?}]"
-            ),
-            Self::Anchor(_) => formatter.write_str("load persona anchor"),
-            Self::BlankAnchor(key) => {
-                write!(formatter, "load persona anchor {key:?}: anchor is empty")
-            }
-            Self::AnchorNamesOtherPersona { key, name } => write!(
-                formatter,
-                "load persona anchor {key:?}: anchor names another persona {name:?}"
-            ),
-        }
-    }
-}
-
-impl std::error::Error for RegistryError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Shared(source) => Some(source),
-            Self::Keys(source) | Self::Anchor(source) => Some(source),
-            _ => None,
-        }
-    }
+    #[error("load persona anchor {key:?}: anchor names another persona {name:?}")]
+    AnchorNamesOtherPersona { key: String, name: &'static str },
 }
 
 impl Registry {

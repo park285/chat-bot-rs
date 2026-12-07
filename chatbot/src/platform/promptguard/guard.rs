@@ -29,7 +29,8 @@ const MAX_LOGGED_MATCH_VALUES: usize = 16;
 
 pub type OnEvaluation = Arc<dyn Fn(&EvaluationEvent) + Send + Sync>;
 
-#[derive(Clone, Default)]
+#[cfg_attr(test, derive(Default))]
+#[derive(Clone)]
 pub struct Config {
     pub enabled: bool,
     pub rulepacks_dir: String,

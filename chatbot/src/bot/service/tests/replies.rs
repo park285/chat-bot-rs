@@ -50,8 +50,8 @@ async fn catalog_message_failure_is_reported_once() {
         [replies.message("bot.errors.already_processing", &[])]
     );
     assert_eq!(
-        sent(&replies)[0].request_id,
-        client_request_id(&meta(), "reply", 0)
+        Some(sent(&replies)[0].request_id.as_str()),
+        client_request_id(&meta(), "reply", 0).as_deref()
     );
 }
 
@@ -64,7 +64,10 @@ async fn mention_reply_targets_sender_with_mention_identity() {
     let sent = sent(&replies);
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].body, "@정식 ");
-    assert_eq!(sent[0].request_id, client_request_id(&meta(), "mention", 0));
+    assert_eq!(
+        Some(sent[0].request_id.as_str()),
+        client_request_id(&meta(), "mention", 0).as_deref()
+    );
 }
 
 #[tokio::test]
@@ -104,8 +107,8 @@ async fn overlong_answer_is_sent_in_identified_parts() {
     assert_eq!(
         ids,
         [
-            client_request_id(&seed, "answer-part", 0),
-            client_request_id(&seed, "answer-part", 1)
+            client_request_id(&seed, "answer-part", 0).unwrap_or_default(),
+            client_request_id(&seed, "answer-part", 1).unwrap_or_default()
         ]
     );
     assert_eq!(

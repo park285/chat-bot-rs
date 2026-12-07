@@ -1,6 +1,6 @@
-use std::error::Error as StdError;
-use std::fmt;
 use std::time::Duration;
+
+use thiserror::Error;
 
 use crate::config;
 use crate::storage::webhook_inbox::InboxPolicy;
@@ -141,7 +141,11 @@ const fn double(current: i64, ceiling: i64) -> i64 {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error(
+    "validate webhook inbox runtime config: invalid webhook inbox runtime config: {}",
+    self.problems.join("\n")
+)]
 pub struct StartError {
     problems: Vec<&'static str>,
 }
@@ -151,15 +155,3 @@ impl StartError {
         &self.problems
     }
 }
-
-impl fmt::Display for StartError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "validate webhook inbox runtime config: invalid webhook inbox runtime config: {}",
-            self.problems.join("\n")
-        )
-    }
-}
-
-impl StdError for StartError {}

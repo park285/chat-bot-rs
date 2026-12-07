@@ -162,12 +162,12 @@ async fn artifact_answers_use_the_artifact_request_identity() {
     }));
     let stored = fixture.stage(&message, content).await.expect("stage");
     assert_eq!(
-        stored.reply.client_request_id,
-        artifact_client_request_id(&message, &prepared)
+        Some(stored.reply.client_request_id.as_str()),
+        artifact_client_request_id(&message, &prepared).as_deref()
     );
     assert_ne!(
-        stored.reply.client_request_id,
-        answer_client_request_id(&message)
+        Some(stored.reply.client_request_id.as_str()),
+        answer_client_request_id(&message).as_deref()
     );
     fixture.state.close().await;
 }

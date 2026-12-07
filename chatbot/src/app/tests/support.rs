@@ -218,7 +218,7 @@ pub fn settings(identity: &Identity) -> Settings {
             enabled: true,
             public: true,
             listen: Some("127.0.0.1:0".to_owned()),
-            auth_token: METRICS_TOKEN.to_owned(),
+            auth_token: config::Secret::new(METRICS_TOKEN.to_owned()),
         },
         ready: config::Ready {
             cache_ttl: Duration::from_secs(10),
@@ -236,7 +236,7 @@ pub fn settings(identity: &Identity) -> Settings {
             cert_file: identity.cert_file.clone(),
             key_file: identity.key_file.clone(),
         },
-        webhook_token: WEBHOOK_TOKEN.to_owned(),
+        webhook_token: config::Secret::new(WEBHOOK_TOKEN.to_owned()),
         inbox: inbox(),
         worker_shutdown: Duration::from_secs(30),
     }

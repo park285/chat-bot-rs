@@ -1,7 +1,6 @@
 use crate::platform::plaintext::quoted;
-use std::fmt;
-
 use serde_json::Value;
+use thiserror::Error;
 
 use super::stream::{Message, Usage, text_of};
 use crate::ai::{Citation, CompletionRequest, CompletionResult, TokenUsage};
@@ -91,39 +90,17 @@ fn visible_text(message: &Message) -> String {
         .collect()
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum Invalid {
+    #[error("refusal category {}: claude declined the request", quoted(.0))]
     Refused(String),
+    #[error("terminal stop reason {}: claude response is invalid", quoted(.0))]
     StopReason(String),
+    #[error("empty visible text: claude response is invalid")]
     EmptyText,
+    #[error("required web search was not observed: claude response is invalid")]
     SearchMissing,
 }
-
-impl fmt::Display for Invalid {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        const INVALID: &str = "claude response is invalid";
-        match self {
-            Self::Refused(category) => write!(
-                formatter,
-                "refusal category {}: claude declined the request",
-                quoted(category)
-            ),
-            Self::StopReason(reason) => {
-                write!(
-                    formatter,
-                    "terminal stop reason {}: {INVALID}",
-                    quoted(reason)
-                )
-            }
-            Self::EmptyText => write!(formatter, "empty visible text: {INVALID}"),
-            Self::SearchMissing => {
-                write!(formatter, "required web search was not observed: {INVALID}")
-            }
-        }
-    }
-}
-
-impl std::error::Error for Invalid {}
 
 pub fn complete(
     request: &CompletionRequest,

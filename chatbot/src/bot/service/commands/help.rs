@@ -31,7 +31,7 @@ impl CardGate for Limiter {
 }
 
 pub fn help_client_request_id(meta: &MessageContext, part: &str) -> String {
-    client_request_id(meta, &format!("question-help-{part}"), 0)
+    client_request_id(meta, &format!("question-help-{part}"), 0).unwrap_or_default()
 }
 
 const fn usage_policy(on_success: Option<ReplyMetric>, failure_log: &'static str) -> ReplyPolicy {

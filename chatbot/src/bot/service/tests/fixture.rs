@@ -361,7 +361,7 @@ fn answer_settings() -> answer::Settings {
         append_timeout: secs(5),
         image_vision_min_budget: secs(1),
         chat_model: "chat-model".to_owned(),
-        image_model: IMAGE_MODEL.to_owned(),
+        image_model: Some(IMAGE_MODEL.to_owned()),
         native_web_search: false,
         response_schema: schema,
     }

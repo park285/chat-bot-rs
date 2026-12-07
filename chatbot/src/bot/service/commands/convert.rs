@@ -8,9 +8,8 @@ const USAGE_KEY: &str = "bot.convert.usage";
 pub async fn convert_tip<T: ReplyTransport>(replies: &Replies<T>, meta: &MessageContext) -> bool {
     let usage = replies.message(USAGE_KEY, &[]);
     let policy = ReplyPolicy {
-        failure_log: "send_convert_usage_message_failed",
         on_success: Some(ReplyMetric::UsageReply),
-        ..ReplyPolicy::default()
+        ..ReplyPolicy::new("send_convert_usage_message_failed")
     };
     replies
         .send_markdown_with_policy(meta, &usage, policy)
@@ -23,10 +22,7 @@ pub async fn convert<T: ReplyTransport>(
     prompt: &str,
 ) -> bool {
     let converted = render_math_markdown(prompt);
-    let policy = ReplyPolicy {
-        failure_log: "send_convert_reply_failed",
-        ..ReplyPolicy::default()
-    };
+    let policy = ReplyPolicy::new("send_convert_reply_failed");
     replies
         .send_markdown_with_policy(meta, &converted, policy)
         .await

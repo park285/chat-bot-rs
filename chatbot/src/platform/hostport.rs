@@ -1,18 +1,11 @@
-use std::fmt;
-
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+use thiserror::Error;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[error("invalid host:port address")]
 pub struct InvalidHostPort;
-
-impl fmt::Display for InvalidHostPort {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("invalid host:port address")
-    }
-}
-
-impl std::error::Error for InvalidHostPort {}
 
 pub fn split(hostport: &str) -> Result<(&str, &str), InvalidHostPort> {
     let colon = hostport.rfind(':').ok_or(InvalidHostPort)?;

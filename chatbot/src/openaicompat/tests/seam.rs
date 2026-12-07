@@ -141,12 +141,18 @@ async fn bad_request_is_final(provider: Provider) {
     assert_eq!(
         (
             status.status,
-            status.code.as_str(),
-            status.param.as_str(),
+            status.code.as_deref(),
+            status.param.as_deref(),
             fixture.server.requests().len(),
             fixture.observed.outcomes()
         ),
-        (400, "invalid_value", "input", 1, vec![Outcome::Failed])
+        (
+            400,
+            Some("invalid_value"),
+            Some("input"),
+            1,
+            vec![Outcome::Failed]
+        )
     );
 }
 

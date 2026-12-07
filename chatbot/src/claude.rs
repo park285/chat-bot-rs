@@ -17,6 +17,7 @@ use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue};
 use serde_json::Value;
 use tokio::time::Instant;
 use url::Url;
+use zeroize::Zeroizing;
 
 use crate::ai::DeadlineExceeded;
 use crate::ai::attempt::{self, Failed, Label, Policy, Probe};
@@ -117,8 +118,11 @@ impl Client {
             return Err(ClientError::EmptyModel);
         }
         let effort = Effort::parse(settings.effort).map_err(ClientError::Effort)?;
-        let mut authorization = HeaderValue::from_str(&format!("Bearer {api_key}"))
-            .map_err(|_| ClientError::InvalidApiKey)?;
+        let mut raw_auth = Zeroizing::new(String::with_capacity("Bearer ".len() + api_key.len()));
+        raw_auth.push_str("Bearer ");
+        raw_auth.push_str(api_key);
+        let mut authorization =
+            HeaderValue::from_str(&raw_auth).map_err(|_| ClientError::InvalidApiKey)?;
         authorization.set_sensitive(true);
         let workspace_id = match settings.workspace_id.trim() {
             "" => None,
@@ -267,7 +271,11 @@ impl Client {
         if !response.status().is_success() {
             return Err(CountError::Provider(status_failure(response).await));
         }
-        if !media::is_json(&header_text(&response, "content-type")) {
+        if !media::is_json(
+            header_text(&response, "content-type")
+                .as_deref()
+                .unwrap_or_default(),
+        ) {
             return Err(CountError::Provider(ProviderError::Request(
                 RequestFailure::NotJson,
             )));
@@ -407,22 +415,22 @@ fn unfinished(
     CompleteError::new(partial, CompleteFailure::Stream(failure))
 }
 
-fn header_text(response: &Response, name: &str) -> String {
+fn header_text(response: &Response, name: &str) -> Option<String> {
     response
         .headers()
         .get(name)
         .and_then(|value| value.to_str().ok())
-        .unwrap_or_default()
-        .to_owned()
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
 }
 
-fn error_type(value: &Value) -> String {
+fn error_type(value: &Value) -> Option<String> {
     value
         .get("error")
         .and_then(|error| error.get("type"))
         .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned()
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
 }
 
 async fn status_failure(mut response: Response) -> ProviderError {
@@ -443,7 +451,11 @@ fn body_failure(error: BodyError) -> ProviderError {
     }
 }
 
-fn stream_failure(failure: StreamFailure, status: u16, request_id: String) -> CompleteFailure {
+fn stream_failure(
+    failure: StreamFailure,
+    status: u16,
+    request_id: Option<String>,
+) -> CompleteFailure {
     let provider = match failure {
         StreamFailure::Accumulate(error) => return CompleteFailure::Accumulate(error),
         StreamFailure::Stream(StreamError::Transport(error)) => {
@@ -456,9 +468,10 @@ fn stream_failure(failure: StreamFailure, status: u16, request_id: String) -> Co
     CompleteFailure::Stream(provider)
 }
 
-fn error_event(data: &[u8], status: u16, request_id: String) -> ProviderError {
+fn error_event(data: &[u8], status: u16, request_id: Option<String>) -> ProviderError {
     let error_type = serde_json::from_slice::<Value>(data)
-        .map_or_else(|_| String::new(), |body| error_type(&body));
+        .ok()
+        .and_then(|body| error_type(&body));
     ProviderError::Status(Box::new(StatusError {
         error_type,
         request_id,

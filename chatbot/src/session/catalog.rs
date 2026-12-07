@@ -5,7 +5,7 @@ use sqlitedb::rusqlite::{self, Connection, OptionalExtension, params};
 use tokio::time::Instant;
 
 use super::error::SessionError;
-use super::id::validate_session_id;
+use super::id::SessionId;
 use super::memoryv2::memtypes::{Timestamp, exact_f64};
 use super::memoryv2::{CatalogTouch, touch_session_catalog};
 use super::queries::{
@@ -57,7 +57,7 @@ impl Catalog {
         publication: Publication,
         deadline: Option<Instant>,
     ) -> Result<(), SessionError> {
-        if !validate_session_id(&publication.session_id) {
+        if !SessionId::is_valid(&publication.session_id) {
             return Err(SessionError::InvalidSessionId);
         }
         write(&self.db, deadline, move |tx| publish(tx, &publication)).await
@@ -69,7 +69,7 @@ impl Catalog {
         deadline: Option<Instant>,
     ) -> Result<(), SessionError> {
         let binding = binding.normalized();
-        if !validate_session_id(&binding.session_id)
+        if !SessionId::is_valid(&binding.session_id)
             || binding.room_id.is_empty()
             || binding.user_id.is_empty()
         {
@@ -122,7 +122,7 @@ impl Catalog {
         owner: SessionOwner<'_>,
         session_id: &str,
     ) -> Result<SessionRef, SessionError> {
-        if !validate_session_id(session_id) {
+        if !SessionId::is_valid(session_id) {
             return Err(SessionError::InvalidSessionId);
         }
         let last_activity = Timestamp::from(SystemTime::now()).truncate_seconds();
@@ -193,7 +193,7 @@ impl Catalog {
     where
         F: FnOnce(&Tx<'_>) -> Result<(), SessionError> + Send + 'static,
     {
-        if !validate_session_id(session_id) {
+        if !SessionId::is_valid(session_id) {
             return Err(SessionError::InvalidSessionId);
         }
         write(&self.db, deadline, apply).await
@@ -264,7 +264,7 @@ pub fn delete_owned_session(
     owner: SessionOwner<'_>,
     session_id: &str,
 ) -> Result<(), SessionError> {
-    if !validate_session_id(session_id) {
+    if !SessionId::is_valid(session_id) {
         return Err(SessionError::InvalidSessionId);
     }
     let [room_id, user_id] = owner.trimmed();

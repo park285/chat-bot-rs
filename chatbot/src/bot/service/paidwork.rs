@@ -5,10 +5,10 @@ mod tests;
 pub use admission::Refusal;
 
 use std::collections::HashMap;
-use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use thiserror::Error;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::bot::types::{
@@ -19,14 +19,18 @@ pub const DEFAULT_MAX_WAITERS: usize = 1;
 pub const DEFAULT_WAIT: Duration = Duration::from_secs(2);
 pub const DEFAULT_MAX_PARTITIONS: usize = 65_536;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum PaidWorkError {
+    #[error("paid work execution lane mismatch: resolved={resolved} requested={requested}")]
     LaneMismatch {
         resolved: ExecutionLane,
         requested: ExecutionLane,
     },
+    #[error("paid work user queue full")]
     QueueFull,
+    #[error("paid work user wait timeout")]
     WaitTimeout,
+    #[error("paid work partition table is full")]
     Saturated,
 }
 
@@ -35,25 +39,6 @@ impl PaidWorkError {
         matches!(self, Self::QueueFull | Self::WaitTimeout | Self::Saturated)
     }
 }
-
-impl fmt::Display for PaidWorkError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::LaneMismatch {
-                resolved,
-                requested,
-            } => write!(
-                formatter,
-                "paid work execution lane mismatch: resolved={resolved} requested={requested}"
-            ),
-            Self::QueueFull => formatter.write_str("paid work user queue full"),
-            Self::WaitTimeout => formatter.write_str("paid work user wait timeout"),
-            Self::Saturated => formatter.write_str("paid work partition table is full"),
-        }
-    }
-}
-
-impl std::error::Error for PaidWorkError {}
 
 pub fn partition_for(
     meta: &MessageContext,

@@ -1,4 +1,4 @@
-use std::fmt;
+use thiserror::Error;
 
 use super::codec::encode;
 use super::memtypes::{Patch, PatchArtifact, PatchDecision, PatchItem, PatchOpenItem, Turn};
@@ -31,16 +31,9 @@ pub enum GuardVerdict {
     Block,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[error("prompt guard unavailable")]
 pub struct GuardUnavailable;
-
-impl fmt::Display for GuardUnavailable {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("prompt guard unavailable")
-    }
-}
-
-impl std::error::Error for GuardUnavailable {}
 
 pub trait MemoryGuard: Send + Sync {
     fn check(&self, text: &str, source: GuardSource) -> Result<GuardVerdict, GuardUnavailable>;

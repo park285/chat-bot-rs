@@ -1,20 +1,10 @@
-use std::fmt;
 use std::time::Duration;
 
-#[derive(Debug)]
-pub struct ClientError(reqwest::Error);
+use thiserror::Error;
 
-impl fmt::Display for ClientError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "build provider http client: {}", self.0)
-    }
-}
-
-impl std::error::Error for ClientError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.0)
-    }
-}
+#[derive(Debug, Error)]
+#[error("build provider http client")]
+pub struct ClientError(#[source] reqwest::Error);
 
 pub fn client(
     connect_timeout: Duration,

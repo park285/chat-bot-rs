@@ -2,7 +2,8 @@ use std::fmt;
 use std::time::Duration;
 
 use reqwest::header::{
-    ACCEPT, ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_TYPE, HeaderMap, USER_AGENT,
+    ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE, HeaderMap, HeaderValue,
+    USER_AGENT,
 };
 use reqwest::{Method, StatusCode, Url, redirect};
 use std::fmt::Write as _;
@@ -12,6 +13,7 @@ use time::OffsetDateTime;
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 use tokio_util::bytes::Bytes;
+use zeroize::Zeroizing;
 
 use super::error::{
     ApiError, ClientError, DecodeError, Error, ErrorKind, InvalidRequest, TokenError,
@@ -19,7 +21,7 @@ use super::error::{
 };
 use super::limiter::{Limiters, header_seconds, header_text};
 use super::operation::{ApiGroup, ReadOperation, TOKEN_PATH};
-use super::query::Query;
+use super::query::{self, Query};
 use super::types::{
     CandlePage, CandleRequest, KrMarketCalendar, ListFilter, ListedStock, Market, Price,
     SecurityType, StockInfo, StockStatus, UsMarketCalendar,
@@ -47,7 +49,7 @@ pub struct ClientOptions {
 pub struct Client {
     base: Url,
     http: reqwest::Client,
-    token_form: String,
+    token_form: Zeroizing<String>,
     limiters: Limiters,
     token: std::sync::Mutex<Option<AccessToken>>,
     fetching: Mutex<()>,
@@ -63,8 +65,16 @@ impl fmt::Debug for Client {
 }
 
 struct AccessToken {
-    value: String,
+    header: HeaderValue,
     expires_at: Instant,
+}
+
+struct SecretBytes(Zeroizing<Vec<u8>>);
+
+impl AsRef<[u8]> for SecretBytes {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -92,7 +102,7 @@ impl Endpoint {
 struct Exchange<'a> {
     endpoint: Endpoint,
     query: Option<&'a str>,
-    bearer: Option<&'a str>,
+    bearer: Option<&'a HeaderValue>,
 }
 
 struct RawResponse {
@@ -121,11 +131,11 @@ impl Client {
             .redirect(redirect::Policy::none())
             .build()
             .map_err(ClientError::Http)?;
-        let token_form = Query::default()
-            .with("grant_type", "client_credentials")
-            .with("client_id", client_id)
-            .with("client_secret", client_secret)
-            .encode();
+        let token_form = query::encode_secret(&mut [
+            ("grant_type", "client_credentials"),
+            ("client_id", client_id),
+            ("client_secret", client_secret),
+        ]);
         Ok(Self {
             base,
             http,
@@ -248,7 +258,7 @@ impl Client {
         &self,
         operation: ReadOperation,
         query: Option<&str>,
-        token: &str,
+        token: &HeaderValue,
     ) -> Result<RawResponse, Error> {
         let exchange = Exchange {
             endpoint: Endpoint::Read(operation),
@@ -263,7 +273,7 @@ impl Client {
             })
     }
 
-    async fn token(&self, operation: &'static str) -> Result<String, Error> {
+    async fn token(&self, operation: &'static str) -> Result<HeaderValue, Error> {
         if let Some(value) = self.current_token() {
             return Ok(value);
         }
@@ -275,26 +285,26 @@ impl Client {
             .fetch_token()
             .await
             .map_err(|source| Error::Token { operation, source })?;
-        let value = fresh.value.clone();
+        let header = fresh.header.clone();
         *self.cached_token() = Some(fresh);
-        Ok(value)
+        Ok(header)
     }
 
-    fn current_token(&self) -> Option<String> {
+    fn current_token(&self) -> Option<HeaderValue> {
         let now = Instant::now();
         self.cached_token()
             .as_ref()
             .filter(|token| now < token.expires_at)
-            .map(|token| token.value.clone())
+            .map(|token| token.header.clone())
     }
 
     fn cached_token(&self) -> MutexGuard<'_, Option<AccessToken>> {
         self.token.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn invalidate(&self, used: &str) {
+    fn invalidate(&self, used: &HeaderValue) {
         let mut cached = self.cached_token();
-        if cached.as_ref().is_some_and(|token| token.value == used) {
+        if cached.as_ref().is_some_and(|token| token.header == *used) {
             *cached = None;
         }
     }
@@ -364,12 +374,15 @@ impl Client {
             .header(ACCEPT_ENCODING, IDENTITY_ENCODING)
             .header(USER_AGENT, KAKAOTALK_ANDROID);
         if matches!(exchange.endpoint, Endpoint::Token) {
+            let body = Bytes::from_owner(SecretBytes(Zeroizing::new(
+                self.token_form.as_bytes().to_vec(),
+            )));
             builder = builder
                 .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(self.token_form.clone());
+                .body(body);
         }
-        if let Some(token) = exchange.bearer {
-            builder = builder.bearer_auth(token);
+        if let Some(header) = exchange.bearer {
+            builder = builder.header(AUTHORIZATION, header.clone());
         }
         builder.build()
     }
@@ -409,6 +422,7 @@ fn access_token(decoded: Option<TokenResponse>, now: Instant) -> Result<AccessTo
     let value = token
         .access_token
         .filter(|value| !value.is_empty())
+        .map(Zeroizing::new)
         .ok_or(INVALID)?;
     let bearer = token
         .token_type
@@ -425,8 +439,14 @@ fn access_token(decoded: Option<TokenResponse>, now: Instant) -> Result<AccessTo
     }
     let ttl = Duration::from_secs(seconds.unsigned_abs());
     let margin = TOKEN_EXPIRY_MARGIN.min(ttl / 10);
+    let mut raw = Zeroizing::new(Vec::with_capacity("Bearer ".len() + value.len()));
+    raw.extend_from_slice(b"Bearer ");
+    raw.extend_from_slice(value.as_bytes());
+    let mut header =
+        HeaderValue::from_maybe_shared(Bytes::from_owner(SecretBytes(raw))).map_err(|_| INVALID)?;
+    header.set_sensitive(true);
     Ok(AccessToken {
-        value,
+        header,
         expires_at: now + ttl.saturating_sub(margin),
     })
 }
@@ -440,7 +460,7 @@ fn oauth_error(response: &RawResponse) -> ApiError {
         operation: "oauth2_token",
         kind: ErrorKind::for_status(response.status),
         status: response.status,
-        code: decoded.error.unwrap_or_default(),
+        code: decoded.error.filter(|code| !code.is_empty()),
         request_id: request_id_header(&response.headers),
         retry_after: header_seconds(&response.headers, "retry-after"),
     }
@@ -458,18 +478,18 @@ fn api_error(operation: &'static str, response: &RawResponse) -> ApiError {
         operation,
         kind: ErrorKind::for_status(response.status),
         status: response.status,
-        code: code.unwrap_or_default(),
+        code: code.filter(|code| !code.is_empty()),
         request_id: request_id
             .filter(|id| !id.is_empty())
-            .unwrap_or_else(|| request_id_header(&response.headers)),
+            .or_else(|| request_id_header(&response.headers)),
         retry_after: header_seconds(&response.headers, "retry-after"),
     }
 }
 
-fn request_id_header(headers: &HeaderMap) -> String {
+fn request_id_header(headers: &HeaderMap) -> Option<String> {
     header_text(headers, "x-request-id")
-        .unwrap_or_default()
-        .to_owned()
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
 }
 
 fn validate_all<W: Validate>(

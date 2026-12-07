@@ -1,6 +1,5 @@
-use std::fmt;
-
 use serde_json::{Map, Value};
+use thiserror::Error;
 
 use super::Progress;
 use crate::ai::attempt::Probe;
@@ -136,22 +135,13 @@ fn object<'a>(members: &'a Map<String, Value>, name: &str) -> Option<&'a Map<Str
     members.get(name).and_then(Value::as_object)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum AccumulateError {
+    #[error("content block started out of order")]
     BlockOrder,
+    #[error("content block index is out of range")]
     BlockIndex,
 }
-
-impl fmt::Display for AccumulateError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::BlockOrder => "content block started out of order",
-            Self::BlockIndex => "content block index is out of range",
-        })
-    }
-}
-
-impl std::error::Error for AccumulateError {}
 
 #[derive(Debug)]
 pub enum StreamFailure {

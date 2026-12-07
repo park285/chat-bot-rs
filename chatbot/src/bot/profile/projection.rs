@@ -1,14 +1,13 @@
 mod write;
 
 use std::collections::HashMap;
-use std::error::Error as StdError;
-use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use sqlitedb::rusqlite::{self, Connection, Row, params};
 use sqlitedb::{WriteError, WriteOptions};
+use thiserror::Error;
 
 pub use write::{EventRow, event_rows, source_log_id};
 
@@ -37,12 +36,16 @@ pub struct SearchSnapshot {
     pub matches: Vec<NicknameMatch>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum ProjectionError {
-    Unavailable(sqlitedb::Error),
-    Sql(&'static str, rusqlite::Error),
-    CommitUnknown(rusqlite::Error),
-    Encode(serde_json::Error),
+    #[error("nickname projection unavailable")]
+    Unavailable(#[from] sqlitedb::Error),
+    #[error("{0}")]
+    Sql(&'static str, #[source] rusqlite::Error),
+    #[error("nickname projection commit outcome unknown")]
+    CommitUnknown(#[source] rusqlite::Error),
+    #[error("encode projection user scope")]
+    Encode(#[source] serde_json::Error),
 }
 
 impl ProjectionError {
@@ -58,35 +61,6 @@ impl ProjectionError {
             WriteError::Aborted(source) => source,
             WriteError::Expired => Self::Unavailable(sqlitedb::Error::Deadline),
             WriteError::CommitUnknown(source) => Self::CommitUnknown(source),
-        }
-    }
-}
-
-impl From<sqlitedb::Error> for ProjectionError {
-    fn from(source: sqlitedb::Error) -> Self {
-        Self::Unavailable(source)
-    }
-}
-
-impl fmt::Display for ProjectionError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Unavailable(_) => formatter.write_str("nickname projection unavailable"),
-            Self::Sql(action, _) => write!(formatter, "{action}"),
-            Self::CommitUnknown(_) => {
-                formatter.write_str("nickname projection commit outcome unknown")
-            }
-            Self::Encode(_) => formatter.write_str("encode projection user scope"),
-        }
-    }
-}
-
-impl StdError for ProjectionError {
-    fn source(&self) -> Option<&(dyn StdError + 'static)> {
-        match self {
-            Self::Unavailable(source) => Some(source),
-            Self::Sql(_, source) | Self::CommitUnknown(source) => Some(source),
-            Self::Encode(source) => Some(source),
         }
     }
 }

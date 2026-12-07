@@ -1,3 +1,5 @@
+use thiserror::Error;
+
 use crate::bot::answer::Turn;
 use crate::bot::chatstats::{self, Failure};
 use crate::bot::draw;
@@ -46,31 +48,14 @@ impl<P: Ports> JobRuntime for Handle<P> {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum LoadError {
-    Download(<crate::bot::media::ImageDownloader as MediaDownloader>::Error),
-    Source(InvalidImageSource),
-    Media(MediaError),
-}
-
-impl std::fmt::Display for LoadError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Download(_) => formatter.write_str("download image"),
-            Self::Source(_) => formatter.write_str("validate draw image source"),
-            Self::Media(_) => formatter.write_str("assemble draw image source"),
-        }
-    }
-}
-
-impl std::error::Error for LoadError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Download(error) => Some(error),
-            Self::Source(error) => Some(error),
-            Self::Media(error) => Some(error),
-        }
-    }
+    #[error("download image")]
+    Download(#[source] <crate::bot::media::ImageDownloader as MediaDownloader>::Error),
+    #[error("validate draw image source")]
+    Source(#[source] InvalidImageSource),
+    #[error("assemble draw image source")]
+    Media(#[source] MediaError),
 }
 
 impl<P: Ports> Handle<P> {

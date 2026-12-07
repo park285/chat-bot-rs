@@ -22,8 +22,8 @@ async fn convert_sends_markdown_and_usage_counts_as_usage_reply() {
     let sent = sent(&replies);
     assert_eq!(sent.len(), 2);
     assert_eq!(
-        sent[0].request_id,
-        client_request_id(&meta(), "markdown", 0)
+        Some(sent[0].request_id.as_str()),
+        client_request_id(&meta(), "markdown", 0).as_deref()
     );
     assert_eq!(
         counter(replies.metrics(), "chat_bot_bot_usage_replies_total"),
@@ -106,7 +106,7 @@ fn persona_names_and_help_identities_are_stable() {
         PersonaId::ALL.map(PersonaId::display_name).join(" / ")
     );
     assert_eq!(
-        help_client_request_id(&meta(), "status"),
-        client_request_id(&meta(), "question-help-status", 0)
+        Some(help_client_request_id(&meta(), "status").as_str()),
+        client_request_id(&meta(), "question-help-status", 0).as_deref()
     );
 }

@@ -1,4 +1,4 @@
-use std::fmt;
+use thiserror::Error;
 
 use super::llm::{InstructionProfile, SequenceError, adapt_instruction_messages};
 
@@ -50,32 +50,14 @@ pub struct Conversation {
     pub turns: Vec<Message>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum ConversationError {
-    Instructions(SequenceError),
+    #[error("adapt shared instruction messages")]
+    Instructions(#[source] SequenceError),
+    #[error("conversation has no user or assistant message")]
     NoTurns,
+    #[error("conversation must end with a user message")]
     EndsWithAssistant,
-}
-
-impl fmt::Display for ConversationError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Instructions(_) => formatter.write_str("adapt shared instruction messages"),
-            Self::NoTurns => formatter.write_str("conversation has no user or assistant message"),
-            Self::EndsWithAssistant => {
-                formatter.write_str("conversation must end with a user message")
-            }
-        }
-    }
-}
-
-impl std::error::Error for ConversationError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Instructions(source) => Some(source),
-            Self::NoTurns | Self::EndsWithAssistant => None,
-        }
-    }
 }
 
 pub fn single_system_conversation(messages: &[Message]) -> Result<Conversation, ConversationError> {

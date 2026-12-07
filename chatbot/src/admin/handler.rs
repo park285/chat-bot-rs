@@ -221,7 +221,7 @@ impl<B: Backend> Handler<B> {
         match self.backend.load_session_target(&target).await {
             Ok(session) => json(
                 StatusCode::OK,
-                &SessionsBody::new(&target, &paging, &session),
+                &SessionsBody::new(&target, &paging, &session.unwrap_or_default()),
             ),
             Err(failure) => {
                 tracing::warn!(
@@ -267,9 +267,9 @@ impl<B: Backend> Handler<B> {
         let event = audit::Event {
             action: "session_reset".to_owned(),
             admin_user_id: principal.user_id.clone(),
-            room_id: target.room_id.clone(),
-            thread_id: target.thread_id.clone(),
-            user_id: target.user_id.clone(),
+            room_id: target.room_id.as_str().to_owned(),
+            thread_id: target.thread_id_str().to_owned(),
+            user_id: target.user_id.as_str().to_owned(),
         };
         if let Err(failure) = self.backend.append_audit(event).await {
             tracing::warn!(
@@ -296,17 +296,11 @@ fn required_role(path: &str) -> Option<Role> {
 
 fn valid_target(room_id: &str, thread_id: &str, user_id: &str) -> Option<Target> {
     let within = |value: &str| value.chars().nth(MAX_ID_CHARS).is_none();
-    let (room_id, thread_id, user_id) = (room_id.trim(), thread_id.trim(), user_id.trim());
-    let valid = !room_id.is_empty()
-        && !user_id.is_empty()
-        && within(room_id)
-        && within(thread_id)
-        && within(user_id);
-    valid.then(|| Target {
-        room_id: room_id.to_owned(),
-        thread_id: thread_id.to_owned(),
-        user_id: user_id.to_owned(),
-    })
+    let target = Target::parse(room_id, thread_id, user_id)?;
+    let valid = within(target.room_id.as_str())
+        && within(target.thread_id_str())
+        && within(target.user_id.as_str());
+    valid.then_some(target)
 }
 
 fn query_rejected(rejected: QueryError) -> Response<Bytes> {

@@ -25,11 +25,8 @@ pub fn root_context(meta: &MessageContext) -> MessageContext {
     }
 }
 
-fn policy(failure_log: &'static str) -> ReplyPolicy {
-    ReplyPolicy {
-        failure_log,
-        ..ReplyPolicy::default()
-    }
+const fn policy(failure_log: &'static str) -> ReplyPolicy {
+    ReplyPolicy::new(failure_log)
 }
 
 pub async fn emoticon<T>(

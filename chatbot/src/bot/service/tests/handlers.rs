@@ -285,8 +285,8 @@ async fn artifact_is_sent_as_a_file_with_a_summary_companion() {
         ..MessageContext::default()
     };
     assert_eq!(
-        sent[1].request_id,
-        client_request_id(&seed, "artifact-summary", 0)
+        Some(sent[1].request_id.as_str()),
+        client_request_id(&seed, "artifact-summary", 0).as_deref()
     );
     assert_eq!(
         counter(replies.metrics(), "chat_bot_answer_artifact_delivery_total"),

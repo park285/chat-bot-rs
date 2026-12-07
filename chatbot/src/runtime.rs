@@ -3,6 +3,7 @@ mod assets;
 mod cli;
 mod clients;
 mod environment;
+mod error;
 mod flags;
 mod probe;
 mod production;

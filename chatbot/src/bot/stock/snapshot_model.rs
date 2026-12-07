@@ -1,5 +1,4 @@
-use std::fmt;
-
+use thiserror::Error;
 use time::OffsetDateTime;
 
 use super::indicators::{CandlePoint, PeriodReturns};
@@ -33,40 +32,31 @@ pub struct SnapshotParts {
     pub candles: Vec<CandlePoint>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum InvalidSnapshot {
+    #[error("stock identity is missing")]
     Identity,
+    #[error("stock price or currency is invalid")]
     Price,
+    #[error("stock price change is invalid")]
     Change,
+    #[error("stock summary values are invalid")]
     Summary,
+    #[error("stock market capitalization is not a non-negative integer")]
     MarketCap,
+    #[error("stock period return is invalid")]
     Return,
+    #[error("stock chart history is insufficient")]
     EmptyHistory,
+    #[error("stock chart history exceeds 253 candles")]
     LongHistory,
+    #[error("stock candles are invalid: candle contains non-finite value")]
     NonFiniteCandle,
+    #[error("stock candle values are invalid")]
     CandleValues,
+    #[error("stock candles are not strictly ordered")]
     CandleOrder,
 }
-
-impl fmt::Display for InvalidSnapshot {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Identity => "stock identity is missing",
-            Self::Price => "stock price or currency is invalid",
-            Self::Change => "stock price change is invalid",
-            Self::Summary => "stock summary values are invalid",
-            Self::MarketCap => "stock market capitalization is not a non-negative integer",
-            Self::Return => "stock period return is invalid",
-            Self::EmptyHistory => "stock chart history is insufficient",
-            Self::LongHistory => "stock chart history exceeds 253 candles",
-            Self::NonFiniteCandle => "stock candles are invalid: candle contains non-finite value",
-            Self::CandleValues => "stock candle values are invalid",
-            Self::CandleOrder => "stock candles are not strictly ordered",
-        })
-    }
-}
-
-impl std::error::Error for InvalidSnapshot {}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Snapshot(SnapshotParts);

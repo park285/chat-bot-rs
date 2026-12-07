@@ -95,8 +95,8 @@ fn class(error: &Error) -> String {
             api.operation,
             api.kind.as_str(),
             api.status.as_u16(),
-            api.code,
-            api.request_id,
+            api.code.as_deref().unwrap_or_default(),
+            api.request_id.as_deref().unwrap_or_default(),
             api.retry_after.as_secs()
         );
     }

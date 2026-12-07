@@ -6,7 +6,7 @@ pub fn prompt_cache_key(context: &MessageContext) -> &'static str {
     let scoped = [
         context.active_session_id.trim(),
         context.room_id.trim(),
-        context.session_thread_key(),
+        context.session_thread_key().unwrap_or_default(),
         context.user_id.trim(),
     ]
     .iter()

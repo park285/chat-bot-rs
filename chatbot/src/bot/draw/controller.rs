@@ -7,9 +7,10 @@ mod settle;
 mod tests;
 
 use std::collections::HashSet;
-use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
+
+use thiserror::Error;
 
 pub use request::{Base, Command};
 
@@ -101,28 +102,12 @@ pub struct Settings {
     pub exempt_users: HashSet<String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum SetupError {
-    Prompt(PromptError),
+    #[error("draw prompt setup")]
+    Prompt(#[source] PromptError),
+    #[error("draw {0} must be positive")]
     Timeout(&'static str),
-}
-
-impl fmt::Display for SetupError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Prompt(_) => formatter.write_str("draw prompt setup"),
-            Self::Timeout(name) => write!(formatter, "draw {name} must be positive"),
-        }
-    }
-}
-
-impl std::error::Error for SetupError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Prompt(source) => Some(source),
-            Self::Timeout(_) => None,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

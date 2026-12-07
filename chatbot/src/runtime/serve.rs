@@ -9,11 +9,11 @@ use workercontract::{ProfileFileChecker, Registration, RegistryBuilder};
 use super::assembly::{Assembly, Base, Core, Foundation};
 use super::assets::Assets;
 use super::environment::Loaded;
+use super::error::StageError;
 use super::workers;
-use crate::app::{App, Dependency, MentionPrune, Parts, Sampler, Settings};
-use crate::bot::mentioninbox::{self, AdmissionMetrics, MAX_CLAIM_ITEMS, Policy, PruneSettings};
+use crate::app::{App, Dependency, MentionPrune, Parts, RunError, Sampler, Settings};
+use crate::bot::mentioninbox::{AdmissionMetrics, MAX_CLAIM_ITEMS, Policy, PruneSettings};
 use crate::config::Config;
-use crate::platform::errorchain::Chain;
 use crate::platform::observability::Metrics;
 use crate::platform::valkey::{self, Retry, Target};
 use crate::storage::statedb::StateDb;
@@ -25,10 +25,10 @@ pub enum Logging {
     Inherit,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub(super) enum Failure {
-    Build(String),
-    Run(String),
+    Build(StageError),
+    Run(RunError),
 }
 
 pub(super) async fn run<A: Assembly>(
@@ -40,9 +40,9 @@ pub(super) async fn run<A: Assembly>(
     let Loaded { config, env } = loaded;
     let _guard = match logging {
         Logging::Install => Some(logging::install(&config.log).map_err(|error| {
-            Failure::Build(format!(
-                "build runtime bootstrap: create logger: {error}",
-                error = Chain(&error)
+            Failure::Build(StageError::wrap(
+                "build runtime bootstrap",
+                StageError::wrap("create logger", error),
             ))
         })?),
         Logging::Inherit => None,
@@ -50,9 +50,7 @@ pub(super) async fn run<A: Assembly>(
     let app = start(config, &env, &shutdown, assembly)
         .await
         .map_err(Failure::Build)?;
-    app.run(shutdown.cancelled())
-        .await
-        .map_err(|error| Failure::Run(Chain(&error).to_string()))
+    app.run(shutdown.cancelled()).await.map_err(Failure::Run)
 }
 
 async fn start<A: Assembly>(
@@ -60,16 +58,13 @@ async fn start<A: Assembly>(
     env: &Env,
     shutdown: &CancellationToken,
     assembly: A,
-) -> Result<App, String> {
+) -> Result<App, StageError> {
     let foundation = foundation(config, env, shutdown).await?;
     match assembly.assemble(&foundation).await {
         Ok(core) => launch(foundation, core).await,
         Err(error) => {
             release(&foundation).await;
-            Err(format!(
-                "build bot service: {error}",
-                error = Chain(&*error)
-            ))
+            Err(StageError::wrap_boxed("build bot service", error))
         }
     }
 }
@@ -78,11 +73,11 @@ async fn foundation(
     config: Config,
     env: &Env,
     shutdown: &CancellationToken,
-) -> Result<Foundation, String> {
+) -> Result<Foundation, StageError> {
     let config = Arc::new(config);
     let valkey = bootstrap_valkey(&config, shutdown).await?;
-    let assets =
-        Assets::load(&config.assets).map_err(|error| format!("prepare bot init: {error}"))?;
+    let assets = Assets::load(&config.assets)
+        .map_err(|error| StageError::wrap("prepare bot init", error))?;
     let db = open_state(&config).await?;
     let base = Base {
         config,
@@ -102,37 +97,41 @@ async fn foundation(
 async fn bootstrap_valkey(
     config: &Config,
     shutdown: &CancellationToken,
-) -> Result<valkey::Valkey, String> {
-    let failed = |error: &(dyn std::error::Error + 'static)| {
-        format!(
-            "build runtime bootstrap: bootstrap valkey: {}",
-            Chain(error)
-        )
-    };
+) -> Result<valkey::Valkey, StageError> {
     let target =
-        Target::parse(&valkey::Settings::from(&config.valkey)).map_err(|error| failed(&error))?;
+        Target::parse(&valkey::Settings::from(&config.valkey)).map_err(bootstrap_valkey_failed)?;
     valkey::connect(&target, Retry::default(), shutdown)
         .await
-        .map_err(|error| failed(&error))
+        .map_err(bootstrap_valkey_failed)
 }
 
-async fn open_state(config: &Config) -> Result<Arc<StateDb>, String> {
+fn bootstrap_valkey_failed<E: std::error::Error + Send + Sync + 'static>(error: E) -> StageError {
+    StageError::wrap(
+        "build runtime bootstrap",
+        StageError::wrap("bootstrap valkey", error),
+    )
+}
+
+async fn open_state(config: &Config) -> Result<Arc<StateDb>, StageError> {
     let db = StateDb::open(config.state_db_path.clone())
         .await
         .map_err(|error| {
-            format!(
-                "prepare bot init: open state database: {error}",
-                error = Chain(&error)
+            StageError::wrap(
+                "prepare bot init",
+                StageError::wrap("open state database", error),
             )
         })?;
     if let Err(error) = db.read_origin().await {
-        let closed = db.close().await.err().map_or_else(String::new, |close| {
-            format!("\n{close}", close = Chain(&close))
+        return Err(match db.close().await {
+            Ok(()) => StageError::wrap(
+                "prepare bot init",
+                StageError::wrap("require state origin", error),
+            ),
+            Err(close) => StageError::wrap(
+                "prepare bot init",
+                StageError::with_note("require state origin", error, close),
+            ),
         });
-        return Err(format!(
-            "prepare bot init: require state origin: {error}{closed}",
-            error = Chain(&error)
-        ));
     }
     Ok(Arc::new(db))
 }
@@ -147,7 +146,7 @@ async fn release(foundation: &Foundation) {
 async fn launch<D: crate::inbox::Dispatcher + 'static>(
     foundation: Foundation,
     core: Core<D>,
-) -> Result<App, String> {
+) -> Result<App, StageError> {
     let Core {
         dispatcher,
         reconciler,
@@ -185,7 +184,7 @@ async fn launch<D: crate::inbox::Dispatcher + 'static>(
         Ok(app) => Ok(app),
         Err(error) => {
             release(&foundation).await;
-            Err(Chain(&error).to_string())
+            Err(StageError::transparent(error))
         }
     }
 }
@@ -198,13 +197,13 @@ struct Prepared {
 }
 
 impl Prepared {
-    fn build(foundation: &Foundation, workers: Vec<Registration>) -> Result<Self, String> {
+    fn build(foundation: &Foundation, workers: Vec<Registration>) -> Result<Self, StageError> {
         let admission = admission(foundation)?;
         let profile = foundation.config.workers.profile.clone();
         let checker = Arc::new(ProfileFileChecker::new(&profile, SystemTime::now()));
         let mut registry = RegistryBuilder::new(profile.clone(), Arc::clone(&checker));
         workers::register(&mut registry, &profile, workers)
-            .map_err(|error| format!("build stack worker registry: {error}"))?;
+            .map_err(|error| StageError::wrap("build stack worker registry", error))?;
         Ok(Self {
             admission,
             registry,
@@ -216,7 +215,7 @@ impl Prepared {
 
 type Recorder = Arc<dyn AdmissionRecorder>;
 
-fn admission(foundation: &Foundation) -> Result<Option<Recorder>, String> {
+fn admission(foundation: &Foundation) -> Result<Option<Recorder>, StageError> {
     let config = &foundation.config;
     let inbox = &config.mention_inbox;
     if !inbox.enabled {
@@ -233,12 +232,13 @@ fn admission(foundation: &Foundation) -> Result<Option<Recorder>, String> {
         claim_limit: MAX_CLAIM_ITEMS,
     };
     let metrics: Arc<dyn AdmissionMetrics> = foundation.metrics.clone();
-    let recorder = mentioninbox::AdmissionRecorder::new(&policy, metrics).map_err(|error| {
-        format!(
-            "build durable webhook inbox: create mention inbox admission recorder: {error}",
-            error = Chain(&error)
-        )
-    })?;
+    let recorder =
+        crate::bot::mentioninbox::AdmissionRecorder::new(&policy, metrics).map_err(|error| {
+            StageError::wrap(
+                "build durable webhook inbox",
+                StageError::wrap("create mention inbox admission recorder", error),
+            )
+        })?;
     Ok(Some(Arc::new(recorder)))
 }
 
@@ -254,7 +254,7 @@ async fn close_drains(foundation: &Foundation, drains: &[crate::app::Drain]) {
     }
 }
 
-fn mention_prune(foundation: &Foundation) -> Result<MentionPrune, String> {
+fn mention_prune(foundation: &Foundation) -> Result<MentionPrune, StageError> {
     let settings = &foundation.config.mention_inbox;
     let prune = PruneSettings::new(
         settings.retention,
@@ -262,9 +262,9 @@ fn mention_prune(foundation: &Foundation) -> Result<MentionPrune, String> {
         usize::try_from(settings.prune_batch_size).unwrap_or(usize::MAX),
     )
     .map_err(|error| {
-        format!(
-            "build mention inbox prune loop: create mention inbox prune loop: {error}",
-            error = Chain(&error)
+        StageError::wrap(
+            "build mention inbox prune loop",
+            StageError::wrap("create mention inbox prune loop", error),
         )
     })?;
     Ok(MentionPrune {
