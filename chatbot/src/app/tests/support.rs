@@ -372,7 +372,7 @@ impl Reply {
 }
 
 pub fn h3_client(identity: &Identity, address: SocketAddr) -> Client {
-    let roots = iris_h3::parse_trust_anchors(identity.cert_pem.as_bytes()).expect("roots");
+    let roots = iris_h3::parse_trust_anchors(identity.ca_pem.as_bytes()).expect("roots");
     let config = iris_h3::client_config(&roots, QuicSettings::STACK).expect("client config");
     Client::new(
         config,

@@ -4,7 +4,7 @@
 
 동기화 커밋: 0021c28f3e5206d697a891249e02cefc23b72c64
 
-검사 대상은 `chatbot/src/bot/quota`(`draws.rs`, `ledger.rs`, `retention.rs`, `reconciler.rs`)의 draw 원장과 사용량 SQL, 이를 부르는 `chatbot/src/bot/draw/controller`(`admit.rs`, `job.rs`, `settle.rs`), 작업 실행과 정산 순서를 정하는 `chatbot/src/bot/service/lane.rs`(거절 정산을 누가 맡는지는 `lane/admission.rs`의 `Refusal::holds_reservation`이 정한다)와 `chatbot/src/bot/types/job.rs`의 `ChildJob`, 그리고 만료·정리 로직인 `chatbot/src/bot/quota/retention.rs`(정리 대상 목록은 `chatbot/src/bot/question/targets.rs`)다. 쓰기는 모두 `chatbot/src/storage/statedb.rs`의 `StateDb::write`가 `shared-rs` `sqlitedb`의 단일 writer 트랜잭션으로 실행하므로, 아래 동작 하나는 트랜잭션 하나다. 검토한 코드는 main `0021c28f3` 트리의 Rust 구현과 고정 의존성 `shared-rs` `fe84b26`, `iris-client-rs` `bb5c6f4`이다. Go에서 옮긴 SQL 파일은 `chatbot/src/bot/quota/queries/`에 있고, 내용이 바뀐 파일은 처리권이 살아 있는 `provider_started` → `released` 전이를 더한 `transition_draw.sql` 하나다.
+검사 대상은 `chatbot/src/bot/quota`(`draws.rs`, `ledger.rs`, `retention.rs`, `reconciler.rs`)의 draw 원장과 사용량 SQL, 이를 부르는 `chatbot/src/bot/draw/controller`(`admit.rs`, `job.rs`, `settle.rs`), 작업 실행과 정산 순서를 정하는 `chatbot/src/bot/service/lane.rs`(거절 정산을 누가 맡는지는 `lane/admission.rs`의 `Refusal::holds_reservation`이 정한다)와 `chatbot/src/bot/types/job.rs`의 `ChildJob`, 그리고 만료·정리 로직인 `chatbot/src/bot/quota/retention.rs`(정리 대상 목록은 `chatbot/src/bot/question/targets.rs`)다. 쓰기는 모두 `chatbot/src/storage/statedb.rs`의 `StateDb::write`가 `shared-rs` `sqlitedb`의 단일 writer 트랜잭션으로 실행하므로, 아래 동작 하나는 트랜잭션 하나다. 검토한 코드는 현재 작업 트리의 Rust 구현과 고정 의존성(`iris-shared-sqlitedb`, `iris-client-rs`)이다. Go에서 옮긴 SQL 파일은 `chatbot/src/bot/quota/queries/`에 있고, 내용이 바뀐 파일은 처리권이 살아 있는 `provider_started` → `released` 전이를 더한 `transition_draw.sql` 하나다.
 
 ## 실행
 
@@ -54,7 +54,7 @@ TLC_WORKERS=2 bash scripts/ci/verify-tools.sh tlc verification/tla/DrawQuota/Dra
 
 ## 검출력 확인
 
-아래 변이는 저장소 밖 사본에 하나씩 넣었다. 다른 불변식이 먼저 위반되는 변이는 대상 불변식만 둔 설정으로 다시 실행했다. 변이 없는 원본은 위 결과대로 통과했다. Rust 코드로 대응을 다시 쓴 뒤(2026-12-04) 다섯 변이를 다시 넣어 모두 같은 깊이에서 종료 12와 해당 불변식 위반을 확인했다. 공급자에 보내지 않은 오류의 환불을 반영한 뒤(2026-12-05) 다섯 변이와 새 분류 변이를 다시 넣어 모두 종료 12와 표의 불변식 위반을 확인했다. 깊이가 바뀐 행에는 날짜를 적었다. r1.0.26 동기화(2026-12-05)에서 여섯 변이를 다시 넣어 모두 표와 같은 깊이에서 종료 12와 표의 불변식 위반을 확인했다. main `0021c28f3` 동기화(2026-12-06)에서도 여섯 변이를 다시 넣어 모두 표와 같은 깊이에서 종료 12와 표의 불변식 위반을 확인했다.
+아래 `DoubleRefund` 변이는 `mutations/DoubleRefund.cfg`로 저장소 안에서 `verify-tools.sh formal`과 함께 자동 실행되며, 나머지 다섯 변이는 저장소 밖 사본에 하나씩 넣었다. 다른 불변식이 먼저 위반되는 변이는 대상 불변식만 둔 설정으로 다시 실행했다. 변이 없는 원본은 위 결과대로 통과했다. Rust 코드로 대응을 다시 쓴 뒤(2026-12-04) 다섯 변이를 다시 넣어 모두 같은 깊이에서 종료 12와 해당 불변식 위반을 확인했다. 공급자에 보내지 않은 오류의 환불을 반영한 뒤(2026-12-05) 다섯 변이와 새 분류 변이를 다시 넣어 모두 종료 12와 표의 불변식 위반을 확인했다. 깊이가 바뀐 행에는 날짜를 적었다. r1.0.26 동기화(2026-12-05)에서 여섯 변이를 다시 넣어 모두 표와 같은 깊이에서 종료 12와 표의 불변식 위반을 확인했다. main `0021c28f3` 동기화(2026-12-06)에서도 여섯 변이를 다시 넣어 모두 표와 같은 깊이에서 종료 12와 표의 불변식 위반을 확인했다.
 
 | 규칙 | 망가뜨린 경계 | 관찰한 결과 |
 |---|---|---|
@@ -71,5 +71,5 @@ TLC_WORKERS=2 bash scripts/ci/verify-tools.sh tlc verification/tla/DrawQuota/Dra
 - 면제 방·사용자와 한도 0은 제외했다. 이때 `charged`가 거짓이라 사용량을 건드리지 않는다. 모델의 draw는 모두 과금 대상이다.
 - 날짜는 트랜잭션 시점의 `day`로 둔다. 실제로는 `Enforcer::reserve_draw`가 KST 날짜를 트랜잭션 직전에 읽어 자정 근처에서는 전날로 과금될 수 있다. 최소 보존 기간이 7일이라 그 날짜 행이 이미 정리됐을 수는 없다.
 - `prune_draw_operations.sql`의 draw 행 삭제는 제외했다. 같은 메시지의 inbox 행이 남아 있으면 지우지 않으므로, 재전달은 기존 draw를 본다. inbox 보존 기간 뒤의 재전달은 inbox 계약 밖이다.
-- 소유자·대상 불일치 오류와 DB 오류의 rollback, `remaining` 표시값, 사용자 메시지, `Processing::report(Outcome::Unknown)`, `classify_inbox.sql`의 inbox 상태 분류는 검증하지 않았다. 해당 경로는 `chatbot/src/bot/quota/tests/draws.rs`, `chatbot/src/bot/quota/tests/reconciler.rs`, `chatbot/src/storage/webhook_inbox/tests/recovery.rs`, `chatbot/src/bot/quota/tests/retention.rs`, `chatbot/src/bot/question/tests/prune.rs`와 `chatbot/src/bot/draw/controller/tests/`가 따로 검사한다.
-- 위 파일이나 `shared-rs` `sqlitedb` 버전이 바뀌면 각 동작의 트랜잭션 경계를 다시 확인한다. 기본 설정의 통과와 위 변이의 위반을 다시 확인한 뒤에만 동기화 커밋을 옮긴다.
+- 소유자·대상 불일치 오류와 DB 오류의 rollback, `remaining` 표시값, 사용자 메시지, `Processing::report(Outcome::Unknown)`, `classify_inbox.sql`의 inbox 상태 분류는 TLA+ 모델에서 제외했다. `chatbot/src/bot/quota/tests/properties.rs`의 SQLite `proptest` 상태 머신 오라클이 실제 SQLite 트랜잭션 위에서 예약·한도 초과 롤백·시작·체크·정산·만료·수거·구식 토큰 거부(`ClaimLost`)와 `draw_operations.state`·사용량 행 일치를 추가 검증하며, 그 밖의 경로는 `chatbot/src/bot/quota/tests/draws.rs`, `chatbot/src/bot/quota/tests/reconciler.rs`, `chatbot/src/storage/webhook_inbox/tests/recovery.rs`, `chatbot/src/bot/quota/tests/retention.rs`, `chatbot/src/bot/question/tests/prune.rs`와 `chatbot/src/bot/draw/controller/tests/`가 검사한다.
+- 위 파일(`seal.sha256`에 봉인한 quota SQL·control/reconciler/job 경로 포함)이나 `shared-rs` `sqlitedb` 버전이 바뀌면 각 동작의 트랜잭션 경계를 다시 확인한다. 기본 설정의 통과와 위 변이의 위반을 다시 확인한 뒤에만 동기화 커밋을 옮긴다.

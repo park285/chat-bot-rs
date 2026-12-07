@@ -65,6 +65,7 @@ fn prepare(row: &Row, valkey: Option<&str>) -> Fixture {
     for (name, value) in &row.set {
         let value = value
             .replace("@DIR@", &directory)
+            .replace("@CA@", identity.ca_file.to_str().expect("utf-8 path"))
             .replace("@CERT@", identity.cert_file.to_str().expect("utf-8 path"))
             .replace("@KEY@", identity.key_file.to_str().expect("utf-8 path"));
         fixture.set(name, &value);

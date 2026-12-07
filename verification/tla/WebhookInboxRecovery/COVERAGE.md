@@ -4,7 +4,7 @@
 
 동기화 커밋: 0021c28f3e5206d697a891249e02cefc23b72c64
 
-검사 대상은 `chatbot/src/storage/webhook_inbox/queries/`의 inbox SQL과 `chatbot/src/storage/webhook_inbox`·`chatbot/src/inbox`의 정산·복구 경로다. 공통 inbox SQL은 이전 `shared-go/sqlite` `v1.0.3` `sqlitestore`의 파일과 바이트 단위로 같다. 검토한 코드는 main `0021c28f3` 트리의 Rust 구현과 고정 의존성 `shared-rs` `fe84b26`, `iris-client-rs` `bb5c6f4`이다. Go에서 옮긴 inbox SQL은 위치만 바뀌었고 내용은 바이트 단위로 같다. 수락과 HTTP 응답은 `../WebhookInbox/`가, draw 원장 내부(과금, 공급자 호출 1회)는 `../DrawQuota/`가 검사한다. 이 모델은 draw 원장의 상태를 증거 값으로만 쓴다.
+검사 대상은 `chatbot/src/storage/webhook_inbox/queries/`의 inbox SQL과 `chatbot/src/storage/webhook_inbox`·`chatbot/src/inbox`의 정산·복구 경로다. 공통 inbox SQL 중 `claim_inbox.sql`에는 `AND status = 'pending'` 방어 조건을 더했고 나머지는 이전 `shared-go/sqlite` `v1.0.3` `sqlitestore`의 파일과 바이트 단위로 같다. 검토한 코드는 현재 작업 트리의 Rust 구현과 크레이트 의존성(`shared-rs` / `iris-client-rs`)이다. 수락과 HTTP 응답은 `../WebhookInbox/`가, draw 원장 내부(과금, 공급자 호출 1회)는 `../DrawQuota/`가 검사한다. 이 모델은 draw 원장의 상태를 증거 값으로만 쓴다.
 
 ## 실행
 

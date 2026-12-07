@@ -80,3 +80,45 @@ async fn stale_jobs_are_refunded_with_a_failure_notice() {
     assert_eq!(harness.used().await, 0);
     harness.close().await;
 }
+
+#[tokio::test]
+async fn delivered_image_with_claim_lost_skips_unknown_notice() {
+    let harness = Harness::new(vec![grounding_reply(1, BRIEF), image_reply()]).await;
+    harness.submit(Base::Previous).await;
+    let job = harness.take_job();
+    (job.run)(super::context()).await;
+    harness
+        .state
+        .exec(
+            "UPDATE draw_operations SET claim_expires_at = 0",
+            Vec::new(),
+        )
+        .await
+        .expect("expire draw claim");
+    let settled = (job.settle)(super::context(), JobOutcome::Success).await;
+    assert_eq!(settled, Outcome::Unknown);
+    assert_eq!(
+        harness.replies(),
+        [
+            "accepted",
+            "mention",
+            &format!("remaining {}/{LIMIT}", LIMIT - 1)
+        ]
+    );
+    assert_eq!(harness.used().await, 1);
+    harness.close().await;
+}
+
+#[tokio::test]
+async fn started_shutdown_skips_remaining_notice_and_refunds() {
+    let harness = Harness::new(vec![Reply::Stall(stream_headers())]).await;
+    harness.submit(Base::Previous).await;
+    let grounding = || harness.server.seen() == 1;
+    let settled = harness
+        .interrupt_when(grounding, JobOutcome::Shutdown)
+        .await;
+    assert_eq!(settled, Outcome::Shutdown);
+    assert_eq!(harness.replies(), ["accepted"]);
+    assert_eq!(harness.used().await, 0);
+    harness.close().await;
+}

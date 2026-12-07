@@ -28,7 +28,7 @@ fn fixture() -> Fixture {
     let identity = cert::localhost(fixture.directory.path());
     fixture.set("IRIS_BASE_URL", "https://127.0.0.1:9").set(
         "IRIS_H3_CA_FILE",
-        identity.cert_file.to_str().expect("cert path"),
+        identity.ca_file.to_str().expect("ca path"),
     );
     fixture
 }

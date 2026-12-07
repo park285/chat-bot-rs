@@ -290,6 +290,7 @@ dependencies = [
  "iris-shared-workercontract",
  "jpeg-encoder",
  "markup5ever_rcdom",
+ "proptest",
  "redis",
  "regex",
  "regex-automata",
@@ -395,6 +396,12 @@ name = "core-foundation-sys"
 version = "0.8.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
+
+[[package]]
+name = "core_detect"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
 
 [[package]]
 name = "cpufeatures"
@@ -1186,9 +1193,9 @@ checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
 
 [[package]]
 name = "iris-client-rs"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1b28c359adaca96276957aa0c4b702fadeb145049fdffaf62bfd915884c14767"
+checksum = "4b0170d40452724f97538d33f16931dc2ee0cc47c7c3fce8cc599361bd35be22"
 dependencies = [
  "aws-lc-rs",
  "base64ct",
@@ -1222,9 +1229,9 @@ dependencies = [
 
 [[package]]
 name = "iris-shared-h3"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e46fd099b2be327d17f2e0b4917749f941ea129353645423fff674d8c007a789"
+checksum = "bc37b0574c2e18aec95b917d4efe82485917039ce513818146def16b3e2cf3dc"
 dependencies = [
  "bytes",
  "h3",
@@ -1244,9 +1251,9 @@ dependencies = [
 
 [[package]]
 name = "iris-shared-healthprobe"
-version = "0.2.0"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "66925d248100bcd50c2acc13388b6e10dbd0c62827b0fdd4acfcf2237430e622"
+checksum = "953742e7d423d908e8cbecb714ba4942befce30c662ee1c160daecc18d44a241"
 dependencies = [
  "bytes",
  "http",
@@ -1295,9 +1302,9 @@ dependencies = [
 
 [[package]]
 name = "iris-shared-logging"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a8a87bb2ecbd5105c4c9132d1e1b1f1c42cfa9a7eb0ba5443a6e27cd02a8821a"
+checksum = "3db203355249d9b61165f7a07b26201aa044bfdf528ee5e3b523427b15aec984"
 dependencies = [
  "bytes",
  "flate2",
@@ -1895,6 +1902,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "proptest"
+version = "1.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b8530004ccb15eae51c7e40009fbe317f341f804db54dc033eec1c50be28cfa0"
+dependencies = [
+ "bitflags",
+ "chacha20",
+ "core_detect",
+ "num-traits",
+ "rand",
+ "rand_xorshift",
+ "regex-syntax",
+ "unarray",
+]
+
+[[package]]
 name = "pulldown-cmark"
 version = "0.13.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2000,6 +2023,15 @@ name = "rand_pcg"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eb95882a1e14462c69aea9984bb261293ccfe6022ef8de0eda18bd5afb0052df"
+dependencies = [
+ "rand_core",
+]
+
+[[package]]
+name = "rand_xorshift"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "60aa6af80be32871323012e02e6e65f8a7cc7890931ae421d217ad8fe0df2ccf"
 dependencies = [
  "rand_core",
 ]
@@ -2968,6 +3000,12 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+
+[[package]]
+name = "unarray"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eaea85b334db583fe3274d12b4cd1880032beab409c0d774be044d4480ab9a94"
 
 [[package]]
 name = "unicase"

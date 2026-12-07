@@ -1,6 +1,8 @@
 ---- MODULE DrawQuota ----
 EXTENDS Integers, FiniteSets
 
+CONSTANT Mutation
+
 Msgs == {"m1", "m2"}
 Tries == {1, 2}
 Days == {0, 1}
@@ -141,6 +143,7 @@ Final(a) ==
 Applies(m, a, res) ==
     /\ rowTok[m] = a
     /\ \/ rowSt[m] = "reserved" /\ res = "released"
+       \/ Mutation = "AllowReleasedToReleased" /\ rowSt[m] = "released" /\ res = "released"
        \/ rowSt[m] = "reserved" /\ res = "outcome_unknown"
        \/ rowSt[m] = "provider_started" /\ res = "outcome_unknown"
        \/ rowSt[m] = "provider_started" /\ res \in {"handoff_completed", "failed", "released"} /\ rowLive[m]

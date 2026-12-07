@@ -6,6 +6,8 @@
 
 ## 미출시
 
+- **크레이트 의존성(`iris-shared-h3`·`iris-shared-healthprobe`·`iris-client-rs` `0.3.0`, `iris-shared-logging` `0.2.1`) 동기화 및 적대적 리뷰 결함 수정:** `claim_inbox.sql`에 `AND status = 'pending'` 방어 조건을 추가하고, `bot/quota/tests/properties.rs`를 독립 오라클·전체 `draw_operations` 행 대조(`48`케이스)·CA 픽스처(`startup.rs`/`startup.jsonl`)로 강화했으며, `DrawQuota`(`seal.sha256`, `COVERAGE.md`, `mutations/DoubleRefund.cfg`)와 `WebhookInbox{,Recovery}` 설명 및 검증 자산(`verify-tools.sh`)을 동기화했습니다. Fallback delta: none.
+
 ## r1.0.32 - 2026-12-07
 
 - **시크릿 `Zeroizing` 전환 및 민감 헤더·디버그 노출 차단:** 설정(`Secret`)·프로바이더·토스증권·Valkey·관리자 헬스체크(`AdminHeaders`) 경로의 시크릿 재복제를 `Zeroizing`·`Bytes::from_owner`로 제거하고 `HeaderValue::set_sensitive(true)` 및 `Debug` 마스킹을 적용했으며, 토스증권 OAuth `access_token`의 헤더 유효성을 캐시 전 검증해 잘못된 토큰의 캐시 오염을 차단했습니다. Fallback delta: none.
