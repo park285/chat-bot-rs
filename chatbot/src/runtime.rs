@@ -2,6 +2,7 @@ mod assembly;
 mod assets;
 mod cli;
 mod clients;
+mod emoticon_sync;
 mod environment;
 mod error;
 mod flags;

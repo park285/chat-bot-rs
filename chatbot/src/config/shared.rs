@@ -230,7 +230,6 @@ pub struct Assets {
     pub ui_labels: PathBuf,
     pub response_renderer: PathBuf,
     pub messages: PathBuf,
-    pub emoticon_dir: PathBuf,
 }
 
 impl Assets {
@@ -244,7 +243,6 @@ impl Assets {
             response_renderer: reader
                 .path("RESPONSE_RENDERER_PATH", "configs/response_renderer.yml"),
             messages: reader.path("MESSAGES_PATH", "configs/messages.ko.yml"),
-            emoticon_dir: PathBuf::from(reader.string("EMOTICON_DIR", "").trim()),
         }
     }
 

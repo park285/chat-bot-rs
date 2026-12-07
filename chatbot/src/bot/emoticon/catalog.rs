@@ -2,11 +2,9 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
-use super::manifest::{CategorySpec, ItemSpec, Manifest};
-use super::root::{PackRoot, clean_relative};
-use super::{Error, MAX_IMAGE_BYTES};
-use crate::platform::errorchain::Chain;
-use crate::platform::jsonstrict::JsonObject;
+use super::Error;
+use super::reply::{category_inline_list, format_category};
+use super::root::clean_relative;
 use crate::platform::plaintext::lower;
 
 const RESERVED_TOKENS: [&str; 6] = ["목록", "리스트", "카테고리", "분류", "도움", "사용법"];
@@ -44,6 +42,28 @@ pub struct CatalogSummary {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CategoryRecord {
+    pub name: String,
+    pub aliases: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ItemRecord {
+    pub key: String,
+    pub category_index: usize,
+    pub file: String,
+    pub content_type: &'static str,
+    pub blob_sha256: [u8; 32],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileEntry {
+    pub path: Arc<str>,
+    pub content_type: &'static str,
+    pub blob_sha256: [u8; 32],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
     pub key: String,
     pub category: usize,
@@ -64,53 +84,68 @@ pub struct Catalog {
     pub command: String,
     pub categories: Vec<CategorySummary>,
     pub items: Vec<Item>,
-    pub files: Vec<Arc<str>>,
+    pub files: Vec<FileEntry>,
     all: Vec<usize>,
     by_token: HashMap<String, usize>,
     items_by_category: Vec<Vec<usize>>,
     items_by_key: HashMap<String, Vec<usize>>,
+    summary: Arc<CatalogSummary>,
+    rendered_categories: Vec<Arc<str>>,
+    category_inline: Arc<str>,
 }
 
 impl Catalog {
-    pub fn compile(manifest: Manifest, root: &PackRoot) -> Result<Self, Error> {
-        if manifest.version != 1 {
-            return Err(invalid("unsupported version"));
-        }
-        let command = manifest.command.trim().to_owned();
+    pub fn compile_records(
+        pack_name: &str,
+        command: &str,
+        category_records: &[CategoryRecord],
+        item_records: &[ItemRecord],
+    ) -> Result<Self, Error> {
+        let command = command.trim().to_owned();
         if command.is_empty() {
             return Err(invalid("command is required"));
         }
-        if manifest.items.is_empty() {
+        if item_records.is_empty() {
             return Err(invalid("items must not be empty"));
         }
-        let categories = Categories::index(&manifest.categories)?;
+        let categories = Categories::index(category_records)?;
         let mut builder = Builder::new(categories);
-        for (index, JsonObject(raw)) in manifest.items.into_iter().enumerate() {
+        for (index, record) in item_records.iter().enumerate() {
             builder
-                .add(&raw, root)
+                .add(record)
                 .map_err(|detail| invalid(&format!("item[{index}]: {detail}")))?;
         }
-        Ok(builder.finish(command))
+        Ok(builder.finish(pack_name, command))
     }
 
-    pub fn summary(&self, pack: &str) -> CatalogSummary {
-        CatalogSummary {
-            pack: pack.to_owned(),
-            command: self.command.clone(),
-            total_count: self.items.len(),
-            key_count: self.items_by_key.len(),
-            categories: self.categories.clone(),
-        }
+    pub fn summary(&self) -> &CatalogSummary {
+        &self.summary
+    }
+
+    pub fn summary_arc(&self) -> Arc<CatalogSummary> {
+        Arc::clone(&self.summary)
     }
 
     pub fn category(&self, query: &str) -> Option<&CategorySummary> {
+        let index = self.category_index(query)?;
+        self.categories.get(index)
+    }
+
+    pub fn rendered_category(&self, query: &str) -> Option<Arc<str>> {
+        let index = self.category_index(query)?;
+        self.rendered_categories.get(index).cloned()
+    }
+
+    pub fn category_inline_arc(&self) -> Arc<str> {
+        Arc::clone(&self.category_inline)
+    }
+
+    fn category_index(&self, query: &str) -> Option<usize> {
         let token = normalize_token(query);
         if token.is_empty() {
             return None;
         }
-        self.by_token
-            .get(&token)
-            .and_then(|index| self.categories.get(*index))
+        self.by_token.get(&token).copied()
     }
 
     pub fn resolve(&self, token: &str) -> Option<Resolved<'_>> {
@@ -136,33 +171,31 @@ struct Categories {
     names: Vec<String>,
     aliases: Vec<Vec<String>>,
     by_token: HashMap<String, usize>,
-    by_name: HashMap<String, usize>,
 }
 
 impl Categories {
-    fn index(specs: &[JsonObject<CategorySpec>]) -> Result<Self, Error> {
+    fn index(records: &[CategoryRecord]) -> Result<Self, Error> {
         let mut categories = Self {
-            names: Vec::with_capacity(specs.len()),
-            aliases: Vec::with_capacity(specs.len()),
+            names: Vec::with_capacity(records.len()),
+            aliases: Vec::with_capacity(records.len()),
             by_token: HashMap::new(),
-            by_name: HashMap::new(),
         };
-        for JsonObject(spec) in specs {
-            categories.add(spec)?;
+        for record in records {
+            categories.add(record)?;
         }
         Ok(categories)
     }
 
-    fn add(&mut self, spec: &CategorySpec) -> Result<(), Error> {
+    fn add(&mut self, record: &CategoryRecord) -> Result<(), Error> {
         let index = self.names.len();
-        let name = spec.name.trim().to_owned();
+        let name = record.name.trim().to_owned();
         let token = usable_token(&name)
-            .ok_or_else(|| invalid(&format!("invalid category name {:?}", spec.name)))?;
+            .ok_or_else(|| invalid(&format!("invalid category name {:?}", record.name)))?;
         if self.by_token.contains_key(&token) {
             return Err(invalid(&format!("duplicate category token {name:?}")));
         }
-        let mut aliases = Vec::with_capacity(spec.aliases.len());
-        for alias in &spec.aliases {
+        let mut aliases = Vec::with_capacity(record.aliases.len());
+        for alias in &record.aliases {
             let trimmed = alias.trim();
             let alias_token = usable_token(trimmed)
                 .ok_or_else(|| invalid(&format!("invalid category alias {alias:?}")))?;
@@ -172,7 +205,6 @@ impl Categories {
             aliases.push(trimmed.to_owned());
         }
         self.by_token.insert(token, index);
-        self.by_name.insert(name.clone(), index);
         self.names.push(name);
         self.aliases.push(aliases);
         Ok(())
@@ -184,11 +216,13 @@ fn usable_token(raw: &str) -> Option<String> {
     (!token.is_empty() && !is_reserved(&token)).then_some(token)
 }
 
+type FileKey = (Arc<str>, &'static str, [u8; 32]);
+
 struct Builder {
     categories: Categories,
     items: Vec<Item>,
-    files: Vec<Arc<str>>,
-    file_ids: HashMap<Arc<str>, usize>,
+    files: Vec<FileEntry>,
+    file_ids: HashMap<FileKey, usize>,
     items_by_key: HashMap<String, Vec<usize>>,
     owner_by_key: HashMap<String, KeySlot>,
     keys_by_category: Vec<Vec<KeySummary>>,
@@ -208,21 +242,20 @@ impl Builder {
         }
     }
 
-    fn add(&mut self, raw: &ItemSpec, root: &PackRoot) -> Result<(), String> {
-        let key = raw.key.trim();
+    fn add(&mut self, record: &ItemRecord) -> Result<(), String> {
+        let key = record.key.trim();
         let token = normalize_token(key);
         if token.is_empty() || is_reserved(&token) {
-            return Err(format!("invalid key {:?}", raw.key));
+            return Err(format!("invalid key {:?}", record.key));
         }
         if self.categories.by_token.contains_key(&token) {
-            return Err(format!("key {:?} collides with category", raw.key));
+            return Err(format!("key {:?} collides with category", record.key));
         }
-        let category = *self
-            .categories
-            .by_name
-            .get(raw.category.trim())
-            .ok_or_else(|| format!("unknown category {:?}", raw.category))?;
-        let file = self.file(raw.file.trim(), root)?;
+        let category = record.category_index;
+        if category >= self.categories.names.len() {
+            return Err(format!("unknown category index {category}"));
+        }
+        let file = self.file(record.file.trim(), record.content_type, record.blob_sha256)?;
         let slot = self.claim_key(&token, key, category)?;
         self.keys_by_category[category][slot.position].count += 1;
         let index = self.items.len();
@@ -257,30 +290,34 @@ impl Builder {
         }
     }
 
-    fn file(&mut self, raw: &str, root: &PackRoot) -> Result<usize, String> {
+    fn file(
+        &mut self,
+        raw: &str,
+        content_type: &'static str,
+        blob_sha256: [u8; 32],
+    ) -> Result<usize, String> {
         let relative = clean_relative(raw).ok_or_else(|| format!("invalid file path {raw:?}"))?;
-        if let Some(id) = self.file_ids.get(relative.as_str()) {
+        let path: Arc<str> = relative.into();
+        let key = (Arc::clone(&path), content_type, blob_sha256);
+        if let Some(id) = self.file_ids.get(&key) {
             return Ok(*id);
         }
-        let metadata = root
-            .stat(&relative)
-            .map_err(|error| format!("stat file {relative:?}: {error}", error = Chain(&error)))?;
-        if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_IMAGE_BYTES {
-            return Err(format!("invalid file {relative:?}"));
-        }
         let id = self.files.len();
-        let relative: Arc<str> = relative.into();
-        self.files.push(Arc::clone(&relative));
-        self.file_ids.insert(relative, id);
+        self.files.push(FileEntry {
+            path,
+            content_type,
+            blob_sha256,
+        });
+        self.file_ids.insert(key, id);
         Ok(id)
     }
 
-    fn finish(self, command: String) -> Catalog {
+    fn finish(self, pack_name: &str, command: String) -> Catalog {
         let mut items_by_category = vec![Vec::new(); self.categories.names.len()];
         for (index, item) in self.items.iter().enumerate() {
             items_by_category[item.category].push(index);
         }
-        let categories = self
+        let categories: Vec<CategorySummary> = self
             .categories
             .names
             .into_iter()
@@ -295,6 +332,18 @@ impl Builder {
                 keys,
             })
             .collect();
+        let rendered_categories = categories
+            .iter()
+            .map(|category| Arc::from(format_category(category)))
+            .collect();
+        let category_inline: Arc<str> = Arc::from(category_inline_list(&categories));
+        let summary = Arc::new(CatalogSummary {
+            pack: pack_name.to_owned(),
+            command: command.clone(),
+            total_count: self.items.len(),
+            key_count: self.items_by_key.len(),
+            categories: categories.clone(),
+        });
         Catalog {
             command,
             categories,
@@ -304,6 +353,9 @@ impl Builder {
             by_token: self.categories.by_token,
             items_by_category,
             items_by_key: self.items_by_key,
+            summary,
+            rendered_categories,
+            category_inline,
         }
     }
 }

@@ -406,7 +406,7 @@ impl<'a> Builder<'a> {
             ..emoticon::Settings::default()
         };
         let observer: Arc<dyn emoticon::Observer> = self.foundation.metrics.clone();
-        Emoticons::open(&self.config().assets.emoticon_dir, settings, Some(observer))
+        Emoticons::open(Arc::clone(&self.foundation.db), settings, Some(observer))
     }
 
     fn extras(&self, help: &Help) -> Extras<Bot> {

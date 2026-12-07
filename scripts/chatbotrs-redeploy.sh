@@ -8,6 +8,7 @@ BUILD_IMAGE=1
 BUILD_NO_CACHE=0
 FOLLOW_LOGS=0
 FRESH_INSTALL=0
+EMOTICONS_DIR=""
 export CHATBOTRS_COMMON_ENV_FILE="${CHATBOTRS_COMMON_ENV_FILE:-/etc/stack-secrets/chatbotrs/common.env}"
 export CHATBOTRS_IMAGE_REF="${CHATBOTRS_IMAGE_REF:-localhost/chat-bot-rs-bot:local}"
 CHATBOTRS_EFFECTIVE_REQUIRED_KEYS=(IRIS_BASE_URL IRIS_BOT_TOKEN IRIS_WEBHOOK_TOKEN)
@@ -29,11 +30,12 @@ rootful Podman + Quadlet(/etc/containers/systemd/chat-bot-rs) 배포다.
 SQLite 상태 DB(/var/lib/chat-bot-rs/state/chatbotrs-state.db)가 없으면 --fresh-install 없이는 bot을 멈추기 전에 거절한다.
 
 Options:
-  --no-build       기존 이미지(localhost/chat-bot-rs-bot:local)를 재사용
-  --fresh-install  상태 DB가 없는 호스트에서만 빈 SQLite 상태를 만든다
-  --no-cache       layer cache 없이 이미지 재빌드
-  --follow-logs    배포 성공 후 bot journal follow
-  -h, --help       도움말
+  --no-build              기존 이미지(localhost/chat-bot-rs-bot:local)를 재사용
+  --fresh-install         상태 DB가 없는 호스트에서만 빈 SQLite 상태를 만든다
+  --emoticons-dir <path>  writer 정지 구간에서 해당 경로의 이모티콘 팩을 상태 DB에 멱등 동기화한다
+  --no-cache              layer cache 없이 이미지 재빌드
+  --follow-logs           배포 성공 후 bot journal follow
+  -h, --help              도움말
 
 기동 대기는 각 unit의 TimeoutStartSec과 Notify=healthy가 정한다.
 USAGE
@@ -240,6 +242,21 @@ while (($# > 0)); do
   case "$1" in
     --no-build) BUILD_IMAGE=0 ;;
     --fresh-install) FRESH_INSTALL=1 ;;
+    --emoticons-dir)
+      shift
+      if (($# == 0)) || [[ -z "$1" ]]; then
+        echo "[chatbotrs-redeploy] --emoticons-dir requires a directory path" >&2
+        exit 1
+      fi
+      EMOTICONS_DIR="$1"
+      ;;
+    --emoticons-dir=*)
+      EMOTICONS_DIR="${1#*=}"
+      if [[ -z "$EMOTICONS_DIR" ]]; then
+        echo "[chatbotrs-redeploy] --emoticons-dir requires a directory path" >&2
+        exit 1
+      fi
+      ;;
     --no-cache) BUILD_NO_CACHE=1 ;;
     --follow-logs) FOLLOW_LOGS=1 ;;
     -h|--help) usage; exit 0 ;;
@@ -272,6 +289,10 @@ fi
 if [[ -e "$CHATBOTRS_STATE_DIR/state-cutover.pending" || -L "$CHATBOTRS_STATE_DIR/state-cutover.pending" ]]; then
   echo '[chatbotrs-redeploy] 미해결 상태 초기화입니다. 상태 DB와 writer 차단 상태를 확인하기 전에는 재시도하지 마십시오.' >&2
   exit 1
+fi
+
+if [[ -n "$EMOTICONS_DIR" ]]; then
+  validate_chatbotrs_emoticons_dir "$EMOTICONS_DIR"
 fi
 
 cd "$ROOT_DIR"
@@ -384,6 +405,14 @@ activate_chatbotrs_bot_interpolated_env "$CHATBOTRS_BOT_INTERPOLATED_ENV_FILE"
 if (( FRESH_INSTALL )) && ! complete_chatbotrs_state_cutover; then
   echo '[chatbotrs-redeploy] SQLite 상태 초기화를 수용하지 않았습니다. writer를 열지 말고 차단 상태와 상태 DB를 확인하십시오.' >&2
   exit 1
+fi
+
+if [[ -n "$EMOTICONS_DIR" ]]; then
+  log_step "syncing emoticon packs into SQLite state database"
+  if ! run_chatbotrs_emoticon_sync "$EMOTICONS_DIR"; then
+    echo '[chatbotrs-redeploy] 이모티콘 동기화에 실패했습니다. writer(chatbotrs-bot.service)는 mask·정지 상태입니다. 상태 DB와 입력 디렉터리를 확인하십시오.' >&2
+    exit 1
+  fi
 fi
 
 activate_chatbotrs_candidate

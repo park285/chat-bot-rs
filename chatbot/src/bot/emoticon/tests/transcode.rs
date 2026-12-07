@@ -57,6 +57,20 @@ fn images_beyond_the_size_bound_are_not_decoded() {
     assert_eq!(header_size(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"), None);
 }
 
+#[test]
+fn apng_images_are_not_transcoded_to_static_jpeg() {
+    let base = png(256, 256, u8::MAX);
+    let ihdr_end = 8 + 4 + 4 + 13 + 4;
+    let actl: [u8; 20] = [
+        0, 0, 0, 8, b'a', b'c', b'T', b'L', 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    let mut apng = Vec::with_capacity(base.len() + actl.len());
+    apng.extend_from_slice(&base[..ihdr_end]);
+    apng.extend_from_slice(&actl);
+    apng.extend_from_slice(&base[ihdr_end..]);
+    assert_eq!(smaller(PNG, apng.clone()), (PNG, apng));
+}
+
 fn jpeg_size(data: &[u8]) -> (u16, u16) {
     let start = data
         .windows(2)

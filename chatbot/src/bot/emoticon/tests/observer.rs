@@ -1,15 +1,16 @@
 use std::collections::BTreeMap;
-use std::fs;
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sqlitedb::WriteOptions;
 
-use super::support::{Recorder, sample_pack};
+use super::support::{Recorder, sample_pack, sync_fixture_pack};
 use crate::bot::emoticon::{Settings, Store};
+use crate::storage::statedb::StateDb;
+use crate::tests::support::TempState;
 
 const GOLDEN: &str = include_str!("../testdata/observer.jsonl");
 
@@ -28,38 +29,42 @@ struct Case {
 
 struct Run<'a> {
     store: Store,
-    base: &'a Path,
-    touches: u64,
+    db: &'a StateDb,
 }
 
 impl Run<'_> {
-    fn apply(&mut self, op: &str) -> Value {
+    async fn apply(&self, op: &str) -> Value {
         let mut fields = op.splitn(3, ' ');
         match (fields.next(), fields.next(), fields.next()) {
             (Some("warm"), ..) => {
                 let deadline = Instant::now() + Duration::from_secs(30);
                 self.store
                     .warm("packcon", &AtomicBool::new(false), deadline)
+                    .await
                     .map_or_else(|_| json!("err"), |warmed| json!(warmed))
             }
-            (Some("select"), Some(room), query) => self
+            (Some("select"), Some(room), query) => match self
                 .store
                 .prepare("packcon", query.unwrap_or_default())
-                .and_then(|selection| self.store.select(&selection, room))
-                .map_or_else(|_| json!("err"), |image| json!(&*image.file)),
+                .await
+            {
+                Ok(selection) => self
+                    .store
+                    .select(&selection, room)
+                    .await
+                    .map_or_else(|_| json!("err"), |image| json!(&*image.file)),
+                Err(_) => json!("err"),
+            },
             (Some("touch"), ..) => {
-                self.touches += 1;
-                let manifest = self.base.join("packcon/manifest.json");
-                let when = SystemTime::now() + Duration::from_secs(2 * self.touches);
-                let file = fs::File::options()
-                    .write(true)
-                    .open(manifest)
-                    .expect("open manifest");
-                file.set_modified(when).expect("touch manifest");
-                Value::Null
-            }
-            (Some("remove"), Some(path), _) => {
-                let _ = fs::remove_file(self.base.join("packcon").join(path));
+                self.db
+                    .write(WriteOptions::default(), |tx| {
+                        tx.execute(
+                            "UPDATE emoticon_packs SET revision = revision + 1 WHERE name = 'packcon'",
+                            [],
+                        )
+                    })
+                    .await
+                    .expect("bump revision");
                 Value::Null
             }
             _ => panic!("unknown op {op}"),
@@ -85,18 +90,26 @@ impl Case {
         }
     }
 
-    fn mismatch(&self) -> Option<String> {
-        let directory = tempfile::tempdir().expect("tempdir");
-        sample_pack().write(directory.path());
+    async fn mismatch(&self, state: &TempState) -> Option<String> {
+        let _ = crate::bot::emoticon::delete_pack(&state.db, "packcon")
+            .await
+            .expect("reset pack");
+        sync_fixture_pack(&state.db, &sample_pack()).await;
         let recorder = Arc::new(Recorder::default());
-        let store = Store::new(directory.path(), self.settings(), Some(recorder.clone()))
-            .with_picker(|len| len / 2);
-        let mut run = Run {
+        let store = Store::new(
+            Arc::clone(&state.db),
+            self.settings(),
+            Some(recorder.clone()),
+        )
+        .with_picker(|len| len / 2);
+        let run = Run {
             store,
-            base: directory.path(),
-            touches: 0,
+            db: &state.db,
         };
-        let results: Vec<Value> = self.ops.iter().map(|op| run.apply(op)).collect();
+        let mut results = Vec::with_capacity(self.ops.len());
+        for op in &self.ops {
+            results.push(run.apply(op).await);
+        }
         let seen = recorder.take();
         let evictions: BTreeMap<String, usize> = seen
             .evictions
@@ -115,13 +128,20 @@ impl Case {
     }
 }
 
-#[test]
-fn store_operations_report_the_recorded_cache_observations() {
+#[tokio::test]
+async fn store_operations_report_the_recorded_cache_observations() {
+    let state = TempState::open().await;
     let cases: Vec<Case> = GOLDEN
         .lines()
         .map(|line| serde_json::from_str(line).expect("golden row"))
         .collect();
-    let failures: Vec<String> = cases.iter().filter_map(Case::mismatch).collect();
+    let mut failures = Vec::new();
+    for case in &cases {
+        if let Some(failure) = case.mismatch(&state).await {
+            failures.push(failure);
+        }
+    }
+    state.close().await;
     assert!(cases.len() >= 20, "{}", cases.len());
     assert_eq!(failures, Vec::<String>::new());
 }
