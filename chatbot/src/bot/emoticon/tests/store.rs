@@ -593,3 +593,25 @@ async fn concurrent_category_layout_reloads_and_singleflight_cancel_stay_consist
     assert_eq!(store.flights_len(), 0);
     state.close().await;
 }
+
+#[tokio::test]
+async fn remembered_picks_evict_incrementally_past_capacity() {
+    let (state, store) = sample_store(Settings::default()).await;
+    let selection = store.prepare("packcon", "썰스").await.expect("prepare");
+    let mut previous = String::new();
+    for room in 0..=512 {
+        let image = store
+            .select(&selection, &format!("room-{room}"))
+            .await
+            .expect("select");
+        if room == 511 {
+            previous = image.file.to_string();
+        }
+    }
+    let next = store
+        .select(&selection, "room-511")
+        .await
+        .expect("repeat room");
+    assert_ne!(next.file.as_ref(), previous);
+    state.close().await;
+}

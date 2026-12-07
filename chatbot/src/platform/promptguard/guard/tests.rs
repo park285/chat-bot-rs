@@ -1,12 +1,14 @@
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex, PoisonError};
+use std::time::Duration;
 
 use super::super::types::{
     Blocked, BlockedError, CheckError, CheckRequest, Decision, Enforcement, Evaluation,
     EvaluationEvent, Source,
 };
-use super::{Config, DEFAULT_MAX_INPUT_BYTES, Guard, OnEvaluation, cache_key_parts};
+use super::{Active, Config, DEFAULT_MAX_INPUT_BYTES, Guard, OnEvaluation, cache_key_parts};
 
 const EMBEDDED_POLICY_DIGEST: &str =
     "7f009f5f9ef162ed5a08be8a52ef801b691657ecca523120a05e93a81f4a8ec2";
@@ -413,11 +415,8 @@ fn concurrent_callers_of_one_input_share_one_evaluation() {
     assert!(results.windows(2).all(|pair| pair[0] == pair[1]));
     assert_eq!(recorded(&events).len(), CALLERS);
     assert_eq!(cached_entries(&guard), 1);
-    let inflight = guard
-        .active
-        .as_ref()
-        .map(|active| active.inflight.lock().map(|map| map.len()));
-    assert!(matches!(inflight, Some(Ok(0))));
+    let inflight = guard.active.as_ref().map(|active| active.inflight.len());
+    assert_eq!(inflight, Some(0));
 }
 
 const V3_POLICY: &str = "version: 3
@@ -659,9 +658,135 @@ fn panicking_detection_releases_its_inflight_slot() {
         active.single_flight("key", || panic!("detector failed"))
     }));
     assert!(unwound.is_err());
-    let inflight = active
-        .inflight
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    assert!(inflight.is_empty());
+    assert!(active.inflight.is_empty());
+}
+
+fn review_evaluation() -> Evaluation {
+    Evaluation {
+        decision: Decision::Review,
+        score: 0.75,
+        ..Evaluation::default()
+    }
+}
+
+fn spawn_panicking_flight<'scope, 'env>(
+    scope: &'scope std::thread::Scope<'scope, 'env>,
+    active: &'env Active,
+    entered: &'env Barrier,
+    release: &'env Barrier,
+) -> std::thread::ScopedJoinHandle<'scope, Evaluation> {
+    scope.spawn(move || {
+        active.single_flight("panic-key", || {
+            entered.wait();
+            release.wait();
+            panic!("leader failed")
+        })
+    })
+}
+
+struct RetryProbe {
+    runs: AtomicUsize,
+    held_inflight: AtomicBool,
+    expected: Evaluation,
+}
+
+impl RetryProbe {
+    fn detect(&self, active: &Active) -> Evaluation {
+        self.runs.fetch_add(1, Ordering::SeqCst);
+        self.held_inflight
+            .fetch_and(!active.inflight.is_empty(), Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(30));
+        self.expected.clone()
+    }
+}
+
+fn panic_first_retry(attempt: &AtomicUsize, expected: &Evaluation) -> Evaluation {
+    if attempt.fetch_add(1, Ordering::SeqCst) == 0 {
+        std::thread::sleep(Duration::from_millis(20));
+        panic!("retry leader failed");
+    }
+    expected.clone()
+}
+
+#[test]
+fn waiting_followers_coalesce_and_recover_when_leader_panics() {
+    const FOLLOWERS: usize = 4;
+    let guard = embedded_guard(None);
+    let active = guard.active.as_ref().expect("enabled guard");
+    let leader_entered = Barrier::new(2);
+    let followers_ready = Barrier::new(FOLLOWERS + 1);
+    let leader_release = Barrier::new(2);
+    let probe = RetryProbe {
+        runs: AtomicUsize::new(0),
+        held_inflight: AtomicBool::new(true),
+        expected: review_evaluation(),
+    };
+
+    let (leader_panicked, results) = std::thread::scope(|scope| {
+        let leader = spawn_panicking_flight(scope, active, &leader_entered, &leader_release);
+        leader_entered.wait();
+        let followers: Vec<_> = (0..FOLLOWERS)
+            .map(|_| {
+                scope.spawn(|| {
+                    followers_ready.wait();
+                    active.single_flight("panic-key", || probe.detect(active))
+                })
+            })
+            .collect();
+        followers_ready.wait();
+        std::thread::sleep(Duration::from_millis(20));
+        leader_release.wait();
+        let leader_panicked = leader.join().is_err();
+        let results: Vec<Evaluation> = followers
+            .into_iter()
+            .map(|handle| handle.join().expect("follower recovered"))
+            .collect();
+        (leader_panicked, results)
+    });
+
+    assert!(leader_panicked);
+    assert_eq!(results, vec![probe.expected; FOLLOWERS]);
+    assert!(probe.held_inflight.load(Ordering::SeqCst));
+    assert_eq!(probe.runs.load(Ordering::SeqCst), 1);
+    assert!(active.inflight.is_empty());
+}
+
+#[test]
+fn waiting_follower_falls_back_when_retry_leader_also_panics() {
+    let guard = embedded_guard(None);
+    let active = guard.active.as_ref().expect("enabled guard");
+    let expected = review_evaluation();
+    let leader_entered = Barrier::new(2);
+    let followers_ready = Barrier::new(3);
+    let leader_release = Barrier::new(2);
+    let retry_attempt = AtomicUsize::new(0);
+
+    let (leader_panicked, outcomes) = std::thread::scope(|scope| {
+        let leader = spawn_panicking_flight(scope, active, &leader_entered, &leader_release);
+        leader_entered.wait();
+        let followers: Vec<_> = (0..2)
+            .map(|_| {
+                scope.spawn(|| {
+                    followers_ready.wait();
+                    active
+                        .single_flight("panic-key", || panic_first_retry(&retry_attempt, &expected))
+                })
+            })
+            .collect();
+        followers_ready.wait();
+        std::thread::sleep(Duration::from_millis(20));
+        leader_release.wait();
+        let leader_panicked = leader.join().is_err();
+        let outcomes: Vec<_> = followers
+            .into_iter()
+            .map(std::thread::ScopedJoinHandle::join)
+            .collect();
+        (leader_panicked, outcomes)
+    });
+
+    let recovered: Vec<Evaluation> = outcomes.into_iter().filter_map(Result::ok).collect();
+    assert!(leader_panicked);
+    assert_eq!(recovered, vec![expected]);
+    assert_eq!(retry_attempt.load(Ordering::SeqCst), 2);
+    assert!(active.inflight.is_empty());
 }

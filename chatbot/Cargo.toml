@@ -26,6 +26,7 @@ path = "src/bin/tossinvest-openapi-check/main.rs"
 [dependencies]
 aws-lc-rs = { version = "1.19.0", default-features = false, features = ["aws-lc-sys"] }
 base64ct = { version = "1.8.3", features = ["alloc"] }
+cache = { package = "iris-shared-cache", version = "0.1.0", features = ["tokio"] }
 envutil = { package = "iris-shared-envutil", version = "0.2.1" }
 flate2 = "1.1.11"
 google-cloud-auth = { version = "1.19.0", default-features = false, features = ["default-rustls-provider"] }
