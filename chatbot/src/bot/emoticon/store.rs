@@ -4,8 +4,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
+use cache::flight::{FlightOptions, SingleFlight};
+use cache::sieve::{Limits, SieveCache};
 use sqlitedb::rusqlite::OptionalExtension;
-use tokio::sync::OnceCell;
 
 use super::cache::{Admit, Image, ImageCache, Key};
 use super::catalog::{
@@ -91,42 +92,27 @@ pub struct SelectedImage {
 }
 
 type Loaded = Result<Fetched, Error>;
-type Picks = HashMap<String, Arc<str>>;
-type Flights = HashMap<Key, Flight>;
+type Picks = SieveCache<String, Arc<str>>;
+type Flights = SingleFlight<Key, Loaded>;
 type Packs = HashMap<String, Arc<Pack>>;
-type Flight = Arc<OnceCell<Loaded>>;
 pub type Clock = Box<dyn Fn() -> Instant + Send + Sync>;
 pub type Picker = fn(usize) -> usize;
 
-struct FlightGuard<'a> {
-    flights: &'a Mutex<Flights>,
-    key: Key,
-    flight: Flight,
-}
-
-impl Drop for FlightGuard<'_> {
-    fn drop(&mut self) {
-        let mut flights = locked(self.flights);
-        if flights.get(&self.key).is_some_and(|current| {
-            Arc::ptr_eq(current, &self.flight)
-                && (self.flight.initialized() || Arc::strong_count(current) == 2)
-        }) {
-            flights.remove(&self.key);
-        }
-    }
+struct Shared {
+    db: Arc<StateDb>,
+    cache: Mutex<ImageCache>,
+    packs: RwLock<Packs>,
 }
 
 pub struct Store {
-    db: Arc<StateDb>,
+    shared: Arc<Shared>,
     epoch: Instant,
     stat_interval_ms: u64,
     observer: Option<Arc<dyn Observer>>,
-    cache: Mutex<ImageCache>,
-    packs: RwLock<Packs>,
     reload: tokio::sync::Mutex<()>,
     generations: AtomicU64,
     picks: Mutex<Picks>,
-    flights: Mutex<Flights>,
+    flights: Flights,
     clock: Clock,
     picker: Picker,
 }
@@ -140,22 +126,24 @@ fn random_below(len: usize) -> usize {
     usize::try_from(RandomState::new().hash_one(len) % bound).unwrap_or_default()
 }
 
-struct Fetch<'a> {
-    pack: &'a Pack,
+#[derive(Clone)]
+struct Fetch {
+    pack: Arc<Pack>,
     key: Key,
     path: CachePath,
     admit: Admit,
     started: Instant,
 }
 
-impl<'a> Fetch<'a> {
-    fn new(pack: &'a Pack, file: usize, path: CachePath, admit: Admit) -> Self {
+impl Fetch {
+    fn new(pack: Arc<Pack>, file: usize, path: CachePath, admit: Admit) -> Self {
+        let key = Key {
+            generation: pack.generation,
+            file,
+        };
         Self {
             pack,
-            key: Key {
-                generation: pack.generation,
-                file,
-            },
+            key,
             path,
             admit,
             started: Instant::now(),
@@ -175,20 +163,22 @@ impl Store {
         let stat_interval_ms =
             u64::try_from(settings.stat_interval.as_millis()).unwrap_or(u64::MAX);
         Self {
-            db,
+            shared: Arc::new(Shared {
+                db,
+                cache: Mutex::new(ImageCache::new(
+                    settings.max_cache_bytes,
+                    settings.max_cache_entries,
+                    observer.clone(),
+                )),
+                packs: RwLock::new(HashMap::new()),
+            }),
             epoch: Instant::now(),
             stat_interval_ms,
-            cache: Mutex::new(ImageCache::new(
-                settings.max_cache_bytes,
-                settings.max_cache_entries,
-                observer.clone(),
-            )),
             observer,
-            packs: RwLock::new(HashMap::new()),
             reload: tokio::sync::Mutex::new(()),
             generations: AtomicU64::new(0),
-            picks: Mutex::new(HashMap::new()),
-            flights: Mutex::new(HashMap::new()),
+            picks: Mutex::new(SieveCache::new(Limits::entries(MAX_REMEMBERED_PICKS))),
+            flights: SingleFlight::new(),
             clock: Box::new(Instant::now),
             picker: random_below,
         }
@@ -210,11 +200,11 @@ impl Store {
 
     #[cfg(test)]
     pub fn flights_len(&self) -> usize {
-        locked(&self.flights).len()
+        self.flights.len()
     }
 
     pub fn stats(&self) -> super::cache::StatsSnapshot {
-        locked(&self.cache).snapshot()
+        locked(&self.shared.cache).snapshot()
     }
 
     pub async fn prepare(&self, pack: &str, query: &str) -> Result<Selection, Error> {
@@ -245,7 +235,7 @@ impl Store {
         let item = &catalog.items[chosen];
         let fetched = match self
             .image(&Fetch::new(
-                pack,
+                Arc::clone(pack),
                 item.file,
                 CachePath::Request,
                 Admit::EvictingOlder,
@@ -337,10 +327,15 @@ impl Store {
             if stop.load(Ordering::Acquire) || Instant::now() >= deadline {
                 return Err(Error::Interrupted);
             }
-            if locked(&self.cache).is_full() {
+            if locked(&self.shared.cache).is_full() {
                 break;
             }
-            let fetch = Fetch::new(&pack, file, CachePath::Prewarm, Admit::OnlyIfRoom);
+            let fetch = Fetch::new(
+                Arc::clone(&pack),
+                file,
+                CachePath::Prewarm,
+                Admit::OnlyIfRoom,
+            );
             if self.image(&fetch).await?.stored {
                 warmed += 1;
             }
@@ -371,66 +366,13 @@ impl Store {
                 .unwrap_or(candidates[0]),
             _ => candidates[(self.picker)(candidates.len())],
         };
-        if !picks.contains_key(&scope) && picks.len() >= MAX_REMEMBERED_PICKS {
-            picks.clear();
-        }
-        picks.insert(scope, Arc::clone(file_of(chosen)));
+        let _ = picks.insert(scope, Arc::clone(file_of(chosen)));
         chosen
     }
 }
 
-impl Store {
-    fn observe(&self, path: CachePath, outcome: LoadOutcome, started: Instant) {
-        if let Some(observer) = &self.observer {
-            observer.observe_emoticon_load(path, outcome, started.elapsed());
-        }
-    }
-
-    async fn image(&self, fetch: &Fetch<'_>) -> Loaded {
-        let found = locked(&self.cache).lookup(fetch.key, fetch.path);
-        if let Some(image) = found {
-            self.observe(fetch.path, LoadOutcome::Hit, fetch.started);
-            return Ok(Fetched {
-                image,
-                stored: true,
-                cached: true,
-            });
-        }
-        let guard = FlightGuard {
-            flights: &self.flights,
-            key: fetch.key,
-            flight: Arc::clone(locked(&self.flights).entry(fetch.key).or_default()),
-        };
-        let mut led = false;
-        let result = guard
-            .flight
-            .get_or_init(|| async {
-                led = true;
-                self.load(fetch).await
-            })
-            .await
-            .clone();
-        drop(guard);
-        self.settle(fetch, result, led)
-    }
-
-    fn settle(&self, fetch: &Fetch<'_>, result: Loaded, led: bool) -> Loaded {
-        let outcome = match &result {
-            Err(_) => LoadOutcome::Error,
-            Ok(fetched) if led && fetched.cached => LoadOutcome::Hit,
-            Ok(_) if led => LoadOutcome::Loaded,
-            Ok(_) => LoadOutcome::Coalesced,
-        };
-        self.observe(fetch.path, outcome, fetch.started);
-        let mut fetched = result?;
-        let retry = outcome == LoadOutcome::Coalesced && fetch.admit == Admit::EvictingOlder;
-        if retry && !fetched.stored {
-            fetched.stored = self.store_current(fetch, fetched.image.clone());
-        }
-        Ok(fetched)
-    }
-
-    async fn load(&self, fetch: &Fetch<'_>) -> Loaded {
+impl Shared {
+    async fn load(&self, fetch: &Fetch) -> Loaded {
         let cached = locked(&self.cache).peek(fetch.key);
         if let Some(image) = cached {
             return Ok(Fetched {
@@ -461,12 +403,64 @@ impl Store {
             .await
     }
 
-    fn store_current(&self, fetch: &Fetch<'_>, image: Image) -> bool {
+    fn store_current(&self, fetch: &Fetch, image: Image) -> bool {
         let packs = self.packs.read().unwrap_or_else(PoisonError::into_inner);
         let current = packs
             .get(&fetch.pack.name)
             .is_some_and(|current| current.generation == fetch.key.generation);
         current && locked(&self.cache).store(fetch.key, image, fetch.admit)
+    }
+}
+
+impl Store {
+    fn observe(&self, path: CachePath, outcome: LoadOutcome, started: Instant) {
+        if let Some(observer) = &self.observer {
+            observer.observe_emoticon_load(path, outcome, started.elapsed());
+        }
+    }
+
+    async fn image(&self, fetch: &Fetch) -> Loaded {
+        let found = locked(&self.shared.cache).lookup(fetch.key, fetch.path);
+        if let Some(image) = found {
+            self.observe(fetch.path, LoadOutcome::Hit, fetch.started);
+            return Ok(Fetched {
+                image,
+                stored: true,
+                cached: true,
+            });
+        }
+        let (result, led) = match self
+            .flights
+            .run(fetch.key, FlightOptions::detach(), || {
+                let shared = Arc::clone(&self.shared);
+                let fetch = fetch.clone();
+                async move { shared.load(&fetch).await }
+            })
+            .await
+        {
+            Ok(outcome) => (outcome.value, !outcome.coalesced),
+            Err(error) => (
+                Err(Error::Storage(format!("emoticon flight: {error}"))),
+                false,
+            ),
+        };
+        self.settle(fetch, result, led)
+    }
+
+    fn settle(&self, fetch: &Fetch, result: Loaded, led: bool) -> Loaded {
+        let outcome = match &result {
+            Err(_) => LoadOutcome::Error,
+            Ok(fetched) if led && fetched.cached => LoadOutcome::Hit,
+            Ok(_) if led => LoadOutcome::Loaded,
+            Ok(_) => LoadOutcome::Coalesced,
+        };
+        self.observe(fetch.path, outcome, fetch.started);
+        let mut fetched = result?;
+        let retry = outcome == LoadOutcome::Coalesced && fetch.admit == Admit::EvictingOlder;
+        if retry && !fetched.stored {
+            fetched.stored = self.shared.store_current(fetch, fetched.image.clone());
+        }
+        Ok(fetched)
     }
 
     fn invalidate_pack(&self, name: &str) {
@@ -501,7 +495,11 @@ impl Store {
     }
 
     fn current(&self, name: &str) -> Option<Arc<Pack>> {
-        let packs = self.packs.read().unwrap_or_else(PoisonError::into_inner);
+        let packs = self
+            .shared
+            .packs
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
         packs.get(name).cloned()
     }
 
@@ -526,7 +524,8 @@ impl Store {
 
     async fn read_revision(&self, name: &str) -> Result<Option<i64>, Error> {
         let pack_name = name.to_owned();
-        self.db
+        self.shared
+            .db
             .read(move |connection| {
                 connection
                     .prepare_cached(READ_PACK_REVISION_SQL)
@@ -562,20 +561,26 @@ impl Store {
     }
 
     fn replace(&self, name: &str, pack: Option<Arc<Pack>>) {
-        let mut packs = self.packs.write().unwrap_or_else(PoisonError::into_inner);
+        let mut packs = self
+            .shared
+            .packs
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
         let previous = match pack {
             Some(pack) => packs.insert(name.to_owned(), pack),
             None => packs.remove(name),
         };
         if let Some(previous) = previous {
-            locked(&self.cache).evict_generation(previous.generation);
-            locked(&self.flights).retain(|key, _| key.generation != previous.generation);
+            locked(&self.shared.cache).evict_generation(previous.generation);
+            self.flights
+                .retain(|key| key.generation != previous.generation);
         }
     }
 
     async fn load_pack(&self, name: &str) -> Result<Pack, Error> {
         let pack_name = name.to_owned();
         let (command, revision, categories, items) = self
+            .shared
             .db
             .read(move |connection| read_pack_snapshot(connection, &pack_name))
             .await?;

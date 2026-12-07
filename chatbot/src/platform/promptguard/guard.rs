@@ -1,8 +1,9 @@
-use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+use cache::flight::SyncFlight;
 
 use crate::platform::digest::sha256_hex;
 
@@ -56,12 +57,10 @@ impl fmt::Debug for Config {
     }
 }
 
-type Inflight = Mutex<HashMap<String, Arc<OnceLock<Evaluation>>>>;
-
 struct Active {
     engine: Engine,
     cache: TtlCache,
-    inflight: Inflight,
+    inflight: SyncFlight<String, Evaluation>,
     digest: String,
     max_input_bytes: usize,
     on_evaluation: Option<OnEvaluation>,
@@ -126,7 +125,7 @@ impl Guard {
             active: Some(Active {
                 engine: Engine::new(compiled.policy, compiled.rules),
                 cache: TtlCache::new(cache_max_size, cache_ttl),
-                inflight: Mutex::default(),
+                inflight: SyncFlight::new(),
                 digest,
                 max_input_bytes,
                 on_evaluation: config.on_evaluation,
@@ -223,9 +222,14 @@ impl Active {
         })
     }
 
-    fn single_flight(&self, key: &str, detect: impl FnOnce() -> Evaluation) -> Evaluation {
-        let claim = Claim::join(&self.inflight, key);
-        claim.cell.get_or_init(detect).clone()
+    fn single_flight(&self, key: &str, mut detect: impl FnMut() -> Evaluation) -> Evaluation {
+        if let Ok(outcome) = self.inflight.run(key.to_owned(), &mut detect) {
+            return outcome.value;
+        }
+        match self.inflight.run(key.to_owned(), &mut detect) {
+            Ok(outcome) => outcome.value,
+            Err(_) => detect(),
+        }
     }
 
     fn oversize_evaluation(&self, source: Source, size: usize) -> Evaluation {
@@ -269,38 +273,6 @@ impl Active {
             input_bytes,
             decode_incomplete: evaluation.decode_incomplete,
         });
-    }
-}
-
-struct Claim<'a> {
-    inflight: &'a Inflight,
-    key: &'a str,
-    cell: Arc<OnceLock<Evaluation>>,
-}
-
-impl<'a> Claim<'a> {
-    fn join(inflight: &'a Inflight, key: &'a str) -> Self {
-        let cell = {
-            let mut slots = inflight.lock().unwrap_or_else(PoisonError::into_inner);
-            Arc::clone(slots.entry(key.to_owned()).or_default())
-        };
-        Self {
-            inflight,
-            key,
-            cell,
-        }
-    }
-}
-
-impl Drop for Claim<'_> {
-    fn drop(&mut self) {
-        let mut slots = self.inflight.lock().unwrap_or_else(PoisonError::into_inner);
-        if slots
-            .get(self.key)
-            .is_some_and(|current| Arc::ptr_eq(current, &self.cell))
-        {
-            slots.remove(self.key);
-        }
     }
 }
 
