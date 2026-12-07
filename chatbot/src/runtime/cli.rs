@@ -8,7 +8,7 @@ use super::environment::{Environment, Loaded};
 use super::flags::{FlagSet, Kind, Parsed, Rejection, Spec};
 use super::providers::{self, Endpoints};
 use super::serve::{self, Failure, Logging};
-use super::{clients, probe, report, resolve};
+use super::{clients, emoticon_sync, probe, report, resolve};
 use crate::config::Config;
 use crate::platform::errorchain::Chain;
 use crate::storage::statedb::StateDb;
@@ -72,14 +72,19 @@ pub async fn execute<A: Assembly>(mut invocation: Invocation<'_>, assembly: A) -
     let args = std::mem::take(&mut invocation.args);
     let program = args.first().map_or(DEFAULT_PROGRAM, String::as_str);
     let rest = args.get(1..).unwrap_or_default();
-    match rest.split_first() {
-        Some((command, tail)) if command == resolve::COMMAND => {
-            Box::pin(resolve::run(tail, &mut invocation)).await
-        }
-        Some((command, tail)) if command == probe::COMMAND => {
-            Box::pin(probe::run(tail, &mut invocation)).await
-        }
-        _ => Box::pin(main_command(program, rest, &mut invocation, assembly)).await,
+    if let Some(code) = dispatch_subcommand(rest, &mut invocation).await {
+        return code;
+    }
+    Box::pin(main_command(program, rest, &mut invocation, assembly)).await
+}
+
+async fn dispatch_subcommand(rest: &[String], invocation: &mut Invocation<'_>) -> Option<u8> {
+    let (command, tail) = rest.split_first()?;
+    match command.as_str() {
+        resolve::COMMAND => Some(Box::pin(resolve::run(tail, invocation)).await),
+        probe::COMMAND => Some(Box::pin(probe::run(tail, invocation)).await),
+        emoticon_sync::COMMAND => Some(Box::pin(emoticon_sync::run(tail, invocation)).await),
+        _ => None,
     }
 }
 

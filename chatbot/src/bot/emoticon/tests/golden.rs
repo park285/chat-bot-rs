@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -6,15 +7,17 @@ use serde_json::{Value, json};
 
 use super::support::{Pack, decode_hex};
 use crate::bot::emoticon::{
-    DEFAULT_RATE_LIMIT, DEFAULT_RATE_WINDOW, Emoticons, RateLimiter, Request, Response, Settings,
-    Store,
+    DEFAULT_RATE_LIMIT, DEFAULT_RATE_WINDOW, Emoticons, Error, PreparedPack, RateLimiter, Request,
+    Response, Settings, Store, sync_pack,
 };
 use crate::bot::parse::Command;
 use crate::platform::digest::sha256_hex;
+use crate::tests::support::TempState;
 
 const GOLDEN: &str = include_str!("../testdata/respond.jsonl");
 const FOLD: &str = "\u{200b}";
 const FOLD_WIDTH: usize = 500;
+const LOAD_FAILED: &str = "이모티콘을 불러오지 못했습니다. 잠시 후 다시 시도해주세요.";
 
 #[derive(Deserialize)]
 struct Step {
@@ -65,34 +68,53 @@ impl Case {
         }
     }
 
-    fn emoticons(&self, base: &std::path::Path) -> Emoticons {
-        let limit = std::num::NonZeroUsize::new(self.limit).unwrap_or(DEFAULT_RATE_LIMIT);
-        let store = Store::new(base, Settings::default(), None).with_picker(|len| len / 2);
-        Emoticons::new(store, RateLimiter::new(limit, DEFAULT_RATE_WINDOW))
-    }
-
-    fn replay(&self) -> Vec<Vec<Value>> {
+    async fn replay(&self, state: &TempState) -> Vec<Vec<Value>> {
         let directory = tempfile::tempdir().expect("temporary directory");
         self.pack().write(directory.path());
-        let emoticons = self.emoticons(directory.path());
+        match PreparedPack::from_dir("packcon", &directory.path().join("packcon")) {
+            Ok(prepared) => {
+                sync_pack(&state.db, prepared).await.expect("sync pack");
+                self.run_steps(state).await
+            }
+            Err(Error::PackNotFound(_)) => self.run_steps(state).await,
+            Err(Error::InvalidManifest(_) | Error::Io(_)) => self
+                .steps
+                .iter()
+                .map(|step| {
+                    if matches!(Command::parse(&step.text), Some(Command::Emoticon(_))) {
+                        vec![json!({"text": LOAD_FAILED})]
+                    } else {
+                        vec![json!({"ignored": true})]
+                    }
+                })
+                .collect(),
+            Err(other) => panic!("{}: unexpected prepare error: {other}", self.name),
+        }
+    }
+
+    async fn run_steps(&self, state: &TempState) -> Vec<Vec<Value>> {
+        let limit = std::num::NonZeroUsize::new(self.limit).unwrap_or(DEFAULT_RATE_LIMIT);
+        let store =
+            Store::new(Arc::clone(&state.db), Settings::default(), None).with_picker(|len| len / 2);
+        let emoticons = Emoticons::new(store, RateLimiter::new(limit, DEFAULT_RATE_WINDOW));
         let start = Instant::now();
-        self.steps
-            .iter()
-            .map(|step| {
-                let Some(Command::Emoticon(command)) = Command::parse(&step.text) else {
-                    return vec![json!({"ignored": true})];
-                };
-                let request = Request {
-                    pack: command.pack,
-                    query: command.query().to_owned(),
-                    sub_arg: command.sub_arg(),
-                    room: step.room.clone(),
-                    user: step.user.clone(),
-                    at: start + Duration::from_millis(step.at_ms),
-                };
-                vec![event(emoticons.respond(&request))]
-            })
-            .collect()
+        let mut results = Vec::with_capacity(self.steps.len());
+        for step in &self.steps {
+            let Some(Command::Emoticon(command)) = Command::parse(&step.text) else {
+                results.push(vec![json!({"ignored": true})]);
+                continue;
+            };
+            let request = Request {
+                pack: command.pack,
+                query: command.query().to_owned(),
+                sub_arg: command.sub_arg(),
+                room: step.room.clone(),
+                user: step.user.clone(),
+                at: start + Duration::from_millis(step.at_ms),
+            };
+            results.push(vec![event(emoticons.respond(&request).await)]);
+        }
+        results
     }
 }
 
@@ -107,8 +129,9 @@ fn event(response: Response) -> Value {
     }
 }
 
-#[test]
-fn recorded_command_scenarios_produce_the_same_replies() {
+#[tokio::test]
+async fn recorded_command_scenarios_produce_the_same_replies() {
+    let state = TempState::open().await;
     let mut failures = Vec::new();
     let mut checked = 0;
     for line in GOLDEN.lines() {
@@ -119,7 +142,10 @@ fn recorded_command_scenarios_produce_the_same_replies() {
             "{}",
             case.name
         );
-        let actual = case.replay();
+        let _ = crate::bot::emoticon::delete_pack(&state.db, "packcon")
+            .await
+            .expect("reset pack");
+        let actual = case.replay(&state).await;
         if let Some((index, (got, want))) = actual
             .iter()
             .zip(&case.outputs)
@@ -137,6 +163,7 @@ fn recorded_command_scenarios_produce_the_same_replies() {
         }
         checked += 1;
     }
+    state.close().await;
     assert!(checked >= 100, "{checked}");
     assert_eq!(failures, Vec::<String>::new());
 }

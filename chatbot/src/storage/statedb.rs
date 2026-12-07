@@ -17,7 +17,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const JOURNAL_SIZE_LIMIT: i64 = 64 << 20;
 const CHECKPOINT_INTERVAL: Duration = Duration::from_mins(5);
 
-const MIGRATIONS: [(&str, &str); 4] = [
+const MIGRATIONS: [(&str, &str); 5] = [
     (
         "0001_baseline.sql",
         include_str!("statedb/migrations/0001_baseline.sql"),
@@ -33,6 +33,10 @@ const MIGRATIONS: [(&str, &str); 4] = [
     (
         "0004_normalize_draw_image_context.sql",
         include_str!("statedb/migrations/0004_normalize_draw_image_context.sql"),
+    ),
+    (
+        "0005_emoticon_packs.sql",
+        include_str!("statedb/migrations/0005_emoticon_packs.sql"),
     ),
 ];
 

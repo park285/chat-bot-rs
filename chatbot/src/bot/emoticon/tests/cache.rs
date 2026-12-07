@@ -99,3 +99,38 @@ fn many_insertions_keep_the_cache_within_its_limits() {
         );
     }
 }
+
+#[test]
+fn sieve_retains_hot_entries_during_one_shot_scan() {
+    let mut cache = ImageCache::new(1000, 3, None);
+    assert!(cache.store(key(1, 0), image(b'H', 50), Admit::EvictingOlder));
+    assert!(cache.store(key(1, 1), image(b'A', 50), Admit::EvictingOlder));
+    assert!(cache.store(key(1, 2), image(b'B', 50), Admit::EvictingOlder));
+    assert!(cache.lookup(key(1, 0), CachePath::Request).is_some());
+    assert!(cache.store(key(1, 3), image(b'C', 50), Admit::EvictingOlder));
+    assert!(cache.peek(key(1, 0)).is_some());
+    assert!(cache.peek(key(1, 1)).is_none());
+}
+
+#[test]
+fn sieve_handles_hand_eviction_wraparound_and_only_if_room_replacement() {
+    let mut cache = ImageCache::new(100, 3, None);
+    let stored = [
+        cache.store(key(1, 0), image(b'A', 30), Admit::EvictingOlder),
+        cache.store(key(1, 1), image(b'B', 30), Admit::EvictingOlder),
+        cache.store(key(2, 0), image(b'C', 30), Admit::EvictingOlder),
+        cache.lookup(key(1, 0), CachePath::Request).is_some(),
+        cache.lookup(key(1, 1), CachePath::Request).is_some(),
+        cache.lookup(key(2, 0), CachePath::Request).is_some(),
+        cache.store(key(2, 1), image(b'D', 30), Admit::EvictingOlder),
+    ];
+    let after_wrap = cache.snapshot().entries;
+    cache.evict_generation(1);
+    let after_evict = cache.snapshot().entries;
+    let rejected = cache.store(key(2, 0), image(b'Z', 80), Admit::OnlyIfRoom);
+    let kept_len = cache.peek(key(2, 0)).map(|img| img.data.len());
+    assert_eq!(
+        (stored, after_wrap, after_evict, rejected, kept_len),
+        ([true; 7], 3, 2, false, Some(30))
+    );
+}

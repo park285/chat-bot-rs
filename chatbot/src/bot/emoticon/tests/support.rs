@@ -1,8 +1,11 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 
-use crate::bot::emoticon::{Settings, Store};
+use crate::bot::emoticon::{PreparedPack, Settings, Store, SyncReport, sync_pack};
+use crate::storage::statedb::StateDb;
+use crate::tests::support::TempState;
 
 pub const JPEG: [u8; 14] = [
     0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0x00, 0x01, 0xff, 0xd9,
@@ -76,13 +79,25 @@ pub fn sample_pack() -> Pack<'static> {
     }
 }
 
-pub fn sample_store(base: &Path, settings: Settings) -> Store {
-    sample_pack().write(base);
-    Store::new(base, settings, None).with_picker(|_| 0)
+pub async fn sync_fixture_pack(db: &StateDb, pack: &Pack<'_>) -> SyncReport {
+    let directory = tempfile::tempdir().expect("tempdir");
+    pack.write(directory.path());
+    let prepared =
+        PreparedPack::from_dir("packcon", &directory.path().join("packcon")).expect("prepare pack");
+    sync_pack(db, prepared).await.expect("sync pack")
 }
 
-pub fn write_manifest(base: &Path, manifest: &str) {
-    fs::write(base.join("packcon").join("manifest.json"), manifest).expect("rewrite manifest");
+pub async fn sample_store(settings: Settings) -> (TempState, Store) {
+    let state = TempState::open().await;
+    sync_fixture_pack(&state.db, &sample_pack()).await;
+    let store = Store::new(Arc::clone(&state.db), settings, None).with_picker(|_| 0);
+    (state, store)
+}
+
+pub async fn sync_manifest(db: &StateDb, manifest: &str) -> SyncReport {
+    let mut pack = sample_pack();
+    pack.manifest = Some(manifest.as_bytes().to_vec());
+    sync_fixture_pack(db, &pack).await
 }
 
 #[derive(Default)]

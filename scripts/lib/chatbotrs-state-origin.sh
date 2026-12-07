@@ -82,3 +82,78 @@ complete_chatbotrs_state_cutover() {
   confirm_chatbotrs_cutover_hold && require_chatbotrs_state_db || return 1
   rm -- "$pending" && sync -f "$CHATBOTRS_STATE_DIR"
 }
+
+validate_chatbotrs_emoticons_dir() {
+  local source_dir="$1" resolved entry name bad found=0
+  resolved="$(realpath -e -- "$source_dir")" || {
+    echo "[chatbotrs-redeploy] emoticons source directory not found: ${source_dir}" >&2
+    return 1
+  }
+  [[ -d "$resolved" && ! -L "$source_dir" ]] || {
+    echo "[chatbotrs-redeploy] emoticons source path must be a real directory: ${source_dir}" >&2
+    return 1
+  }
+  for entry in "$resolved"/*; do
+    [[ -e "$entry" || -L "$entry" ]] || continue
+    name="${entry##*/}"
+    [[ -d "$entry" && ! -L "$entry" ]] || continue
+    [[ "$name" =~ ^[a-z0-9_-]{1,64}$ ]] || continue
+    bad="$(find "$entry" \( -type l -o \( ! -type f -a ! -type d \) \) -print -quit)" || return 1
+    if [[ -n "$bad" ]]; then
+      echo "[chatbotrs-redeploy] emoticons source contains symlink or non-regular file: ${bad}" >&2
+      return 1
+    fi
+    if [[ ! -f "${entry}/manifest.json" || -L "${entry}/manifest.json" ]]; then
+      echo "[chatbotrs-redeploy] emoticon pack is missing regular manifest.json: ${entry}" >&2
+      return 1
+    fi
+    found=1
+  done
+  if (( found == 0 )); then
+    echo "[chatbotrs-redeploy] no valid emoticon pack directory found under: ${resolved}" >&2
+    return 1
+  fi
+}
+
+run_chatbotrs_emoticon_sync() {
+  local source_dir="$1"
+  validate_chatbotrs_emoticons_dir "$source_dir" || return 1
+  (
+    set -euo pipefail
+    local conf="$CHATBOTRS_QUADLET_DIR/chatbotrs-runtime.conf" network id level line value resolved entry name stage=""
+    local -a args
+    trap '[[ -z "$stage" ]] || rm -rf -- "$stage"' EXIT INT TERM
+    resolved="$(realpath -e -- "$source_dir")"
+    network=$(sed -n 's/^NetworkName=//p' "$CHATBOTRS_QUADLET_DIR/chatbotrs.network")
+    [[ $network == chat-bot-rs_default ]]
+    id=$(podman network inspect --format '{{.ID}}' "$network")
+    [[ $id =~ ^[0-9a-f]{64}$ ]]
+    level=$(installed_mcs_policy chatbotrs-bot)
+    chatbotrs_scoped_container_args args "$id" 900
+    args+=(--security-opt "label=level:${level}" --env-file "$CHATBOTRS_BOT_ENV_FILE" --env-file "$CHATBOTRS_BOT_INTERPOLATED_ENV_FILE")
+    while IFS= read -r line; do
+      value=${line#*=}
+      value=${value//'${CHATBOTRS_ROOT}'/$ROOT_DIR}
+      value=${value//\/var\/lib\/chat-bot-rs\//$CHATBOTRS_STATE_DIR/}
+      value=${value//'${IRIS_PEER_IPV4}'/$IRIS_PEER_IPV4}
+      case "$line" in
+        Environment=*) args+=(--env "$value") ;;
+        AddHost=*) args+=(--add-host "$value") ;;
+        Volume=*) args+=(--volume "$value") ;;
+      esac
+    done <"$conf"
+    stage="$(mktemp -d "${CHATBOTRS_STATE_DIR}/.emoticon-sync.XXXXXX")"
+    for entry in "$resolved"/*; do
+      [[ -d "$entry" && ! -L "$entry" ]] || continue
+      name="${entry##*/}"
+      [[ "$name" =~ ^[a-z0-9_-]{1,64}$ ]] || continue
+      cp -RP -- "$entry" "${stage}/${name}"
+    done
+    chown -R "${CHATBOTRS_UID}:${CHATBOTRS_GID}" -- "$stage"
+    chmod -R u=rX,go= -- "$stage"
+    args+=(--volume "${stage}:/run/chatbotrs/emoticons-import:ro,idmap,Z")
+    require_chatbotrs_writer_absent
+    podman "${args[@]}" --entrypoint /app/chat-bot "$CHATBOTRS_CANDIDATE_IMAGE_ID" \
+      sync-emoticons -dir /run/chatbotrs/emoticons-import -migrate
+  )
+}

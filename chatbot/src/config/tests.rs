@@ -325,20 +325,6 @@ fn log_and_timeout_defaults_apply_when_unset() {
 }
 
 #[test]
-fn emoticon_dir_is_trimmed_and_empty_by_default() {
-    let unset = defaults().assets.emoticon_dir;
-    let configured = Fixture::new()
-        .set("EMOTICON_DIR", "  /srv/emoticons \t")
-        .config()
-        .assets
-        .emoticon_dir;
-    assert_eq!(
-        (unset.as_os_str().is_empty(), configured.to_str()),
-        (true, Some("/srv/emoticons"))
-    );
-}
-
-#[test]
 fn feature_defaults_apply_when_unset() {
     let config = defaults();
     assert_eq!(

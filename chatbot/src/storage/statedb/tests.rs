@@ -394,3 +394,79 @@ async fn migration_0004_normalizes_draw_image_context_tables() {
     assert_eq!(counts, (0, 2));
     upgraded.close().await.expect("close upgraded database");
 }
+
+async fn assert_emoticon_query_plans(upgraded: &super::StateDb) {
+    let queries = [
+        (
+            "revision",
+            "SELECT revision FROM emoticon_packs WHERE name = 'packcon'",
+        ),
+        (
+            "pack",
+            "SELECT command, revision, content_sha256 FROM emoticon_packs WHERE name = 'packcon'",
+        ),
+        (
+            "categories",
+            "SELECT position, name, aliases_json FROM emoticon_categories WHERE pack_name = 'packcon' ORDER BY position",
+        ),
+        (
+            "items",
+            "SELECT position, item_key, category_position, file_path, content_type, blob_sha256 FROM emoticon_items WHERE pack_name = 'packcon' ORDER BY position",
+        ),
+        (
+            "blob",
+            "SELECT data FROM emoticon_blobs WHERE sha256 = zeroblob(32)",
+        ),
+        (
+            "orphan",
+            "DELETE FROM emoticon_blobs WHERE NOT EXISTS (SELECT 1 FROM emoticon_items WHERE emoticon_items.blob_sha256 = emoticon_blobs.sha256)",
+        ),
+    ];
+    let plans = upgraded
+        .read(move |connection| {
+            let mut details = Vec::with_capacity(queries.len());
+            for (label, sql) in queries {
+                let mut stmt = connection.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+                let rows = stmt.query_map([], |row| row.get::<_, String>(3))?;
+                details.push((label, rows.collect::<Result<Vec<_>, _>>()?.join(" | ")));
+            }
+            Ok::<_, sqlitedb::Error>(details)
+        })
+        .await
+        .expect("explain emoticon query plans");
+    for (label, plan) in plans {
+        assert!(!plan.contains("USE TEMP B-TREE"), "{label}: {plan}");
+        let expected = if label == "orphan" {
+            "idx_emoticon_items_blob"
+        } else {
+            "SEARCH "
+        };
+        assert!(plan.contains(expected), "{label}: {plan}");
+    }
+}
+
+#[tokio::test]
+async fn migration_0005_creates_emoticon_tables_with_indexed_query_plans() {
+    let directory = tempfile::tempdir().expect("create temporary directory");
+    let path = directory.path().join("state").join("chatbotrs-state.db");
+    let pre_0005: Vec<_> = migrations()
+        .into_iter()
+        .take_while(|migration| migration.name != "0005_emoticon_packs.sql")
+        .collect();
+    assert_eq!(pre_0005.len(), 4);
+
+    let db_path = sqlitedb::DbPath::try_from(path.as_path()).expect("valid db path");
+    let db = sqlitedb::Db::open(db_path, super::options())
+        .await
+        .expect("open pre-0005 database");
+    db.migrate(&pre_0005)
+        .await
+        .expect("apply migrations through 0004");
+    db.close().await.expect("close pre-0005 database");
+
+    let upgraded = super::StateDb::open(path)
+        .await
+        .expect("apply 0005 migration");
+    assert_emoticon_query_plans(&upgraded).await;
+    upgraded.close().await.expect("close upgraded database");
+}

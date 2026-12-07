@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::{CachePath, Eviction, Lookup, Observer};
@@ -25,9 +25,12 @@ pub struct StatsSnapshot {
     pub bytes: usize,
 }
 
-struct Entry {
+struct Slot {
+    key: Key,
     image: Image,
-    tick: u64,
+    visited: bool,
+    prev: Option<usize>,
+    next: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,9 +49,12 @@ pub struct ImageCache {
     observer: Option<Arc<dyn Observer>>,
     max_bytes: usize,
     max_entries: usize,
-    entries: HashMap<Key, Entry>,
-    order: BTreeMap<u64, Key>,
-    next_tick: u64,
+    index: HashMap<Key, usize>,
+    slots: Vec<Option<Slot>>,
+    free: Vec<usize>,
+    head: Option<usize>,
+    tail: Option<usize>,
+    hand: Option<usize>,
     stats: StatsSnapshot,
 }
 
@@ -58,9 +64,12 @@ impl ImageCache {
             observer,
             max_bytes: max_bytes.max(1),
             max_entries: max_entries.max(1),
-            entries: HashMap::new(),
-            order: BTreeMap::new(),
-            next_tick: 0,
+            index: HashMap::new(),
+            slots: Vec::new(),
+            free: Vec::new(),
+            head: None,
+            tail: None,
+            hand: None,
             stats: StatsSnapshot::default(),
         }
     }
@@ -85,22 +94,18 @@ impl ImageCache {
     }
 
     fn touch(&mut self, key: Key) -> Option<Image> {
-        let tick = self.tick();
-        let entry = self.entries.get_mut(&key)?;
-        self.order.remove(&entry.tick);
-        entry.tick = tick;
-        self.order.insert(tick, key);
-        Some(entry.image.clone())
-    }
-
-    const fn tick(&mut self) -> u64 {
-        self.next_tick += 1;
-        self.next_tick
+        let &slot_id = self.index.get(&key)?;
+        let slot = self.slots[slot_id].as_mut()?;
+        slot.visited = true;
+        Some(slot.image.clone())
     }
 
     pub fn store(&mut self, key: Key, image: Image, admit: Admit) -> bool {
         let size = image.data.len();
         if size == 0 || size > self.max_bytes {
+            return false;
+        }
+        if admit == Admit::OnlyIfRoom && !self.can_fit_without_eviction(key, size) {
             return false;
         }
         let replaced = self.remove(key);
@@ -109,31 +114,79 @@ impl ImageCache {
         } else {
             Evicted::default()
         };
-        let fits = self.bytes() + size <= self.max_bytes && self.entries.len() < self.max_entries;
+        let fits = self.bytes().saturating_add(size) <= self.max_bytes
+            && self.index.len() < self.max_entries;
         if fits {
-            let tick = self.tick();
-            self.order.insert(tick, key);
-            self.entries.insert(key, Entry { image, tick });
-            self.stats.bytes += size;
+            self.push_head(key, image, size);
         }
         if let Some(observer) = &self.observer {
             if fits || replaced || evicted.bytes + evicted.count > 0 {
-                observer.observe_emoticon_cache_state(self.entries.len(), self.stats.bytes);
+                observer.observe_emoticon_cache_state(self.index.len(), self.stats.bytes);
             }
             report_evictions(observer.as_ref(), &evicted);
         }
         fits
     }
 
+    fn can_fit_without_eviction(&self, key: Key, incoming: usize) -> bool {
+        let existing_bytes = self
+            .index
+            .get(&key)
+            .and_then(|&slot_id| self.slots[slot_id].as_ref())
+            .map_or(0, |slot| slot.image.data.len());
+        let existing_count = usize::from(self.index.contains_key(&key));
+        let next_bytes = self
+            .bytes()
+            .saturating_sub(existing_bytes)
+            .saturating_add(incoming);
+        let next_entries = self
+            .index
+            .len()
+            .saturating_sub(existing_count)
+            .saturating_add(1);
+        next_bytes <= self.max_bytes && next_entries <= self.max_entries
+    }
+
+    fn push_head(&mut self, key: Key, image: Image, size: usize) {
+        let old_head = self.head;
+        let slot = Slot {
+            key,
+            image,
+            visited: false,
+            prev: None,
+            next: old_head,
+        };
+        let slot_id = if let Some(reused) = self.free.pop() {
+            self.slots[reused] = Some(slot);
+            reused
+        } else {
+            let id = self.slots.len();
+            self.slots.push(Some(slot));
+            id
+        };
+        if let Some(prev_head) = old_head
+            && let Some(node) = self.slots[prev_head].as_mut()
+        {
+            node.prev = Some(slot_id);
+        } else {
+            self.tail = Some(slot_id);
+        }
+        self.head = Some(slot_id);
+        self.index.insert(key, slot_id);
+        self.stats.bytes += size;
+    }
+
     fn evict_for(&mut self, incoming: usize) -> Evicted {
         let mut evicted = Evicted::default();
-        while let Some((_, oldest)) = self.order.first_key_value() {
-            let over_bytes = self.bytes() + incoming > self.max_bytes;
-            if !over_bytes && self.entries.len() < self.max_entries {
+        while !self.index.is_empty() {
+            let over_bytes = self.bytes().saturating_add(incoming) > self.max_bytes;
+            if !over_bytes && self.index.len() < self.max_entries {
                 break;
             }
-            let oldest = *oldest;
-            self.remove(oldest);
+            let Some(victim) = self.next_victim() else {
+                break;
+            };
+            self.remove_slot(victim);
             if over_bytes {
                 evicted.bytes += 1;
             } else {
@@ -145,37 +198,79 @@ impl ImageCache {
         evicted
     }
 
+    fn next_victim(&mut self) -> Option<usize> {
+        let mut cursor = self.hand.or(self.tail)?;
+        loop {
+            let Some(slot) = self.slots[cursor].as_mut() else {
+                self.hand = None;
+                return None;
+            };
+            if !slot.visited {
+                self.hand = slot.prev;
+                return Some(cursor);
+            }
+            slot.visited = false;
+            cursor = slot.prev.or(self.tail)?;
+        }
+    }
+
     fn remove(&mut self, key: Key) -> bool {
-        let Some(entry) = self.entries.remove(&key) else {
+        let Some(slot_id) = self.index.get(&key).copied() else {
             return false;
         };
-        self.order.remove(&entry.tick);
-        self.stats.bytes -= entry.image.data.len();
+        self.remove_slot(slot_id);
         true
     }
 
+    fn remove_slot(&mut self, slot_id: usize) {
+        let Some(slot) = self.slots[slot_id].take() else {
+            return;
+        };
+        self.index.remove(&slot.key);
+        self.stats.bytes -= slot.image.data.len();
+        if self.hand == Some(slot_id) {
+            self.hand = slot.prev;
+        }
+        match slot.prev {
+            Some(prev) => {
+                if let Some(node) = self.slots[prev].as_mut() {
+                    node.next = slot.next;
+                }
+            }
+            None => self.head = slot.next,
+        }
+        match slot.next {
+            Some(next) => {
+                if let Some(node) = self.slots[next].as_mut() {
+                    node.prev = slot.prev;
+                }
+            }
+            None => self.tail = slot.prev,
+        }
+        self.free.push(slot_id);
+    }
+
     pub fn evict_generation(&mut self, generation: u64) {
-        let before = self.entries.len();
-        let stale: Vec<Key> = self
-            .entries
-            .keys()
-            .filter(|key| key.generation == generation)
-            .copied()
+        let before = self.index.len();
+        let stale: Vec<usize> = self
+            .index
+            .iter()
+            .filter_map(|(key, &slot_id)| (key.generation == generation).then_some(slot_id))
             .collect();
-        for key in stale {
-            self.remove(key);
+        for slot_id in stale {
+            self.remove_slot(slot_id);
         }
         if let Some(observer) = self
             .observer
             .as_ref()
-            .filter(|_| before != self.entries.len())
+            .filter(|_| before != self.index.len())
         {
-            observer.observe_emoticon_cache_state(self.entries.len(), self.stats.bytes);
+            observer.observe_emoticon_cache_state(self.index.len(), self.stats.bytes);
         }
     }
 
     pub fn is_full(&self) -> bool {
-        self.bytes() >= self.max_bytes || self.entries.len() >= self.max_entries
+        self.bytes() >= self.max_bytes || self.index.len() >= self.max_entries
     }
 
     const fn bytes(&self) -> usize {
@@ -184,7 +279,7 @@ impl ImageCache {
 
     pub fn snapshot(&self) -> StatsSnapshot {
         StatsSnapshot {
-            entries: self.entries.len(),
+            entries: self.index.len(),
             ..self.stats
         }
     }

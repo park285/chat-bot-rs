@@ -1,26 +1,31 @@
 use std::collections::HashMap;
-use std::fs;
 use std::hash::{BuildHasher, RandomState};
-use std::io;
-use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
-use std::time::{Duration, Instant, SystemTime};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::time::{Duration, Instant};
+
+use sqlitedb::rusqlite::OptionalExtension;
+use tokio::sync::OnceCell;
 
 use super::cache::{Admit, Image, ImageCache, Key};
-use super::catalog::{Catalog, CatalogSummary, CategorySummary, Scope, normalize_token};
-use super::manifest::Manifest;
-use super::root::{PackRoot, content_type, read_bounded};
-use super::transcode;
-use super::{
-    CachePath, DEFAULT_BASE_DIR, DEFAULT_MAX_CACHE_BYTES, DEFAULT_MAX_CACHE_ENTRIES, Error,
-    LoadOutcome, MAX_IMAGE_BYTES, MAX_MANIFEST_BYTES, Observer,
+use super::catalog::{
+    Catalog, CatalogSummary, CategoryRecord, CategorySummary, ItemRecord, Scope, normalize_token,
 };
+use super::import::is_safe_pack_name;
+use super::reply::format_catalog;
+use super::{
+    CachePath, DEFAULT_MAX_CACHE_BYTES, DEFAULT_MAX_CACHE_ENTRIES, Error, LoadOutcome, Observer,
+};
+use crate::platform::errorchain::Chain;
+use crate::storage::statedb::StateDb;
 
-pub use super::cache::StatsSnapshot;
-
-const MANIFEST_FILE: &str = "manifest.json";
 const MAX_REMEMBERED_PICKS: usize = 512;
+
+const READ_PACK_REVISION_SQL: &str = include_str!("queries/read_pack_revision.sql");
+const READ_PACK_SQL: &str = include_str!("queries/read_pack.sql");
+const READ_CATEGORIES_SQL: &str = include_str!("queries/read_categories.sql");
+const READ_ITEMS_SQL: &str = include_str!("queries/read_items.sql");
+const READ_BLOB_SQL: &str = include_str!("queries/read_blob.sql");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
@@ -39,28 +44,27 @@ impl Default for Settings {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Stamp {
-    modified: Option<SystemTime>,
-    len: u64,
-}
-
-impl Stamp {
-    fn of(metadata: &fs::Metadata) -> Self {
-        Self {
-            modified: metadata.modified().ok(),
-            len: metadata.len(),
-        }
-    }
-}
+type RenderedCatalogs = HashMap<usize, Arc<str>>;
 
 struct Pack {
     name: String,
     generation: u64,
-    root: PathBuf,
-    stamp: Stamp,
-    checked_at: Mutex<Instant>,
+    revision: i64,
+    checked_at_ms: AtomicU64,
     catalog: Catalog,
+    rendered_catalogs: Mutex<RenderedCatalogs>,
+}
+
+impl Pack {
+    fn rendered_catalog(&self, rate_limit: usize) -> Arc<str> {
+        let mut cache = locked(&self.rendered_catalogs);
+        if let Some(rendered) = cache.get(&rate_limit) {
+            return Arc::clone(rendered);
+        }
+        let rendered: Arc<str> = Arc::from(format_catalog(self.catalog.summary(), rate_limit));
+        cache.insert(rate_limit, Arc::clone(&rendered));
+        rendered
+    }
 }
 
 pub struct Selection {
@@ -90,17 +94,36 @@ type Loaded = Result<Fetched, Error>;
 type Picks = HashMap<String, Arc<str>>;
 type Flights = HashMap<Key, Flight>;
 type Packs = HashMap<String, Arc<Pack>>;
-type Flight = Arc<OnceLock<Loaded>>;
+type Flight = Arc<OnceCell<Loaded>>;
 pub type Clock = Box<dyn Fn() -> Instant + Send + Sync>;
 pub type Picker = fn(usize) -> usize;
 
+struct FlightGuard<'a> {
+    flights: &'a Mutex<Flights>,
+    key: Key,
+    flight: Flight,
+}
+
+impl Drop for FlightGuard<'_> {
+    fn drop(&mut self) {
+        let mut flights = locked(self.flights);
+        if flights.get(&self.key).is_some_and(|current| {
+            Arc::ptr_eq(current, &self.flight)
+                && (self.flight.initialized() || Arc::strong_count(current) == 2)
+        }) {
+            flights.remove(&self.key);
+        }
+    }
+}
+
 pub struct Store {
-    base_dir: PathBuf,
-    stat_interval: Duration,
+    db: Arc<StateDb>,
+    epoch: Instant,
+    stat_interval_ms: u64,
     observer: Option<Arc<dyn Observer>>,
     cache: Mutex<ImageCache>,
     packs: RwLock<Packs>,
-    reload: Mutex<()>,
+    reload: tokio::sync::Mutex<()>,
     generations: AtomicU64,
     picks: Mutex<Picks>,
     flights: Mutex<Flights>,
@@ -115,13 +138,6 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 fn random_below(len: usize) -> usize {
     let bound = u64::try_from(len).unwrap_or(u64::MAX).max(1);
     usize::try_from(RandomState::new().hash_one(len) % bound).unwrap_or_default()
-}
-
-fn is_safe_pack_name(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .bytes()
-            .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_'))
 }
 
 struct Fetch<'a> {
@@ -155,15 +171,13 @@ struct Fetched {
 }
 
 impl Store {
-    pub fn new(base_dir: &Path, settings: Settings, observer: Option<Arc<dyn Observer>>) -> Self {
-        let base_dir = if base_dir.as_os_str().is_empty() {
-            PathBuf::from(DEFAULT_BASE_DIR)
-        } else {
-            base_dir.to_owned()
-        };
+    pub fn new(db: Arc<StateDb>, settings: Settings, observer: Option<Arc<dyn Observer>>) -> Self {
+        let stat_interval_ms =
+            u64::try_from(settings.stat_interval.as_millis()).unwrap_or(u64::MAX);
         Self {
-            base_dir,
-            stat_interval: settings.stat_interval,
+            db,
+            epoch: Instant::now(),
+            stat_interval_ms,
             cache: Mutex::new(ImageCache::new(
                 settings.max_cache_bytes,
                 settings.max_cache_entries,
@@ -171,7 +185,7 @@ impl Store {
             )),
             observer,
             packs: RwLock::new(HashMap::new()),
-            reload: Mutex::new(()),
+            reload: tokio::sync::Mutex::new(()),
             generations: AtomicU64::new(0),
             picks: Mutex::new(HashMap::new()),
             flights: Mutex::new(HashMap::new()),
@@ -194,16 +208,17 @@ impl Store {
         self
     }
 
-    pub fn base_dir(&self) -> &Path {
-        &self.base_dir
+    #[cfg(test)]
+    pub fn flights_len(&self) -> usize {
+        locked(&self.flights).len()
     }
 
-    pub fn stats(&self) -> StatsSnapshot {
+    pub fn stats(&self) -> super::cache::StatsSnapshot {
         locked(&self.cache).snapshot()
     }
 
-    pub fn prepare(&self, pack: &str, query: &str) -> Result<Selection, Error> {
-        let pack = self.pack(pack)?;
+    pub async fn prepare(&self, pack: &str, query: &str) -> Result<Selection, Error> {
+        let pack = self.pack(pack).await?;
         let token = normalize_token(query);
         let (scope, candidates) = pack.catalog.resolve(&token).ok_or(Error::NotFound)?;
         let scope = match scope {
@@ -219,7 +234,7 @@ impl Store {
         })
     }
 
-    pub fn select(&self, selection: &Selection, room: &str) -> Result<SelectedImage, Error> {
+    pub async fn select(&self, selection: &Selection, room: &str) -> Result<SelectedImage, Error> {
         let pack = &selection.pack;
         let chosen = match selection.candidates.as_slice() {
             [] => return Err(Error::NotFound),
@@ -228,34 +243,91 @@ impl Store {
         };
         let catalog = &pack.catalog;
         let item = &catalog.items[chosen];
-        let fetched = self.image(&Fetch::new(
-            pack,
-            item.file,
-            CachePath::Request,
-            Admit::EvictingOlder,
-        ))?;
+        let fetched = match self
+            .image(&Fetch::new(
+                pack,
+                item.file,
+                CachePath::Request,
+                Admit::EvictingOlder,
+            ))
+            .await
+        {
+            Ok(fetched) => fetched,
+            Err(Error::MissingBlob) => {
+                self.invalidate_pack(&pack.name);
+                return Err(Error::MissingBlob);
+            }
+            Err(error) => return Err(error),
+        };
         Ok(SelectedImage {
             pack: pack.name.clone(),
             command: catalog.command.clone(),
             category: catalog.categories[item.category].name.clone(),
             key: item.key.clone(),
-            file: Arc::clone(&catalog.files[item.file]),
+            file: Arc::clone(&catalog.files[item.file].path),
             content_type: fetched.image.content_type,
             data: fetched.image.data,
         })
     }
 
-    pub fn catalog(&self, pack: &str) -> Result<CatalogSummary, Error> {
-        let pack = self.pack(pack)?;
-        Ok(pack.catalog.summary(&pack.name))
+    pub async fn catalog(&self, pack: &str) -> Result<Arc<CatalogSummary>, Error> {
+        Ok(self.pack(pack).await?.catalog.summary_arc())
     }
 
-    pub fn category(&self, pack: &str, query: &str) -> Result<Option<CategorySummary>, Error> {
-        Ok(self.pack(pack)?.catalog.category(query).cloned())
+    pub(super) async fn rendered_catalog(
+        &self,
+        pack: &str,
+        rate_limit: usize,
+    ) -> Result<Arc<str>, Error> {
+        Ok(self.pack(pack).await?.rendered_catalog(rate_limit))
     }
 
-    pub fn warm(&self, pack: &str, stop: &AtomicBool, deadline: Instant) -> Result<usize, Error> {
-        let pack = match self.pack(pack) {
+    pub async fn category(
+        &self,
+        pack: &str,
+        query: &str,
+    ) -> Result<Option<CategorySummary>, Error> {
+        Ok(self.pack(pack).await?.catalog.category(query).cloned())
+    }
+
+    pub(super) async fn rendered_category(
+        &self,
+        pack: &str,
+        query: &str,
+    ) -> Result<Option<Arc<str>>, Error> {
+        Ok(self.pack(pack).await?.catalog.rendered_category(query))
+    }
+
+    pub(super) async fn unknown_context(&self, pack: &str) -> Option<(String, Arc<str>)> {
+        let pack = self.pack(pack).await.ok()?;
+        Some((
+            pack.catalog.command.clone(),
+            pack.catalog.category_inline_arc(),
+        ))
+    }
+
+    pub async fn warm(
+        &self,
+        pack: &str,
+        stop: &AtomicBool,
+        deadline: Instant,
+    ) -> Result<usize, Error> {
+        for attempt in 0..2 {
+            match self.warm_once(pack, stop, deadline).await {
+                Err(Error::MissingBlob) if attempt == 0 => self.invalidate_pack(pack.trim()),
+                other => return other,
+            }
+        }
+        Err(Error::MissingBlob)
+    }
+
+    async fn warm_once(
+        &self,
+        pack: &str,
+        stop: &AtomicBool,
+        deadline: Instant,
+    ) -> Result<usize, Error> {
+        let pack = match self.pack(pack).await {
             Ok(pack) => pack,
             Err(Error::PackNotFound(_)) => return Ok(0),
             Err(error) => return Err(error),
@@ -269,7 +341,7 @@ impl Store {
                 break;
             }
             let fetch = Fetch::new(&pack, file, CachePath::Prewarm, Admit::OnlyIfRoom);
-            if self.image(&fetch)?.stored {
+            if self.image(&fetch).await?.stored {
                 warmed += 1;
             }
         }
@@ -279,7 +351,7 @@ impl Store {
     fn pick(&self, selection: &Selection, room: &str) -> usize {
         let pack = &selection.pack;
         let catalog = &pack.catalog;
-        let file_of = |item: usize| &catalog.files[catalog.items[item].file];
+        let file_of = |item: usize| &catalog.files[catalog.items[item].file].path;
         let scope = format!("{}\0{room}\0{}", pack.name, selection.scope);
         let mut picks = locked(&self.picks);
         let last = picks.get(&scope).cloned();
@@ -299,7 +371,7 @@ impl Store {
                 .unwrap_or(candidates[0]),
             _ => candidates[(self.picker)(candidates.len())],
         };
-        if picks.len() >= MAX_REMEMBERED_PICKS {
+        if !picks.contains_key(&scope) && picks.len() >= MAX_REMEMBERED_PICKS {
             picks.clear();
         }
         picks.insert(scope, Arc::clone(file_of(chosen)));
@@ -314,7 +386,7 @@ impl Store {
         }
     }
 
-    fn image(&self, fetch: &Fetch<'_>) -> Loaded {
+    async fn image(&self, fetch: &Fetch<'_>) -> Loaded {
         let found = locked(&self.cache).lookup(fetch.key, fetch.path);
         if let Some(image) = found {
             self.observe(fetch.path, LoadOutcome::Hit, fetch.started);
@@ -324,22 +396,21 @@ impl Store {
                 cached: true,
             });
         }
-        let flight = Arc::clone(locked(&self.flights).entry(fetch.key).or_default());
+        let guard = FlightGuard {
+            flights: &self.flights,
+            key: fetch.key,
+            flight: Arc::clone(locked(&self.flights).entry(fetch.key).or_default()),
+        };
         let mut led = false;
-        let result = flight
-            .get_or_init(|| {
+        let result = guard
+            .flight
+            .get_or_init(|| async {
                 led = true;
-                self.load(fetch)
+                self.load(fetch).await
             })
+            .await
             .clone();
-        let mut flights = locked(&self.flights);
-        if flights
-            .get(&fetch.key)
-            .is_some_and(|current| Arc::ptr_eq(current, &flight))
-        {
-            flights.remove(&fetch.key);
-        }
-        drop(flights);
+        drop(guard);
         self.settle(fetch, result, led)
     }
 
@@ -359,7 +430,7 @@ impl Store {
         Ok(fetched)
     }
 
-    fn load(&self, fetch: &Fetch<'_>) -> Loaded {
+    async fn load(&self, fetch: &Fetch<'_>) -> Loaded {
         let cached = locked(&self.cache).peek(fetch.key);
         if let Some(image) = cached {
             return Ok(Fetched {
@@ -368,19 +439,26 @@ impl Store {
                 cached: true,
             });
         }
-        let relative = &fetch.pack.catalog.files[fetch.key.file];
-        let data = read_image(&fetch.pack.root, relative)?;
-        let (content_type, data) = transcode::smaller(content_type(relative, &data), data);
-        let image = Image {
-            content_type,
-            data: data.into(),
-        };
+        let entry = &fetch.pack.catalog.files[fetch.key.file];
+        let image = self
+            .read_blob(entry.blob_sha256, entry.content_type)
+            .await?;
         let stored = self.store_current(fetch, image.clone());
         Ok(Fetched {
             image,
             stored,
             cached: false,
         })
+    }
+
+    async fn read_blob(
+        &self,
+        sha256: [u8; 32],
+        content_type: &'static str,
+    ) -> Result<Image, Error> {
+        self.db
+            .read(move |connection| read_blob_row(connection, &sha256, content_type))
+            .await
     }
 
     fn store_current(&self, fetch: &Fetch<'_>, image: Image) -> bool {
@@ -391,27 +469,35 @@ impl Store {
         current && locked(&self.cache).store(fetch.key, image, fetch.admit)
     }
 
-    fn pack(&self, raw: &str) -> Result<Arc<Pack>, Error> {
+    fn invalidate_pack(&self, name: &str) {
+        if let Some(pack) = self.current(name) {
+            pack.checked_at_ms.store(0, Ordering::Relaxed);
+        }
+    }
+
+    fn now_ms(&self) -> u64 {
+        let now = (self.clock)();
+        u64::try_from(now.saturating_duration_since(self.epoch).as_millis())
+            .unwrap_or(u64::MAX - 1)
+            .saturating_add(1)
+    }
+
+    async fn pack(&self, raw: &str) -> Result<Arc<Pack>, Error> {
         let name = raw.trim();
         if !is_safe_pack_name(name) {
             return Err(Error::PackNotFound(raw.to_owned()));
         }
-        let now = (self.clock)();
-        if let Some(pack) = self.fresh(name, now) {
+        let now_ms = self.now_ms();
+        if let Some(pack) = self.fresh(name, now_ms) {
             return Ok(pack);
         }
-        let manifest = self.base_dir.join(name).join(MANIFEST_FILE);
-        match fs::metadata(&manifest) {
-            Ok(metadata) => {
-                if let Some(pack) = self.cached(name, Stamp::of(&metadata)) {
-                    *locked(&pack.checked_at) = now;
-                    return Ok(pack);
-                }
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(Error::io("stat emoticon manifest", &error)),
+        if let Some(revision) = self.read_revision(name).await?
+            && let Some(pack) = self.cached(name, revision)
+        {
+            pack.checked_at_ms.store(now_ms, Ordering::Relaxed);
+            return Ok(pack);
         }
-        self.reload(name)
+        self.reload(name).await
     }
 
     fn current(&self, name: &str) -> Option<Arc<Pack>> {
@@ -419,37 +505,50 @@ impl Store {
         packs.get(name).cloned()
     }
 
-    fn fresh(&self, name: &str, now: Instant) -> Option<Arc<Pack>> {
-        if self.stat_interval.is_zero() {
+    fn fresh(&self, name: &str, now_ms: u64) -> Option<Arc<Pack>> {
+        if self.stat_interval_ms == 0 {
             return None;
         }
         let pack = self.current(name)?;
-        let checked = *locked(&pack.checked_at);
-        now.checked_duration_since(checked)
-            .is_some_and(|elapsed| elapsed < self.stat_interval)
+        let checked = pack.checked_at_ms.load(Ordering::Relaxed);
+        if checked == 0 {
+            return None;
+        }
+        now_ms
+            .checked_sub(checked)
+            .is_some_and(|elapsed| elapsed < self.stat_interval_ms)
             .then_some(pack)
     }
 
-    fn cached(&self, name: &str, stamp: Stamp) -> Option<Arc<Pack>> {
-        self.current(name).filter(|pack| pack.stamp == stamp)
+    fn cached(&self, name: &str, revision: i64) -> Option<Arc<Pack>> {
+        self.current(name).filter(|pack| pack.revision == revision)
     }
 
-    fn reload(&self, name: &str) -> Result<Arc<Pack>, Error> {
-        let _serial = locked(&self.reload);
-        let dir = self.base_dir.join(name);
-        let metadata = match fs::metadata(dir.join(MANIFEST_FILE)) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                self.replace(name, None);
-                return Err(Error::PackNotFound(name.to_owned()));
-            }
-            Err(error) => return Err(Error::io("stat emoticon manifest", &error)),
+    async fn read_revision(&self, name: &str) -> Result<Option<i64>, Error> {
+        let pack_name = name.to_owned();
+        self.db
+            .read(move |connection| {
+                connection
+                    .prepare_cached(READ_PACK_REVISION_SQL)
+                    .map_err(|error| db_error("prepare emoticon revision query", &error))?
+                    .query_row([pack_name], |row| row.get(0))
+                    .optional()
+                    .map_err(|error| db_error("read emoticon revision", &error))
+            })
+            .await
+    }
+
+    async fn reload(&self, name: &str) -> Result<Arc<Pack>, Error> {
+        let _serial = self.reload.lock().await;
+        let Some(revision) = self.read_revision(name).await? else {
+            self.replace(name, None);
+            return Err(Error::PackNotFound(name.to_owned()));
         };
-        if let Some(pack) = self.cached(name, Stamp::of(&metadata)) {
-            *locked(&pack.checked_at) = (self.clock)();
+        if let Some(pack) = self.cached(name, revision) {
+            pack.checked_at_ms.store(self.now_ms(), Ordering::Relaxed);
             return Ok(pack);
         }
-        match self.compile(name, &dir) {
+        match self.load_pack(name).await {
             Ok(pack) => {
                 let pack = Arc::new(pack);
                 self.replace(name, Some(Arc::clone(&pack)));
@@ -470,56 +569,167 @@ impl Store {
         };
         if let Some(previous) = previous {
             locked(&self.cache).evict_generation(previous.generation);
+            locked(&self.flights).retain(|key, _| key.generation != previous.generation);
         }
     }
 
-    fn compile(&self, name: &str, dir: &Path) -> Result<Pack, Error> {
-        let missing = |error: io::Error, context: &str| {
-            if error.kind() == io::ErrorKind::NotFound {
-                Error::PackNotFound(name.to_owned())
-            } else {
-                Error::io(context, &error)
-            }
-        };
-        let root = PackRoot::open(dir).map_err(|error| missing(error, "open emoticon pack dir"))?;
-        let (file, metadata) = root
-            .open_file(MANIFEST_FILE)
-            .map_err(|error| missing(error, "open emoticon manifest"))?;
-        if metadata.len() > MAX_MANIFEST_BYTES {
-            return Err(Error::InvalidManifest(format!(
-                "manifest exceeds {MAX_MANIFEST_BYTES} bytes"
-            )));
-        }
-        let raw = read_bounded(file, MAX_MANIFEST_BYTES)
-            .map_err(|error| Error::io("read emoticon manifest", &error))?;
-        let catalog = Catalog::compile(Manifest::decode(&raw)?, &root)?;
+    async fn load_pack(&self, name: &str) -> Result<Pack, Error> {
+        let pack_name = name.to_owned();
+        let (command, revision, categories, items) = self
+            .db
+            .read(move |connection| read_pack_snapshot(connection, &pack_name))
+            .await?;
+        let catalog = Catalog::compile_records(name, &command, &categories, &items)?;
         Ok(Pack {
             name: name.to_owned(),
             generation: self.generations.fetch_add(1, Ordering::Relaxed) + 1,
-            root: root.dir().to_owned(),
-            stamp: Stamp::of(&metadata),
-            checked_at: Mutex::new((self.clock)()),
+            revision,
+            checked_at_ms: AtomicU64::new(self.now_ms()),
             catalog,
+            rendered_catalogs: Mutex::new(HashMap::new()),
         })
     }
 }
 
-fn read_image(root: &Path, relative: &str) -> Result<Vec<u8>, Error> {
-    let root = PackRoot::open(root).map_err(|error| Error::io("open pack root", &error))?;
-    let (file, metadata) = root
-        .open_file(relative)
-        .map_err(|error| Error::io("open image", &error))?;
-    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_IMAGE_BYTES {
-        return Err(Error::InvalidManifest(format!(
-            "invalid image file {relative:?}"
-        )));
+type PackSnapshot = (String, i64, Vec<CategoryRecord>, Vec<ItemRecord>);
+type ItemRow = (String, i64, String, String, Vec<u8>);
+
+fn read_pack_snapshot(
+    connection: &sqlitedb::rusqlite::Connection,
+    name: &str,
+) -> Result<PackSnapshot, Error> {
+    let tx = connection
+        .unchecked_transaction()
+        .map_err(|error| db_error("begin emoticon snapshot", &error))?;
+    let snapshot = read_pack_rows(&tx, name);
+    let _ = tx.rollback();
+    snapshot
+}
+
+fn read_pack_rows(
+    connection: &sqlitedb::rusqlite::Connection,
+    name: &str,
+) -> Result<PackSnapshot, Error> {
+    let pack: Option<(String, i64)> = connection
+        .prepare_cached(READ_PACK_SQL)
+        .map_err(|error| db_error("prepare emoticon pack query", &error))?
+        .query_row([name], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()
+        .map_err(|error| db_error("read emoticon pack", &error))?;
+    let Some((command, revision)) = pack else {
+        return Err(Error::PackNotFound(name.to_owned()));
+    };
+    let categories = read_categories(connection, name)?;
+    let items = read_items(connection, name)?;
+    Ok((command, revision, categories, items))
+}
+
+fn read_categories(
+    connection: &sqlitedb::rusqlite::Connection,
+    name: &str,
+) -> Result<Vec<CategoryRecord>, Error> {
+    let mut statement = connection
+        .prepare_cached(READ_CATEGORIES_SQL)
+        .map_err(|error| db_error("prepare emoticon categories query", &error))?;
+    let rows = statement
+        .query_map([name], |row| {
+            let category_name: String = row.get(1)?;
+            let aliases_json: String = row.get(2)?;
+            Ok((category_name, aliases_json))
+        })
+        .map_err(|error| db_error("read emoticon categories", &error))?;
+    let mut categories = Vec::new();
+    for row in rows {
+        let (category_name, aliases_json) =
+            row.map_err(|error| db_error("scan emoticon category", &error))?;
+        let aliases: Vec<String> = serde_json::from_str(&aliases_json).map_err(|error| {
+            Error::InvalidManifest(format!(
+                "decode category aliases: {error}",
+                error = Chain(&error)
+            ))
+        })?;
+        categories.push(CategoryRecord {
+            name: category_name,
+            aliases,
+        });
     }
-    let data =
-        read_bounded(file, MAX_IMAGE_BYTES).map_err(|error| Error::io("read image", &error))?;
-    if data.is_empty() {
-        return Err(Error::InvalidManifest(format!(
-            "empty image file {relative:?}"
-        )));
+    Ok(categories)
+}
+
+fn read_items(
+    connection: &sqlitedb::rusqlite::Connection,
+    name: &str,
+) -> Result<Vec<ItemRecord>, Error> {
+    let mut statement = connection
+        .prepare_cached(READ_ITEMS_SQL)
+        .map_err(|error| db_error("prepare emoticon items query", &error))?;
+    let rows = statement
+        .query_map([name], |row| {
+            Ok((
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+            ))
+        })
+        .map_err(|error| db_error("read emoticon items", &error))?;
+    let mut items = Vec::new();
+    for row in rows {
+        let (key, category_pos, file, content_type, sha): ItemRow =
+            row.map_err(|error| db_error("scan emoticon item", &error))?;
+        let category_index = usize::try_from(category_pos).map_err(|_| {
+            Error::InvalidManifest(format!("invalid category position {category_pos}"))
+        })?;
+        let content_type = parse_content_type(&content_type)?;
+        let blob_sha256: [u8; 32] = sha
+            .try_into()
+            .map_err(|_| Error::InvalidManifest("invalid blob sha256 length".to_owned()))?;
+        items.push(ItemRecord {
+            key,
+            category_index,
+            file,
+            content_type,
+            blob_sha256,
+        });
     }
-    Ok(data)
+    Ok(items)
+}
+
+fn read_blob_row(
+    connection: &sqlitedb::rusqlite::Connection,
+    sha256: &[u8; 32],
+    content_type: &'static str,
+) -> Result<Image, Error> {
+    let data: Option<Vec<u8>> = connection
+        .prepare_cached(READ_BLOB_SQL)
+        .map_err(|error| db_error("prepare emoticon blob query", &error))?
+        .query_row([sha256.as_slice()], |row| row.get(0))
+        .optional()
+        .map_err(|error| db_error("read emoticon blob", &error))?;
+    let Some(data) = data else {
+        return Err(Error::MissingBlob);
+    };
+    Ok(Image {
+        content_type,
+        data: data.into(),
+    })
+}
+
+fn parse_content_type(raw: &str) -> Result<&'static str, Error> {
+    match raw {
+        "image/jpeg" => Ok("image/jpeg"),
+        "image/png" => Ok("image/png"),
+        "image/webp" => Ok("image/webp"),
+        "image/gif" => Ok("image/gif"),
+        "image/bmp" => Ok("image/bmp"),
+        "image/x-icon" => Ok("image/x-icon"),
+        _ => Err(Error::Storage(format!(
+            "unsupported emoticon content type: {raw}"
+        ))),
+    }
+}
+
+fn db_error(context: &str, error: &sqlitedb::rusqlite::Error) -> Error {
+    Error::Storage(format!("{context}: {error}", error = Chain(error)))
 }

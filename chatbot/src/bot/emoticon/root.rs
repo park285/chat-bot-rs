@@ -21,10 +21,6 @@ impl PackRoot {
         })
     }
 
-    pub fn dir(&self) -> &Path {
-        &self.dir
-    }
-
     fn resolve(&self, relative: &str) -> io::Result<PathBuf> {
         let resolved = fs::canonicalize(self.dir.join(relative))?;
         self.confine(&resolved)?;
@@ -40,10 +36,6 @@ impl PackRoot {
                 "path escapes the pack directory",
             ))
         }
-    }
-
-    pub fn stat(&self, relative: &str) -> io::Result<Metadata> {
-        fs::metadata(self.resolve(relative)?)
     }
 
     pub fn open_file(&self, relative: &str) -> io::Result<(File, Metadata)> {

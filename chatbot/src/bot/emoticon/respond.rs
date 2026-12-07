@@ -1,4 +1,3 @@
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -7,9 +6,12 @@ use tokio::task::JoinHandle;
 
 use super::catalog::is_reserved;
 use super::ratelimit::{Admission, RateLimiter};
-use super::reply::{format_catalog, format_category, format_rate_limited, format_unknown};
+use super::reply::{
+    format_rate_limited, format_unknown, format_unknown_with_inline, sanitize_query,
+};
 use super::store::{SelectedImage, Settings, Store};
 use super::{Error, Observer, PACK_PACKCON};
+use crate::storage::statedb::StateDb;
 
 const NOT_READY: &str = "이모티콘 데이터가 아직 준비되지 않았습니다.";
 const LOAD_FAILED: &str = "이모티콘을 불러오지 못했습니다. 잠시 후 다시 시도해주세요.";
@@ -54,53 +56,56 @@ impl Emoticons {
         Self { store, limiter }
     }
 
-    pub fn open(base_dir: &Path, settings: Settings, observer: Option<Arc<dyn Observer>>) -> Self {
-        Self::new(
-            Store::new(base_dir, settings, observer),
-            RateLimiter::default(),
-        )
+    pub fn open(db: Arc<StateDb>, settings: Settings, observer: Option<Arc<dyn Observer>>) -> Self {
+        Self::new(Store::new(db, settings, observer), RateLimiter::default())
     }
 
     pub const fn store(&self) -> &Store {
         &self.store
     }
 
-    pub fn respond(&self, request: &Request) -> Response {
+    pub async fn respond(&self, request: &Request) -> Response {
         if is_reserved(&request.query) {
-            return self.catalog(request);
+            return self.catalog(request).await;
         }
         if !request.sub_arg.is_empty() && is_reserved(&request.sub_arg) {
-            return self.category(request);
+            return self.category(request).await;
         }
         if request.sub_arg.is_empty() {
-            self.image(request, &request.query)
+            self.image(request, &request.query).await
         } else {
             self.image(request, &format!("{} {}", request.query, request.sub_arg))
+                .await
         }
     }
 
-    fn catalog(&self, request: &Request) -> Response {
-        match self.store.catalog(request.pack) {
-            Ok(summary) => text(
-                format_catalog(&summary, self.limiter.limit()),
-                "send_emoticon_catalog_failed",
-            ),
-            Err(error) => self.failure(request, "", &error),
+    async fn catalog(&self, request: &Request) -> Response {
+        match self
+            .store
+            .rendered_catalog(request.pack, self.limiter.limit())
+            .await
+        {
+            Ok(rendered) => text(rendered.as_ref(), "send_emoticon_catalog_failed"),
+            Err(error) => self.failure(request, "", &error).await,
         }
     }
 
-    fn category(&self, request: &Request) -> Response {
-        match self.store.category(request.pack, &request.query) {
-            Ok(Some(category)) => text(format_category(&category), "send_emoticon_category_failed"),
-            Ok(None) => self.unknown(request, &request.query),
-            Err(error) => self.failure(request, &request.query, &error),
+    async fn category(&self, request: &Request) -> Response {
+        match self
+            .store
+            .rendered_category(request.pack, &request.query)
+            .await
+        {
+            Ok(Some(rendered)) => text(rendered.as_ref(), "send_emoticon_category_failed"),
+            Ok(None) => self.unknown(request, &request.query).await,
+            Err(error) => self.failure(request, &request.query, &error).await,
         }
     }
 
-    fn image(&self, request: &Request, lookup: &str) -> Response {
-        let selection = match self.store.prepare(request.pack, lookup) {
+    async fn image(&self, request: &Request, lookup: &str) -> Response {
+        let selection = match self.store.prepare(request.pack, lookup).await {
             Ok(selection) => selection,
-            Err(error) => return self.failure(request, lookup, &error),
+            Err(error) => return self.failure(request, lookup, &error).await,
         };
         if let Admission::Limited { retry_after } =
             self.limiter.admit(&request.room, &request.user, request.at)
@@ -109,15 +114,27 @@ impl Emoticons {
                 format_rate_limited(selection.command(), self.limiter.limit(), retry_after);
             return text(message, "send_emoticon_rate_limit_failed");
         }
-        match self.store.select(&selection, &request.room) {
+        match self.store.select(&selection, &request.room).await {
             Ok(image) => Response::Image(image),
-            Err(error) => self.failure(request, lookup, &error),
+            Err(Error::MissingBlob) => self.retry_image_after_reload(request, lookup).await,
+            Err(error) => self.failure(request, lookup, &error).await,
         }
     }
 
-    fn failure(&self, request: &Request, query: &str, error: &Error) -> Response {
+    async fn retry_image_after_reload(&self, request: &Request, lookup: &str) -> Response {
+        let selection = match self.store.prepare(request.pack, lookup).await {
+            Ok(selection) => selection,
+            Err(error) => return self.failure(request, lookup, &error).await,
+        };
+        match self.store.select(&selection, &request.room).await {
+            Ok(image) => Response::Image(image),
+            Err(error) => self.failure(request, lookup, &error).await,
+        }
+    }
+
+    async fn failure(&self, request: &Request, query: &str, error: &Error) -> Response {
         match error {
-            Error::NotFound => self.unknown(request, query),
+            Error::NotFound => self.unknown(request, query).await,
             Error::PackNotFound(_) => {
                 tracing::warn!(pack = request.pack, room = %request.room, error = error as &(dyn std::error::Error + 'static), "emoticon_pack_not_found");
                 text(NOT_READY, "send_emoticon_not_ready_failed")
@@ -129,25 +146,27 @@ impl Emoticons {
         }
     }
 
-    fn unknown(&self, request: &Request, query: &str) -> Response {
-        let summary = self.store.catalog(request.pack).ok();
-        text(
-            format_unknown(summary.as_ref(), query),
-            "send_emoticon_unknown_failed",
-        )
+    async fn unknown(&self, request: &Request, query: &str) -> Response {
+        let reply = match self.store.unknown_context(request.pack).await {
+            Some((command, inline)) => {
+                format_unknown_with_inline(&command, &inline, &sanitize_query(query))
+            }
+            None => format_unknown(None, query),
+        };
+        text(reply, "send_emoticon_unknown_failed")
     }
 
     pub fn start_warmup(self: &Arc<Self>) -> Warmup {
         let stop = Arc::new(AtomicBool::new(false));
         let emoticons = Arc::clone(self);
         let flag = Arc::clone(&stop);
-        let task = tokio::task::spawn_blocking(move || emoticons.warm(&flag));
+        let task = tokio::spawn(async move { emoticons.warm(&flag).await });
         Warmup { stop, task }
     }
 
-    fn warm(&self, stop: &AtomicBool) {
+    async fn warm(&self, stop: &AtomicBool) {
         let deadline = Instant::now() + WARMUP_BUDGET;
-        match self.store.warm(PACK_PACKCON, stop, deadline) {
+        match self.store.warm(PACK_PACKCON, stop, deadline).await {
             Ok(0) => tracing::info!(pack = PACK_PACKCON, "emoticon_warmup_empty"),
             Ok(warmed) => {
                 let stats = self.store.stats();

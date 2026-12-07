@@ -53,12 +53,22 @@ pub fn format_unknown(summary: Option<&CatalogSummary>, query: &str) -> String {
     summary.map_or_else(
         || format!("등록되지 않은 키입니다: '{query}'"),
         |summary| {
-            format!(
-                "등록되지 않은 {command} 키입니다: '{query}'\n카테고리: {}\n전체 목록은 {COMMAND_PREFIX}{command} 목록으로 확인해주세요.",
-                category_inline_list(&summary.categories),
-                command = summary.command,
+            format_unknown_with_inline(
+                &summary.command,
+                &category_inline_list(&summary.categories),
+                &query,
             )
         },
+    )
+}
+
+pub(super) fn format_unknown_with_inline(
+    command: &str,
+    categories_inline: &str,
+    sanitized_query: &str,
+) -> String {
+    format!(
+        "등록되지 않은 {command} 키입니다: '{sanitized_query}'\n카테고리: {categories_inline}\n전체 목록은 {COMMAND_PREFIX}{command} 목록으로 확인해주세요."
     )
 }
 
@@ -75,7 +85,7 @@ fn category_heading(category: &CategorySummary) -> String {
     }
 }
 
-fn category_inline_list(categories: &[CategorySummary]) -> String {
+pub(super) fn category_inline_list(categories: &[CategorySummary]) -> String {
     categories
         .iter()
         .map(|category| {

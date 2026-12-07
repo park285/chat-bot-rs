@@ -6,14 +6,11 @@ use tokio_util::bytes::Bytes;
 use crate::bot::emoticon::{Emoticons, Request, Response, SelectedImage};
 use crate::bot::irisreply::{ReplyTransport, image_reply_command};
 use crate::bot::parse::EmoticonCommand;
-use crate::bot::service::offload::Offload;
 use crate::bot::service::reply::Replies;
 use crate::bot::types::{MessageContext, PolicyReplier, ReplyPolicy};
 use crate::platform::digest::log_ref;
 
 const SEND_FAILED: &str = "이모티콘을 전송하지 못했습니다. 잠시 후 다시 시도해주세요.";
-
-static EMOTICON_WORK: Offload = Offload::new(0, 4);
 
 pub fn root_context(meta: &MessageContext) -> MessageContext {
     MessageContext {
@@ -47,21 +44,13 @@ where
         user: meta.user_id.clone(),
         at: Instant::now(),
     };
-    let emoticons = Arc::clone(emoticons);
-    match EMOTICON_WORK
-        .try_run(move || emoticons.respond(&request))
-        .await
-    {
-        Ok(Response::Text(reply)) => {
+    match emoticons.respond(&request).await {
+        Response::Text(reply) => {
             replies
                 .send_reply_with_policy(&meta, &reply.text, policy(reply.failure_log))
                 .await
         }
-        Ok(Response::Image(image)) => send_image(replies, &meta, &image).await,
-        Err(_) => {
-            tracing::warn!(room = %meta.room_id, "emoticon_offload_canceled");
-            false
-        }
+        Response::Image(image) => send_image(replies, &meta, &image).await,
     }
 }
 

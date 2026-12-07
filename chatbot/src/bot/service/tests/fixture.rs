@@ -4,7 +4,6 @@ use std::future::{Future, ready};
 use std::io;
 use std::mem;
 use std::num::NonZeroUsize;
-use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -556,7 +555,7 @@ impl Common {
             extras: Extras {
                 hangang: None,
                 emoticons: Arc::new(Emoticons::open(
-                    &setup.emoticon_dir,
+                    self.db(),
                     EmoticonSettings::default(),
                     None,
                 )),
@@ -572,7 +571,6 @@ pub struct Setup {
     pub options: Options,
     pub access: AccessLists,
     pub creator: Option<Creator>,
-    pub emoticon_dir: PathBuf,
     pub stock: bool,
 }
 
@@ -582,7 +580,6 @@ impl Default for Setup {
             options: options(),
             access: AccessLists::default(),
             creator: None,
-            emoticon_dir: PathBuf::from("/nonexistent/emoticons"),
             stock: false,
         }
     }

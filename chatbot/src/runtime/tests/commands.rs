@@ -254,3 +254,54 @@ async fn oversized_id_lists_are_rejected_by_the_resolution_limit() {
     );
     running.close().await.expect("close state");
 }
+
+#[tokio::test]
+async fn sync_emoticons_imports_idempotently_with_migrate_and_attached_modes() {
+    let fixture = Fixture::new();
+    let source = tempfile::tempdir().expect("source dir");
+    crate::bot::emoticon::tests::support::sample_pack().write(source.path());
+    let dir_arg = format!("-dir={}", source.path().display());
+
+    let missing_dir = command(fixture.env(), &["chat-bot", "sync-emoticons"]).await;
+    assert_eq!(missing_dir.code, 2);
+
+    let missing_db = command(
+        fixture.env(),
+        &["chat-bot", "sync-emoticons", &dir_arg, "-migrate"],
+    )
+    .await;
+    assert_eq!(missing_db.code, 1);
+    assert!(!std::path::Path::new(&fixture.state_db_path()).exists());
+
+    let fresh = command(fixture.env(), &["chat-bot", "--fresh-install"]).await;
+    assert_eq!(fresh.code, 0, "{}", fresh.stderr);
+
+    let first = command(
+        fixture.env(),
+        &["chat-bot", "sync-emoticons", &dir_arg, "-migrate"],
+    )
+    .await;
+    assert_eq!(first.code, 0, "{}", first.stderr);
+    assert!(
+        first.stdout.contains("\"status\": \"updated\""),
+        "{}",
+        first.stdout
+    );
+    assert!(first.stdout.contains("\"revision\": 1"), "{}", first.stdout);
+
+    let running = StateDb::open(fixture.state_db_path().into())
+        .await
+        .expect("open state");
+    let second = command(
+        fixture.env(),
+        &["chat-bot", "sync-emoticons", &dir_arg, "-pack=packcon"],
+    )
+    .await;
+    assert_eq!(second.code, 0, "{}", second.stderr);
+    assert!(
+        second.stdout.contains("\"status\": \"unchanged\""),
+        "{}",
+        second.stdout
+    );
+    running.close().await.expect("close state");
+}

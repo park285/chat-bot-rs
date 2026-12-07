@@ -3,13 +3,14 @@ use std::time::{Duration, Instant};
 
 use super::fixture::{Fixture, ROOM, Setup, message};
 use super::{Transport, bodies, meta, replies, sent};
-use crate::bot::emoticon::tests::support::sample_pack;
+use crate::bot::emoticon::tests::support::{sample_pack, sync_fixture_pack};
 use crate::bot::emoticon::{Emoticons, Settings};
 use crate::bot::parse::EmoticonCommand;
 use crate::bot::service::commands::emoticon::emoticon;
 use crate::bot::types::IncomingMessage;
 use crate::bot::types::MessageContext;
 use crate::inbox::Processing;
+use crate::tests::support::TempState;
 use crate::tests::support::logs::Logs;
 
 const SEND_FAILED: &str = "이모티콘을 전송하지 못했습니다. 잠시 후 다시 시도해주세요.";
@@ -24,15 +25,20 @@ fn threaded() -> MessageContext {
     }
 }
 
-fn open(base: &std::path::Path) -> Arc<Emoticons> {
-    Arc::new(Emoticons::open(base, Settings::default(), None))
+async fn seeded() -> (TempState, Arc<Emoticons>) {
+    let state = TempState::open().await;
+    sync_fixture_pack(&state.db, &sample_pack()).await;
+    let emoticons = Arc::new(Emoticons::open(
+        Arc::clone(&state.db),
+        Settings::default(),
+        None,
+    ));
+    (state, emoticons)
 }
 
 #[tokio::test]
 async fn images_and_texts_are_always_sent_to_the_room_root() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    sample_pack().write(directory.path());
-    let emoticons = open(directory.path());
+    let (state, emoticons) = seeded().await;
     let replies = replies(Transport::default());
     let image = emoticon(
         &replies,
@@ -55,13 +61,12 @@ async fn images_and_texts_are_always_sent_to_the_room_root() {
     let root = |kind| (kind, "505".to_owned(), String::new());
     assert_eq!((image, listed), (true, true));
     assert_eq!(delivered, vec![root("image"), root("message")]);
+    state.close().await;
 }
 
 #[tokio::test]
 async fn a_failed_image_send_is_logged_without_the_user_and_answered_with_text() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    sample_pack().write(directory.path());
-    let emoticons = open(directory.path());
+    let (state, emoticons) = seeded().await;
     let replies = replies(Transport::failing([true]));
     let (logs, guard) = Logs::capture();
     let delivered = emoticon(
@@ -79,22 +84,26 @@ async fn a_failed_image_send_is_logged_without_the_user_and_answered_with_text()
     );
     assert_eq!(logs.count("send_emoticon_image_failed"), 1);
     logs.assert_absent(&["12345"]);
+    state.close().await;
 }
 
 #[tokio::test]
 async fn a_missing_pack_answers_that_emoticons_are_not_ready() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let emoticons = open(directory.path());
+    let state = TempState::open().await;
+    let emoticons = Arc::new(Emoticons::open(
+        Arc::clone(&state.db),
+        Settings::default(),
+        None,
+    ));
     let replies = replies(Transport::default());
     emoticon(&replies, &emoticons, &meta(), EmoticonCommand::packcon("")).await;
     assert_eq!(bodies(&replies), vec![NOT_READY.to_owned()]);
+    state.close().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn warmup_fills_the_cache_and_stops_cleanly() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    sample_pack().write(directory.path());
-    let emoticons = open(directory.path());
+    let (state, emoticons) = seeded().await;
     let warmup = emoticons.start_warmup();
     let deadline = Instant::now() + Duration::from_secs(30);
     while !warmup.is_finished() && Instant::now() < deadline {
@@ -106,29 +115,30 @@ async fn warmup_fills_the_cache_and_stops_cleanly() {
             .await
     );
     assert_eq!(emoticons.store().stats().entries, 4);
+    state.close().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stopping_warmup_before_it_runs_still_joins() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let emoticons = open(directory.path());
+    let state = TempState::open().await;
+    let emoticons = Arc::new(Emoticons::open(
+        Arc::clone(&state.db),
+        Settings::default(),
+        None,
+    ));
     let warmup = emoticons.start_warmup();
     assert!(
         warmup
             .stop(tokio::time::Instant::now() + Duration::from_secs(5))
             .await
     );
+    state.close().await;
 }
 
 #[tokio::test]
 async fn a_threaded_command_reaches_the_handler_and_answers_at_the_root() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    sample_pack().write(directory.path());
-    let fixture = Fixture::start(Setup {
-        emoticon_dir: directory.path().to_owned(),
-        ..Setup::default()
-    })
-    .await;
+    let fixture = Fixture::start(Setup::default()).await;
+    sync_fixture_pack(&fixture.state.db, &sample_pack()).await;
     let threaded = IncomingMessage {
         thread_id: "thread-7".to_owned(),
         thread_scope: 2,
