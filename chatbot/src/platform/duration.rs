@@ -53,6 +53,12 @@ fn decimal(value: u128, places: usize) -> String {
     format!("{whole}.{}", digits.trim_end_matches('0'))
 }
 
+pub fn parse_non_negative(text: &str) -> Option<Duration> {
+    parse(text)
+        .and_then(|nanos| u64::try_from(nanos).ok())
+        .map(Duration::from_nanos)
+}
+
 pub fn parse(text: &str) -> Option<i64> {
     let (negative, body) = match text.as_bytes().first() {
         Some(b'-') => (true, &text[1..]),

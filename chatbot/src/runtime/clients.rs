@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use iris_client::{BaseUrlDialGuard, DialGuardOptions, TransportKind};
 
+use super::error::StageError;
 use crate::ai::attempt::Policy;
 use crate::ai::{Generator, transport};
 use crate::bot::stock::{CardGenerator, Renderer, Resolver, SnapshotBuilder};
@@ -11,7 +12,6 @@ use crate::config::{ChatProvider, Config, WebSearch as SearchMode};
 use crate::integrations::hangang::{self, CommentPicker, Reporter};
 use crate::integrations::tossinvest;
 use crate::platform::analytics::Recorder;
-use crate::platform::errorchain::Chain;
 use crate::platform::observability::labels::{GuardDecision, GuardEvaluation, GuardSource};
 use crate::platform::observability::{Event, Metrics};
 use crate::platform::promptguard::{self, Decision, EvaluationEvent, Guard, Source};
@@ -23,9 +23,11 @@ const IRIS_DIAL_GUARD: DialGuardOptions = DialGuardOptions::new()
     .with_resolve_timeout(Duration::from_secs(5));
 pub const CREDENTIALS_ENV: &str = "GOOGLE_APPLICATION_CREDENTIALS";
 
-pub(super) fn vertex_credentials(path: Option<PathBuf>) -> Result<vertexai::Credentials, String> {
-    let path = path.ok_or_else(|| format!("{CREDENTIALS_ENV} is required"))?;
-    vertexai::Credentials::read(&path).map_err(|error| Chain(&error).to_string())
+pub(super) fn vertex_credentials(
+    path: Option<PathBuf>,
+) -> Result<vertexai::Credentials, StageError> {
+    let path = path.ok_or_else(|| StageError::leaf(format!("{CREDENTIALS_ENV} is required")))?;
+    vertexai::Credentials::read(&path).map_err(StageError::transparent)
 }
 
 pub type StockCards = CardGenerator<Resolver<Arc<tossinvest::Client>>, Arc<tossinvest::Client>>;
@@ -64,25 +66,30 @@ struct Ai<'a> {
 }
 
 impl Clients {
-    pub(super) async fn build(inputs: Inputs<'_>) -> Result<Self, String> {
+    pub(super) async fn build(inputs: Inputs<'_>) -> Result<Self, StageError> {
         let config = inputs.config;
         let guard = guard(config, inputs.metrics)
-            .map_err(|error| format!("build prompt guard: {error}"))?;
+            .map_err(|error| StageError::wrap("build prompt guard", error))?;
         let ai = Ai::new(config, inputs.metrics, Arc::clone(&inputs.recorder))?;
         let openai = ai.openai()?;
         let generator = ai
             .generator(openai.as_ref(), inputs.credentials)
-            .map_err(|error| format!("build chat generator: select chat generator: {error}"))?;
+            .map_err(|error| {
+                StageError::wrap(
+                    "build chat generator",
+                    StageError::wrap("select chat generator", error),
+                )
+            })?;
         let web_search = ai
             .web_search(openai.as_deref())
-            .map_err(|error| format!("build web search: {error}"))?;
-        let stock = stock(config).map_err(|error| format!("build stock cards: {error}"))?;
+            .map_err(|error| StageError::wrap("build web search", error))?;
+        let stock = stock(config).map_err(|error| StageError::wrap("build stock cards", error))?;
         let hangang =
-            reporter(config).map_err(|error| format!("build hangang reporter: {error}"))?;
+            reporter(config).map_err(|error| StageError::wrap("build hangang reporter", error))?;
         let image_grounding = ai.image_grounding()?;
         let iris = iris(config)
             .await
-            .map_err(|error| format!("build iris client: {error}"))?;
+            .map_err(|error| StageError::wrap("build iris client", error))?;
         Ok(Self {
             guard: Arc::new(guard),
             image_grounding,
@@ -101,15 +108,14 @@ impl<'a> Ai<'a> {
         config: &'a Config,
         metrics: &Arc<Metrics>,
         recorder: Arc<dyn Recorder>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, StageError> {
         let settings = &config.ai;
         let max_idle = usize::try_from(settings.max_idle_conns_per_host).unwrap_or(usize::MAX);
-        let http =
-            transport::client(settings.dial_timeout, settings.idle_conn_timeout, max_idle)
-                .map_err(|error| format!("build AI transport: {error}", error = Chain(&error)))?;
+        let http = transport::client(settings.dial_timeout, settings.idle_conn_timeout, max_idle)
+            .map_err(|error| StageError::wrap("build AI transport", error))?;
         let policy = settings
             .attempt_policy()
-            .ok_or_else(|| "AI_MAX_ATTEMPTS must be between 1 and 5".to_owned())?;
+            .ok_or_else(|| StageError::leaf("AI_MAX_ATTEMPTS must be between 1 and 5"))?;
         let observer: &'static Arc<Metrics> = Box::leak(Box::new(Arc::clone(metrics)));
         let policy = policy.observed_by(&**observer);
         Ok(Self {
@@ -124,7 +130,7 @@ impl<'a> Ai<'a> {
         &self,
         model: &str,
         header_timeout: Option<Duration>,
-    ) -> Result<openaicompat::Client, String> {
+    ) -> Result<openaicompat::Client, openaicompat::SettingsError> {
         let mut policy = self.policy;
         if let Some(header_timeout) = header_timeout {
             policy.header_timeout = header_timeout;
@@ -143,10 +149,9 @@ impl<'a> Ai<'a> {
             self.http.clone(),
             Some(Arc::clone(&self.recorder)),
         )
-        .map_err(|error| Chain(&error).to_string())
     }
 
-    fn openai(&self) -> Result<Option<Arc<openaicompat::Client>>, String> {
+    fn openai(&self) -> Result<Option<Arc<openaicompat::Client>>, StageError> {
         if !self.config.requires_openai_client() {
             return Ok(None);
         }
@@ -157,10 +162,15 @@ impl<'a> Ai<'a> {
         };
         self.openai_client(model, None)
             .map(|client| Some(Arc::new(client)))
-            .map_err(|error| format!("build OpenAI client: create OpenAI client: {error}"))
+            .map_err(|error| {
+                StageError::wrap(
+                    "build OpenAI client",
+                    StageError::wrap("create OpenAI client", error),
+                )
+            })
     }
 
-    fn image_grounding(&self) -> Result<Option<Arc<openaicompat::Client>>, String> {
+    fn image_grounding(&self) -> Result<Option<Arc<openaicompat::Client>>, StageError> {
         if !self.config.workers.draw.enabled {
             return Ok(None);
         }
@@ -170,20 +180,21 @@ impl<'a> Ai<'a> {
             Some(image.grounding_header_timeout),
         )
         .map(|client| Some(Arc::new(client)))
-        .map_err(|error| format!("create OpenAI image grounding client: {error}"))
+        .map_err(|error| StageError::wrap("create OpenAI image grounding client", error))
     }
 
     fn generator(
         &self,
         openai: Option<&Arc<openaicompat::Client>>,
         credentials: Option<PathBuf>,
-    ) -> Result<Arc<dyn Generator>, String> {
+    ) -> Result<Arc<dyn Generator>, StageError> {
         let chat = &self.config.chat;
         let model = self.config.ai.chat_model.as_str();
         let recorder = Arc::clone(&self.recorder);
         Ok(match chat.provider {
             ChatProvider::OpenAi => {
-                let client = openai.ok_or_else(|| "OpenAI chat client is required".to_owned())?;
+                let client =
+                    openai.ok_or_else(|| StageError::leaf("OpenAI chat client is required"))?;
                 Arc::clone(client) as Arc<dyn Generator>
             }
             ChatProvider::DeepSeek => Arc::new(self.deepseek()?),
@@ -194,9 +205,7 @@ impl<'a> Ai<'a> {
                     self.http.clone(),
                     self.policy,
                 )
-                .map_err(|error| {
-                    format!("create claude generator: {error}", error = Chain(&error))
-                })?
+                .map_err(|error| StageError::wrap("create claude generator", error))?
                 .with_recorder(recorder),
             ),
             ChatProvider::Gemini => Arc::new(
@@ -205,18 +214,13 @@ impl<'a> Ai<'a> {
                     self.http.clone(),
                     self.policy,
                 )
-                .map_err(|error| {
-                    format!(
-                        "create gemini api generator: {error}",
-                        error = Chain(&error)
-                    )
-                })?
+                .map_err(|error| StageError::wrap("create gemini api generator", error))?
                 .with_recorder(recorder),
             ),
         })
     }
 
-    fn deepseek(&self) -> Result<openaicompat::Client, String> {
+    fn deepseek(&self) -> Result<openaicompat::Client, StageError> {
         let settings = openaicompat::Settings {
             provider: openaicompat::Provider::DeepSeekChatCompletions,
             base_url: openaicompat::DEEPSEEK_BASE_URL,
@@ -231,38 +235,37 @@ impl<'a> Ai<'a> {
             self.http.clone(),
             Some(Arc::clone(&self.recorder)),
         )
-        .map_err(|error| {
-            format!(
-                "create DeepSeek chat client: {error}",
-                error = Chain(&error)
-            )
-        })
+        .map_err(|error| StageError::wrap("create DeepSeek chat client", error))
     }
 
-    fn vertex(&self, credentials: Option<PathBuf>) -> Result<vertexai::Client, String> {
-        let failed =
-            |error: &dyn std::fmt::Display| format!("create native vertex ai generator: {error}");
-        let credentials = vertex_credentials(credentials).map_err(|error| failed(&error))?;
+    fn vertex(&self, credentials: Option<PathBuf>) -> Result<vertexai::Client, StageError> {
+        let path = credentials
+            .ok_or_else(|| StageError::leaf(format!("{CREDENTIALS_ENV} is required")))
+            .map_err(|error| StageError::wrap("create native vertex ai generator", error))?;
+        let credentials = vertexai::Credentials::read(&path)
+            .map_err(|error| StageError::wrap("create native vertex ai generator", error))?;
         let tokens = Arc::new(vertexai::Tokens::new(credentials));
         let settings =
             vertexai::VertexSettings::new(&self.config.chat.vertex, &self.config.ai.chat_model);
         vertexai::Client::vertex(settings, self.http.clone(), self.policy, tokens)
-            .map_err(|error| failed(&Chain(&error)))
+            .map_err(|error| StageError::wrap("create native vertex ai generator", error))
     }
 
-    fn web_search(&self, openai: Option<&openaicompat::Client>) -> Result<WebSearch, String> {
+    fn web_search(&self, openai: Option<&openaicompat::Client>) -> Result<WebSearch, StageError> {
         let provider = self.config.chat.provider;
         match &self.config.web_search {
             SearchMode::Disabled => Ok(WebSearch::Disabled),
             SearchMode::Native if provider.has_builtin_search_tool() => Ok(WebSearch::Native),
-            SearchMode::Native if provider.rejects_native_web_search() => Err(format!(
-                "{} requires disabled or anthropic_messages web search",
-                provider.as_str()
-            )),
+            SearchMode::Native if provider.rejects_native_web_search() => {
+                Err(StageError::leaf(format!(
+                    "{} requires disabled or anthropic_messages web search",
+                    provider.as_str()
+                )))
+            }
             SearchMode::Native => openai
                 .filter(|client| client.supports_native_web_search())
                 .map(|_| WebSearch::Native)
-                .ok_or_else(|| "provider lacks native web search".to_owned()),
+                .ok_or_else(|| StageError::leaf("provider lacks native web search")),
             SearchMode::AnthropicMessages(search) => {
                 let settings = anthropicmessages::Settings::from(search);
                 anthropicmessages::Client::new(settings, self.http.clone(), self.policy)
@@ -271,18 +274,13 @@ impl<'a> Ai<'a> {
                             client.with_recorder(Arc::clone(&self.recorder)),
                         ))
                     })
-                    .map_err(|error| {
-                        format!(
-                            "create anthropic messages grounder: {error}",
-                            error = Chain(&error)
-                        )
-                    })
+                    .map_err(|error| StageError::wrap("create anthropic messages grounder", error))
             }
         }
     }
 }
 
-fn guard(config: &Config, metrics: &Arc<Metrics>) -> Result<Guard, String> {
+fn guard(config: &Config, metrics: &Arc<Metrics>) -> Result<Guard, StageError> {
     let settings = &config.guard;
     let metrics = Arc::clone(metrics);
     let guard = Guard::new(promptguard::Config {
@@ -299,11 +297,13 @@ fn guard(config: &Config, metrics: &Arc<Metrics>) -> Result<Guard, String> {
             observe(&metrics, event);
         })),
     })
-    .map_err(|error| format!("create guard: {error}", error = Chain(&error)))?;
+    .map_err(|error| StageError::wrap("create guard", error))?;
     if settings.enabled {
         let digest = guard.policy_digest();
         if digest.is_empty() {
-            return Err("create guard: empty effective policy digest".to_owned());
+            return Err(StageError::leaf(
+                "create guard: empty effective policy digest",
+            ));
         }
         tracing::info!(policy_digest = digest, "prompt_guard_policy_loaded");
     }
@@ -340,7 +340,7 @@ const fn guard_source(source: Source) -> GuardSource {
     }
 }
 
-fn stock(config: &Config) -> Result<Option<Arc<StockCards>>, String> {
+fn stock(config: &Config) -> Result<Option<Arc<StockCards>>, StageError> {
     let Some(credentials) = &config.toss_invest else {
         return Ok(None);
     };
@@ -349,17 +349,17 @@ fn stock(config: &Config) -> Result<Option<Arc<StockCards>>, String> {
         credentials.client_secret.expose(),
         &tossinvest::ClientOptions::default(),
     )
-    .map_err(|error| format!("create Toss Invest client: {error}", error = Chain(&error)))?;
+    .map_err(|error| StageError::wrap("create Toss Invest client", error))?;
     let client = Arc::new(client);
     let resolver = Resolver::new(Arc::clone(&client))
-        .map_err(|error| format!("create stock resolver: {error}", error = Chain(&error)))?;
-    let renderer = Renderer::new()
-        .map_err(|error| format!("create stock renderer: {error}", error = Chain(&error)))?;
+        .map_err(|error| StageError::wrap("create stock resolver", error))?;
+    let renderer =
+        Renderer::new().map_err(|error| StageError::wrap("create stock renderer", error))?;
     let builder = SnapshotBuilder::new(resolver, client);
     Ok(Some(Arc::new(CardGenerator::new(builder, renderer))))
 }
 
-async fn iris(config: &Config) -> Result<iris_client::Client, String> {
+async fn iris(config: &Config) -> Result<iris_client::Client, StageError> {
     let settings = &config.iris.client;
     let base_url = settings.base_url.trim();
     let mut builder = iris_client::Client::builder()
@@ -375,23 +375,23 @@ async fn iris(config: &Config) -> Result<iris_client::Client, String> {
         let guard = BaseUrlDialGuard::new(base_url, IRIS_DIAL_GUARD)
             .await
             .map_err(|error| {
-                format!(
-                    "build iris client options: build Iris H3 dial guard option: {error}",
-                    error = Chain(&error)
+                StageError::wrap(
+                    "build iris client options",
+                    StageError::wrap("build Iris H3 dial guard option", error),
                 )
             })?;
         builder = builder.h3_dial_guard(guard);
     }
     builder
         .build()
-        .map_err(|error| format!("create iris client: {error}", error = Chain(&error)))
+        .map_err(|error| StageError::wrap("create iris client", error))
 }
 
-fn reporter(config: &Config) -> Result<Reporter, String> {
+fn reporter(config: &Config) -> Result<Reporter, StageError> {
     let settings = &config.hangang;
     let comments = CommentPicker::load(&settings.comments_path)
-        .map_err(|error| format!("load hangang comments: {error}", error = Chain(&error)))?;
+        .map_err(|error| StageError::wrap("load hangang comments", error))?;
     let client = hangang::Client::new(&settings.api_url, settings.api_timeout)
-        .map_err(|error| format!("create hangang client: {error}", error = Chain(&error)))?;
+        .map_err(|error| StageError::wrap("create hangang client", error))?;
     Ok(Reporter::new(client, Some(comments)))
 }

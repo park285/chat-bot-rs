@@ -1,5 +1,6 @@
-use std::fmt;
 use std::path::{Path, PathBuf};
+
+use thiserror::Error;
 
 use crate::messages::{Catalog, LoadError, ParseError};
 
@@ -10,79 +11,34 @@ pub struct Store {
     catalog: Catalog,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum StoreError {
+    #[error("prompt store path {} is not valid UTF-8", .0.display())]
     NonUtf8Path(PathBuf),
-    Load(LoadError),
-    Parse(ParseError),
+    #[error("load prompt store from path")]
+    Load(#[source] LoadError),
+    #[error("load prompt store from yaml")]
+    Parse(#[source] ParseError),
 }
 
-impl fmt::Display for StoreError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NonUtf8Path(path) => {
-                write!(
-                    formatter,
-                    "prompt store path {} is not valid UTF-8",
-                    path.display()
-                )
-            }
-            Self::Load(_) => formatter.write_str("load prompt store from path"),
-            Self::Parse(_) => formatter.write_str("load prompt store from yaml"),
-        }
-    }
-}
-
-impl std::error::Error for StoreError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::NonUtf8Path(_) => None,
-            Self::Load(source) => Some(source),
-            Self::Parse(source) => Some(source),
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum PromptError {
+    #[error("missing prompt template key {0:?}")]
     MissingKey(String),
+    #[error("missing prompt map key {0:?}")]
     MissingMap(String),
+    #[error("prompt template {key:?}")]
     Template {
         key: String,
+        #[source]
         source: TemplateError,
     },
+    #[error("prompt template {key:?} variables = {actual:?}, want {expected:?}")]
     Variables {
         key: String,
         actual: Vec<String>,
         expected: Vec<String>,
     },
-}
-
-impl fmt::Display for PromptError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::MissingKey(key) => write!(formatter, "missing prompt template key {key:?}"),
-            Self::MissingMap(key) => write!(formatter, "missing prompt map key {key:?}"),
-            Self::Template { key, .. } => write!(formatter, "prompt template {key:?}"),
-            Self::Variables {
-                key,
-                actual,
-                expected,
-            } => write!(
-                formatter,
-                "prompt template {key:?} variables = {actual:?}, want {expected:?}"
-            ),
-        }
-    }
-}
-
-impl std::error::Error for PromptError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Template { source, .. } => Some(source),
-            _ => None,
-        }
-    }
 }
 
 impl Store {

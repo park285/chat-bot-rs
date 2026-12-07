@@ -71,8 +71,7 @@ impl<T: ReplyTransport, E: EventReader, L: ReplyLedger> LongText<'_, T, E, L> {
         let sent = self.replies.send_reply(meta, &message, ERROR_PHASE).await;
         let policy = ReplyPolicy {
             request_phase: ERROR_PHASE,
-            failure_log: "send_long_text_error_failed",
-            ..ReplyPolicy::default()
+            ..ReplyPolicy::new("send_long_text_error_failed")
         };
         self.replies.settle(sent, meta, policy);
         Outcome::Permanent

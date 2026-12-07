@@ -75,12 +75,14 @@ fn referenced_case(input: &Value) -> Value {
 }
 
 fn context_json(meta: &MessageContext) -> Value {
-    let (thread, scope) = meta.outbound_thread();
+    let (thread, scope) = meta.outbound_thread().map_or(("", 0), |outbound| {
+        (outbound.thread_id_str(), outbound.scope)
+    });
     json!({"room_id": meta.room_id, "user_id": meta.user_id, "thread_id": meta.thread_id,
         "thread_scope": meta.thread_scope, "graft": meta.thread_from_chat_log_graft,
         "observed": meta.observed_thread_id, "sender": meta.sender_name,
         "open_chat": meta.is_open_chat(), "outbound": thread, "outbound_scope": scope,
-        "session_thread": meta.session_thread_key(),
+        "session_thread": meta.session_thread_key().unwrap_or_default(),
         "lock_ask": userlock::user_lock_key(meta, LockScope::Ask).unwrap_or_default(),
         "lock_session": userlock::user_lock_key(meta, LockScope::Session).unwrap_or_default(),
         "escalation": escalation::escalation_key(meta).unwrap_or_default(),

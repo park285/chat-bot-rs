@@ -419,7 +419,10 @@ async fn queue_full_notice_leaves_the_reply_request_id_to_the_command() {
     notices.notify(&replies, &context, QUEUE_FULL).await;
     let sent = super::sent(&replies);
     assert_eq!(sent.len(), 1);
-    assert_ne!(sent[0].request_id, client_request_id(&context, "reply", 0));
+    assert_ne!(
+        Some(sent[0].request_id.as_str()),
+        client_request_id(&context, "reply", 0).as_deref()
+    );
 }
 
 struct FakeTracker {

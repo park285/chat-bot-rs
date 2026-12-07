@@ -61,14 +61,14 @@ impl Failure {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StatusError {
     pub operation: String,
     pub status: u16,
-    pub code: String,
-    pub error_type: String,
-    pub param: String,
-    pub request_id: String,
+    pub code: Option<String>,
+    pub error_type: Option<String>,
+    pub param: Option<String>,
+    pub request_id: Option<String>,
     pub retry_after: Option<Duration>,
     pub failure: Option<Failure>,
 }
@@ -78,12 +78,17 @@ impl StatusError {
         Self {
             operation: operation.into(),
             status,
-            ..Self::default()
+            code: None,
+            error_type: None,
+            param: None,
+            request_id: None,
+            retry_after: None,
+            failure: None,
         }
     }
 
     pub fn provider_code(&self) -> Option<&str> {
-        token(&self.code)
+        self.code.as_deref().and_then(token)
     }
 }
 
@@ -91,12 +96,12 @@ impl fmt::Display for StatusError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{} status {}", self.operation, self.status)?;
         for (name, value) in [
-            ("type", &self.error_type),
-            ("code", &self.code),
-            ("param", &self.param),
-            ("request_id", &self.request_id),
+            ("type", self.error_type.as_deref()),
+            ("code", self.code.as_deref()),
+            ("param", self.param.as_deref()),
+            ("request_id", self.request_id.as_deref()),
         ] {
-            if let Some(value) = token(value) {
+            if let Some(value) = value.and_then(token) {
                 write!(formatter, " {name}={value}")?;
             }
         }

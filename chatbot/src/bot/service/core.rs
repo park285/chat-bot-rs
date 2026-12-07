@@ -108,7 +108,7 @@ pub enum StartError {
     Answer(answer::SetupError),
     Draw(crate::bot::draw::SetupError),
     Image(crate::bot::image::SetupError),
-    LongText(String),
+    LongText(crate::bot::media::ClientError),
 }
 
 impl std::fmt::Display for StartError {
@@ -119,7 +119,7 @@ impl std::fmt::Display for StartError {
             Self::Answer(_) => formatter.write_str("create answer controller"),
             Self::Draw(_) => formatter.write_str("create draw controller"),
             Self::Image(_) => formatter.write_str("create image controller"),
-            Self::LongText(error) => write!(formatter, "create long text resolver: {error}"),
+            Self::LongText(_) => formatter.write_str("create long text resolver"),
         }
     }
 }
@@ -134,7 +134,7 @@ impl std::error::Error for StartError {
             Self::Answer(error) => Some(error),
             Self::Draw(error) => Some(error),
             Self::Image(error) => Some(error),
-            Self::LongText(_) => None,
+            Self::LongText(error) => Some(error),
         }
     }
 }

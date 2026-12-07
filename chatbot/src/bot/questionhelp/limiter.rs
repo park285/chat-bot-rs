@@ -1,5 +1,6 @@
-use std::fmt;
 use std::time::Duration;
+
+use thiserror::Error;
 
 use crate::platform::ttlwindow::{self, ValkeyStore};
 
@@ -35,17 +36,6 @@ impl Limiter {
     }
 }
 
-#[derive(Debug)]
-pub struct LimitError(ttlwindow::Error);
-
-impl fmt::Display for LimitError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "reserve question help card window: {}", self.0)
-    }
-}
-
-impl std::error::Error for LimitError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.0)
-    }
-}
+#[derive(Debug, Error)]
+#[error("reserve question help card window: {0}")]
+pub struct LimitError(#[source] ttlwindow::Error);

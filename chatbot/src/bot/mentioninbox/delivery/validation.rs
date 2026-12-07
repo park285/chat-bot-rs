@@ -1,7 +1,7 @@
 use std::collections::HashSet;
-use std::fmt;
 
 use iris_client::EVENT_TYPE_MEMBER_NICKNAME_UPDATED;
+use thiserror::Error;
 
 use crate::bot::mentioninbox::{
     Claim, ClaimState, Item, ItemState, MAX_CLAIM_ITEMS, MAX_MARKDOWN_CHARS, canonical_positive_id,
@@ -9,62 +9,37 @@ use crate::bot::mentioninbox::{
 };
 use crate::bot::types::{IncomingMessage, MessageContext};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum Rejection {
+    #[error("mention digest claim room mismatch")]
     RoomMismatch,
+    #[error("mention digest claim target mismatch")]
     TargetMismatch,
+    #[error("mention digest claim reply target is invalid")]
     ReplyTargetInvalid,
+    #[error("mention digest claim metadata is invalid")]
     MetadataInvalid,
+    #[error("mention digest claim identity mismatch")]
     IdentityMismatch,
+    #[error("mention digest body is empty or non-canonical")]
     BodyNonCanonical,
+    #[error("mention digest body exceeds the internal limit")]
     BodyTooLong,
+    #[error("mention digest body integrity check failed")]
     BodyIntegrity,
+    #[error("mention digest item count {0} is invalid")]
     ItemCount(usize),
+    #[error("mention digest item message identity mismatch")]
     ItemIdentity,
+    #[error("mention digest item claim relation mismatch")]
     ItemRelation,
+    #[error("mention digest item state is invalid")]
     ItemState,
+    #[error("mention digest item timeline is invalid")]
     ItemTimeline,
+    #[error("mention digest contains a duplicate item")]
     DuplicateItem,
 }
-
-impl fmt::Display for Rejection {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::RoomMismatch => formatter.write_str("mention digest claim room mismatch"),
-            Self::TargetMismatch => formatter.write_str("mention digest claim target mismatch"),
-            Self::ReplyTargetInvalid => {
-                formatter.write_str("mention digest claim reply target is invalid")
-            }
-            Self::MetadataInvalid => {
-                formatter.write_str("mention digest claim metadata is invalid")
-            }
-            Self::IdentityMismatch => formatter.write_str("mention digest claim identity mismatch"),
-            Self::BodyNonCanonical => {
-                formatter.write_str("mention digest body is empty or non-canonical")
-            }
-            Self::BodyTooLong => {
-                formatter.write_str("mention digest body exceeds the internal limit")
-            }
-            Self::BodyIntegrity => {
-                formatter.write_str("mention digest body integrity check failed")
-            }
-            Self::ItemCount(count) => {
-                write!(formatter, "mention digest item count {count} is invalid")
-            }
-            Self::ItemIdentity => {
-                formatter.write_str("mention digest item message identity mismatch")
-            }
-            Self::ItemRelation => {
-                formatter.write_str("mention digest item claim relation mismatch")
-            }
-            Self::ItemState => formatter.write_str("mention digest item state is invalid"),
-            Self::ItemTimeline => formatter.write_str("mention digest item timeline is invalid"),
-            Self::DuplicateItem => formatter.write_str("mention digest contains a duplicate item"),
-        }
-    }
-}
-
-impl std::error::Error for Rejection {}
 
 const REPLY_THREAD_SCOPE: i64 = 2;
 
@@ -180,11 +155,7 @@ pub(super) fn return_candidate(
     let meta = if let Some(meta) = meta {
         meta
     } else {
-        fallback = MessageContext {
-            room_id: message.room_id.trim().to_owned(),
-            user_id: message.user_id.trim().to_owned(),
-            ..MessageContext::default()
-        };
+        fallback = MessageContext::with_scope(&message.room_id, "", &message.user_id);
         &fallback
     };
     let room_id = canonical_positive_id(&meta.room_id)?;

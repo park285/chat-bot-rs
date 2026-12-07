@@ -368,7 +368,7 @@ async fn image_edit_rejections() {
         .expect_err("refused");
     assert!(matches!(refused, Error::Refused(Some(_))));
     assert_eq!(
-        provider_status(&refused).map(|status| status.code.as_str()),
+        provider_status(&refused).and_then(|status| status.code.as_deref()),
         Some("moderation_blocked")
     );
     assert_eq!(

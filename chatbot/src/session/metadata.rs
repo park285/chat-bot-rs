@@ -17,7 +17,8 @@ use crate::storage::statedb::{StateDb, Tx, unix_ms};
 
 const PREVIEW_MAX_CHARS: usize = 40;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(test, derive(Default))]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionMetadata {
     pub session_id: String,
     pub room_id: String,

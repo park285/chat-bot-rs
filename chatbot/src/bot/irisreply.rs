@@ -13,8 +13,9 @@ use iris_client::ReplyAcceptedResponse;
 pub use failure::{DeliveryError, ReplyKind};
 pub use identity::{
     answer_client_request_id, artifact_client_request_id, batch_client_request_id,
-    client_request_id, content_reply_identity, draw_image_client_request_id,
-    image_client_request_id, image_reply_command, truncated_hash, truncated_log_hash,
+    client_request_id, client_request_id_for_canonical, content_reply_identity,
+    draw_image_client_request_id, image_client_request_id, image_reply_command, truncated_hash,
+    truncated_log_hash,
 };
 pub use policy::{InvalidPollPolicy, PollPolicy, RetryPolicy};
 pub use reply::{MAX_MARKDOWN_BYTES, MarkdownTooLarge, TextReply};

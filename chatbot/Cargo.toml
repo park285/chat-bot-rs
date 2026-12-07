@@ -55,6 +55,7 @@ skrifa = { version = "0.50.0", default-features = false, features = ["std"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
 sqlitedb = { package = "iris-shared-sqlitedb", version = "0.2.0" }
+thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting", "parsing"] }
 tiny-skia = { version = "0.12.0", default-features = false, features = ["png-format", "simd", "std"] }
 tokio = { version = "1.54.1", features = ["macros", "net", "rt", "rt-multi-thread", "signal", "sync", "time"] }
@@ -64,6 +65,7 @@ url = { version = "2.5.9", default-features = false }
 uuid = { version = "1.29.3", default-features = false, features = ["std"] }
 workercontract = { package = "iris-shared-workercontract", version = "0.2.0" }
 yaml_serde = "0.10.7"
+zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 socket2 = "0.6.5"

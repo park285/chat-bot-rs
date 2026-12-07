@@ -6,26 +6,18 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use thiserror::Error;
 use tokio::time::Instant;
 
 use crate::bot::image::observed::escape_key_part;
 
 const MIN_SWEEP_LEN: usize = 64;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum LockError {
+    #[error("user lock key unavailable")]
     KeyUnavailable,
 }
-
-impl fmt::Display for LockError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::KeyUnavailable => formatter.write_str("user lock key unavailable"),
-        }
-    }
-}
-
-impl std::error::Error for LockError {}
 
 pub fn normalize_lock_key_part(raw: &str, fallback: &str) -> String {
     let trimmed = raw.trim();

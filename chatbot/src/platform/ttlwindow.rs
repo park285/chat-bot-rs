@@ -1,7 +1,6 @@
 #[cfg(test)]
 mod tests;
 
-use std::fmt;
 use std::time::Duration;
 
 use redis::RedisError;
@@ -43,25 +42,10 @@ impl ValkeyStore {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum Error {
-    Reserve(RedisError),
-    Release(RedisError),
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Reserve(_) => formatter.write_str("reserve ttl window"),
-            Self::Release(_) => formatter.write_str("release ttl window"),
-        }
-    }
-}
-
-impl std::error::Error for Error {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Reserve(source) | Self::Release(source) => Some(source),
-        }
-    }
+    #[error("reserve ttl window")]
+    Reserve(#[source] RedisError),
+    #[error("release ttl window")]
+    Release(#[source] RedisError),
 }

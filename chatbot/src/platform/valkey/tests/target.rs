@@ -185,7 +185,12 @@ fn ca_bundle_errors_surface_at_configuration_time() {
     ];
     for (path, want) in cases {
         let message = reason(with_ca("rediss://127.0.0.1:6379", &path));
-        assert!(message.contains(want), "{}: {message}", path.display());
+        assert!(
+            message.starts_with("invalid valkey connection configuration: ")
+                && message.contains(want),
+            "{}: {message}",
+            path.display()
+        );
     }
 }
 

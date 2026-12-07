@@ -141,7 +141,7 @@ impl<T: SessionTargets> SessionTargets for Console<T> {
     fn load_session_target(
         &self,
         target: &Target,
-    ) -> impl Future<Output = Result<Session, TargetError>> + Send {
+    ) -> impl Future<Output = Result<Option<Session>, TargetError>> + Send {
         self.sessions.load_session_target(target)
     }
 

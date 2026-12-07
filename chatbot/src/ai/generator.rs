@@ -1,5 +1,4 @@
 use std::error::Error;
-use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
@@ -55,9 +54,11 @@ pub trait VideoEstimator: Send + Sync {
     ) -> Estimating<'a>;
 }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
+#[error("generate completion")]
 pub struct GenerationError {
     pub result: Box<CompletionResult>,
+    #[source]
     source: Box<dyn Error + Send + Sync>,
 }
 
@@ -67,17 +68,5 @@ impl GenerationError {
             result: Box::new(result),
             source: Box::new(source),
         }
-    }
-}
-
-impl fmt::Display for GenerationError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("generate completion")
-    }
-}
-
-impl Error for GenerationError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        Some(self.source.as_ref())
     }
 }

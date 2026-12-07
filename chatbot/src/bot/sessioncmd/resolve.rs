@@ -15,7 +15,7 @@ impl<R: Runtime> Controller<R> {
     ) -> Result<(), Error> {
         let thread_id = [
             context.observed_thread_id.trim(),
-            context.session_thread_key(),
+            context.session_thread_key().unwrap_or_default(),
             context.chat_log_id.trim(),
         ]
         .into_iter()
@@ -35,12 +35,10 @@ impl<R: Runtime> Controller<R> {
         context: &mut MessageContext,
         mode: Mode,
     ) -> Result<(), Error> {
-        let thread_id = context.session_thread_key().to_owned();
-        if thread_id.is_empty() {
-            self.resolve_root(context, mode).await
-        } else {
-            self.resolve_thread(context, &thread_id, mode).await
-        }
+        let Some(thread_id) = context.session_thread_key().map(str::to_owned) else {
+            return self.resolve_root(context, mode).await;
+        };
+        self.resolve_thread(context, &thread_id, mode).await
     }
 
     async fn resolve_thread(

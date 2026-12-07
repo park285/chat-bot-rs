@@ -1,9 +1,9 @@
-use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Serialize;
+use thiserror::Error;
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 
@@ -58,16 +58,9 @@ pub trait StatusSource: Send + Sync {
 
 type Cached = Option<(Instant, DependencySnapshot)>;
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
+#[error("ready probe deadline exceeded")]
 struct Expired;
-
-impl fmt::Display for Expired {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("ready probe deadline exceeded")
-    }
-}
-
-impl std::error::Error for Expired {}
 
 pub struct Probed {
     pub valkey: Result<(), ProbeError>,

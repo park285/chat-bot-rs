@@ -38,10 +38,7 @@ where
     };
     match reporter.report().await {
         Ok(report) => {
-            let policy = ReplyPolicy {
-                failure_log: "send_hangang_reply_failed",
-                ..ReplyPolicy::default()
-            };
+            let policy = ReplyPolicy::new("send_hangang_reply_failed");
             replies.send_reply_with_policy(meta, &report, policy).await
         }
         Err(error) => {

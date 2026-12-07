@@ -16,7 +16,6 @@ use crate::bot::types::{
 };
 use crate::bot::userlock::LockGuard;
 use crate::platform::digest::log_ref;
-use crate::platform::errorchain::Chain;
 use crate::session::Session;
 
 use super::core::Handle;
@@ -87,42 +86,42 @@ impl<P: Ports> AuditTrail for Handle<P> {
 }
 
 fn target_context(target: &Target) -> MessageContext {
-    MessageContext {
-        room_id: target.room_id.clone(),
-        thread_id: target.thread_id.clone(),
-        user_id: target.user_id.clone(),
-        ..MessageContext::default()
-    }
+    MessageContext::with_scope(
+        target.room_id.as_str(),
+        target.thread_id_str(),
+        target.user_id.as_str(),
+    )
 }
 
-fn target_error(error: &sessioncmd::Error) -> TargetError {
+fn target_error(error: sessioncmd::Error) -> TargetError {
     match error {
         sessioncmd::Error::TargetBusy(_) => TargetError::Busy,
-        other => TargetError::Failed(Chain(other).to_string().into()),
+        other => TargetError::Failed(Box::new(other)),
     }
 }
 
 impl<P: Ports> SessionTargets for Handle<P> {
-    async fn load_session_target(&self, target: &Target) -> Result<Session, TargetError> {
+    async fn load_session_target(&self, target: &Target) -> Result<Option<Session>, TargetError> {
         let resolved = self
             .targets
             .snapshot_target(&target_context(target))
             .await
-            .map_err(|error| target_error(&error))?;
+            .map_err(target_error)?;
         if resolved.active_session_id.is_empty() {
-            return Ok(Session::default());
+            return Ok(None);
         }
         self.memory
             .load(&resolved.active_session_id)
             .await
-            .map_err(|error| TargetError::Failed(Chain(&error).to_string().into()))
+            .map(Some)
+            .map_err(|error| TargetError::Failed(Box::new(error)))
     }
 
     async fn reset_session_target(&self, target: &Target) -> Result<(), TargetError> {
         self.targets
             .reset_target(&target_context(target))
             .await
-            .map_err(|error| target_error(&error))
+            .map_err(target_error)
     }
 }
 

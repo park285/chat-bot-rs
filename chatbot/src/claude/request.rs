@@ -50,16 +50,9 @@ impl Effort {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("claude effort must be low, medium, high, xhigh, or max")]
 pub struct EffortError;
-
-impl fmt::Display for EffortError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("claude effort must be low, medium, high, xhigh, or max")
-    }
-}
-
-impl std::error::Error for EffortError {}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BuildError {

@@ -1,5 +1,4 @@
-use std::fmt;
-
+use thiserror::Error;
 use time::OffsetDateTime;
 
 use super::decimal::DecimalError;
@@ -9,117 +8,60 @@ use super::resolver::{AmbiguousError, CatalogFailure, ResolveError};
 use super::snapshot_model::InvalidSnapshot;
 use crate::integrations::tossinvest::{self, ErrorKind};
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum CandleError {
-    Provider(tossinvest::Error),
+    #[error("fetch daily candles")]
+    Provider(#[source] tossinvest::Error),
+    #[error("validate daily candle: candle currency differs from stock currency")]
     CurrencyMismatch,
-    Decimal(&'static str, DecimalError),
+    #[error("validate daily candle: parse candle {0}")]
+    Decimal(&'static str, #[source] DecimalError),
+    #[error("validate daily candle: candle volume is negative")]
     NegativeVolume,
+    #[error("validate daily candle: candle OHLC relation is invalid")]
     InvalidRange,
+    #[error("conflicting candle at {0}")]
     Conflict(OffsetDateTime),
+    #[error("candle pagination did not advance")]
     NotAdvancing,
+    #[error("candle pagination limit reached before history completed")]
     PageLimit,
+    #[error("stock data is insufficient: no daily candles")]
     Insufficient,
 }
 
-impl fmt::Display for CandleError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Provider(_) => formatter.write_str("fetch daily candles"),
-            Self::CurrencyMismatch => formatter
-                .write_str("validate daily candle: candle currency differs from stock currency"),
-            Self::Decimal(field, _) => {
-                write!(formatter, "validate daily candle: parse candle {field}")
-            }
-            Self::NegativeVolume => {
-                formatter.write_str("validate daily candle: candle volume is negative")
-            }
-            Self::InvalidRange => {
-                formatter.write_str("validate daily candle: candle OHLC relation is invalid")
-            }
-            Self::Conflict(at) => write!(formatter, "conflicting candle at {at}"),
-            Self::NotAdvancing => formatter.write_str("candle pagination did not advance"),
-            Self::PageLimit => {
-                formatter.write_str("candle pagination limit reached before history completed")
-            }
-            Self::Insufficient => {
-                formatter.write_str("stock data is insufficient: no daily candles")
-            }
-        }
-    }
-}
-
-impl std::error::Error for CandleError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Provider(error) => Some(error),
-            Self::Decimal(_, error) => Some(error),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum SnapshotError {
-    Resolve(ResolveError),
-    Stock(tossinvest::Error),
+    #[error("resolve stock query")]
+    Resolve(#[source] ResolveError),
+    #[error("load stock details")]
+    Stock(#[source] tossinvest::Error),
+    #[error("load stock details: stock is not found")]
     StockMissing,
-    Price(tossinvest::Error),
+    #[error("load current stock price")]
+    Price(#[source] tossinvest::Error),
+    #[error("load current stock price: current price is missing")]
     PriceMissing,
+    #[error("stock and price currencies differ")]
     CurrencyMismatch,
+    #[error("unsupported stock currency {0:?}")]
     UnsupportedCurrency(String),
+    #[error("price timestamp is missing")]
     PriceTimestampMissing,
-    Decimal(&'static str, DecimalError),
+    #[error("parse {0}")]
+    Decimal(&'static str, #[source] DecimalError),
+    #[error("shares outstanding is negative")]
     NegativeShares,
-    Candles(CandleError),
+    #[error("load stock candle history")]
+    Candles(#[source] CandleError),
+    #[error("load stock market state: unsupported stock market {0:?}")]
     UnsupportedMarket(String),
-    Calendar(tossinvest::Error),
-    Session(SessionError),
-    Invalid(InvalidSnapshot),
-}
-
-impl fmt::Display for SnapshotError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Resolve(_) => formatter.write_str("resolve stock query"),
-            Self::Stock(_) => formatter.write_str("load stock details"),
-            Self::StockMissing => formatter.write_str("load stock details: stock is not found"),
-            Self::Price(_) => formatter.write_str("load current stock price"),
-            Self::PriceMissing => {
-                formatter.write_str("load current stock price: current price is missing")
-            }
-            Self::CurrencyMismatch => formatter.write_str("stock and price currencies differ"),
-            Self::UnsupportedCurrency(currency) => {
-                write!(formatter, "unsupported stock currency {currency:?}")
-            }
-            Self::PriceTimestampMissing => formatter.write_str("price timestamp is missing"),
-            Self::Decimal(field, _) => write!(formatter, "parse {field}"),
-            Self::NegativeShares => formatter.write_str("shares outstanding is negative"),
-            Self::Candles(_) => formatter.write_str("load stock candle history"),
-            Self::UnsupportedMarket(market) => {
-                write!(
-                    formatter,
-                    "load stock market state: unsupported stock market {market:?}"
-                )
-            }
-            Self::Calendar(_) | Self::Session(_) => formatter.write_str("load stock market state"),
-            Self::Invalid(_) => formatter.write_str("validate stock snapshot"),
-        }
-    }
-}
-
-impl std::error::Error for SnapshotError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Resolve(error) => Some(error),
-            Self::Stock(error) | Self::Price(error) | Self::Calendar(error) => Some(error),
-            Self::Decimal(_, error) => Some(error),
-            Self::Candles(error) => Some(error),
-            Self::Session(error) => Some(error),
-            Self::Invalid(error) => Some(error),
-            _ => None,
-        }
-    }
+    #[error("load stock market state")]
+    Calendar(#[source] tossinvest::Error),
+    #[error("load stock market state")]
+    Session(#[source] SessionError),
+    #[error("validate stock snapshot")]
+    Invalid(#[source] InvalidSnapshot),
 }
 
 impl SnapshotError {
@@ -134,30 +76,14 @@ impl SnapshotError {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum GenerateError {
-    Snapshot(SnapshotError),
-    Render(RenderError),
-    RenderTask(tokio::task::JoinError),
-}
-
-impl fmt::Display for GenerateError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Snapshot(_) => formatter.write_str("build stock snapshot"),
-            Self::Render(_) | Self::RenderTask(_) => formatter.write_str("render stock cards"),
-        }
-    }
-}
-
-impl std::error::Error for GenerateError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Snapshot(error) => Some(error),
-            Self::Render(error) => Some(error),
-            Self::RenderTask(error) => Some(error),
-        }
-    }
+    #[error("build stock snapshot")]
+    Snapshot(#[source] SnapshotError),
+    #[error("render stock cards")]
+    Render(#[source] RenderError),
+    #[error("render stock cards")]
+    RenderTask(#[source] tokio::task::JoinError),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

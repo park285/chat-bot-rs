@@ -302,6 +302,7 @@ dependencies = [
  "skrifa",
  "socket2",
  "tempfile",
+ "thiserror",
  "time",
  "tiny-skia",
  "tokio",
@@ -310,6 +311,7 @@ dependencies = [
  "url",
  "uuid",
  "yaml_serde",
+ "zeroize",
 ]
 
 [[package]]

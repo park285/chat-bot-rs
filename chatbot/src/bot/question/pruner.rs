@@ -1,14 +1,12 @@
-use std::fmt;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use tokio::task::JoinHandle;
+use thiserror::Error;
+use tokio::task::{JoinError, JoinHandle};
 use tokio::time::{Instant, MissedTickBehavior, interval_at, timeout_at};
 use tokio_util::sync::CancellationToken;
 
 use super::prune::Retention;
-
-use crate::platform::errorchain::Chain;
 
 #[derive(Debug)]
 pub struct Pruner {
@@ -16,24 +14,13 @@ pub struct Pruner {
     task: JoinHandle<()>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Error)]
 pub enum StopError {
+    #[error("wait for question usage pruner: deadline expired")]
     Expired,
-    Failed(String),
+    #[error("question usage pruner failed")]
+    Failed(#[source] JoinError),
 }
-
-impl fmt::Display for StopError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Expired => {
-                formatter.write_str("wait for question usage pruner: deadline expired")
-            }
-            Self::Failed(reason) => write!(formatter, "question usage pruner failed: {reason}"),
-        }
-    }
-}
-
-impl std::error::Error for StopError {}
 
 impl Pruner {
     pub fn start(retention: Arc<Retention>) -> Self {
@@ -50,7 +37,7 @@ impl Pruner {
         self.cancel.cancel();
         match timeout_at(deadline, &mut self.task).await {
             Ok(Ok(())) => Ok(()),
-            Ok(Err(error)) => Err(StopError::Failed(Chain(&error).to_string())),
+            Ok(Err(error)) => Err(StopError::Failed(error)),
             Err(_) => {
                 self.task.abort();
                 Err(StopError::Expired)

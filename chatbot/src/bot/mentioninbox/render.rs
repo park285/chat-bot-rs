@@ -1,7 +1,9 @@
 use std::collections::HashMap;
-use std::fmt::{self, Write as _};
+use std::fmt::Write as _;
 use std::hash::BuildHasher;
 use std::time::{Duration, SystemTime};
+
+use thiserror::Error;
 
 use super::link::{LinkError, SourceLink};
 use super::{Claim, Item, MAX_CLAIM_ITEMS, MAX_MARKDOWN_CHARS};
@@ -14,38 +16,19 @@ const MARKDOWN_SPECIAL: &[char] = &[
     '\\', '`', '*', '_', '{', '}', '[', ']', '(', ')', '#', '+', '-', '.', '!', '|', '>', '~', '=',
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum RenderError {
+    #[error("mention digest requires at least one item")]
     NoItems,
+    #[error("mention digest item count {} exceeds limit {}", .0, MAX_CLAIM_ITEMS)]
     TooManyItems(usize),
-    Link(LinkError),
+    #[error("build mention source link")]
+    Link(#[source] LinkError),
+    #[error(
+        "mention digest body exceeds {} Unicode code points",
+        MAX_MARKDOWN_CHARS
+    )]
     TooLong,
-}
-
-impl fmt::Display for RenderError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NoItems => formatter.write_str("mention digest requires at least one item"),
-            Self::TooManyItems(count) => write!(
-                formatter,
-                "mention digest item count {count} exceeds limit {MAX_CLAIM_ITEMS}"
-            ),
-            Self::Link(_) => formatter.write_str("build mention source link"),
-            Self::TooLong => write!(
-                formatter,
-                "mention digest body exceeds {MAX_MARKDOWN_CHARS} Unicode code points"
-            ),
-        }
-    }
-}
-
-impl std::error::Error for RenderError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Link(source) => Some(source),
-            _ => None,
-        }
-    }
 }
 
 pub fn render_digest<S: BuildHasher>(

@@ -1,30 +1,18 @@
-use std::fmt;
-
 use iris_client::{
     ImageOptions, MediaContentType, MentionUserId, ReplyMention, ReplyMeta, TextOptions,
 };
+use thiserror::Error;
 
 use crate::bot::types::{MarkdownReplyCommand, MentionTarget, ReplyCommand};
 use crate::platform::plaintext::render_plain_after_mention;
 
 pub const MAX_MARKDOWN_BYTES: usize = 64 * 1024;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[error("markdown reply is {} bytes; the limit is {}", self.bytes, MAX_MARKDOWN_BYTES)]
 pub struct MarkdownTooLarge {
     pub bytes: usize,
 }
-
-impl fmt::Display for MarkdownTooLarge {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "markdown reply is {} bytes; the limit is {MAX_MARKDOWN_BYTES}",
-            self.bytes
-        )
-    }
-}
-
-impl std::error::Error for MarkdownTooLarge {}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextReply {

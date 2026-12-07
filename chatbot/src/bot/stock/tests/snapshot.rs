@@ -436,8 +436,8 @@ fn provider_class(kind: ErrorKind, status: StatusCode) -> (&'static str, &'stati
         operation: "stocks",
         kind,
         status,
-        code: String::new(),
-        request_id: String::new(),
+        code: None,
+        request_id: None,
         retry_after: StdDuration::ZERO,
     };
     let failure = GenerateError::Snapshot(SnapshotError::Stock(tossinvest::Error::Api(api)));

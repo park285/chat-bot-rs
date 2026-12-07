@@ -1,5 +1,6 @@
 use std::fmt;
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
 use iris_client::{
@@ -8,8 +9,6 @@ use iris_client::{
     HTTP_ERROR_CODE_CLIENT_REQUEST_ID_PAYLOAD_MISMATCH, HttpError, ReplyAcceptedResponse,
     ReplyMeta, ReplyPayload, ReplyStatusSnapshot,
 };
-
-use crate::platform::errorchain::Chain;
 
 pub trait ReplyTransport: Sync {
     fn send(
@@ -83,16 +82,22 @@ pub struct FailureClass {
 }
 
 #[derive(Clone, Debug)]
+enum TransportCause {
+    Message(String),
+    Client(Arc<iris_client::Error>),
+}
+
+#[derive(Clone, Debug)]
 pub struct TransportError {
     class: FailureClass,
-    message: String,
+    cause: TransportCause,
 }
 
 impl TransportError {
     pub fn new(class: FailureClass, message: impl Into<String>) -> Self {
         Self {
             class,
-            message: message.into(),
+            cause: TransportCause::Message(message.into()),
         }
     }
 
@@ -130,14 +135,27 @@ impl From<iris_client::Error> for TransportError {
                 .and_then(HttpError::retry_after)
                 .unwrap_or_default(),
         };
-        Self::new(class, Chain(&error).to_string())
+        Self {
+            class,
+            cause: TransportCause::Client(Arc::new(error)),
+        }
     }
 }
 
 impl fmt::Display for TransportError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.message)
+        match &self.cause {
+            TransportCause::Message(message) => formatter.write_str(message),
+            TransportCause::Client(error) => error.fmt(formatter),
+        }
     }
 }
 
-impl std::error::Error for TransportError {}
+impl std::error::Error for TransportError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match &self.cause {
+            TransportCause::Message(_) => None,
+            TransportCause::Client(error) => error.source(),
+        }
+    }
+}

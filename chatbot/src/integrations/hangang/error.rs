@@ -5,28 +5,12 @@ use reqwest::StatusCode;
 
 use super::MAX_RESPONSE_BYTES;
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum ClientError {
+    #[error("hangang client timeout must be > 0")]
     Timeout,
-    Http(reqwest::Error),
-}
-
-impl fmt::Display for ClientError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Timeout => formatter.write_str("hangang client timeout must be > 0"),
-            Self::Http(_) => formatter.write_str("build hangang http client"),
-        }
-    }
-}
-
-impl std::error::Error for ClientError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Http(error) => Some(error),
-            Self::Timeout => None,
-        }
-    }
+    #[error("build hangang http client")]
+    Http(#[source] reqwest::Error),
 }
 
 #[derive(Debug)]
@@ -87,45 +71,16 @@ impl std::error::Error for FetchError {
     }
 }
 
-#[derive(Debug)]
-pub struct ReportError(pub FetchError);
+#[derive(Debug, thiserror::Error)]
+#[error("fetch hangang report")]
+pub struct ReportError(#[source] pub FetchError);
 
-impl fmt::Display for ReportError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("fetch hangang report")
-    }
-}
-
-impl std::error::Error for ReportError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.0)
-    }
-}
-
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum CommentsError {
-    Read(io::Error),
-    Decode(yaml_serde::Error),
-    LoadPath(yaml_serde::Error),
-}
-
-impl fmt::Display for CommentsError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Read(_) => formatter.write_str("read hangang comments file"),
-            Self::Decode(_) => formatter.write_str("unmarshal hangang comments"),
-            Self::LoadPath(_) => {
-                formatter.write_str("load hangang comments from path: unmarshal hangang comments")
-            }
-        }
-    }
-}
-
-impl std::error::Error for CommentsError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Read(error) => Some(error),
-            Self::Decode(error) | Self::LoadPath(error) => Some(error),
-        }
-    }
+    #[error("read hangang comments file")]
+    Read(#[source] io::Error),
+    #[error("unmarshal hangang comments")]
+    Decode(#[source] yaml_serde::Error),
+    #[error("load hangang comments from path: unmarshal hangang comments")]
+    LoadPath(#[source] yaml_serde::Error),
 }

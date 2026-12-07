@@ -1,22 +1,31 @@
-use std::error::Error as StdError;
-use std::fmt;
-
 use sqlitedb::WriteError;
 use sqlitedb::rusqlite;
+use thiserror::Error as DeriveError;
 
-#[derive(Debug)]
+#[derive(Debug, DeriveError)]
 pub enum Error {
+    #[error("image quota unavailable")]
     Unavailable,
+    #[error("image quota exceeded: used {used} of {limit}")]
     Exceeded { used: i64, limit: i64 },
+    #[error("draw operation claim lost")]
     ClaimLost,
+    #[error("draw operation identity and lease are required")]
     MissingIdentity,
+    #[error("draw operation owner mismatch")]
     OwnerMismatch,
+    #[error("draw operation target changed")]
     TargetChanged,
+    #[error("generate draw claim token")]
     Token,
-    Sql(&'static str, rusqlite::Error),
-    Store(sqlitedb::Error),
+    #[error("{0}")]
+    Sql(&'static str, #[source] rusqlite::Error),
+    #[error("image quota state database")]
+    Store(#[from] sqlitedb::Error),
+    #[error("image quota write deadline exceeded")]
     Expired,
-    CommitUnknown(rusqlite::Error),
+    #[error("image quota commit outcome unknown")]
+    CommitUnknown(#[source] rusqlite::Error),
 }
 
 impl Error {
@@ -36,51 +45,6 @@ impl Error {
             WriteError::NotStarted(source) | WriteError::RolledBack(source) => Self::Store(source),
             WriteError::Aborted(source) => source,
             WriteError::CommitUnknown(source) => Self::CommitUnknown(source),
-        }
-    }
-}
-
-impl From<sqlitedb::Error> for Error {
-    fn from(source: sqlitedb::Error) -> Self {
-        Self::Store(source)
-    }
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Unavailable => formatter.write_str("image quota unavailable"),
-            Self::Exceeded { used, limit } => {
-                write!(formatter, "image quota exceeded: used {used} of {limit}")
-            }
-            Self::ClaimLost => formatter.write_str("draw operation claim lost"),
-            Self::MissingIdentity => {
-                formatter.write_str("draw operation identity and lease are required")
-            }
-            Self::OwnerMismatch => formatter.write_str("draw operation owner mismatch"),
-            Self::TargetChanged => formatter.write_str("draw operation target changed"),
-            Self::Token => formatter.write_str("generate draw claim token"),
-            Self::Sql(action, _) => write!(formatter, "{action}"),
-            Self::Store(_) => formatter.write_str("image quota state database"),
-            Self::Expired => formatter.write_str("image quota write deadline exceeded"),
-            Self::CommitUnknown(_) => formatter.write_str("image quota commit outcome unknown"),
-        }
-    }
-}
-
-impl StdError for Error {
-    fn source(&self) -> Option<&(dyn StdError + 'static)> {
-        match self {
-            Self::Sql(_, source) | Self::CommitUnknown(source) => Some(source),
-            Self::Store(source) => Some(source),
-            Self::Unavailable
-            | Self::Exceeded { .. }
-            | Self::ClaimLost
-            | Self::MissingIdentity
-            | Self::OwnerMismatch
-            | Self::TargetChanged
-            | Self::Token
-            | Self::Expired => None,
         }
     }
 }

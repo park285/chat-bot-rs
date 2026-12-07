@@ -1,15 +1,17 @@
-use std::error::Error as StdError;
-use std::fmt;
-
 use sqlitedb::WriteError;
 use sqlitedb::rusqlite;
+use thiserror::Error as DeriveError;
 
-#[derive(Debug)]
+#[derive(Debug, DeriveError)]
 pub enum Error {
+    #[error("user id is required")]
     MissingUserId,
-    Unavailable(sqlitedb::Error),
-    Sql(&'static str, rusqlite::Error),
-    CommitUnknown(rusqlite::Error),
+    #[error("user preference store unavailable")]
+    Unavailable(#[from] sqlitedb::Error),
+    #[error("{0}")]
+    Sql(&'static str, #[source] rusqlite::Error),
+    #[error("user preference commit outcome unknown")]
+    CommitUnknown(#[source] rusqlite::Error),
 }
 
 impl Error {
@@ -26,32 +28,5 @@ impl Error {
 
     pub(super) fn sql(action: &'static str) -> impl FnOnce(rusqlite::Error) -> Self {
         move |source| Self::Sql(action, source)
-    }
-}
-
-impl From<sqlitedb::Error> for Error {
-    fn from(source: sqlitedb::Error) -> Self {
-        Self::Unavailable(source)
-    }
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::MissingUserId => formatter.write_str("user id is required"),
-            Self::Unavailable(_) => formatter.write_str("user preference store unavailable"),
-            Self::Sql(action, _) => formatter.write_str(action),
-            Self::CommitUnknown(_) => formatter.write_str("user preference commit outcome unknown"),
-        }
-    }
-}
-
-impl StdError for Error {
-    fn source(&self) -> Option<&(dyn StdError + 'static)> {
-        match self {
-            Self::MissingUserId => None,
-            Self::Unavailable(source) => Some(source),
-            Self::Sql(_, source) | Self::CommitUnknown(source) => Some(source),
-        }
     }
 }

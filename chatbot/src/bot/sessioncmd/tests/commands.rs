@@ -3,7 +3,7 @@ use sqlitedb::rusqlite::types::Value;
 use super::{Fixture, LIMITS, ROOM, USER, context, fail_trigger};
 use crate::bot::sessioncmd::Limits;
 use crate::bot::types::LockScope;
-use crate::session::{SessionOwner, ThreadResolutionSource, validate_session_id};
+use crate::session::{SessionId, SessionOwner, ThreadResolutionSource};
 use crate::tests::support::text;
 
 const PINNED: &str = "SELECT pinned FROM session_metadata WHERE session_id = ?1";
@@ -193,7 +193,7 @@ async fn new_session_is_created_and_activated() {
     let mut message = context(" thread1 ");
     fixture.controller.create(&mut message).await;
     assert_eq!(fixture.replies(), ["new 1"]);
-    assert!(validate_session_id(&message.active_session_id));
+    assert!(SessionId::is_valid(&message.active_session_id));
     assert_eq!(message.session_origin_thread_id.as_deref(), Some("thread1"));
     let active = fixture.active().await;
     assert_eq!(active.as_deref(), Some(message.active_session_id.as_str()));

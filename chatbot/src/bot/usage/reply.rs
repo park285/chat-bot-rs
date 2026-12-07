@@ -49,7 +49,8 @@ impl Tokens {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(test, derive(Default))]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Answer {
     pub storage_text: String,
     pub artifact: Option<Prepared>,
@@ -192,22 +193,24 @@ impl Reply {
     }
 
     pub(super) fn columns(&self) -> Result<Columns, Error> {
-        let empty = Answer::default();
-        let answer = self.content.answer().unwrap_or(&empty);
-        let artifact = answer.artifact.as_ref();
+        let answer = self.content.answer();
+        let artifact = answer.and_then(|answer| answer.artifact.as_ref());
+        let tokens = answer.map_or_else(Tokens::default, |answer| answer.tokens);
         Ok(Columns {
             kind: self.content.kind(),
-            storage_text: answer.storage_text.clone(),
+            storage_text: answer.map_or_else(String::new, |answer| answer.storage_text.clone()),
             artifact_format: artifact.map_or("", |prepared| prepared.format().as_str()),
             artifact_file_name: artifact
                 .map_or_else(String::new, |prepared| prepared.file_name().to_owned()),
             artifact_content_type: artifact.map_or("", Prepared::content_type),
             artifact_content: artifact
                 .map_or_else(Vec::new, |prepared| prepared.content().to_vec()),
-            tokens: answer.tokens.columns()?,
-            model: answer.model.clone(),
-            active_session_id: answer.active_session_id.clone(),
-            session_thread_id: answer.session_thread_id.clone(),
+            tokens: tokens.columns()?,
+            model: answer.map_or_else(String::new, |answer| answer.model.clone()),
+            active_session_id: answer
+                .map_or_else(String::new, |answer| answer.active_session_id.clone()),
+            session_thread_id: answer
+                .map_or_else(String::new, |answer| answer.session_thread_id.clone()),
         })
     }
 }

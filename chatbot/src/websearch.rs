@@ -6,9 +6,10 @@ mod tests;
 
 use std::collections::HashMap;
 use std::error::Error;
-use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
+
+use thiserror::Error as DeriveError;
 
 use tokio::time::Instant;
 
@@ -63,22 +64,12 @@ impl Grounding {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, DeriveError)]
+#[error("ground web search")]
 pub struct GroundingError {
     pub search_requests: i64,
+    #[source]
     pub source: Box<dyn Error + Send + Sync>,
-}
-
-impl fmt::Display for GroundingError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("ground web search")
-    }
-}
-
-impl Error for GroundingError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        Some(self.source.as_ref())
-    }
 }
 
 pub type GroundingFuture<'a> =

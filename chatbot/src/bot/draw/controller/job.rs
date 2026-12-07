@@ -240,12 +240,15 @@ impl<R: Runtime> Controller<R> {
             return Finish::unknown();
         }
         self.runtime.send_mention(meta).await;
-        let (thread_id, _) = meta.outbound_thread();
+        let thread_id = meta
+            .outbound_thread()
+            .map_or("", |thread| thread.thread_id_str());
         let command = ImageReplyCommand {
             room_id: meta.room_id.clone(),
             image_data: delivery.image.image.data.clone(),
             mime_type: delivery.image.image.mime_type.clone(),
-            client_request_id: draw_image_client_request_id(meta, DELIVERY_REQUEST),
+            client_request_id: draw_image_client_request_id(meta, DELIVERY_REQUEST)
+                .unwrap_or_default(),
             thread_id: thread_id.to_owned(),
         };
         if let Err(error) = self.runtime.send_image_reply(command).await {

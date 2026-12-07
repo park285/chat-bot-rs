@@ -8,8 +8,6 @@ use super::font::{Clip, Fonts};
 use super::scene::{Bounds, Op, Point, Rgba, TextRun};
 use super::text::Line;
 
-use crate::platform::errorchain::Chain;
-
 const DASH: [f32; 2] = [4.0, 4.0];
 
 fn paint(color: Rgba, anti_alias: bool) -> Paint<'static> {
@@ -45,7 +43,7 @@ pub(super) fn encode(fonts: &Fonts, ops: &[Op]) -> Result<Vec<u8>, RenderError> 
     }
     pixmap
         .encode_png()
-        .map_err(|error| RenderError::Encode(Chain(&error).to_string()))
+        .map_err(|error| RenderError::Encode(Box::new(error)))
 }
 
 fn draw(pixmap: &mut Pixmap, fonts: &Fonts, op: &Op) -> Result<(), RenderError> {

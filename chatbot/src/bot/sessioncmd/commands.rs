@@ -6,7 +6,7 @@ use sqlitedb::WriteOptions;
 use super::transaction::{self, NewSession};
 use super::{COMMAND_LOCK_TIMEOUT, Controller, Error, Runtime, owner, with_session};
 use crate::bot::types::{LockScope, MessageContext};
-use crate::session::{SessionError, SessionMetadata, ThreadBinding, new_session_id};
+use crate::session::{SessionError, SessionId, SessionMetadata, ThreadBinding};
 
 pub(super) const UNAVAILABLE: &str = "bot.session.errors.unavailable";
 pub(super) const UNAVAILABLE_LOG: &str = "send_session_unavailable_message_failed";
@@ -212,7 +212,9 @@ impl<R: Runtime> Controller<R> {
             room_id: context.room_id.clone(),
             user_id: context.user_id.clone(),
             thread_id,
-            session_id: new_session_id().map_err(Error::SessionId)?,
+            session_id: SessionId::generate()
+                .map_err(Error::SessionId)?
+                .into_inner(),
             max_count: self.limits.max_count,
         };
         let catalog = Arc::clone(&self.stores.catalog);

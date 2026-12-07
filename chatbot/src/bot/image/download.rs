@@ -1,5 +1,4 @@
-use std::fmt;
-
+use thiserror::Error;
 use tokio::time::{Instant, timeout_at};
 
 use super::route::Sources;
@@ -35,13 +34,19 @@ impl SourceKind {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum Failure {
-    Url(DownloadError<ContentTypeError>),
-    Media(MediaError),
+    #[error("download image source URL")]
+    Url(#[source] DownloadError<ContentTypeError>),
+    #[error("assemble image source")]
+    Media(#[source] MediaError),
+    #[error("file analysis unsupported")]
     FileUnsupported,
+    #[error("referenced images exceed cumulative byte limit")]
     TooLarge,
+    #[error("image download returned no data")]
     Empty,
+    #[error("image download phase deadline exceeded")]
     Expired,
 }
 
@@ -54,29 +59,6 @@ impl Failure {
             Self::TooLarge => "size",
             Self::Empty => "incomplete",
             Self::Expired => "timeout",
-        }
-    }
-}
-
-impl fmt::Display for Failure {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Url(_) => formatter.write_str("download image source URL"),
-            Self::Media(_) => formatter.write_str("assemble image source"),
-            Self::FileUnsupported => formatter.write_str("file analysis unsupported"),
-            Self::TooLarge => formatter.write_str("referenced images exceed cumulative byte limit"),
-            Self::Empty => formatter.write_str("image download returned no data"),
-            Self::Expired => formatter.write_str("image download phase deadline exceeded"),
-        }
-    }
-}
-
-impl std::error::Error for Failure {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Url(error) => Some(error),
-            Self::Media(error) => Some(error),
-            Self::FileUnsupported | Self::TooLarge | Self::Empty | Self::Expired => None,
         }
     }
 }

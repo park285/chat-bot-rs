@@ -1,76 +1,39 @@
 #[cfg(test)]
 mod tests;
 
-use std::fmt;
-
+use thiserror::Error;
 use url::{Host, ParseError, Url};
 
 const AUTHORITY_END: [char; 4] = ['/', '\\', '?', '#'];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum Rejection {
+    #[error(
+        "URL contains whitespace, control characters or backslashes that parsing would rewrite"
+    )]
     Repairable,
+    #[error("invalid URL escape")]
     InvalidEscape,
+    #[error("URL host must not be percent-encoded")]
     EncodedHost,
+    #[error("URL host must be written as the parser reads it")]
     RewrittenHost,
+    #[error("URL path must not contain dot segments")]
     DotSegment,
-    Parse(ParseError),
+    #[error("parse URL")]
+    Parse(#[source] ParseError),
 }
 
-impl fmt::Display for Rejection {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Repairable => formatter.write_str(
-                "URL contains whitespace, control characters or backslashes that parsing would rewrite",
-            ),
-            Self::InvalidEscape => formatter.write_str("invalid URL escape"),
-            Self::EncodedHost => formatter.write_str("URL host must not be percent-encoded"),
-            Self::RewrittenHost => formatter.write_str("URL host must be written as the parser reads it"),
-            Self::DotSegment => formatter.write_str("URL path must not contain dot segments"),
-            Self::Parse(_) => formatter.write_str("parse URL"),
-        }
-    }
-}
-
-impl std::error::Error for Rejection {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Parse(source) => Some(source),
-            Self::Repairable
-            | Self::InvalidEscape
-            | Self::EncodedHost
-            | Self::RewrittenHost
-            | Self::DotSegment => None,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum EndpointError {
-    Rejected(Rejection),
+    #[error("validate URL")]
+    Rejected(#[source] Rejection),
+    #[error("URL must be an absolute http(s) URL with a host")]
     NotHttp,
+    #[error("URL must not carry credentials")]
     Credentials,
+    #[error("URL must not carry a query or fragment")]
     QueryOrFragment,
-}
-
-impl fmt::Display for EndpointError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Rejected(_) => formatter.write_str("validate URL"),
-            Self::NotHttp => formatter.write_str("URL must be an absolute http(s) URL with a host"),
-            Self::Credentials => formatter.write_str("URL must not carry credentials"),
-            Self::QueryOrFragment => formatter.write_str("URL must not carry a query or fragment"),
-        }
-    }
-}
-
-impl std::error::Error for EndpointError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Rejected(source) => Some(source),
-            Self::NotHttp | Self::Credentials | Self::QueryOrFragment => None,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

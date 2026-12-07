@@ -162,10 +162,7 @@ impl<P: Ports> Service<P> {
     }
 
     async fn context_id(&self, meta: &MessageContext, value: &str, failure_log: &'static str) {
-        let policy = ReplyPolicy {
-            failure_log,
-            ..ReplyPolicy::default()
-        };
+        let policy = ReplyPolicy::new(failure_log);
         self.handle
             .replies
             .send_reply_with_policy(meta, context_id_reply(meta, value), policy)

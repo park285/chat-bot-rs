@@ -300,7 +300,8 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
         completion: &CompletionResult,
     ) -> Staging {
         let model =
-            resolve_stored_model([self.settings.chat_model.as_str(), completion.model.as_str()]);
+            resolve_stored_model([self.settings.chat_model.as_str(), completion.model.as_str()])
+                .unwrap_or_default();
         Staging {
             reply_text: output.reply_text,
             content: Content::Answer(Box::new(Answer {
@@ -309,7 +310,7 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
                 tokens: tokens(completion.usage),
                 model: model.to_owned(),
                 active_session_id: context.active_session_id.clone(),
-                session_thread_id: context.session_thread_key().to_owned(),
+                session_thread_id: context.session_thread_key().unwrap_or_default().to_owned(),
             })),
         }
     }

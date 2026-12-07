@@ -1,10 +1,10 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use super::error::StageError;
 use crate::bot::{persona, skill};
 use crate::config;
 use crate::messages::Catalog;
-use crate::platform::errorchain::Chain;
 use crate::prompt::Store;
 
 const MESSAGE_KEYS: &[&str] = &[
@@ -115,13 +115,13 @@ pub struct Assets {
 }
 
 impl Assets {
-    pub(super) fn load(paths: &config::Assets) -> Result<Self, String> {
+    pub(super) fn load(paths: &config::Assets) -> Result<Self, StageError> {
         let (messages, prompts) =
-            stores(paths).map_err(|error| format!("load bot stores: {error}"))?;
+            stores(paths).map_err(|error| StageError::wrap("load bot stores", error))?;
         let personas = personas(&paths.personas, &prompts)
-            .map_err(|error| format!("load persona registry: {error}"))?;
-        let skills =
-            skills(&paths.skills_dir).map_err(|error| format!("load skill registry: {error}"))?;
+            .map_err(|error| StageError::wrap("load persona registry", error))?;
+        let skills = skills(&paths.skills_dir)
+            .map_err(|error| StageError::wrap("load skill registry", error))?;
         Ok(Self {
             messages: Arc::new(messages),
             prompts: Arc::new(prompts),
@@ -131,73 +131,64 @@ impl Assets {
     }
 }
 
-fn stores(paths: &config::Assets) -> Result<(Catalog, Store), String> {
+fn stores(paths: &config::Assets) -> Result<(Catalog, Store), StageError> {
     let messages = Catalog::from_path(&paths.messages.to_string_lossy())
-        .map_err(|error| format!("load messages: {error}", error = Chain(&error)))?;
+        .map_err(|error| StageError::wrap("load messages", error))?;
     messages
         .require(MESSAGE_KEYS)
-        .map_err(|error| format!("require bot messages: {error}", error = Chain(&error)))?;
+        .map_err(|error| StageError::wrap("require bot messages", error))?;
     let prompts = Store::from_path(&paths.prompts)
-        .map_err(|error| format!("load prompts: {error}", error = Chain(&error)))?;
+        .map_err(|error| StageError::wrap("load prompts", error))?;
     require_prompts(&prompts)?;
     Ok((messages, prompts))
 }
 
-pub(super) fn require_prompts(prompts: &Store) -> Result<(), String> {
+pub(super) fn require_prompts(prompts: &Store) -> Result<(), StageError> {
     prompts
         .require_instructions(STATIC_PROMPTS)
-        .map_err(|error| format!("require static bot prompts: {error}", error = Chain(&error)))?;
-    prompts.require(DYNAMIC_PROMPTS).map_err(|error| {
-        format!(
-            "require dynamic bot prompts: {error}",
-            error = Chain(&error)
-        )
-    })?;
+        .map_err(|error| StageError::wrap("require static bot prompts", error))?;
+    prompts
+        .require(DYNAMIC_PROMPTS)
+        .map_err(|error| StageError::wrap("require dynamic bot prompts", error))?;
     prompts.require(GUIDANCE_PROMPTS).map_err(|error| {
-        format!(
-            "require answer guidance prompts: require answer guidance prompts: {error}",
-            error = Chain(&error)
+        StageError::wrap(
+            "require answer guidance prompts",
+            StageError::wrap("require answer guidance prompts", error),
         )
     })?;
     prompts
         .require_instructions(&[IMAGE_SYSTEM])
         .map_err(|error| {
-            format!(
-                "require image generation prompts: require image generation system prompt: {error}",
-                error = Chain(&error)
+            StageError::wrap(
+                "require image generation prompts",
+                StageError::wrap("require image generation system prompt", error),
             )
         })?;
     prompts
         .require_variables(IMAGE_REFRESH, IMAGE_REFRESH_VARIABLES)
         .map_err(|error| {
-            format!(
-                "require image generation prompts: require image refresh prompt: {error}",
-                error = Chain(&error)
+            StageError::wrap(
+                "require image generation prompts",
+                StageError::wrap("require image refresh prompt", error),
             )
         })
 }
 
-fn personas(path: &Path, prompts: &Store) -> Result<Store, String> {
-    let store = Store::from_path(path)
-        .map_err(|error| format!("load personas: {error}", error = Chain(&error)))?;
-    let developer = prompts.instruction(STRUCTURED_DEVELOPER).map_err(|error| {
-        format!(
-            "read bot structured developer prompt: {error}",
-            error = Chain(&error)
-        )
-    })?;
+fn personas(path: &Path, prompts: &Store) -> Result<Store, StageError> {
+    let store = Store::from_path(path).map_err(|error| StageError::wrap("load personas", error))?;
+    let developer = prompts
+        .instruction(STRUCTURED_DEVELOPER)
+        .map_err(|error| StageError::wrap("read bot structured developer prompt", error))?;
     persona::Registry::new(&store, &developer)
-        .map_err(|error| format!("build persona registry: {error}", error = Chain(&error)))?;
+        .map_err(|error| StageError::wrap("build persona registry", error))?;
     Ok(store)
 }
 
-fn skills(dir: &Path) -> Result<skill::Registry, String> {
+fn skills(dir: &Path) -> Result<skill::Registry, StageError> {
     let raw = dir.to_string_lossy();
     if raw.trim().is_empty() {
-        return skill::Registry::new(Vec::new()).map_err(|error| {
-            format!("build empty skill registry: {error}", error = Chain(&error))
-        });
+        return skill::Registry::new(Vec::new())
+            .map_err(|error| StageError::wrap("build empty skill registry", error));
     }
-    skill::Registry::load_dir(&raw)
-        .map_err(|error| format!("load skill directory: {error}", error = Chain(&error)))
+    skill::Registry::load_dir(&raw).map_err(|error| StageError::wrap("load skill directory", error))
 }

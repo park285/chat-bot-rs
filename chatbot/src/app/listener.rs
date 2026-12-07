@@ -1,7 +1,7 @@
 use std::convert::Infallible;
+use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
-use std::{fmt, io};
 
 use http::request::Parts;
 use http::{Request, Response};
@@ -10,6 +10,7 @@ use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
+use thiserror::Error;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -48,28 +49,12 @@ pub(super) async fn bind(listen: &str) -> io::Result<TcpListener> {
     TcpListener::bind(address::resolve(listen)?).await
 }
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub(super) enum ShutdownError {
-    Accept(tokio::task::JoinError),
+    #[error("shutdown metrics server")]
+    Accept(#[source] tokio::task::JoinError),
+    #[error("shutdown metrics server: deadline exceeded")]
     Deadline,
-}
-
-impl fmt::Display for ShutdownError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Accept(_) => formatter.write_str("shutdown metrics server"),
-            Self::Deadline => formatter.write_str("shutdown metrics server: deadline exceeded"),
-        }
-    }
-}
-
-impl std::error::Error for ShutdownError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Accept(error) => Some(error),
-            Self::Deadline => None,
-        }
-    }
 }
 
 pub(super) struct Listening {

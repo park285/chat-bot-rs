@@ -8,10 +8,11 @@ mod route;
 #[cfg(test)]
 mod tests;
 
-use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
+
+use thiserror::Error;
 
 pub use download::{Failure, SourceKind};
 pub use route::{Incoming, Intent, Origin, Sources, url_sources};
@@ -99,20 +100,11 @@ pub struct Settings {
     pub lock_timeout: Duration,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum SetupError {
+    #[error("image {0} must be positive")]
     Timeout(&'static str),
 }
-
-impl fmt::Display for SetupError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Timeout(name) => write!(formatter, "image {name} must be positive"),
-        }
-    }
-}
-
-impl std::error::Error for SetupError {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Notice {

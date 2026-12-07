@@ -1,5 +1,6 @@
 use iris_client::RoomEventRecord;
 use serde::Deserialize;
+use thiserror::Error;
 
 use crate::platform::jsonstrict::{self, JsonObject};
 use crate::platform::plaintext;
@@ -82,22 +83,11 @@ impl KstClock {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[error("room event {event_id}: room event createdAtMs is missing")]
 pub struct MissingEventTime {
     pub event_id: i64,
 }
-
-impl std::fmt::Display for MissingEventTime {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            formatter,
-            "room event {}: room event createdAtMs is missing",
-            self.event_id
-        )
-    }
-}
-
-impl std::error::Error for MissingEventTime {}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Tally {

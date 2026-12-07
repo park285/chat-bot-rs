@@ -1,63 +1,39 @@
 use std::fmt;
 use std::io;
 
+use thiserror::Error as DeriveError;
+
 use super::{
     FILE_NAME, MAX_DEVELOPER_PROMPT_BYTES, MAX_SKILL_COUNT, MAX_SKILL_DESCRIPTION_BYTES,
     MAX_SKILL_FILE_BYTES, MAX_SKILL_INSTRUCTION_BYTES, MAX_SKILL_NAME_BYTES,
 };
 
-#[derive(Debug)]
+#[derive(Debug, DeriveError)]
 pub enum Error {
+    #[error("skill directory is required")]
     DirectoryRequired,
-    StatDirectory(io::Error),
+    #[error("stat skill directory")]
+    StatDirectory(#[source] io::Error),
+    #[error("skill directory {0:?} must not be a symlink")]
     DirectorySymlink(String),
+    #[error("skill path {0:?} is not a directory")]
     NotDirectory(String),
-    ReadDirectory(io::Error),
+    #[error("read skill directory")]
+    ReadDirectory(#[source] io::Error),
+    #[error("skill entry {0:?} must not be a symlink")]
     EntrySymlink(String),
+    #[error("skill directory contains unexpected file {0:?}")]
     UnexpectedFile(String),
+    #[error("skill directory exceeds the maximum of {} skills", MAX_SKILL_COUNT)]
     TooManyInDirectory,
-    Load { skill: String, source: FileError },
-    Build(RegistryError),
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::DirectoryRequired => formatter.write_str("skill directory is required"),
-            Self::StatDirectory(_) => formatter.write_str("stat skill directory"),
-            Self::DirectorySymlink(dir) => {
-                write!(formatter, "skill directory {dir:?} must not be a symlink")
-            }
-            Self::NotDirectory(dir) => write!(formatter, "skill path {dir:?} is not a directory"),
-            Self::ReadDirectory(_) => formatter.write_str("read skill directory"),
-            Self::EntrySymlink(name) => {
-                write!(formatter, "skill entry {name:?} must not be a symlink")
-            }
-            Self::UnexpectedFile(name) => {
-                write!(
-                    formatter,
-                    "skill directory contains unexpected file {name:?}"
-                )
-            }
-            Self::TooManyInDirectory => write!(
-                formatter,
-                "skill directory exceeds the maximum of {MAX_SKILL_COUNT} skills"
-            ),
-            Self::Load { skill, .. } => write!(formatter, "load skill {skill:?}"),
-            Self::Build(_) => formatter.write_str("build skill registry"),
-        }
-    }
-}
-
-impl std::error::Error for Error {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::StatDirectory(error) | Self::ReadDirectory(error) => Some(error),
-            Self::Load { source, .. } => Some(source),
-            Self::Build(error) => Some(error),
-            _ => None,
-        }
-    }
+    #[error("load skill {skill:?}")]
+    Load {
+        skill: String,
+        #[source]
+        source: FileError,
+    },
+    #[error("build skill registry")]
+    Build(#[source] RegistryError),
 }
 
 #[derive(Debug)]
@@ -140,34 +116,20 @@ impl std::error::Error for FileError {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, DeriveError)]
 pub enum RegistryError {
+    #[error("skill registry exceeds the maximum of {} skills", MAX_SKILL_COUNT)]
     TooMany,
+    #[error("validate skill {0}: {1}")]
     Validate(usize, Invalid),
+    #[error("skill name {0:?} is duplicated")]
     Duplicate(String),
+    #[error(
+        "build developer prompt: installed skill prompt exceeds {} bytes",
+        MAX_DEVELOPER_PROMPT_BYTES
+    )]
     PromptTooLarge,
 }
-
-impl fmt::Display for RegistryError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::TooMany => write!(
-                formatter,
-                "skill registry exceeds the maximum of {MAX_SKILL_COUNT} skills"
-            ),
-            Self::Validate(index, invalid) => {
-                write!(formatter, "validate skill {index}: {invalid}")
-            }
-            Self::Duplicate(name) => write!(formatter, "skill name {name:?} is duplicated"),
-            Self::PromptTooLarge => write!(
-                formatter,
-                "build developer prompt: installed skill prompt exceeds {MAX_DEVELOPER_PROMPT_BYTES} bytes"
-            ),
-        }
-    }
-}
-
-impl std::error::Error for RegistryError {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Invalid {

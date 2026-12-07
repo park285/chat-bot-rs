@@ -3,6 +3,7 @@ use std::time::SystemTime;
 
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use thiserror::Error;
 use time::format_description::well_known::Rfc3339;
 use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
 
@@ -16,24 +17,15 @@ const ZERO: OffsetDateTime = PrimitiveDateTime::new(ZERO_DATE, Time::MIDNIGHT).a
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Timestamp(OffsetDateTime);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum TimestampError {
+    #[error("year outside of range [0,9999]")]
     YearOutOfRange,
+    #[error("timezone hour outside of range [0,23]")]
     OffsetOutOfRange,
+    #[error("timestamp is not RFC 3339")]
     Syntax,
 }
-
-impl fmt::Display for TimestampError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::YearOutOfRange => "year outside of range [0,9999]",
-            Self::OffsetOutOfRange => "timezone hour outside of range [0,23]",
-            Self::Syntax => "timestamp is not RFC 3339",
-        })
-    }
-}
-
-impl std::error::Error for TimestampError {}
 
 impl Default for Timestamp {
     fn default() -> Self {
@@ -48,6 +40,8 @@ impl From<SystemTime> for Timestamp {
 }
 
 impl Timestamp {
+    pub const ZERO: Self = Self(ZERO);
+
     pub fn is_zero(self) -> bool {
         self.0 == ZERO
     }

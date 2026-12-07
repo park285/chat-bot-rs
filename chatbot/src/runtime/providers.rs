@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use reqwest::header::{AUTHORIZATION, HeaderValue};
 use reqwest::redirect::Policy;
+use zeroize::Zeroizing;
 
 use super::clients::vertex_credentials;
 use crate::config::{ChatProvider, Config};
@@ -43,8 +45,12 @@ pub(super) async fn check(
     credentials: Option<PathBuf>,
 ) -> Result<(), String> {
     if matches!(config.chat.provider, ChatProvider::Vertex) {
-        vertex_credentials(credentials)
-            .map_err(|error| format!("Vertex AI credentials are not usable: {error}"))?;
+        vertex_credentials(credentials).map_err(|error| {
+            format!(
+                "Vertex AI credentials are not usable: {}",
+                crate::platform::errorchain::Chain(&error)
+            )
+        })?;
     }
     let checks = [
         config.requires_openai_client().then_some(Check {
@@ -66,9 +72,14 @@ pub(super) async fn check(
 
 async fn probe(client: &reqwest::Client, check: &Check<'_>) -> Result<(), String> {
     let failed = || format!("{} authenticated readiness probe failed", check.name);
+    let mut raw = Zeroizing::new(String::with_capacity("Bearer ".len() + check.key.len()));
+    raw.push_str("Bearer ");
+    raw.push_str(check.key);
+    let mut header = HeaderValue::from_str(&raw).map_err(|_| failed())?;
+    header.set_sensitive(true);
     let response = client
         .get(format!("{}/models", check.base))
-        .bearer_auth(check.key)
+        .header(AUTHORIZATION, header)
         .send()
         .await
         .map_err(|_| failed())?;

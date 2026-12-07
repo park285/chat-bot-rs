@@ -1,25 +1,16 @@
-use std::fmt;
+use thiserror::Error;
 
 pub(super) const MAX_DECIMAL_BYTES: usize = 64;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum DecimalError {
+    #[error("value is not a decimal")]
     NotDecimal,
+    #[error("decimal exceeds 64 bytes")]
     TooLong,
+    #[error("decimal is not positive")]
     NotPositive,
 }
-
-impl fmt::Display for DecimalError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::NotDecimal => "value is not a decimal",
-            Self::TooLong => "decimal exceeds 64 bytes",
-            Self::NotPositive => "decimal is not positive",
-        })
-    }
-}
-
-impl std::error::Error for DecimalError {}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Exact {

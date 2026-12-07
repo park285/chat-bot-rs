@@ -6,6 +6,13 @@
 
 ## 미출시
 
+## r1.0.32 - 2026-12-07
+
+- **시크릿 `Zeroizing` 전환 및 민감 헤더·디버그 노출 차단:** 설정(`Secret`)·프로바이더·토스증권·Valkey·관리자 헬스체크(`AdminHeaders`) 경로의 시크릿 재복제를 `Zeroizing`·`Bytes::from_owner`로 제거하고 `HeaderValue::set_sensitive(true)` 및 `Debug` 마스킹을 적용했으며, 토스증권 OAuth `access_token`의 헤더 유효성을 캐시 전 검증해 잘못된 토큰의 캐시 오염을 차단했습니다. Fallback delta: none.
+- **오류 체인 보존 및 `thiserror::Error` 전환:** `workerbudget`·`bot/service`·`irisreply/transport`·`draw/controller/admit`·`runtime/error`·`stock/render`·`question/pruner`에서 문자열 평탄화를 제거해 타입화된 `Error::source()` 체인을 보존했고, 호환 오류 타입을 `#[derive(thiserror::Error)]`로 전환하면서 `valkey::ConfigError` 접두사·`ai::transport::ClientError` 중복 방지·`StageError` 이중 실패 포맷 계약을 맞췄습니다. Fallback delta: none.
+- **도메인 뉴타입 도입 및 빈 문자열 센티널 제거:** `SessionId`·`RoomId`·`UserId`·`ThreadId`를 `admin::Target`·`chatstats::Scope`·`quota::DrawRequest` 경계에 적용하고, `image_model`·`MessageContext` 스레드 키·`irisreply::identity`·`StatusError`·`tossinvest::ApiError`·`load_session_target`·`Reply::columns`의 빈 문자열 센티널을 `Option`으로 치환했습니다. Fallback delta: none.
+- **`Default` 초기화 축소 및 기간 유틸리티 정리:** 무효 센티널을 생성하던 프로덕션 `Default` 구현을 제거하거나 `#[cfg_attr(test, derive(Default))]`로 제한하고 `MessageContext::with_scope`·`ReplyPolicy::new` 등 명시 생성자로 전환했으며, `platform/duration.rs`에 `parse_non_negative`를 추가하고 외부 계약이 없는 내부 로그 출력만 표준 `Duration` 형식으로 정리했습니다(`platform/numeric.rs` 계약 보존). Fallback delta: none.
+
 ## r1.0.31 - 2026-12-07
 
 - **`iris-shared-envutil 0.2.1` 갱신으로 `0440`·`0640` 그룹 읽기 시크릿 파일 수용 복구:** `shared-rs` `v0.2.1`(`envutil::secret::check` `0o7137` 권한 마스크)을 반영해 `0400`·`0600`뿐 아니라 `root:chatbotrs-runtime` `0440`·`0640` 시크릿 파일 계약도 정상 수용하도록 복구했습니다. Fallback delta: none.
@@ -18,12 +25,3 @@
 - **오류 모델 `Error`·`source()` 누락 보완:** `SessionError`·`CompactError`·`StoreError`의 `Storage` 원인 위임(`source.source()`)과 `CleanupFailure`·`RunFailure`·`StatsError`·`SummaryError`·`CountError`·`Invalid`의 `std::error::Error` 구현을 보완해 `errorchain::Chain` 중복 출력 없이 오류 체인을 보존합니다. Fallback delta: none.
 - **수동 RFC3339·KST 변환을 `time` 크레이트로 통합:** `bot/image/observed/stamp.rs`와 `session/memoryv2/memtypes/timestamp.rs`의 중복 수동 바이트 파서를 엄격 검사를 유지한 `time::OffsetDateTime::parse(..., &Rfc3339)`로 통합하고, `bot/response/renderer.rs`·`admin/paging.rs`·`bot/profile/display.rs`에 `time` 기반 KST·UTC 변환과 패닉 없는 범위 초과 폴백을 적용했습니다. Fallback delta: none.
 - **`MessageContext` 센티널 필드 `Option` 전환:** `own_question_prompt`·`session_origin_thread_id`·`room_link_id`를 `Option<String>`으로, `source_created_at_ms`를 `Option<NonZeroU64>`로 전환해 빈 문자열 및 `0`/음수 센티널 의존을 줄였습니다. Fallback delta: none.
-
-## r1.0.29 - 2026-12-07
-
-- **공용 crate `crates.io` `0.2.0` 전환 및 Rust-native v1.0 정리:** `shared-rs` 9종(`iris-shared-*`)과 `iris-client-rs` 의존성을 Git 핀에서 `crates.io` `0.2.0`으로 전환하고 `deny.toml`의 `allow-git`을 비웠습니다. `gotext` 의존성을 제거하고 `chatbot/src/platform/duration.rs`·`chatbot/src/platform/numeric.rs` 네이티브 구현으로 대체했으며, `shared-rs`·`iris-client-rs` v0.2.0(`kakaoformat` 마크다운 평문 변환 및 `jsonv` `-0` 정수 수용 등)에 맞춰 `irisreply`·`memberidentity`·`profile`·`runtime` 골든과 관련 테스트를 갱신했습니다. Fallback delta: none.
-- **Vertex AI 인증을 `google-cloud-auth` SDK로 전환(ADC 자동 탐색 미사용):** 자체 RSA/JWT/OAuth 토큰 발급·캐싱·갱신 구현을 공식 `google-cloud-auth = "1.19.0"`(`service_account::Builder`, `user_account::Builder`)으로 교체했습니다. ADC 자동 탐색(`credentials::Builder::default()`, gcloud 기본 경로, GCE/GKE 메타데이터 서버 폴백)은 사용하지 않으며 `GOOGLE_APPLICATION_CREDENTIALS` 명시적 파일 경로를 필수로 요구합니다. 비활성 선택 의존성 `chrono`의 `RUSTSEC-2026-0543`만 `.cargo/audit.toml`에 예외 등록했습니다. Fallback delta: none.
-- **SQLite 그림 편집 이미지 정규화 및 스트림 Base64 중복 제거:** 마이그레이션 `0004_normalize_draw_image_context.sql`로 `draw_image_context`를 `draw_image_blobs`(원본 바이너리 `BLOB`)와 `draw_image_scopes`(FK `ON DELETE CASCADE`)로 분리해 Base64 JSON 중복 저장을 없앴고, `openaicompat/image.rs`의 스트림 수신 버퍼도 Base64 원문 대신 SHA-256 다이제스트(`sha256`)만 보관해 중복 디코딩을 방지합니다. Fallback delta: none.
-- **미디어/장문 CDN 다운로드 SSRF 방어 강화:** `chatbot/src/bot/media/download/dns.rs`의 `PublicDnsResolver`(`reqwest::dns::Resolve`)가 해석된 모든 주소를 정규화해 사설·루프백·링크로컬·CGNAT·예약 IP 및 빈 응답을 fail-closed로 차단하며, `VerifiedUrl` 타입 경계, `https_only(true)`, TLS 1.2+, 5초 `connect_timeout`, 본문 수신 전 `Content-Length` 상한 검사를 함께 강제합니다. Fallback delta: none.
-- **1-pass JSON 파싱 축소 (`jsonstrict`·응답·SSE 스트림):** `jsonstrict`의 `reject_duplicate_names` + `serde_json` 2패스를 `jsonv::from_bytes`/`from_str` 단일 패스로 통합하고, `bot/service/incoming.rs`·`bot/response`→`bot/answer`·`openaicompat` SSE 스트림 파서의 중복 파싱을 제거했습니다. 비처리·실패 이벤트 내 비표준 필드 내성을 위해 `Checked<T>`/`CheckedText`/`CheckedInt`/`CheckedList`를 사용합니다. Fallback delta: none.
-- **파일 로그 큐 드롭 지표 노출 (`iris_stack_logging_file_dropped_total`):** 비동기 파일 로그 큐 포화로 드롭된 레코드 수를 `iris_stack_logging_file_dropped_total` counter로 Prometheus `/metrics`에 노출합니다. Fallback delta: none.

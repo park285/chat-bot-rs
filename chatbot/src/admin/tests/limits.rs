@@ -139,7 +139,8 @@ fn chat_session_render_is_capped() {
         since: None,
     };
     let started = Instant::now();
-    let text = render_session_chat(&Target::default(), &session, &paging);
+    let target = Target::parse("room", "", "user").expect("target");
+    let text = render_session_chat(&target, &session, &paging);
     assert!(started.elapsed() < GENEROUS, "{:?}", started.elapsed());
     assert_eq!(text.lines().count(), 51);
     assert!(text.len() < 50 * 200, "{}", text.len());

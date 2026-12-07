@@ -1,8 +1,8 @@
-use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
 use sqlitedb::{WriteError, WriteOptions};
+use thiserror::Error;
 use tokio::time::{Instant, Interval, MissedTickBehavior, interval_at};
 use tokio_util::sync::CancellationToken;
 
@@ -18,20 +18,9 @@ pub(super) const EXPIRY_INTERVAL: Duration = Duration::from_mins(1);
 const EXPIRY_BATCH: usize = 512;
 const EXPIRY_DOMAIN_TIMEOUT: Duration = Duration::from_secs(3);
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
+#[error(transparent)]
 pub(super) struct PruneError(pub Box<dyn std::error::Error + Send + Sync>);
-
-impl fmt::Display for PruneError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(&self.0, formatter)
-    }
-}
-
-impl std::error::Error for PruneError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.0.source()
-    }
-}
 
 pub(super) type Prune = Arc<dyn Fn(&Tx<'_>, usize) -> Result<usize, PruneError> + Send + Sync>;
 
@@ -160,7 +149,7 @@ pub(super) async fn run_mention_prune(
     cancel: CancellationToken,
 ) {
     tracing::info!(
-        interval = crate::platform::duration::format(settings.interval()),
+        interval = ?settings.interval(),
         "mention_inbox_prune_started"
     );
     let pruning = Pruning {

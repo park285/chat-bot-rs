@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
-use std::fmt;
+
+use thiserror::Error;
 
 pub const MAX_RENDERED_BYTES: usize = 4 << 20;
 
@@ -14,54 +15,25 @@ enum Piece<'t> {
     Value(&'t str),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum TemplateError {
+    #[error("invalid template: missing '}}' for '{{' at byte {at}")]
     UnclosedPlaceholder { at: usize },
+    #[error("invalid template: unexpected '}}' at byte {at}")]
     UnexpectedClose { at: usize },
+    #[error("invalid template: placeholder at byte {at} is not an identifier")]
     InvalidName { at: usize },
+    #[error("missing template value for {0:?}")]
     MissingValue(String),
+    #[error("template has no placeholder for value {0:?}")]
     UnusedValue(String),
+    #[error("template value {0:?} is given more than once")]
     DuplicateValue(String),
+    #[error("static prompt must not contain template variables {0:?}")]
     Placeholder(String),
+    #[error("rendered template needs {bytes} bytes, over the {MAX_RENDERED_BYTES} byte limit")]
     TooLarge { bytes: usize },
 }
-
-impl fmt::Display for TemplateError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::UnclosedPlaceholder { at } => {
-                write!(
-                    formatter,
-                    "invalid template: missing '}}' for '{{' at byte {at}"
-                )
-            }
-            Self::UnexpectedClose { at } => {
-                write!(formatter, "invalid template: unexpected '}}' at byte {at}")
-            }
-            Self::InvalidName { at } => write!(
-                formatter,
-                "invalid template: placeholder at byte {at} is not an identifier"
-            ),
-            Self::MissingValue(name) => write!(formatter, "missing template value for {name:?}"),
-            Self::UnusedValue(name) => {
-                write!(formatter, "template has no placeholder for value {name:?}")
-            }
-            Self::DuplicateValue(name) => {
-                write!(formatter, "template value {name:?} is given more than once")
-            }
-            Self::Placeholder(name) => write!(
-                formatter,
-                "static prompt must not contain template variables {name:?}"
-            ),
-            Self::TooLarge { bytes } => write!(
-                formatter,
-                "rendered template needs {bytes} bytes, over the {MAX_RENDERED_BYTES} byte limit"
-            ),
-        }
-    }
-}
-
-impl std::error::Error for TemplateError {}
 
 impl<'t> Template<'t> {
     pub fn parse(source: &'t str) -> Result<Self, TemplateError> {

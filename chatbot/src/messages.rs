@@ -8,6 +8,7 @@ use std::io;
 use std::path::Path;
 
 use serde::Deserialize;
+use thiserror::Error;
 
 use node::{Node, Table};
 
@@ -18,78 +19,35 @@ pub struct Catalog {
     root: Table,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum ParseError {
-    Yaml(yaml_serde::Error),
+    #[error("unmarshal yaml failed")]
+    Yaml(#[source] yaml_serde::Error),
+    #[error("unexpected yaml root type: {0}")]
     Root(&'static str),
 }
 
-impl fmt::Display for ParseError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Yaml(_) => formatter.write_str("unmarshal yaml failed"),
-            Self::Root(kind) => write!(formatter, "unexpected yaml root type: {kind}"),
-        }
-    }
-}
-
-impl std::error::Error for ParseError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Yaml(source) => Some(source),
-            Self::Root(_) => None,
-        }
-    }
-}
-
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum LoadError {
+    #[error("message template path is required")]
     MissingPath,
-    Stat(io::Error),
+    #[error("stat message template file")]
+    Stat(#[source] io::Error),
+    #[error("message template path {0:?} is not a regular file")]
     NotRegularFile(String),
-    Read(io::Error),
-    Parse { path: String, source: ParseError },
+    #[error("read message template file")]
+    Read(#[source] io::Error),
+    #[error("load message templates from path {path:?}")]
+    Parse {
+        path: String,
+        #[source]
+        source: ParseError,
+    },
 }
 
-impl fmt::Display for LoadError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::MissingPath => formatter.write_str("message template path is required"),
-            Self::Stat(_) => formatter.write_str("stat message template file"),
-            Self::NotRegularFile(path) => {
-                write!(
-                    formatter,
-                    "message template path {path:?} is not a regular file"
-                )
-            }
-            Self::Read(_) => formatter.write_str("read message template file"),
-            Self::Parse { path, .. } => {
-                write!(formatter, "load message templates from path {path:?}")
-            }
-        }
-    }
-}
-
-impl std::error::Error for LoadError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::MissingPath | Self::NotRegularFile(_) => None,
-            Self::Stat(source) | Self::Read(source) => Some(source),
-            Self::Parse { source, .. } => Some(source),
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error("missing message template key {0:?}")]
 pub struct MissingKey(pub String);
-
-impl fmt::Display for MissingKey {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "missing message template key {:?}", self.0)
-    }
-}
-
-impl std::error::Error for MissingKey {}
 
 impl Catalog {
     pub fn from_path(path: &str) -> Result<Self, LoadError> {

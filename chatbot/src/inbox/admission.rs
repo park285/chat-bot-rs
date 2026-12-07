@@ -1,43 +1,18 @@
-use std::error::Error as StdError;
-use std::fmt;
-
 use iris_client::webhook::{Admission, BoxError, Message};
+use thiserror::Error;
 use workercontract::AdmissionResult;
 
 use super::shared::{Shared, deadline_after};
 use crate::storage::webhook_inbox::{AdmitError, Admitted};
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum AdmitFailure {
+    #[error("durable webhook admission unavailable: {0}")]
     Unavailable(String),
+    #[error("durable webhook admission stopped: shutting down")]
     Stopped,
-    Store(AdmitError),
-}
-
-impl fmt::Display for AdmitFailure {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Unavailable(failure) => {
-                write!(
-                    formatter,
-                    "durable webhook admission unavailable: {failure}"
-                )
-            }
-            Self::Stopped => {
-                formatter.write_str("durable webhook admission stopped: shutting down")
-            }
-            Self::Store(_) => formatter.write_str("durable webhook admission"),
-        }
-    }
-}
-
-impl StdError for AdmitFailure {
-    fn source(&self) -> Option<&(dyn StdError + 'static)> {
-        match self {
-            Self::Store(error) => Some(error),
-            Self::Unavailable(_) | Self::Stopped => None,
-        }
-    }
+    #[error("durable webhook admission")]
+    Store(#[source] AdmitError),
 }
 
 impl Shared {

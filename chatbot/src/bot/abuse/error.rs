@@ -1,14 +1,16 @@
-use std::error::Error as StdError;
-use std::fmt;
-
 use sqlitedb::WriteError;
 use sqlitedb::rusqlite;
+use thiserror::Error as DeriveError;
 
-#[derive(Debug)]
+#[derive(Debug, DeriveError)]
 pub enum Error {
-    Unavailable(sqlitedb::Error),
-    Sql(&'static str, rusqlite::Error),
-    CommitUnknown(rusqlite::Error),
+    #[error("abuse tracker backend unavailable")]
+    Unavailable(#[from] sqlitedb::Error),
+    #[error("abuse tracker backend unavailable: {0}")]
+    Sql(&'static str, #[source] rusqlite::Error),
+    #[error("state commit outcome unknown")]
+    CommitUnknown(#[source] rusqlite::Error),
+    #[error("mute duration below storage precision")]
     MuteBelowPrecision,
 }
 
@@ -26,36 +28,5 @@ impl Error {
 
     pub(super) fn sql(action: &'static str) -> impl FnOnce(rusqlite::Error) -> Self {
         move |source| Self::Sql(action, source)
-    }
-}
-
-impl From<sqlitedb::Error> for Error {
-    fn from(source: sqlitedb::Error) -> Self {
-        Self::Unavailable(source)
-    }
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Unavailable(_) => formatter.write_str("abuse tracker backend unavailable"),
-            Self::Sql(action, _) => {
-                write!(formatter, "abuse tracker backend unavailable: {action}")
-            }
-            Self::CommitUnknown(_) => formatter.write_str("state commit outcome unknown"),
-            Self::MuteBelowPrecision => {
-                formatter.write_str("mute duration below storage precision")
-            }
-        }
-    }
-}
-
-impl StdError for Error {
-    fn source(&self) -> Option<&(dyn StdError + 'static)> {
-        match self {
-            Self::Unavailable(source) => Some(source),
-            Self::Sql(_, source) | Self::CommitUnknown(source) => Some(source),
-            Self::MuteBelowPrecision => None,
-        }
     }
 }

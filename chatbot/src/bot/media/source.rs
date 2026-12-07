@@ -1,21 +1,13 @@
-use std::fmt;
-
 use serde::{Serialize, Serializer};
+use thiserror::Error;
 
 use super::MAX_MEDIA_COUNT;
 use super::json;
 use super::media_ref::MediaRef;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[error("invalid image source")]
 pub struct InvalidImageSource;
-
-impl fmt::Display for InvalidImageSource {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("invalid image source")
-    }
-}
-
-impl std::error::Error for InvalidImageSource {}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ImageSource {

@@ -1,5 +1,4 @@
-use std::fmt;
-
+use thiserror::Error;
 use time::OffsetDateTime;
 
 use crate::integrations::tossinvest::Session;
@@ -38,30 +37,17 @@ impl MarketState {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum SessionError {
+    #[error("{} session range is invalid", .0.label())]
     InvalidRange(MarketState),
+    #[error("{} session timezone is not KST", .0.label())]
     NotKst(MarketState),
+    #[error("market session ranges overlap")]
     Overlap,
+    #[error("market state falls between documented sessions")]
     Gap,
 }
-
-impl fmt::Display for SessionError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidRange(state) => {
-                write!(formatter, "{} session range is invalid", state.label())
-            }
-            Self::NotKst(state) => {
-                write!(formatter, "{} session timezone is not KST", state.label())
-            }
-            Self::Overlap => formatter.write_str("market session ranges overlap"),
-            Self::Gap => formatter.write_str("market state falls between documented sessions"),
-        }
-    }
-}
-
-impl std::error::Error for SessionError {}
 
 #[derive(Clone, Copy)]
 struct Window {

@@ -2,14 +2,13 @@ pub mod media;
 #[cfg(test)]
 pub mod tests;
 
-use std::error::Error;
-use std::fmt;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::SystemTime;
 
 use reqwest::Response;
 use serde::{Deserialize, Deserializer};
+use thiserror::Error;
 
 use crate::ai::attempt::{Abandonment, Probe, retry_after};
 use crate::ai::{StatusError, TransportError};
@@ -56,28 +55,12 @@ pub const fn outcome<T, E>(result: &Result<T, E>) -> Outcome {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum BodyError {
+    #[error("response body exceeds limit")]
     TooLarge,
-    Transport(reqwest::Error),
-}
-
-impl fmt::Display for BodyError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::TooLarge => formatter.write_str("response body exceeds limit"),
-            Self::Transport(_) => formatter.write_str("read response body"),
-        }
-    }
-}
-
-impl Error for BodyError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::TooLarge => None,
-            Self::Transport(error) => Some(error),
-        }
-    }
+    #[error("read response body")]
+    Transport(#[source] reqwest::Error),
 }
 
 pub async fn read_limited(
@@ -104,31 +87,14 @@ pub struct StreamLimits {
     pub event_bytes: NonZeroUsize,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum StreamError {
+    #[error("response stream exceeds limit")]
     TooLarge,
-    Frame(sse::Error),
-    Transport(reqwest::Error),
-}
-
-impl fmt::Display for StreamError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::TooLarge => formatter.write_str("response stream exceeds limit"),
-            Self::Frame(_) => formatter.write_str("response stream frame exceeds limit"),
-            Self::Transport(_) => formatter.write_str("read response stream"),
-        }
-    }
-}
-
-impl Error for StreamError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::TooLarge => None,
-            Self::Frame(error) => Some(error),
-            Self::Transport(error) => Some(error),
-        }
-    }
+    #[error("response stream frame exceeds limit")]
+    Frame(#[source] sse::Error),
+    #[error("read response stream")]
+    Transport(#[source] reqwest::Error),
 }
 
 pub struct EventStream {

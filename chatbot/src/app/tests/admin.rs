@@ -22,11 +22,8 @@ impl SessionTargets for NoSessions {
     fn load_session_target(
         &self,
         _target: &Target,
-    ) -> impl Future<Output = Result<Session, TargetError>> + Send {
-        ready(Ok(Session {
-            summary: String::new(),
-            turns: Vec::new(),
-        }))
+    ) -> impl Future<Output = Result<Option<Session>, TargetError>> + Send {
+        ready(Ok(None))
     }
 
     fn reset_session_target(

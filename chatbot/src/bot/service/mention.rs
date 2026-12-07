@@ -39,7 +39,7 @@ pub fn mention_reply_command(
         visible.as_str()
     };
     Some(ReplyCommand {
-        client_request_id: client_request_id(meta, "mention", 0),
+        client_request_id: client_request_id(meta, "mention", 0).unwrap_or_default(),
         mention: Some(target),
         ..reply_command(meta, &format!("@{visible} "))
     })

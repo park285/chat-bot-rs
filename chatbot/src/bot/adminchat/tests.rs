@@ -49,7 +49,7 @@ impl StatusSource for Runtime {
 }
 
 impl SessionTargets for Runtime {
-    async fn load_session_target(&self, target: &Target) -> Result<Session, TargetError> {
+    async fn load_session_target(&self, target: &Target) -> Result<Option<Session>, TargetError> {
         self.fake.load_session_target(target).await
     }
 

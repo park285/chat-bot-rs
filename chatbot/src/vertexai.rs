@@ -539,15 +539,13 @@ fn api_failure(mut error: crate::ai::StatusError, api: Option<&ApiError>) -> Pro
     ProviderError::Status(Box::new(error))
 }
 
-fn canonical_status(status: &str) -> String {
-    if status.len() > 32
-        || !status
+fn canonical_status(status: &str) -> Option<String> {
+    let valid = !status.is_empty()
+        && status.len() <= 32
+        && status
             .bytes()
-            .all(|byte| byte.is_ascii_uppercase() || byte == b'_')
-    {
-        return String::new();
-    }
-    status.to_owned()
+            .all(|byte| byte.is_ascii_uppercase() || byte == b'_');
+    valid.then(|| status.to_owned())
 }
 
 fn chunk_failure(failure: ChunkFailure, status: u16) -> ProviderError {

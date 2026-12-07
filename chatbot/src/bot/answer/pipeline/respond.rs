@@ -30,10 +30,7 @@ const ANSWER_BLOCKED: Notice = Notice {
 impl<R: Runtime, M: Memory> Controller<R, M> {
     async fn notify(&self, inquiry: &Inquiry<'_>, notice: Notice) -> bool {
         let text = self.parts.messages.get(notice.key, &[]);
-        let policy = ReplyPolicy {
-            failure_log: notice.failure_log,
-            ..ReplyPolicy::default()
-        };
+        let policy = ReplyPolicy::new(notice.failure_log);
         let context = inquiry.question.context;
         timeout_at(
             inquiry.deadline,
@@ -102,7 +99,7 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
             error = failure as &(dyn std::error::Error + 'static),
             room = %context.room_id,
             thread_id = %context.thread_id,
-            session_thread_id = %context.session_thread_key(),
+            session_thread_id = %context.session_thread_key().unwrap_or_default(),
             user_id = %log_ref(&context.user_id),
             failure_class = reason.as_str(),
             generation_timeout = ?timeout,

@@ -2,6 +2,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
+use thiserror::Error;
 use tokio::sync::{Mutex, Semaphore};
 use tokio::task::JoinError;
 use tokio::time::Instant;
@@ -69,41 +70,21 @@ pub trait SymbolResolver: Send + Sync {
     -> impl Future<Output = Result<Resolution, ResolveError>> + Send;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum QueryError {
+    #[error("stock query is empty")]
     Empty,
+    #[error("stock query is too long")]
     TooLong,
 }
 
-impl fmt::Display for QueryError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Empty => "stock query is empty",
-            Self::TooLong => "stock query is too long",
-        })
-    }
-}
-
-impl std::error::Error for QueryError {}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error("stock name is ambiguous: {query:?} ({total} candidates)")]
 pub struct AmbiguousError {
     pub query: String,
     pub candidates: Vec<Resolution>,
     pub total: usize,
 }
-
-impl fmt::Display for AmbiguousError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "stock name is ambiguous: {:?} ({} candidates)",
-            self.query, self.total
-        )
-    }
-}
-
-impl std::error::Error for AmbiguousError {}
 
 #[derive(Debug)]
 pub enum CatalogFailure {

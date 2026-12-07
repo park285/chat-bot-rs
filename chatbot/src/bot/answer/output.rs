@@ -1,11 +1,11 @@
 mod casual;
 mod search;
 
-use std::fmt;
 use std::time::SystemTime;
 
 pub use casual::{compact_casual_text, is_casual_prompt};
 pub use search::apply_search_metadata;
+use thiserror::Error;
 
 use crate::ai::CompletionResult;
 use crate::bot::artifact::{self, Format, Prepared};
@@ -26,48 +26,26 @@ pub struct Output {
     pub artifact: Option<Prepared>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum OutputError {
-    Parse(response::Error),
-    Artifact(artifact::Error),
-    UnavailableSearch(response::Error),
-    InputVideos(response::Error),
+    #[error("parse strict question response")]
+    Parse(#[source] response::Error),
+    #[error("prepare generated artifact")]
+    Artifact(#[source] artifact::Error),
+    #[error("render unavailable search status")]
+    UnavailableSearch(#[source] response::Error),
+    #[error("render input video evidence")]
+    InputVideos(#[source] response::Error),
+    #[error("reply or storage text contains NUL")]
     Nul,
-    Reply(Restricted),
-    Storage(Restricted),
-    ArtifactContent(Restricted),
+    #[error("validate reply text")]
+    Reply(#[source] Restricted),
+    #[error("validate storage text")]
+    Storage(#[source] Restricted),
+    #[error("validate artifact content")]
+    ArtifactContent(#[source] Restricted),
+    #[error("output processing canceled")]
     Canceled,
-}
-
-impl fmt::Display for OutputError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Parse(_) => formatter.write_str("parse strict question response"),
-            Self::Artifact(_) => formatter.write_str("prepare generated artifact"),
-            Self::UnavailableSearch(_) => formatter.write_str("render unavailable search status"),
-            Self::InputVideos(_) => formatter.write_str("render input video evidence"),
-            Self::Nul => formatter.write_str("reply or storage text contains NUL"),
-            Self::Reply(_) => formatter.write_str("validate reply text"),
-            Self::Storage(_) => formatter.write_str("validate storage text"),
-            Self::ArtifactContent(_) => formatter.write_str("validate artifact content"),
-            Self::Canceled => formatter.write_str("output processing canceled"),
-        }
-    }
-}
-
-impl std::error::Error for OutputError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Parse(source) | Self::UnavailableSearch(source) | Self::InputVideos(source) => {
-                Some(source)
-            }
-            Self::Artifact(source) => Some(source),
-            Self::Reply(source) | Self::Storage(source) | Self::ArtifactContent(source) => {
-                Some(source)
-            }
-            Self::Nul | Self::Canceled => None,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

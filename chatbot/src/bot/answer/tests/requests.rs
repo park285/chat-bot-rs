@@ -176,7 +176,8 @@ impl Case {
         Settings {
             generation_timeout: Duration::from_mins(1),
             vision_timeout: Duration::from_mins(1),
-            image_model: self.media.image_model.clone(),
+            image_model: Some(self.media.image_model.clone())
+                .filter(|value| !value.trim().is_empty()),
             native_web_search: self.native,
             ..settings()
         }

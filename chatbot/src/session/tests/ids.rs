@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::time::{Duration, UNIX_EPOCH};
 
 use super::super::id::session_id_at;
-use super::super::{SessionIdError, new_session_id, validate_session_id};
+use super::super::{SessionId, SessionIdError};
 
 #[test]
 fn ids_encode_the_millisecond_clock_and_entropy_in_crockford_base32() {
@@ -26,13 +26,13 @@ fn ids_outside_the_ulid_clock_range_are_rejected() {
 
 #[test]
 fn generated_ids_are_valid_and_unique() {
-    let ids: BTreeSet<String> = (0..2048)
-        .map(|_| new_session_id().expect("generate id"))
+    let ids: BTreeSet<SessionId> = (0..2048)
+        .map(|_| SessionId::generate().expect("generate id"))
         .collect();
     assert_eq!(ids.len(), 2048);
     assert!(
         ids.iter()
-            .all(|id| id.len() == 26 && validate_session_id(id))
+            .all(|id| id.as_str().len() == 26 && SessionId::is_valid(id.as_str()))
     );
 }
 
@@ -41,11 +41,11 @@ fn concurrent_generation_stays_unique() {
     let handles: [_; 8] = std::array::from_fn(|_| {
         std::thread::spawn(|| {
             (0..256)
-                .map(|_| new_session_id().expect("generate id"))
+                .map(|_| SessionId::generate().expect("generate id"))
                 .collect::<Vec<_>>()
         })
     });
-    let ids: BTreeSet<String> = handles
+    let ids: BTreeSet<SessionId> = handles
         .into_iter()
         .flat_map(|handle| handle.join().expect("generator thread"))
         .collect();
@@ -60,7 +60,11 @@ fn validation_follows_strict_ulid_parsing() {
         "7ZZZZZZZZZZZZZZZZZZZZZZZZZ",
         "00000000000000000000000000",
     ] {
-        assert!(validate_session_id(valid), "{valid}");
+        assert!(SessionId::is_valid(valid), "{valid}");
+        assert_eq!(
+            SessionId::parse(valid).as_ref().map(SessionId::as_str),
+            Some(valid)
+        );
     }
     for invalid in [
         "",
@@ -74,6 +78,7 @@ fn validation_follows_strict_ulid_parsing() {
         " 1JQZ0R8V5N2QX8T4WYK3ZB7HD",
         "01JQZ0R8V5N2QX8T4WYK3ZB7é",
     ] {
-        assert!(!validate_session_id(invalid), "{invalid}");
+        assert!(!SessionId::is_valid(invalid), "{invalid}");
+        assert!(SessionId::parse(invalid).is_none(), "{invalid}");
     }
 }

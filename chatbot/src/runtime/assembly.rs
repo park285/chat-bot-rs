@@ -7,6 +7,7 @@ use workercontract::Registration;
 
 use super::assets::Assets;
 use super::clients::{self, Clients};
+use super::error::StageError;
 use crate::admin::audit::AuditLog;
 use crate::admin::{Authorizer, RuntimeSummary, SessionTargets};
 use crate::app::{Admin, Drain};
@@ -65,7 +66,7 @@ impl Foundation {
         base: Base,
         assets: Assets,
         env: &Env,
-    ) -> Result<Self, (Base, String)> {
+    ) -> Result<Self, (Base, StageError)> {
         let analytics = Arc::new(analytics::Repository::new(Arc::clone(&base.db)));
         let writer = Arc::new(analytics::Writer::start(Arc::clone(&analytics)));
         let recorder: Arc<dyn Recorder> = writer.clone();
@@ -81,7 +82,10 @@ impl Foundation {
                 let _ = writer.close(tokio::time::Instant::now()).await;
                 return Err((
                     base,
-                    format!("build bot service: build boundary clients: {error}"),
+                    StageError::wrap(
+                        "build bot service",
+                        StageError::wrap("build boundary clients", error),
+                    ),
                 ));
             }
         };

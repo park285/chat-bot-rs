@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use crate::config::{self, Config};
+use crate::config::{self, Config, Secret};
 
 #[derive(Clone)]
 pub struct Settings {
@@ -9,7 +9,7 @@ pub struct Settings {
     pub ready_runtime_withheld: bool,
     pub http: config::HttpTimeouts,
     pub h3: config::H3Server,
-    pub webhook_token: String,
+    pub webhook_token: Secret,
     pub inbox: config::Inbox,
     pub worker_shutdown: Duration,
 }
@@ -19,7 +19,7 @@ pub struct Metrics {
     pub enabled: bool,
     pub public: bool,
     pub listen: Option<String>,
-    pub auth_token: String,
+    pub auth_token: Secret,
 }
 
 impl From<&Config> for Settings {
@@ -33,14 +33,14 @@ impl From<&Config> for Settings {
                     .listener
                     .as_ref()
                     .map(|listener| listener.addr.clone()),
-                auth_token: config.metrics.auth_token.expose().to_owned(),
+                auth_token: config.metrics.auth_token.clone(),
             },
             ready: config.ready,
             ready_runtime_withheld: config.admin.enabled
                 && !config.admin.token.expose().trim().is_empty(),
             http: config.http,
             h3: config.h3.clone(),
-            webhook_token: config.iris.webhook_token.expose().to_owned(),
+            webhook_token: config.iris.webhook_token.clone(),
             inbox: config.workers.inbox,
             worker_shutdown: config.workers.shutdown_timeout,
         }

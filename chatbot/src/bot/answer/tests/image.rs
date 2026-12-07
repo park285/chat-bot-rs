@@ -91,7 +91,7 @@ async fn ready_images_reach_the_vision_model_without_web_search() {
 #[tokio::test]
 async fn empty_image_model_falls_back_to_the_chat_model() {
     let mut settings = settings();
-    settings.image_model = String::new();
+    settings.image_model = None;
     let harness = harness(settings);
     run(
         &harness,

@@ -16,6 +16,8 @@ pub(crate) mod tests;
 
 pub use access::{Authorizer, Denial, HEADER_ADMIN_TOKEN, HEADER_ADMIN_USER_ID, Principal, Role};
 pub use backend::{AnalyticsSource, AuditTrail, Backend, SessionTargets, Target, TargetError};
+#[cfg(test)]
+pub(crate) use chat::render_session_chat_fields;
 pub use chat::{Preview, preview_text, render_session_chat, render_status_chat};
 pub use handler::Handler;
 pub use health::{

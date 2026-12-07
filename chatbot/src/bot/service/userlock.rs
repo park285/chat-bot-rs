@@ -65,7 +65,7 @@ impl<T: ReplyTransport + Send + Sync> Locker for UserLocks<T> {
                     room = %meta.room_id,
                     user_id = %log_ref(&meta.user_id),
                     thread_id = %meta.thread_id,
-                    session_thread_id = %meta.session_thread_key(),
+                    session_thread_id = %meta.session_thread_key().unwrap_or_default(),
                     scope = scope.as_str(),
                     "bot_ask_rejected_already_processing"
                 );
@@ -83,7 +83,7 @@ impl<T: ReplyTransport + Send + Sync> Locker for UserLocks<T> {
                     room = %meta.room_id,
                     user_id = %log_ref(&meta.user_id),
                     thread_id = %meta.thread_id,
-                    session_thread_id = %meta.session_thread_key(),
+                    session_thread_id = %meta.session_thread_key().unwrap_or_default(),
                     scope = scope.as_str(),
                     error = &error as &(dyn std::error::Error + 'static),
                     "bot_user_lock_key_unavailable"

@@ -9,6 +9,7 @@ use std::time::{Duration, SystemTime};
 use sqlitedb::rusqlite::types::Value;
 
 use super::{DrawOperation, DrawRequest, Enforcer, Error, date_only, kst_today};
+use crate::bot::types::{RoomId, UserId};
 use crate::storage::statedb::unix_ms;
 use crate::tests::support::{TempState, text};
 
@@ -120,10 +121,10 @@ struct Draw<'a> {
 fn request(message_id: &str) -> DrawRequest {
     DrawRequest {
         message_id: message_id.to_owned(),
-        room_id: ROOM.to_owned(),
-        user_id: USER.to_owned(),
+        room_id: RoomId::parse(ROOM),
+        user_id: UserId::parse(USER),
         session_id: String::new(),
-        thread_id: String::new(),
+        thread_id: None,
         thread_scope: 0,
         exempt: false,
         lease: LEASE,

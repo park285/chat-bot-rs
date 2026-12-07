@@ -5,7 +5,10 @@ mod paint;
 mod scene;
 mod text;
 
+use std::error::Error as StdError;
 use std::fmt;
+
+use thiserror::Error;
 
 #[cfg(test)]
 pub(super) use card::{mini_chart_label, price_range_label};
@@ -20,24 +23,15 @@ pub(super) use scene::{Rgba, TextRun};
 use super::snapshot_model::Snapshot;
 use font::Fonts;
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum RenderError {
+    #[error("load stock card fonts: font data is invalid")]
     Font,
+    #[error("allocate stock card canvas")]
     Canvas,
-    Encode(String),
+    #[error("encode summary card PNG")]
+    Encode(#[source] Box<dyn StdError + Send + Sync>),
 }
-
-impl fmt::Display for RenderError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Font => formatter.write_str("load stock card fonts: font data is invalid"),
-            Self::Canvas => formatter.write_str("allocate stock card canvas"),
-            Self::Encode(error) => write!(formatter, "encode summary card PNG: {error}"),
-        }
-    }
-}
-
-impl std::error::Error for RenderError {}
 
 #[derive(Clone)]
 pub struct Renderer {

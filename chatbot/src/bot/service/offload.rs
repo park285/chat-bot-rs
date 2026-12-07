@@ -1,21 +1,13 @@
-use std::fmt;
-
+use thiserror::Error;
 use tokio::sync::Semaphore;
 use tokio::task::JoinError;
 
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[error("offloaded blocking work canceled")]
 pub struct Canceled;
-
-impl fmt::Display for Canceled {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("offloaded blocking work canceled")
-    }
-}
-
-impl std::error::Error for Canceled {}
 
 pub struct Offload {
     inline_bytes: usize,

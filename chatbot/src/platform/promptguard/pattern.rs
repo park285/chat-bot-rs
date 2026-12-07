@@ -1,10 +1,10 @@
-use std::fmt;
 use std::ops::Range;
 
 use regex_automata::meta::Regex;
 use regex_automata::util::captures::Captures;
 use regex_automata::{Input, Match};
 use regex_syntax::hir::Hir;
+use thiserror::Error;
 
 mod class;
 mod factor;
@@ -27,27 +27,15 @@ use crate::platform::errorchain::Chain;
 const NEST_LIMIT: u32 = 1000;
 const NFA_SIZE_LIMIT: usize = 64 << 20;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum PatternError {
+    #[error("error parsing regexp: {0}")]
     Syntax(String),
+    #[error("pattern uses {0}, which cannot be matched with its Go regexp meaning")]
     Unsupported(String),
+    #[error("pattern cannot be compiled: {0}")]
     Build(String),
 }
-
-impl fmt::Display for PatternError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Syntax(message) => write!(formatter, "error parsing regexp: {message}"),
-            Self::Unsupported(construct) => write!(
-                formatter,
-                "pattern uses {construct}, which cannot be matched with its Go regexp meaning"
-            ),
-            Self::Build(message) => write!(formatter, "pattern cannot be compiled: {message}"),
-        }
-    }
-}
-
-impl std::error::Error for PatternError {}
 
 #[derive(Debug)]
 pub struct Pattern {

@@ -1,7 +1,6 @@
 #[cfg(test)]
 mod tests;
 
-use std::fmt;
 use std::num::NonZeroUsize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,27 +30,17 @@ pub struct Event {
     pub data: Vec<u8>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
+    #[error("sse: line exceeds {0} bytes: sse: event exceeds limit")]
     Line(usize),
+    #[error("sse: event type exceeds {0} bytes: sse: event exceeds limit")]
     EventType(usize),
+    #[error("sse: event data exceeds {0} bytes: sse: event exceeds limit")]
     Data(usize),
+    #[error("sse: event exceeds {0} data lines: sse: event exceeds limit")]
     DataLines(usize),
 }
-
-impl fmt::Display for Error {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Line(limit) => write!(formatter, "sse: line exceeds {limit} bytes"),
-            Self::EventType(limit) => write!(formatter, "sse: event type exceeds {limit} bytes"),
-            Self::Data(limit) => write!(formatter, "sse: event data exceeds {limit} bytes"),
-            Self::DataLines(limit) => write!(formatter, "sse: event exceeds {limit} data lines"),
-        }?;
-        formatter.write_str(": sse: event exceeds limit")
-    }
-}
-
-impl std::error::Error for Error {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {

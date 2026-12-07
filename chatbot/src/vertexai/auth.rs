@@ -1,7 +1,8 @@
-use std::fmt;
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
+
+use thiserror::Error;
 
 use google_cloud_auth::credentials::service_account::{
     AccessSpecifier, Builder as ServiceAccountBuilder,
@@ -12,6 +13,7 @@ use http::Extensions;
 use http::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 use serde_json::Value;
 use tokio::time::timeout;
+use zeroize::Zeroizing;
 
 use crate::ai::TransportError;
 
@@ -21,38 +23,29 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(15);
 const BEGIN_PKCS8: &str = "-----BEGIN PRIVATE KEY-----";
 const END_PKCS8: &str = "-----END PRIVATE KEY-----";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum CredentialsError {
+    #[error("read vertex ai credentials")]
     Read,
+    #[error("parse vertex ai credentials")]
     Json,
+    #[error("vertex ai credentials must be a service account or an authorized user")]
     Type,
+    #[error("vertex ai service account client_email is missing")]
     Email,
+    #[error("vertex ai service account private_key is invalid")]
     PrivateKey,
+    #[error("vertex ai authorized_user client_id is missing")]
     ClientId,
+    #[error("vertex ai authorized_user client_secret is missing")]
     ClientSecret,
+    #[error("vertex ai authorized_user refresh_token is missing")]
     RefreshToken,
+    #[error("vertex ai quota project is not a valid header value")]
     QuotaProject,
+    #[error("vertex ai credentials are invalid")]
     Invalid,
 }
-
-impl fmt::Display for CredentialsError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Read => "read vertex ai credentials",
-            Self::Json => "parse vertex ai credentials",
-            Self::Type => "vertex ai credentials must be a service account or an authorized user",
-            Self::Email => "vertex ai service account client_email is missing",
-            Self::PrivateKey => "vertex ai service account private_key is invalid",
-            Self::ClientId => "vertex ai authorized_user client_id is missing",
-            Self::ClientSecret => "vertex ai authorized_user client_secret is missing",
-            Self::RefreshToken => "vertex ai authorized_user refresh_token is missing",
-            Self::QuotaProject => "vertex ai quota project is not a valid header value",
-            Self::Invalid => "vertex ai credentials are invalid",
-        })
-    }
-}
-
-impl std::error::Error for CredentialsError {}
 
 #[derive(Clone)]
 pub struct Credentials {
@@ -61,7 +54,7 @@ pub struct Credentials {
 
 impl Credentials {
     pub fn read(path: &Path) -> Result<Self, CredentialsError> {
-        let raw = fs::read(path).map_err(|_| CredentialsError::Read)?;
+        let raw = Zeroizing::new(fs::read(path).map_err(|_| CredentialsError::Read)?);
         Self::from_json(&raw)
     }
 
@@ -154,31 +147,14 @@ fn optional_quota_project(value: &Value) -> Result<Option<String>, CredentialsEr
     Ok(Some(trimmed.to_owned()))
 }
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum TokenError {
-    Transient(TransportError),
+    #[error("request vertex ai access token")]
+    Transient(#[source] TransportError),
+    #[error("request vertex ai access token")]
     NonTransient,
+    #[error("vertex ai access token is missing")]
     Missing,
-}
-
-impl fmt::Display for TokenError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Transient(_) | Self::NonTransient => {
-                formatter.write_str("request vertex ai access token")
-            }
-            Self::Missing => formatter.write_str("vertex ai access token is missing"),
-        }
-    }
-}
-
-impl std::error::Error for TokenError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transient(error) => Some(error),
-            Self::NonTransient | Self::Missing => None,
-        }
-    }
 }
 
 pub struct Tokens {

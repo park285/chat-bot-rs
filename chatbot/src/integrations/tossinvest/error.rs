@@ -45,8 +45,8 @@ pub struct ApiError {
     pub operation: &'static str,
     pub kind: ErrorKind,
     pub status: StatusCode,
-    pub code: String,
-    pub request_id: String,
+    pub code: Option<String>,
+    pub request_id: Option<String>,
     pub retry_after: Duration,
 }
 
@@ -59,82 +59,41 @@ impl fmt::Display for ApiError {
             self.status.as_u16(),
             self.kind.as_str()
         )?;
-        if self.code.is_empty() {
-            return Ok(());
+        match self.code.as_deref().filter(|code| !code.is_empty()) {
+            None => Ok(()),
+            Some(code) => write!(formatter, " code={code}"),
         }
-        write!(formatter, " code={}", self.code)
     }
 }
 
 impl std::error::Error for ApiError {}
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum ClientError {
+    #[error("tossinvest client credentials are required")]
     MissingCredentials,
+    #[error("tossinvest base URL is invalid")]
     InvalidBaseUrl,
+    #[error("tossinvest client timeout must be > 0")]
     Timeout,
-    Http(reqwest::Error),
+    #[error("build tossinvest http client")]
+    Http(#[source] reqwest::Error),
 }
 
-impl fmt::Display for ClientError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::MissingCredentials => {
-                formatter.write_str("tossinvest client credentials are required")
-            }
-            Self::InvalidBaseUrl => formatter.write_str("tossinvest base URL is invalid"),
-            Self::Timeout => formatter.write_str("tossinvest client timeout must be > 0"),
-            Self::Http(_) => formatter.write_str("build tossinvest http client"),
-        }
-    }
-}
-
-impl std::error::Error for ClientError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Http(error) => Some(error),
-            Self::MissingCredentials | Self::InvalidBaseUrl | Self::Timeout => None,
-        }
-    }
-}
-
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum TransportError {
-    Throttled(Throttled),
-    Build(reqwest::Error),
-    Execute(reqwest::Error),
-    ReadBody(reqwest::Error),
+    #[error("wait for tossinvest API rate limit")]
+    Throttled(#[source] Throttled),
+    #[error("build tossinvest request")]
+    Build(#[source] reqwest::Error),
+    #[error("execute tossinvest request")]
+    Execute(#[source] reqwest::Error),
+    #[error("read tossinvest response")]
+    ReadBody(#[source] reqwest::Error),
+    #[error("read tossinvest response: body exceeds {MAX_RESPONSE_BYTES} bytes")]
     BodyTooLarge,
+    #[error("read tossinvest response: unsupported content encoding {0:?}")]
     UnsupportedEncoding(String),
-}
-
-impl fmt::Display for TransportError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Throttled(_) => formatter.write_str("wait for tossinvest API rate limit"),
-            Self::Build(_) => formatter.write_str("build tossinvest request"),
-            Self::Execute(_) => formatter.write_str("execute tossinvest request"),
-            Self::ReadBody(_) => formatter.write_str("read tossinvest response"),
-            Self::BodyTooLarge => write!(
-                formatter,
-                "read tossinvest response: body exceeds {MAX_RESPONSE_BYTES} bytes"
-            ),
-            Self::UnsupportedEncoding(encoding) => write!(
-                formatter,
-                "read tossinvest response: unsupported content encoding {encoding:?}"
-            ),
-        }
-    }
-}
-
-impl std::error::Error for TransportError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Throttled(throttled) => Some(throttled),
-            Self::Build(error) | Self::Execute(error) | Self::ReadBody(error) => Some(error),
-            Self::BodyTooLarge | Self::UnsupportedEncoding(_) => None,
-        }
-    }
 }
 
 #[derive(Debug)]
@@ -161,34 +120,16 @@ impl std::error::Error for DecodeError {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum TokenError {
-    Transport(TransportError),
-    Api(ApiError),
-    Decode(serde_json::Error),
+    #[error("execute oauth2 token request")]
+    Transport(#[source] TransportError),
+    #[error("oauth2 token request failed")]
+    Api(#[source] ApiError),
+    #[error("decode oauth2 token response")]
+    Decode(#[source] serde_json::Error),
+    #[error("validate oauth2 token response: {0}")]
     Invalid(&'static str),
-}
-
-impl fmt::Display for TokenError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Transport(_) => formatter.write_str("execute oauth2 token request"),
-            Self::Api(_) => formatter.write_str("oauth2 token request failed"),
-            Self::Decode(_) => formatter.write_str("decode oauth2 token response"),
-            Self::Invalid(reason) => write!(formatter, "validate oauth2 token response: {reason}"),
-        }
-    }
-}
-
-impl std::error::Error for TokenError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transport(error) => Some(error),
-            Self::Api(error) => Some(error),
-            Self::Decode(error) => Some(error),
-            Self::Invalid(_) => None,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -208,22 +149,31 @@ impl fmt::Display for InvalidRequest {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("invalid tossinvest request: {0}")]
     Invalid(InvalidRequest),
+    #[error("authorize {operation} request")]
     Token {
         operation: &'static str,
+        #[source]
         source: TokenError,
     },
+    #[error("execute {operation} request")]
     Transport {
         operation: &'static str,
+        #[source]
         source: TransportError,
     },
-    Api(ApiError),
+    #[error("{} request failed", .0.operation)]
+    Api(#[source] ApiError),
+    #[error("decode {operation} success response")]
     Decode {
         operation: &'static str,
+        #[source]
         source: DecodeError,
     },
+    #[error("validate {operation} result: {reason}")]
     Validate {
         operation: &'static str,
         reason: &'static str,
@@ -253,35 +203,6 @@ impl Error {
                 ..
             } => Some(*throttled),
             _ => None,
-        }
-    }
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Invalid(reason) => write!(formatter, "invalid tossinvest request: {reason}"),
-            Self::Token { operation, .. } => write!(formatter, "authorize {operation} request"),
-            Self::Transport { operation, .. } => write!(formatter, "execute {operation} request"),
-            Self::Api(error) => write!(formatter, "{} request failed", error.operation),
-            Self::Decode { operation, .. } => {
-                write!(formatter, "decode {operation} success response")
-            }
-            Self::Validate { operation, reason } => {
-                write!(formatter, "validate {operation} result: {reason}")
-            }
-        }
-    }
-}
-
-impl std::error::Error for Error {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Token { source, .. } => Some(source),
-            Self::Transport { source, .. } => Some(source),
-            Self::Api(error) => Some(error),
-            Self::Decode { source, .. } => Some(source),
-            Self::Invalid(_) | Self::Validate { .. } => None,
         }
     }
 }

@@ -4,7 +4,8 @@ use std::time::Duration;
 use super::{MAX_CLAIM_ITEMS, PolicyScope};
 use crate::bot::types::normalize_string_set;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(test, derive(Default))]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Policy {
     pub enabled: bool,
     pub disabled_room_ids: Vec<String>,
@@ -16,7 +17,7 @@ pub struct Policy {
     pub claim_limit: usize,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccessPolicy {
     enabled: bool,
     disabled_room_ids: HashSet<String>,

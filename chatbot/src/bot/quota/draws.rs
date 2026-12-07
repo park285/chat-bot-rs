@@ -55,7 +55,7 @@ impl StoredDraw {
 
     fn same_target(&self, request: &DrawRequest) -> bool {
         self.session_id == request.session_id
-            && self.thread_id == request.thread_id
+            && self.thread_id == request.thread_id_str()
             && self.thread_scope == request.thread_scope
     }
 }
@@ -66,9 +66,9 @@ impl Enforcer {
         request: DrawRequest,
         deadline: Option<Instant>,
     ) -> Result<DrawOperation, Error> {
-        if request.message_id.is_empty()
-            || request.room_id.is_empty()
-            || request.user_id.is_empty()
+        if request.message_id.trim().is_empty()
+            || request.room_id.is_none()
+            || request.user_id.is_none()
             || request.lease.is_zero()
         {
             return Err(Error::MissingIdentity);
@@ -163,10 +163,16 @@ fn reserve(tx: &Tx<'_>, plan: &Plan) -> Result<DrawOperation, Error> {
             INSERT_DRAW,
             params![
                 request.message_id,
-                request.room_id,
-                request.user_id,
+                request
+                    .room_id
+                    .as_ref()
+                    .map_or("", crate::bot::types::RoomId::as_str),
+                request
+                    .user_id
+                    .as_ref()
+                    .map_or("", crate::bot::types::UserId::as_str),
                 request.session_id,
-                request.thread_id,
+                request.thread_id_str(),
                 request.thread_scope,
                 plan.date,
                 !plan.exempt,
@@ -200,7 +206,15 @@ fn replay(tx: &Tx<'_>, plan: &Plan, operation: &mut DrawOperation) -> Result<boo
     let stored = tx
         .query_row(READ_DRAW, [&operation.message_id], StoredDraw::from_row)
         .map_err(Error::sql("read draw operation"))?;
-    if stored.room_id != request.room_id || stored.user_id != request.user_id {
+    if request
+        .room_id
+        .as_ref()
+        .is_none_or(|room_id| stored.room_id != room_id.as_str())
+        || request
+            .user_id
+            .as_ref()
+            .is_none_or(|user_id| stored.user_id != user_id.as_str())
+    {
         return Err(Error::OwnerMismatch);
     }
     operation.state = stored.state;
@@ -230,7 +244,12 @@ fn replay(tx: &Tx<'_>, plan: &Plan, operation: &mut DrawOperation) -> Result<boo
 }
 
 fn charge(tx: &Tx<'_>, plan: &Plan, operation: &mut DrawOperation) -> Result<(), Error> {
-    let reserved = reserve_usage(tx, &plan.request.user_id, &plan.date, plan.limit)?;
+    let user_id = plan
+        .request
+        .user_id
+        .as_ref()
+        .map_or("", crate::bot::types::UserId::as_str);
+    let reserved = reserve_usage(tx, user_id, &plan.date, plan.limit)?;
     if !reserved.allowed {
         return Err(Error::Exceeded {
             used: reserved.used,

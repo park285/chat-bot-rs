@@ -4,14 +4,29 @@ use std::future::Future;
 use super::audit::{self, AuditLog, ListOptions, ListPage};
 use super::health::StatusSource;
 use crate::app::ProbeError;
+use crate::bot::types::{RoomId, ThreadId, UserId};
 use crate::platform::analytics::{ReadError, Repository, Snapshot, Window};
 use crate::session::Session;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
-    pub room_id: String,
-    pub thread_id: String,
-    pub user_id: String,
+    pub room_id: RoomId,
+    pub thread_id: Option<ThreadId>,
+    pub user_id: UserId,
+}
+
+impl Target {
+    pub fn parse(room_id: &str, thread_id: &str, user_id: &str) -> Option<Self> {
+        Some(Self {
+            room_id: RoomId::parse(room_id)?,
+            thread_id: ThreadId::parse(thread_id),
+            user_id: UserId::parse(user_id)?,
+        })
+    }
+
+    pub fn thread_id_str(&self) -> &str {
+        self.thread_id.as_ref().map_or("", ThreadId::as_str)
+    }
 }
 
 #[derive(Debug)]
@@ -42,7 +57,7 @@ pub trait SessionTargets: Send + Sync {
     fn load_session_target(
         &self,
         target: &Target,
-    ) -> impl Future<Output = Result<Session, TargetError>> + Send;
+    ) -> impl Future<Output = Result<Option<Session>, TargetError>> + Send;
 
     fn reset_session_target(
         &self,

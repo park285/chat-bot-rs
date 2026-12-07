@@ -118,10 +118,7 @@ async fn reply_failure<T: ReplyTransport>(
         }
         _ => replies.message(failure.message_key(), &[]),
     };
-    let policy = crate::bot::types::ReplyPolicy {
-        failure_log: "send_stock_error_failed",
-        ..crate::bot::types::ReplyPolicy::default()
-    };
+    let policy = crate::bot::types::ReplyPolicy::new("send_stock_error_failed");
     let sent = replies.send_reply(meta, &message, "").await;
     if replies.settle(sent, meta, policy) {
         Outcome::Success

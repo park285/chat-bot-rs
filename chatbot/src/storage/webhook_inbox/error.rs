@@ -3,6 +3,7 @@ use std::fmt;
 
 use sqlitedb::WriteError;
 use sqlitedb::rusqlite;
+use thiserror::Error as DeriveError;
 use workercontract::AdmissionResult;
 
 pub use iris_client::webhook::BoxError;
@@ -137,9 +138,11 @@ impl StdError for Error {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, DeriveError)]
+#[error("admit webhook inbox message")]
 pub struct AdmitError {
     result: AdmissionResult,
+    #[source]
     source: Error,
 }
 
@@ -150,17 +153,5 @@ impl AdmitError {
 
     pub const fn result(&self) -> AdmissionResult {
         self.result
-    }
-}
-
-impl fmt::Display for AdmitError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("admit webhook inbox message")
-    }
-}
-
-impl StdError for AdmitError {
-    fn source(&self) -> Option<&(dyn StdError + 'static)> {
-        Some(&self.source)
     }
 }

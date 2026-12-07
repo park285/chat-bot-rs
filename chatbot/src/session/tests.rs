@@ -17,8 +17,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 use super::{
-    Catalog, MetadataRepo, SessionError, SessionMetadata, SessionOwner, ThreadBinding,
-    new_session_id,
+    Catalog, MetadataRepo, SessionError, SessionId, SessionMetadata, SessionOwner, ThreadBinding,
 };
 use crate::storage::statedb::StateDb;
 use crate::tests::support::{TempState, text};
@@ -155,7 +154,9 @@ fn binding(thread_id: &str, session_id: &str) -> ThreadBinding {
 }
 
 fn sid() -> String {
-    new_session_id().expect("generate session id")
+    SessionId::generate()
+        .expect("generate session id")
+        .into_inner()
 }
 
 pub(super) struct HeldWriter {

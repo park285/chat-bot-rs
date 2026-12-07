@@ -43,7 +43,7 @@ async fn batch_uses_a_derived_identity_and_no_mime() {
         image("chatbotrs:img:0001", "a"),
         image("chatbotrs:img:0002", "b"),
     ];
-    let expected = batch_client_request_id(&commands);
+    let expected = batch_client_request_id(&commands).expect("batch request id");
     sender
         .send_images(&commands, None)
         .await

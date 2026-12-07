@@ -4,13 +4,14 @@ use tokio_util::bytes::Bytes;
 
 use super::MessageContext;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MentionTarget {
     pub user_id: i64,
     pub nickname: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(test, derive(Default))]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReplyCommand {
     pub room_id: String,
     pub message: String,
@@ -19,7 +20,7 @@ pub struct ReplyCommand {
     pub mention: Option<MentionTarget>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MarkdownReplyCommand {
     pub room_id: String,
     pub markdown: String,
@@ -30,7 +31,8 @@ pub struct MarkdownReplyCommand {
     pub plaintext: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(test, derive(Default))]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImageReplyCommand {
     pub room_id: String,
     pub image_data: Bytes,
@@ -39,7 +41,8 @@ pub struct ImageReplyCommand {
     pub thread_id: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(test, derive(Default))]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileReplyCommand {
     pub room_id: String,
     pub file_name: String,
@@ -69,7 +72,7 @@ pub trait ReplyObserver {
     fn observe_reply(&self, metric: ReplyMetric);
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReplyPolicy {
     pub request_phase: &'static str,
     pub failure_log: &'static str,
@@ -78,6 +81,15 @@ pub struct ReplyPolicy {
 }
 
 impl ReplyPolicy {
+    pub const fn new(failure_log: &'static str) -> Self {
+        Self {
+            request_phase: "",
+            failure_log,
+            on_success: None,
+            on_failure: None,
+        }
+    }
+
     pub fn observe(&self, delivered: bool, observer: &impl ReplyObserver) {
         let metric = if delivered {
             self.on_success

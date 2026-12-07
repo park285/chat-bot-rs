@@ -112,9 +112,9 @@ impl<'a> SessionsBody<'a> {
             .collect();
         Self {
             status: "ok",
-            room_id: &target.room_id,
-            thread_id: &target.thread_id,
-            user_id: &target.user_id,
+            room_id: target.room_id.as_str(),
+            thread_id: target.thread_id_str(),
+            user_id: target.user_id.as_str(),
             turn_count: turns.len(),
             total_count: turns.len(),
             returned_count: previews.len(),
@@ -163,9 +163,9 @@ impl<'a> ResetDone<'a> {
     pub(super) fn new(target: &'a Target) -> Self {
         Self {
             status: "ok",
-            room_id: &target.room_id,
-            thread_id: &target.thread_id,
-            user_id: &target.user_id,
+            room_id: target.room_id.as_str(),
+            thread_id: target.thread_id_str(),
+            user_id: target.user_id.as_str(),
         }
     }
 }

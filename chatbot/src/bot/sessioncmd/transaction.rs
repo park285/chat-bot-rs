@@ -1,4 +1,5 @@
 use crate::bot::usage::{begin_session_deletion, complete_session_deletion, session_reply_allowed};
+use crate::session::memoryv2::memtypes::Timestamp;
 use crate::session::{
     Catalog, SessionMetadata, SessionOwner, allocate_seq, delete_owned_session, insert_metadata,
     owned_sessions,
@@ -35,7 +36,11 @@ pub(super) fn create(tx: &Tx<'_>, catalog: &Catalog, new: &NewSession) -> Result
             user_id: new.user_id.clone(),
             thread_id: new.thread_id.clone(),
             seq,
-            ..SessionMetadata::default()
+            preview: String::new(),
+            turn_count: 0,
+            pinned: false,
+            created_at: Timestamp::ZERO,
+            updated_at: Timestamp::ZERO,
         },
     )?;
     catalog.publish_new(tx, new.owner(), &new.session_id)?;

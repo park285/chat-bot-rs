@@ -121,15 +121,12 @@ impl From<&MessageContext> for RecordMeta {
 impl RecordMeta {
     fn context(self) -> MessageContext {
         MessageContext {
-            room_id: self.room_id,
-            thread_id: self.thread_id,
             thread_scope: self.thread_scope,
             observed_thread_id: self.observed_thread_id,
             chat_log_id: self.chat_log_id,
             room_type: self.room_type,
             room_link_id: MessageContext::trimmed_non_empty(&self.room_link_id),
-            user_id: self.user_id,
-            ..MessageContext::default()
+            ..MessageContext::with_scope(&self.room_id, &self.thread_id, &self.user_id)
         }
     }
 }

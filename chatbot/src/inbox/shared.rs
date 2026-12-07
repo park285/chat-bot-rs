@@ -1,10 +1,9 @@
-use std::error::Error as StdError;
-use std::fmt;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
+use thiserror::Error as DeriveError;
 use tokio::sync::{Notify, Semaphore};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -185,7 +184,8 @@ fn ready_source(repo: &Arc<Repository>) -> ReadySource {
     })
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, DeriveError)]
+#[error("close webhook inbox runtime: deadline passed with {pending} tasks still running")]
 pub struct CloseError {
     pending: usize,
 }
@@ -195,15 +195,3 @@ impl CloseError {
         self.pending
     }
 }
-
-impl fmt::Display for CloseError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "close webhook inbox runtime: deadline passed with {} tasks still running",
-            self.pending
-        )
-    }
-}
-
-impl StdError for CloseError {}

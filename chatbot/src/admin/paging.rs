@@ -1,6 +1,6 @@
-use std::fmt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use thiserror::Error;
 use time::OffsetDateTime;
 
 use crate::platform::civil::civil_from_days;
@@ -98,7 +98,8 @@ fn fraction_nanos(text: &str) -> u64 {
         .fold(0, |nanos, digit| nanos * 10 + u64::from(digit - b'0'))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[error("{}", self.reason())]
 pub enum PagingError {
     Limit,
     Offset,
@@ -122,14 +123,6 @@ impl PagingError {
         }
     }
 }
-
-impl fmt::Display for PagingError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.reason())
-    }
-}
-
-impl std::error::Error for PagingError {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Paging {

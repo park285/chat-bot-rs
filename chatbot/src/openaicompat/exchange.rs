@@ -74,6 +74,7 @@ pub async fn send(
 }
 
 async fn reject(mut response: Response, operation: &'static str, limit: usize) -> Rejection {
+    let non_empty = |value: &str| (!value.is_empty()).then(|| value.to_owned());
     let mut status = StatusError::new(operation, response.status().as_u16());
     status.retry_after = retry_after(response.headers(), SystemTime::now());
     if let Some(id) = response
@@ -81,16 +82,16 @@ async fn reject(mut response: Response, operation: &'static str, limit: usize) -
         .get(REQUEST_ID)
         .and_then(|value| value.to_str().ok())
     {
-        id.clone_into(&mut status.request_id);
+        status.request_id = non_empty(id);
     }
     let body = tokio::time::timeout(ERROR_BODY_TIMEOUT, read_limited(&mut response, limit, None))
         .await
         .ok()
         .and_then(Result::ok);
     let detail = body.as_deref().and_then(error_fields).unwrap_or_default();
-    detail.code.as_str().clone_into(&mut status.code);
-    detail.kind.as_str().clone_into(&mut status.error_type);
-    detail.param.as_str().clone_into(&mut status.param);
+    status.code = non_empty(detail.code.as_str());
+    status.error_type = non_empty(detail.kind.as_str());
+    status.param = non_empty(detail.param.as_str());
     Rejection { status, detail }
 }
 

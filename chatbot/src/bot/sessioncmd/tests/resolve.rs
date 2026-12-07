@@ -1,7 +1,7 @@
 use super::{Fixture, LIMITS, ROOM, USER, context};
 use crate::bot::sessioncmd::Error;
 use crate::bot::usage::Error as ReplyError;
-use crate::session::{SessionOwner, validate_session_id};
+use crate::session::{SessionId, SessionOwner};
 
 const THREAD_OF: &str = "SELECT thread_id FROM session_metadata WHERE session_id = ?1";
 
@@ -44,7 +44,7 @@ async fn unknown_thread_gets_a_new_session() {
         .resolve_active_session(&mut message)
         .await
         .expect("resolve");
-    assert!(validate_session_id(&message.active_session_id));
+    assert!(SessionId::is_valid(&message.active_session_id));
     assert_eq!(
         message.session_origin_thread_id.as_deref(),
         Some("fresh-thread")
@@ -89,7 +89,7 @@ async fn root_without_a_live_selection_creates_a_root_session() {
         .resolve_active_session(&mut message)
         .await
         .expect("resolve");
-    assert!(validate_session_id(&message.active_session_id));
+    assert!(SessionId::is_valid(&message.active_session_id));
     assert_ne!(message.active_session_id, stale);
     let thread: String = fixture.scalar(THREAD_OF, &message.active_session_id).await;
     assert_eq!(thread, "");

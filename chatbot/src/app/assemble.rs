@@ -239,13 +239,13 @@ fn finish(core: &Core, loops: Loops, settings: Settings, extensions: Extensions)
         handler: Arc::clone(&core.handler),
         readiness: Arc::clone(&core.readiness),
         exposition: Arc::clone(&core.exposition),
-        token: BearerToken::new(&settings.metrics.auth_token),
+        token: BearerToken::new(settings.metrics.auth_token.expose()),
         admin,
     };
     let diagnostics = Diagnostics {
         table: Table::listener(),
         exposition: Arc::clone(&core.exposition),
-        token: BearerToken::new(&settings.metrics.auth_token),
+        token: BearerToken::new(settings.metrics.auth_token.expose()),
     };
     App {
         settings,

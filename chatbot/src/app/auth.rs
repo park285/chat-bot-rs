@@ -1,14 +1,15 @@
 use http::HeaderMap;
 use http::header::AUTHORIZATION;
+use zeroize::Zeroizing;
 
 pub(super) struct BearerToken {
-    token: Option<Vec<u8>>,
+    token: Option<Zeroizing<Vec<u8>>>,
 }
 
 impl BearerToken {
     pub(super) fn new(token: &str) -> Self {
         Self {
-            token: (!token.trim().is_empty()).then(|| token.as_bytes().to_vec()),
+            token: (!token.trim().is_empty()).then(|| Zeroizing::new(token.as_bytes().to_vec())),
         }
     }
 

@@ -4,8 +4,8 @@ use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time};
 
 use super::{
     ExecutionLane, ExecutionPartition, IncomingMentionTarget, IncomingMessage, JobOutcome, KST,
-    LockScope, MessageContext, ReplyMetric, ReplyObserver, ReplyPolicy, date_only, kst_date,
-    normalize_string_set, resolve_stored_model,
+    LockScope, MessageContext, OutboundThread, ReplyMetric, ReplyObserver, ReplyPolicy, date_only,
+    kst_date, normalize_string_set, resolve_stored_model,
 };
 
 fn utc(year: i32, month: Month, day: u8, hms: (u8, u8, u8)) -> OffsetDateTime {
@@ -17,11 +17,11 @@ fn utc(year: i32, month: Month, day: u8, hms: (u8, u8, u8)) -> OffsetDateTime {
 #[test]
 fn session_thread_key_trims_whitespace() {
     for (thread, want) in [
-        ("thread-1", "thread-1"),
-        ("  thread-1  ", "thread-1"),
-        ("\t\nthread-1\n", "thread-1"),
-        ("", ""),
-        ("   ", ""),
+        ("thread-1", Some("thread-1")),
+        ("  thread-1  ", Some("thread-1")),
+        ("\t\nthread-1\n", Some("thread-1")),
+        ("", None),
+        ("   ", None),
     ] {
         let context = MessageContext {
             thread_id: thread.to_owned(),
@@ -46,7 +46,7 @@ fn grafted_threads_have_no_session_key() {
             context.session_thread_key(),
             context.observed_thread_id.as_str(),
         ),
-        ("log-1", 2, true, "", "")
+        ("log-1", 2, true, None, "")
     );
 }
 
@@ -93,11 +93,23 @@ fn outbound_thread_honours_a_known_disabled_preference() {
         thread_scope: 2,
         ..MessageContext::default()
     };
-    assert_eq!(context.outbound_thread(), ("thread", 2));
+    assert_eq!(
+        context.outbound_thread(),
+        Some(OutboundThread {
+            thread_id: Some("thread"),
+            scope: 2,
+        })
+    );
     context.thread_replies = Some(true);
-    assert_eq!(context.outbound_thread(), ("thread", 2));
+    assert_eq!(
+        context.outbound_thread(),
+        Some(OutboundThread {
+            thread_id: Some("thread"),
+            scope: 2,
+        })
+    );
     context.thread_replies = Some(false);
-    assert_eq!(context.outbound_thread(), ("", 0));
+    assert_eq!(context.outbound_thread(), None);
 }
 
 #[test]
@@ -168,9 +180,9 @@ fn kst_conversion_reports_dates_past_the_supported_range() {
 fn stored_model_is_the_first_non_blank_trimmed_value() {
     assert_eq!(
         resolve_stored_model(["", "   ", "  model  ", "later"]),
-        "model"
+        Some("model")
     );
-    assert_eq!(resolve_stored_model(["", "  "]), "");
+    assert_eq!(resolve_stored_model(["", "  "]), None);
 }
 
 #[test]
@@ -210,7 +222,7 @@ fn reply_policy_observes_only_configured_outcomes() {
     let policy = ReplyPolicy {
         request_phase: "help",
         on_success: Some(ReplyMetric::UsageReply),
-        ..ReplyPolicy::default()
+        ..ReplyPolicy::new("send_help_failed")
     };
     policy.observe(true, &recorder);
     policy.observe(false, &recorder);

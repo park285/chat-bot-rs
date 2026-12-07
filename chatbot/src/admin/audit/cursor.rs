@@ -1,20 +1,12 @@
-use std::fmt;
-
 use base64ct::{Base64UrlUnpadded, Encoding};
+use thiserror::Error;
 
 const PREFIX: &[u8] = b"offset:";
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[error("invalid admin audit cursor")]
 pub struct InvalidCursor;
-
-impl fmt::Display for InvalidCursor {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("invalid admin audit cursor")
-    }
-}
-
-impl std::error::Error for InvalidCursor {}
 
 pub fn encode_cursor(offset: usize) -> String {
     Base64UrlUnpadded::encode_string(format!("offset:{offset}").as_bytes())

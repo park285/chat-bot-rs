@@ -4,7 +4,7 @@ mod limiter;
 #[cfg(test)]
 mod tests;
 
-use std::fmt;
+use thiserror::Error as DeriveError;
 
 pub use cards::Card;
 pub use catalog::{Catalog, CatalogCard, Entry};
@@ -47,26 +47,10 @@ impl Help {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, DeriveError)]
 pub enum Error {
-    Parse(serde_json::Error),
+    #[error("parse question help catalog")]
+    Parse(#[source] serde_json::Error),
+    #[error("{0}")]
     Invalid(String),
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Parse(_) => formatter.write_str("parse question help catalog"),
-            Self::Invalid(problem) => formatter.write_str(problem),
-        }
-    }
-}
-
-impl std::error::Error for Error {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Parse(error) => Some(error),
-            Self::Invalid(_) => None,
-        }
-    }
 }

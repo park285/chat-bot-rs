@@ -1,13 +1,22 @@
 use std::time::Duration;
 
+use thiserror::Error;
+
 use crate::bot::irisreply::ReplyTransport;
 use crate::bot::question::{self, Dashboard, Layout, STATUS_UNAVAILABLE, StatusSnapshot, on_off};
 use crate::bot::quota::Enforcer;
 use crate::bot::service::reply::Replies;
 use crate::bot::types::MessageContext;
 use crate::inbox::Outcome;
-use crate::platform::errorchain::Chain;
 use crate::storage::userprefs::{self, Store};
+
+#[derive(Debug, Error)]
+pub enum PersonaSaveError {
+    #[error(transparent)]
+    Store(#[from] userprefs::Error),
+    #[error("preference write deadline exceeded")]
+    Timeout,
+}
 
 const IMAGE_DISABLED: &str = "비활성";
 const IMAGE_EXEMPT: &str = "한도 제외";
@@ -62,7 +71,11 @@ impl Preferences {
         }
     }
 
-    pub async fn set_persona(&self, meta: &MessageContext, persona_id: &str) -> Result<(), String> {
+    pub async fn set_persona(
+        &self,
+        meta: &MessageContext,
+        persona_id: &str,
+    ) -> Result<(), PersonaSaveError> {
         let written = tokio::time::timeout(
             self.lookup_timeout,
             self.store.set_persona_id(&meta.user_id, persona_id),
@@ -70,8 +83,8 @@ impl Preferences {
         .await;
         match written {
             Ok(Ok(())) => Ok(()),
-            Ok(Err(error)) => Err(Chain(&error).to_string()),
-            Err(_) => Err("preference write deadline exceeded".to_owned()),
+            Ok(Err(error)) => Err(PersonaSaveError::Store(error)),
+            Err(_) => Err(PersonaSaveError::Timeout),
         }
     }
 

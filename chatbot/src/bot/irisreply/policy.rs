@@ -1,5 +1,6 @@
-use std::fmt;
 use std::time::Duration;
+
+use thiserror::Error;
 
 use super::failure::DeliveryError;
 
@@ -48,16 +49,9 @@ impl Default for RetryPolicy {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[error("iris reply status poll interval and timeout must be > 0")]
 pub struct InvalidPollPolicy;
-
-impl fmt::Display for InvalidPollPolicy {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("iris reply status poll interval and timeout must be > 0")
-    }
-}
-
-impl std::error::Error for InvalidPollPolicy {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PollPolicy {

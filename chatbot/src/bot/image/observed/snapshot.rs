@@ -1,7 +1,6 @@
-use std::fmt;
-
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
+use thiserror::Error;
 
 use super::KEY_PREFIX;
 use crate::bot::media::json::{
@@ -9,16 +8,9 @@ use crate::bot::media::json::{
 };
 use crate::bot::types::MessageContext;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[error("observed image anchor key unavailable")]
 pub struct AnchorKeyUnavailable;
-
-impl fmt::Display for AnchorKeyUnavailable {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("observed image anchor key unavailable")
-    }
-}
-
-impl std::error::Error for AnchorKeyUnavailable {}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MessageSnapshot {
@@ -84,19 +76,16 @@ impl MessageSnapshot {
 
     pub fn to_context(&self) -> MessageContext {
         MessageContext {
-            room_id: self.room_id.clone(),
-            thread_id: self.thread_id.clone(),
             thread_scope: self.thread_scope,
             observed_thread_id: self.observed_thread_id.clone(),
             chat_log_id: self.chat_log_id.clone(),
             room_type: self.room_type.clone(),
             room_link_id: MessageContext::trimmed_non_empty(&self.room_link_id),
-            user_id: self.user_id.clone(),
             canonical_message_id: self.canonical_message_id.clone(),
             thread_from_chat_log_graft: self.thread_from_chat_log_graft
                 || !self.thread_identity_known,
             thread_replies: self.thread_replies,
-            ..MessageContext::default()
+            ..MessageContext::with_scope(&self.room_id, &self.thread_id, &self.user_id)
         }
     }
 

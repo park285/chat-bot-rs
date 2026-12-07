@@ -1,44 +1,26 @@
 use std::error::Error;
 use std::{fmt, io};
 
+use thiserror::Error as DeriveError;
+
 use super::close::CloseError;
 use super::readiness::ProbeError;
 use crate::inbox;
 use crate::platform::errorchain::Chain;
 use crate::storage::webhook_inbox;
 
-#[derive(Debug)]
+#[derive(Debug, DeriveError)]
 pub enum StartFailure {
-    InboxRepository(webhook_inbox::Error),
-    InboxRuntime(inbox::StartError),
-    WebhookHandler(iris_client::Error),
-    RegisterWorker(workercontract::Error),
-    SealRegistry(workercontract::Error),
-}
-
-impl fmt::Display for StartFailure {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InboxRepository(_) => {
-                formatter.write_str("create durable webhook inbox repository")
-            }
-            Self::InboxRuntime(_) => formatter.write_str("create durable webhook inbox runtime"),
-            Self::WebhookHandler(_) => formatter.write_str("create iris webhook handler"),
-            Self::RegisterWorker(_) => formatter.write_str("register webhook inbox worker"),
-            Self::SealRegistry(_) => formatter.write_str("seal stack worker registry"),
-        }
-    }
-}
-
-impl Error for StartFailure {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::InboxRepository(error) => Some(error),
-            Self::InboxRuntime(error) => Some(error),
-            Self::WebhookHandler(error) => Some(error),
-            Self::RegisterWorker(error) | Self::SealRegistry(error) => Some(error),
-        }
-    }
+    #[error("create durable webhook inbox repository")]
+    InboxRepository(#[source] webhook_inbox::Error),
+    #[error("create durable webhook inbox runtime")]
+    InboxRuntime(#[source] inbox::StartError),
+    #[error("create iris webhook handler")]
+    WebhookHandler(#[source] iris_client::Error),
+    #[error("register webhook inbox worker")]
+    RegisterWorker(#[source] workercontract::Error),
+    #[error("seal stack worker registry")]
+    SealRegistry(#[source] workercontract::Error),
 }
 
 #[derive(Debug)]
@@ -94,36 +76,22 @@ impl fmt::Display for StartError {
 
 impl Error for StartError {}
 
-#[derive(Debug)]
+#[derive(Debug, DeriveError)]
 pub enum BindError {
-    H3Address(io::Error),
-    H3Server(iris_h3::Error),
-    H3LocalAddress(iris_h3::Error),
-    Metrics { listen: String, error: io::Error },
-    MetricsLocalAddress(io::Error),
-}
-
-impl fmt::Display for BindError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::H3Address(_) | Self::H3Server(_) | Self::H3LocalAddress(_) => {
-                formatter.write_str("create h3 server")
-            }
-            Self::Metrics { listen, .. } => write!(formatter, "listen metrics server {listen}"),
-            Self::MetricsLocalAddress(_) => formatter.write_str("listen metrics server"),
-        }
-    }
-}
-
-impl Error for BindError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::H3Address(error)
-            | Self::Metrics { error, .. }
-            | Self::MetricsLocalAddress(error) => Some(error),
-            Self::H3Server(error) | Self::H3LocalAddress(error) => Some(error),
-        }
-    }
+    #[error("create h3 server")]
+    H3Address(#[source] io::Error),
+    #[error("create h3 server")]
+    H3Server(#[source] iris_h3::Error),
+    #[error("create h3 server")]
+    H3LocalAddress(#[source] iris_h3::Error),
+    #[error("listen metrics server {listen}")]
+    Metrics {
+        listen: String,
+        #[source]
+        error: io::Error,
+    },
+    #[error("listen metrics server")]
+    MetricsLocalAddress(#[source] io::Error),
 }
 
 #[derive(Debug)]

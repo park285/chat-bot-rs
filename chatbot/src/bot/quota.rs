@@ -14,7 +14,7 @@ use sqlitedb::rusqlite::OptionalExtension;
 use sqlitedb::rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use time::{Date, OffsetDateTime};
 
-use crate::bot::types::{KST, MessageContext, date_only};
+use crate::bot::types::{KST, MessageContext, RoomId, ThreadId, UserId, date_only};
 use crate::storage::statedb::StateDb;
 
 pub use error::Error;
@@ -87,10 +87,10 @@ impl DrawOutcome {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DrawRequest {
     message_id: String,
-    room_id: String,
-    user_id: String,
+    room_id: Option<RoomId>,
+    user_id: Option<UserId>,
     session_id: String,
-    thread_id: String,
+    thread_id: Option<ThreadId>,
     thread_scope: i64,
     exempt: bool,
     lease: Duration,
@@ -98,17 +98,21 @@ pub struct DrawRequest {
 
 impl DrawRequest {
     pub fn new(context: &MessageContext, exempt: bool, lease: Duration) -> Self {
-        let (thread_id, thread_scope) = context.outbound_thread();
+        let outbound = context.outbound_thread();
         Self {
             message_id: context.canonical_message_id.clone(),
-            room_id: context.room_id.clone(),
-            user_id: context.user_id.clone(),
+            room_id: RoomId::parse(&context.room_id),
+            user_id: UserId::parse(&context.user_id),
             session_id: context.active_session_id.clone(),
-            thread_id: thread_id.to_owned(),
-            thread_scope,
+            thread_id: outbound.and_then(|thread| thread.thread_id.and_then(ThreadId::parse)),
+            thread_scope: outbound.map_or(0, |thread| thread.scope),
             exempt,
             lease,
         }
+    }
+
+    pub(super) fn thread_id_str(&self) -> &str {
+        self.thread_id.as_ref().map_or("", ThreadId::as_str)
     }
 }
 

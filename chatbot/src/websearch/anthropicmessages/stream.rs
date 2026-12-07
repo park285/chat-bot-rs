@@ -213,12 +213,13 @@ pub fn is_event_stream(headers: &HeaderMap) -> bool {
         .is_some_and(|value| media::is_event_stream(&String::from_utf8_lossy(value.as_bytes())))
 }
 
-pub fn error_type(raw: &[u8]) -> String {
+pub fn error_type(raw: &[u8]) -> Option<String> {
     strict_json::<StatusEnvelope>(raw)
         .ok()
         .flatten()
         .and_then(|envelope| envelope.error)
-        .map_or_else(String::new, |JsonObject(error)| error.kind)
+        .map(|JsonObject(error)| error.kind)
+        .filter(|kind| !kind.is_empty())
 }
 
 pub fn provider_token(value: &str) -> String {

@@ -1,4 +1,3 @@
-use std::fmt;
 use std::num::NonZeroU32;
 use std::time::Duration;
 
@@ -140,22 +139,13 @@ pub struct InputImage {
     pub detail: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum InlineImageError {
+    #[error("image input requires inline data")]
     MissingData,
+    #[error("image input has invalid MIME type")]
     InvalidMimeType,
 }
-
-impl fmt::Display for InlineImageError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::MissingData => "image input requires inline data",
-            Self::InvalidMimeType => "image input has invalid MIME type",
-        })
-    }
-}
-
-impl std::error::Error for InlineImageError {}
 
 impl InputImage {
     pub fn inline_mime_type(&self) -> Result<&str, InlineImageError> {

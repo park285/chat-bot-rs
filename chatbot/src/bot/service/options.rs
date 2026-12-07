@@ -8,7 +8,7 @@ use crate::bot::answer;
 use crate::bot::draw;
 use crate::bot::sessioncmd::Limits;
 use crate::config::{Command, Draw, Pool};
-use crate::platform::workerbudget::{validate_ask_timeout, validate_image_timeout};
+use crate::platform::workerbudget::{BudgetError, validate_ask_timeout, validate_image_timeout};
 
 use super::lane::{LaneSettings, SettingsError};
 use super::userlock::USER_LOCK_SLACK;
@@ -36,8 +36,8 @@ pub struct Attached {
 pub enum OptionsError {
     SessionLimits,
     NotPositive(&'static str),
-    AskBudget(String),
-    ImageBudget(String),
+    AskBudget(BudgetError),
+    ImageBudget(BudgetError),
     Lane(&'static str, SettingsError),
     ResponseSchemaRequired,
     MentionInboxRepositoryRequired,
@@ -53,12 +53,8 @@ impl fmt::Display for OptionsError {
             Self::NotPositive(name) => {
                 write!(formatter, "validate worker options: {name} must be positive")
             }
-            Self::AskBudget(reason) => {
-                write!(formatter, "validate command ask timeout budget: {reason}")
-            }
-            Self::ImageBudget(reason) => {
-                write!(formatter, "validate command image timeout budget: {reason}")
-            }
+            Self::AskBudget(_) => formatter.write_str("validate command ask timeout budget"),
+            Self::ImageBudget(_) => formatter.write_str("validate command image timeout budget"),
             Self::Lane(lane, _) => write!(
                 formatter,
                 "create {lane} worker pool: create {} managed pool",
@@ -80,6 +76,7 @@ impl fmt::Display for OptionsError {
 impl std::error::Error for OptionsError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::AskBudget(error) | Self::ImageBudget(error) => Some(error),
             Self::Lane(_, error) => Some(error),
             _ => None,
         }

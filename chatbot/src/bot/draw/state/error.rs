@@ -1,21 +1,29 @@
-use std::fmt;
-
 use sqlitedb::{WriteError, rusqlite};
+use thiserror::Error;
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum StateError {
+    #[error("draw state coordination key unavailable")]
     CoordinationKey,
+    #[error("draw state limit exceeded: {kind} {actual} exceeds {limit}")]
     Limit {
         kind: &'static str,
         actual: usize,
         limit: usize,
     },
+    #[error("invalid draw state: {0}")]
     Invalid(&'static str),
+    #[error("no valid draw state candidate among {0} stored records")]
     NoValidCandidate(usize),
-    Sql(&'static str, rusqlite::Error),
-    Store(sqlitedb::Error),
+    #[error("{0}")]
+    Sql(&'static str, #[source] rusqlite::Error),
+    #[error("draw state database unavailable")]
+    Store(#[from] sqlitedb::Error),
+    #[error("draw state write deadline expired")]
     Expired,
-    CommitUnknown(rusqlite::Error),
+    #[error("draw state commit outcome unknown")]
+    CommitUnknown(#[source] rusqlite::Error),
+    #[error("encode draw state record")]
     Encoding,
 }
 
@@ -32,48 +40,6 @@ impl StateError {
             WriteError::NotStarted(source) | WriteError::RolledBack(source) => Self::Store(source),
             WriteError::Aborted(source) => source,
             WriteError::CommitUnknown(source) => Self::CommitUnknown(source),
-        }
-    }
-}
-
-impl From<sqlitedb::Error> for StateError {
-    fn from(source: sqlitedb::Error) -> Self {
-        Self::Store(source)
-    }
-}
-
-impl fmt::Display for StateError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::CoordinationKey => formatter.write_str("draw state coordination key unavailable"),
-            Self::Limit {
-                kind,
-                actual,
-                limit,
-            } => write!(
-                formatter,
-                "draw state limit exceeded: {kind} {actual} exceeds {limit}"
-            ),
-            Self::Invalid(reason) => write!(formatter, "invalid draw state: {reason}"),
-            Self::NoValidCandidate(count) => write!(
-                formatter,
-                "no valid draw state candidate among {count} stored records"
-            ),
-            Self::Sql(action, _) => write!(formatter, "{action}"),
-            Self::Store(_) => formatter.write_str("draw state database unavailable"),
-            Self::Expired => formatter.write_str("draw state write deadline expired"),
-            Self::CommitUnknown(_) => formatter.write_str("draw state commit outcome unknown"),
-            Self::Encoding => formatter.write_str("encode draw state record"),
-        }
-    }
-}
-
-impl std::error::Error for StateError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Sql(_, source) | Self::CommitUnknown(source) => Some(source),
-            Self::Store(source) => Some(source),
-            _ => None,
         }
     }
 }

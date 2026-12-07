@@ -15,7 +15,7 @@ use crate::bot::types::{LockScope, Locker, MessageContext, PolicyReplier, ReplyP
 use crate::bot::usage;
 use crate::messages;
 use crate::session::{
-    Catalog, MetadataRepo, SessionError, SessionMetadata, SessionOwner, new_session_id,
+    Catalog, MetadataRepo, SessionError, SessionId, SessionMetadata, SessionOwner,
 };
 use crate::tests::support::TempState;
 
@@ -154,7 +154,7 @@ impl Fixture {
     }
 
     async fn seed(&self, seq: i64, thread_id: &str, preview: &str) -> String {
-        let session_id = new_session_id().expect("session id");
+        let session_id = SessionId::generate().expect("session id").into_inner();
         let metadata = SessionMetadata {
             session_id: session_id.clone(),
             room_id: ROOM.to_owned(),

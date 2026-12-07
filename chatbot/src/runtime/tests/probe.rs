@@ -15,7 +15,7 @@ use crate::admin::{
 };
 use crate::app::Admin;
 use crate::app::tests::support::Harness;
-use crate::config::Config;
+use crate::config::{Config, Secret};
 use crate::session::Session;
 
 const ADMIN_TOKEN: &str = "probe-admin-token-for-ready-runtime";
@@ -37,7 +37,7 @@ fn target(host: &str, admin: bool, config: &Config) -> Target {
         host: host.to_owned(),
         port: 31001,
         admin: admin.then(|| AdminHeaders {
-            token: ADMIN_TOKEN.to_owned(),
+            token: Secret::new(ADMIN_TOKEN.to_owned()),
             user: "user-a".to_owned(),
         }),
         timeout: config.ready.timeout + Duration::from_secs(2),
@@ -99,11 +99,8 @@ impl SessionTargets for NoSessions {
     fn load_session_target(
         &self,
         _target: &AdminTarget,
-    ) -> impl Future<Output = Result<Session, TargetError>> + Send {
-        ready(Ok(Session {
-            summary: String::new(),
-            turns: Vec::new(),
-        }))
+    ) -> impl Future<Output = Result<Option<Session>, TargetError>> + Send {
+        ready(Ok(None))
     }
 
     fn reset_session_target(
@@ -205,4 +202,13 @@ async fn probe_requires_a_trust_anchor() {
         error,
         "create HTTP/3 client: HEALTHCHECK_CA_CERT_FILE is required"
     );
+}
+
+#[test]
+fn target_debug_never_exposes_admin_token() {
+    let config = admin_config(":31001");
+    let parsed = Target::from_config(&config).expect("valid probe target");
+    let rendered = format!("{parsed:?}");
+    assert!(!rendered.contains(ADMIN_TOKEN), "{rendered}");
+    assert!(rendered.contains("Secret(redacted)"), "{rendered}");
 }

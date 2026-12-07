@@ -1,7 +1,9 @@
 use std::time::Duration;
 
 use super::responder::{CLIENT_ID, CLIENT_KEY, Reply, Responder};
-use crate::integrations::tossinvest::{Client, ClientError, ClientOptions, ErrorKind};
+use crate::integrations::tossinvest::{
+    Client, ClientError, ClientOptions, Error, ErrorKind, TokenError,
+};
 
 fn options(base_url: &str, timeout: Duration) -> ClientOptions {
     ClientOptions {
@@ -60,8 +62,12 @@ async fn oauth_failure_never_reveals_credentials() {
         .expect_err("token request is rejected");
     let api = error.api_error().expect("oauth rejection is an api error");
     assert_eq!(
-        (api.operation, api.kind, api.code.as_str()),
-        ("oauth2_token", ErrorKind::Unauthorized, "invalid_client")
+        (api.operation, api.kind, api.code.as_deref()),
+        (
+            "oauth2_token",
+            ErrorKind::Unauthorized,
+            Some("invalid_client")
+        )
     );
     for rendered in [
         error.to_string(),
@@ -106,4 +112,41 @@ async fn long_cooldown_fails_fast_without_another_request() {
         .filter(|request| !request.is_token())
         .count();
     assert_eq!(api_calls, 1);
+}
+
+#[tokio::test]
+async fn invalid_header_access_token_is_rejected_and_not_cached() {
+    let invalid = Reply::json(
+        200,
+        r#"{"access_token":"bad\ntoken","token_type":"Bearer","expires_in":3600}"#,
+    );
+    let valid = Reply::json(
+        200,
+        r#"{"access_token":"good-token","token_type":"Bearer","expires_in":3600}"#,
+    );
+    let responder = Responder::start(
+        vec![invalid, valid],
+        vec![Reply::json(200, r#"{"result":[]}"#)],
+    )
+    .await;
+    let client = responder.client();
+    let error = client
+        .stocks(&["005930"])
+        .await
+        .expect_err("control char token is rejected");
+    assert!(
+        matches!(
+            error,
+            Error::Token {
+                source: TokenError::Invalid(_),
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    let recovered = client
+        .stocks(&["005930"])
+        .await
+        .expect("fresh valid token succeeds because invalid token was not cached");
+    assert_eq!(recovered.len(), 0);
 }

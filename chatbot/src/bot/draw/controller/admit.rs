@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use thiserror::Error;
 use tokio::time::{Instant, timeout};
 
 use super::job::Admitted;
@@ -15,7 +16,6 @@ use crate::bot::profile::log_ref;
 use crate::bot::quota::{self, DrawOperation, DrawRequest, DrawState};
 use crate::bot::types::{ImageDownloadResult, LockScope, MessageContext};
 use crate::inbox::{Outcome, Processing};
-use crate::platform::errorchain::Chain;
 use crate::platform::observability::Event;
 use crate::platform::promptguard::{CheckError, Enforcement, Source};
 use crate::prompt::ContextTitle;
@@ -247,10 +247,11 @@ impl<R: Runtime> Controller<R> {
         latest: String,
         source: &ImageSource,
     ) -> Option<Request> {
-        let image = match self.runtime.load_image(context, source).await {
-            Ok(image) => checked_input(image),
-            Err(error) => Err(Chain(&error).to_string()),
-        };
+        let image: Result<ImageDownloadResult, ImageLoadError<R::LoadError>> =
+            match self.runtime.load_image(context, source).await {
+                Ok(image) => checked_input(image),
+                Err(error) => Err(ImageLoadError::Load(error)),
+            };
         match image {
             Ok(base) => Some(Request::Edit {
                 prompt: latest,
@@ -258,7 +259,11 @@ impl<R: Runtime> Controller<R> {
                 lineage: Lineage::Fresh,
             }),
             Err(error) => {
-                tracing::warn!(user_id = %log_ref(&context.user_id), error = %error, "draw_image_load_failed");
+                tracing::warn!(
+                    user_id = %log_ref(&context.user_id),
+                    error = &error as &(dyn std::error::Error + 'static),
+                    "draw_image_load_failed"
+                );
                 self.say(context, DOWNLOAD_FAILED).await;
                 None
             }
@@ -330,10 +335,20 @@ impl<R: Runtime> Controller<R> {
     }
 }
 
-fn checked_input(image: ImageDownloadResult) -> Result<ImageDownloadResult, String> {
+#[derive(Debug, Error)]
+enum ImageLoadError<E> {
+    #[error("image is empty")]
+    Empty,
+    #[error(transparent)]
+    Size(#[from] StateError),
+    #[error(transparent)]
+    Load(E),
+}
+
+fn checked_input<E>(image: ImageDownloadResult) -> Result<ImageDownloadResult, ImageLoadError<E>> {
     if image.data.is_empty() {
-        return Err("image is empty".to_owned());
+        return Err(ImageLoadError::Empty);
     }
-    check_image_size(image.data.len()).map_err(|error| Chain(&error).to_string())?;
+    check_image_size(image.data.len())?;
     Ok(image)
 }

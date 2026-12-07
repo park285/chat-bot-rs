@@ -20,7 +20,7 @@ use crate::platform::observability::Metrics;
 use crate::platform::promptguard::{CheckError, Config, Guard};
 use crate::session::{
     CompactionSettings, Exchange, MemoryOptions, MetadataRepo, PreGeneration, Session,
-    SessionError, Store, StoreError, TurnApplication, TurnCountApplyResult, new_session_id,
+    SessionError, SessionId, Store, StoreError, TurnApplication, TurnCountApplyResult,
 };
 use crate::tests::support::{TempState, text};
 
@@ -212,7 +212,7 @@ impl Stack {
         let state = TempState::open().await;
         let db = Arc::clone(&state.db);
         let mut context = context();
-        context.active_session_id = new_session_id().expect("session id");
+        context.active_session_id = SessionId::generate().expect("session id").into_inner();
         let row = [
             &context.active_session_id,
             &context.room_id,

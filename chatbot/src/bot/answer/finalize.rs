@@ -1,6 +1,6 @@
-use std::fmt;
 use std::time::Duration;
 
+use thiserror::Error;
 use tokio::time::Instant;
 
 use super::memory::Memory;
@@ -52,85 +52,32 @@ impl<'a> Target<'a> {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum CleanupError {
+    #[error("session idempotency cleanup key is required")]
     KeyRequired,
-    Remove(StoreError),
+    #[error("remove managed answer session idempotency marker")]
+    Remove(#[source] StoreError),
+    #[error("remove managed answer session idempotency marker: deadline exceeded")]
     Deadline,
 }
 
-impl fmt::Display for CleanupError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::KeyRequired => formatter.write_str("session idempotency cleanup key is required"),
-            Self::Remove(_) => {
-                formatter.write_str("remove managed answer session idempotency marker")
-            }
-            Self::Deadline => formatter
-                .write_str("remove managed answer session idempotency marker: deadline exceeded"),
-        }
-    }
-}
-
-impl std::error::Error for CleanupError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Remove(source) => Some(source),
-            Self::KeyRequired | Self::Deadline => None,
-        }
-    }
-}
-
-#[derive(Debug)]
+#[derive(Debug, Error)]
 enum AppendError {
-    Store(StoreError),
+    #[error("append managed answer session idempotently")]
+    Store(#[source] StoreError),
+    #[error("append managed answer session idempotently: deadline exceeded")]
     Deadline,
 }
 
-impl fmt::Display for AppendError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("append managed answer session idempotently")?;
-        match self {
-            Self::Store(_) => Ok(()),
-            Self::Deadline => formatter.write_str(": deadline exceeded"),
-        }
-    }
-}
-
-impl std::error::Error for AppendError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Store(source) => Some(source),
-            Self::Deadline => None,
-        }
-    }
-}
-
-#[derive(Debug)]
+#[derive(Debug, Error)]
 enum TurnCountError {
-    Apply(SessionError),
+    #[error("increment answer session turn count idempotently")]
+    Apply(#[source] SessionError),
+    #[error("increment answer session turn count idempotently: deadline exceeded")]
     Deadline,
+    #[error("increment answer session turn count idempotently: session is missing")]
     SessionMissing,
-}
-
-impl fmt::Display for TurnCountError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("increment answer session turn count idempotently")?;
-        match self {
-            Self::Apply(_) => Ok(()),
-            Self::Deadline => formatter.write_str(": deadline exceeded"),
-            Self::SessionMissing => formatter.write_str(": session is missing"),
-        }
-    }
-}
-
-impl std::error::Error for TurnCountError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Apply(source) => Some(source),
-            Self::Deadline | Self::SessionMissing => None,
-        }
-    }
 }
 
 pub fn stored_usage(tokens: Tokens) -> TokenUsage {

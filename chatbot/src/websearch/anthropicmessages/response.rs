@@ -1,8 +1,6 @@
-use std::error::Error as StdError;
-use std::fmt;
-
 use serde::Deserialize;
 use serde_json::Value;
+use thiserror::Error;
 
 use super::stream::{Decoded, provider_token};
 use crate::ai::Citation;
@@ -17,36 +15,17 @@ const WEB_SEARCH_RESULT: &str = "web_search_result";
 const WEB_SEARCH_ERROR: &str = "web_search_tool_result_error";
 const UNKNOWN_ERROR_CODE: &str = "unknown";
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum ResponseError {
-    ToolError(serde_json::Error),
-    ToolContent(serde_json::Error),
+    #[error("parse web_search_tool_result: decode web_search_tool_result error")]
+    ToolError(#[source] serde_json::Error),
+    #[error("parse web_search_tool_result: decode web_search_tool_result content")]
+    ToolContent(#[source] serde_json::Error),
+    #[error(
+        "anthropic messages web_search tool failed: error_code {}",
+        .0.join(",")
+    )]
     SearchToolFailed(Vec<String>),
-}
-
-impl fmt::Display for ResponseError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::ToolError(_) => formatter
-                .write_str("parse web_search_tool_result: decode web_search_tool_result error"),
-            Self::ToolContent(_) => formatter
-                .write_str("parse web_search_tool_result: decode web_search_tool_result content"),
-            Self::SearchToolFailed(codes) => write!(
-                formatter,
-                "anthropic messages web_search tool failed: error_code {}",
-                codes.join(",")
-            ),
-        }
-    }
-}
-
-impl StdError for ResponseError {
-    fn source(&self) -> Option<&(dyn StdError + 'static)> {
-        match self {
-            Self::ToolError(source) | Self::ToolContent(source) => Some(source),
-            Self::SearchToolFailed(_) => None,
-        }
-    }
 }
 
 #[derive(Deserialize)]

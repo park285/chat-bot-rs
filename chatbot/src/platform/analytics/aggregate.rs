@@ -1,7 +1,8 @@
 pub(super) mod numeric;
 
 use std::collections::{BTreeMap, HashMap};
-use std::fmt;
+
+use thiserror::Error;
 
 use super::pricing::TokenPrice;
 use super::snapshot::{Aggregate, Group, Metrics, Millis, Point};
@@ -15,22 +16,13 @@ const PERCENTILE: f64 = 0.95;
 const TWO_POW_32: f64 = 4_294_967_296.0;
 const DATE_BIN_ORIGIN_MS: i64 = 946_684_800_000;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum AggregateError {
+    #[error("analytics total exceeds int64")]
     Range,
+    #[error("format analytics average")]
     Average,
 }
-
-impl fmt::Display for AggregateError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Range => "analytics total exceeds int64",
-            Self::Average => "format analytics average",
-        })
-    }
-}
-
-impl std::error::Error for AggregateError {}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {

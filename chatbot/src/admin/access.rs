@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use http::header::{HeaderMap, HeaderValue, RETRY_AFTER};
 use http::{Response, StatusCode};
 use tokio_util::bytes::Bytes;
+use zeroize::Zeroizing;
 
 use super::ratelimit::RateLimiter;
 use super::response;
@@ -75,7 +76,7 @@ impl Denial {
 }
 
 pub struct Authorizer {
-    token: Option<Vec<u8>>,
+    token: Option<Zeroizing<Vec<u8>>>,
     users: HashMap<String, Role>,
     limiter: Option<RateLimiter>,
 }
@@ -88,7 +89,7 @@ impl Authorizer {
     ) -> Self {
         let token = token.trim();
         Self {
-            token: (!token.is_empty()).then(|| token.as_bytes().to_vec()),
+            token: (!token.is_empty()).then(|| Zeroizing::new(token.as_bytes().to_vec())),
             users: users
                 .into_iter()
                 .filter_map(|(id, role)| {

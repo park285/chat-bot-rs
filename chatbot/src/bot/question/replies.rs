@@ -168,18 +168,21 @@ fn staged_reply(meta: &MessageContext, draft: Draft) -> Result<Reply, Error> {
     }
     let mut content = draft.content;
     let client_request_id = match &mut content {
-        Content::Notice => client_request_id(meta, "reply", 0),
+        Content::Notice => client_request_id(meta, "reply", 0).unwrap_or_default(),
         Content::Answer(answer) => {
             answer.active_session_id.clone_from(&meta.active_session_id);
             meta.session_thread_key()
+                .unwrap_or_default()
                 .clone_into(&mut answer.session_thread_id);
             answer.artifact.as_ref().map_or_else(
-                || answer_client_request_id(meta),
-                |prepared| artifact_client_request_id(meta, prepared),
+                || answer_client_request_id(meta).unwrap_or_default(),
+                |prepared| artifact_client_request_id(meta, prepared).unwrap_or_default(),
             )
         }
     };
-    let (thread_id, thread_scope) = meta.outbound_thread();
+    let (thread_id, thread_scope) = meta
+        .outbound_thread()
+        .map_or(("", 0), |thread| (thread.thread_id_str(), thread.scope));
     Ok(Reply {
         canonical_message_id: meta.canonical_message_id.clone(),
         user_id: meta.user_id.clone(),

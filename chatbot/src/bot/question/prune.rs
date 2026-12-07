@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use thiserror::Error;
 use tokio::time::Instant;
 
 use crate::platform::errorchain::Chain;
@@ -89,26 +90,15 @@ impl Rotation {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum PolicyError {
+    #[error("question usage retention days must be positive and representable")]
     RetentionDays,
+    #[error("question usage prune timeout must be positive")]
     PassTimeout,
+    #[error("question usage prune interval must be positive")]
     Interval,
 }
-
-impl fmt::Display for PolicyError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::RetentionDays => {
-                "question usage retention days must be positive and representable"
-            }
-            Self::PassTimeout => "question usage prune timeout must be positive",
-            Self::Interval => "question usage prune interval must be positive",
-        })
-    }
-}
-
-impl std::error::Error for PolicyError {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Policy {

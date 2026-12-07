@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use serde::Deserialize;
+use thiserror::Error;
 
 use super::Resolution;
 use super::normalize::{MAX_QUERY_CHARS, MAX_SYMBOL_BYTES, is_symbol, normalize_name, search_key};
@@ -28,19 +29,19 @@ pub(super) struct Rule {
     pub(super) aliases: Vec<String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum AliasError {
-    Decode(serde_json::Error),
+    #[error("decode stock alias rulepack")]
+    Decode(#[source] serde_json::Error),
+    #[error("unsupported stock alias rulepack schema {0}")]
     Schema(i64),
+    #[error("stock alias rulepack has no rules")]
     NoRules,
-    Rule {
-        index: usize,
-        reason: RuleError,
-    },
-    DuplicateSymbol {
-        index: usize,
-        symbol: String,
-    },
+    #[error("validate stock alias rule {index}: {reason}")]
+    Rule { index: usize, reason: RuleError },
+    #[error("stock alias rule {index} duplicates symbol {symbol}")]
+    DuplicateSymbol { index: usize, symbol: String },
+    #[error("stock alias rule {index} duplicates alias {alias:?} for {symbol}")]
     DuplicateAlias {
         index: usize,
         alias: String,
@@ -76,47 +77,6 @@ impl fmt::Display for RuleError {
             Self::AliasTooLong(index) => {
                 write!(formatter, "alias {index} exceeds {MAX_QUERY_CHARS} runes")
             }
-        }
-    }
-}
-
-impl fmt::Display for AliasError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Decode(_) => formatter.write_str("decode stock alias rulepack"),
-            Self::Schema(version) => {
-                write!(
-                    formatter,
-                    "unsupported stock alias rulepack schema {version}"
-                )
-            }
-            Self::NoRules => formatter.write_str("stock alias rulepack has no rules"),
-            Self::Rule { index, reason } => {
-                write!(formatter, "validate stock alias rule {index}: {reason}")
-            }
-            Self::DuplicateSymbol { index, symbol } => {
-                write!(
-                    formatter,
-                    "stock alias rule {index} duplicates symbol {symbol}"
-                )
-            }
-            Self::DuplicateAlias {
-                index,
-                alias,
-                symbol,
-            } => write!(
-                formatter,
-                "stock alias rule {index} duplicates alias {alias:?} for {symbol}"
-            ),
-        }
-    }
-}
-
-impl std::error::Error for AliasError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Decode(error) => Some(error),
-            _ => None,
         }
     }
 }

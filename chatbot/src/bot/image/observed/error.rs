@@ -1,21 +1,26 @@
-use std::error::Error as StdError;
-use std::fmt;
-
 use sqlitedb::WriteError;
 use sqlitedb::rusqlite;
+use thiserror::Error;
 
 use super::AnchorKeyUnavailable;
 use crate::bot::media::InvalidImageSource;
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum ObservedError {
+    #[error("observed image anchor key unavailable")]
     AnchorKey,
+    #[error("invalid image source")]
     InvalidSource,
+    #[error("encode observed image record")]
     Encode,
+    #[error("invalid observed image clock")]
     ClockOutOfRange,
-    Unavailable(sqlitedb::Error),
-    Sql(&'static str, rusqlite::Error),
-    CommitUnknown(rusqlite::Error),
+    #[error("observed image backend unavailable")]
+    Unavailable(#[from] sqlitedb::Error),
+    #[error("observed image backend unavailable")]
+    Sql(&'static str, #[source] rusqlite::Error),
+    #[error("state commit outcome unknown")]
+    CommitUnknown(#[source] rusqlite::Error),
 }
 
 impl ObservedError {
@@ -35,12 +40,6 @@ impl ObservedError {
     }
 }
 
-impl From<sqlitedb::Error> for ObservedError {
-    fn from(source: sqlitedb::Error) -> Self {
-        Self::Unavailable(source)
-    }
-}
-
 impl From<AnchorKeyUnavailable> for ObservedError {
     fn from(_: AnchorKeyUnavailable) -> Self {
         Self::AnchorKey
@@ -50,28 +49,5 @@ impl From<AnchorKeyUnavailable> for ObservedError {
 impl From<InvalidImageSource> for ObservedError {
     fn from(_: InvalidImageSource) -> Self {
         Self::InvalidSource
-    }
-}
-
-impl fmt::Display for ObservedError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::AnchorKey => "observed image anchor key unavailable",
-            Self::InvalidSource => "invalid image source",
-            Self::Encode => "encode observed image record",
-            Self::ClockOutOfRange => "invalid observed image clock",
-            Self::Unavailable(_) | Self::Sql(..) => "observed image backend unavailable",
-            Self::CommitUnknown(_) => "state commit outcome unknown",
-        })
-    }
-}
-
-impl StdError for ObservedError {
-    fn source(&self) -> Option<&(dyn StdError + 'static)> {
-        match self {
-            Self::Unavailable(source) => Some(source),
-            Self::Sql(_, source) | Self::CommitUnknown(source) => Some(source),
-            Self::AnchorKey | Self::InvalidSource | Self::Encode | Self::ClockOutOfRange => None,
-        }
     }
 }

@@ -9,7 +9,7 @@ use tokio::time::Instant;
 
 use super::{Fixture, LEASE, ROOM, USER, request, text};
 use crate::bot::quota::{DrawOperation, DrawOutcome, DrawRequest, DrawState, Error};
-use crate::bot::types::MessageContext;
+use crate::bot::types::{MessageContext, ThreadId, UserId};
 
 async fn reserved(fixture: &Fixture, message_id: &str) -> DrawOperation {
     fixture
@@ -53,7 +53,7 @@ async fn one_canonical_message_reserves_and_charges_once() {
     );
     let moved = fixture
         .reserve(DrawRequest {
-            user_id: "other".to_owned(),
+            user_id: UserId::parse("other"),
             ..canonical()
         })
         .await;
@@ -197,6 +197,23 @@ async fn missing_identity_and_denied_quota_write_nothing() {
         matches!(missing, Err(Error::MissingIdentity)),
         "{missing:?}"
     );
+    let whitespace = fixture.reserve(request("   ")).await;
+    assert!(
+        matches!(whitespace, Err(Error::MissingIdentity)),
+        "{whitespace:?}"
+    );
+    let mut no_room = request("no-room");
+    no_room.room_id = None;
+    assert!(matches!(
+        fixture.reserve(no_room).await,
+        Err(Error::MissingIdentity)
+    ));
+    let mut no_user = request("no-user");
+    no_user.user_id = None;
+    assert!(matches!(
+        fixture.reserve(no_user).await,
+        Err(Error::MissingIdentity)
+    ));
     let mut leaseless = request("leaseless");
     leaseless.lease = Duration::ZERO;
     assert!(matches!(
@@ -251,7 +268,7 @@ async fn released_draw_is_reclaimed_only_for_the_same_target() {
         .expect("release draw");
     assert_eq!(fixture.usage().await, 0);
     let mut moved = request("released");
-    moved.thread_id = "thread".to_owned();
+    moved.thread_id = ThreadId::parse("thread");
     assert!(matches!(
         fixture.reserve(moved).await,
         Err(Error::TargetChanged)
@@ -321,7 +338,7 @@ fn requests_follow_the_outbound_thread_of_their_message() {
     };
     let threaded = DrawRequest::new(&context, false, LEASE);
     assert_eq!(
-        (threaded.thread_id.as_str(), threaded.thread_scope),
+        (threaded.thread_id_str(), threaded.thread_scope),
         ("thread", 2)
     );
     context.thread_replies = Some(false);
@@ -329,13 +346,13 @@ fn requests_follow_the_outbound_thread_of_their_message() {
     assert_eq!(
         (
             flat.message_id.as_str(),
-            flat.room_id.as_str(),
-            flat.user_id.as_str(),
+            flat.room_id.as_ref().map(crate::bot::types::RoomId::as_str),
+            flat.user_id.as_ref().map(UserId::as_str),
             flat.session_id.as_str(),
-            flat.thread_id.as_str(),
+            flat.thread_id_str(),
             flat.thread_scope,
             flat.exempt,
         ),
-        ("message", ROOM, USER, "session", "", 0, true)
+        ("message", Some(ROOM), Some(USER), "session", "", 0, true)
     );
 }
