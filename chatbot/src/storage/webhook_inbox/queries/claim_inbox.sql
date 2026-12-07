@@ -6,4 +6,5 @@ SET status = 'processing',
     updated_at = ?5
 WHERE scope = ?1
   AND id = ?2
+  AND status = 'pending'
 RETURNING id, message_id, ordering_key, payload, claim_token, attempts, created_at

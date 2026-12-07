@@ -4,7 +4,7 @@
 
 동기화 커밋: 0021c28f3e5206d697a891249e02cefc23b72c64
 
-검사 대상은 두 가지다. 하나는 `shared-rs`의 `sqlitedb` 단일 writer와 `chatbot/src/storage/webhook_inbox/queries/`의 inbox SQL이고, 다른 하나는 `iris-client-rs` 저장소의 Rust `iris-client` webhook 처리기다. 공통 inbox SQL 14개는 이전 `shared-go/sqlite` `v1.0.3` `sqlitestore`의 파일과 바이트 단위로 같다. 검토한 코드는 main `0021c28f3` 트리의 Rust 구현과 고정 의존성 `shared-rs` `fe84b26`, `iris-client-rs` `bb5c6f4`이다. Go에서 옮긴 inbox SQL과 마이그레이션은 위치만 바뀌었고 내용은 바이트 단위로 같다. 실행 파티션은 `README.md`의 Durable webhook admission 절과 `docs/current/runbooks/webhook-inbox.md`가 정의한다.
+검사 대상은 두 가지다. 하나는 `shared-rs`의 `sqlitedb` 단일 writer와 `chatbot/src/storage/webhook_inbox/queries/`의 inbox SQL이고, 다른 하나는 `iris-client-rs` 저장소의 Rust `iris-client` webhook 처리기다. 공통 inbox SQL 14개 중 `claim_inbox.sql`에는 `AND status = 'pending'` 방어 조건을 더했고 나머지 13개는 이전 `shared-go/sqlite` `v1.0.3` `sqlitestore`의 파일과 바이트 단위로 같다. 검토한 코드는 현재 작업 트리의 Rust 구현과 크레이트 의존성(`shared-rs` / `iris-client-rs`)이다. 실행 파티션은 `README.md`의 Durable webhook admission 절과 `docs/current/runbooks/webhook-inbox.md`가 정의한다.
 
 상태 DB는 `chatbot/src/storage/statedb/migrations/0001_baseline.sql`의 `iris_webhook_inbox`(`id INTEGER PRIMARY KEY AUTOINCREMENT`, `UNIQUE (scope, message_id)`)와 `chatbot_webhook_inbox_metadata`를 쓴다. 쓰기는 모두 `chatbot/src/storage/statedb.rs`의 `StateDb::write`를 거쳐 `sqlitedb`의 단일 writer 연결에서 `BEGIN IMMEDIATE` 트랜잭션(`writer.rs`의 `TransactionBehavior::Immediate`)으로 실행된다. writer gate는 한 번에 한 보유자만 들인다. 그래서 수락 트랜잭션이 열려 있는 동안에는 다른 수락, claim, 성공 정산이 실행되지 않는다. 모델은 이를 `HoldingWriter = {}` 가드로 나타낸다. 마이그레이션 러너와 nonce 구현은 이 모델로 검증하지 않았다.
 

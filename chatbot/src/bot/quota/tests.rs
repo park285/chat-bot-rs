@@ -1,4 +1,5 @@
 mod draws;
+mod properties;
 mod reconciler;
 mod retention;
 mod usage;
@@ -103,6 +104,23 @@ impl Fixture {
             vec![text(message_id)],
         )
         .await
+    }
+
+    async fn all_draw_states(&self) -> std::collections::HashMap<String, String> {
+        self.state
+            .db
+            .read(|connection| {
+                let mut stmt = connection
+                    .prepare("SELECT message_id, state FROM draw_operations")
+                    .map_err(Error::sql("prepare all draw states"))?;
+                let rows = stmt
+                    .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                    .map_err(Error::sql("query all draw states"))?;
+                rows.collect::<Result<std::collections::HashMap<_, _>, _>>()
+                    .map_err(Error::sql("read all draw states"))
+            })
+            .await
+            .expect("read all draw states")
     }
 
     async fn close(self) {

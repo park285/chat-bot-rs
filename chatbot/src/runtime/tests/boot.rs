@@ -107,12 +107,13 @@ impl Booted {
             .and_then(|socket| socket.local_addr())
             .expect("pick a free port")
             .port();
+        let ca = identity.ca_file.to_str().expect("ca path");
         let cert = identity.cert_file.to_str().expect("cert path");
         fixture
             .set("VALKEY_URL", &format!("redis://{valkey}/0"))
             .set("IRIS_WEBHOOK_TOKEN", WEBHOOK_TOKEN)
             .set("IRIS_BASE_URL", &iris.base_url())
-            .set("IRIS_H3_CA_FILE", cert)
+            .set("IRIS_H3_CA_FILE", ca)
             .set("IRIS_H3_SERVER_NAME", "localhost")
             .set("WEB_SEARCH_MODE", "disabled")
             .set("MENTION_INBOX_ENABLED", "true")

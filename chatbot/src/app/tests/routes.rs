@@ -10,9 +10,10 @@ use super::support;
 
 fn settings() -> Settings {
     support::settings(&Identity {
+        ca_file: PathBuf::new(),
+        ca_pem: String::new(),
         cert_file: PathBuf::new(),
         key_file: PathBuf::new(),
-        cert_pem: String::new(),
     })
 }
 

@@ -152,3 +152,51 @@ async fn dropped_claim_releases_its_rows() {
     assert_eq!(fixture.claim_one().await.attempts, 1);
     fixture.close().await;
 }
+
+#[tokio::test]
+async fn claim_inbox_sql_rejects_non_pending_rows() {
+    use sqlitedb::WriteOptions;
+    use sqlitedb::rusqlite::{OptionalExtension, params};
+
+    let fixture = Fixture::open().await;
+    fixture.admit_in("busy", "").await;
+    let item = fixture.claim_one().await;
+    let id = item.id;
+    let claimed = fixture
+        .state
+        .db
+        .write(WriteOptions::default(), move |tx| {
+            tx.query_row(
+                super::super::queries::CLAIM_INBOX,
+                params![
+                    super::super::SCOPE,
+                    id,
+                    "second-token",
+                    9_999_999_999_999_i64,
+                    1_i64
+                ],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(Error::sql("claim busy row directly"))
+        })
+        .await
+        .expect("execute claim_inbox guard query");
+    assert_eq!(claimed, None);
+    let stored = fixture
+        .state
+        .db
+        .read(move |connection| {
+            connection
+                .query_row(
+                    "SELECT attempts, claim_token FROM iris_webhook_inbox WHERE id = ?1",
+                    params![id],
+                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+                )
+                .map_err(Error::sql("inspect processing row"))
+        })
+        .await
+        .expect("inspect processing row");
+    assert_eq!(stored, (1, item.claim_token));
+    fixture.close().await;
+}

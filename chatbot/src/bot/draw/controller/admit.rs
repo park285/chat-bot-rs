@@ -38,6 +38,24 @@ struct Snapshot {
     state: Option<ImageState>,
 }
 
+#[must_use]
+enum Reservation {
+    Acquired(DrawOperation),
+    Complete,
+    OutcomeUnknown,
+}
+
+const fn duplicate_reservation(operation: &DrawOperation) -> Reservation {
+    match operation.state {
+        DrawState::Reserved | DrawState::ProviderStarted | DrawState::Unknown => {
+            Reservation::OutcomeUnknown
+        }
+        DrawState::HandoffCompleted | DrawState::Failed | DrawState::Released => {
+            Reservation::Complete
+        }
+    }
+}
+
 impl<R: Runtime> Controller<R> {
     pub async fn handle(
         self: &Arc<Self>,
@@ -60,8 +78,13 @@ impl<R: Runtime> Controller<R> {
         let Some(request) = self.prepare(&context, prompt, base).await else {
             return;
         };
-        let Some(operation) = self.reserve(processing, &context).await else {
-            return;
+        let operation = match self.reserve(&context).await {
+            Reservation::Acquired(operation) => operation,
+            Reservation::Complete => return,
+            Reservation::OutcomeUnknown => {
+                processing.report(Outcome::Unknown);
+                return;
+            }
         };
         let admitted = Admitted {
             prompt: prompt.trim().to_owned(),
@@ -270,30 +293,22 @@ impl<R: Runtime> Controller<R> {
         }
     }
 
-    async fn reserve(
-        &self,
-        processing: &Processing,
-        context: &MessageContext,
-    ) -> Option<DrawOperation> {
+    async fn reserve(&self, context: &MessageContext) -> Reservation {
         let settings = &self.settings;
         let exempt = settings.exempt_rooms.contains(context.room_id.trim())
             || settings.exempt_users.contains(context.user_id.trim());
         let request = DrawRequest::new(context, exempt, settings.quota_lease);
         let deadline = Some(Instant::now() + DEPENDENCY_TIMEOUT);
         match self.parts.quota.reserve_draw(request, deadline).await {
-            Ok(operation) if operation.new => Some(operation),
-            Ok(operation) => {
-                if matches!(
-                    operation.state,
-                    DrawState::Reserved | DrawState::ProviderStarted | DrawState::Unknown
-                ) {
-                    processing.report(Outcome::Unknown);
-                }
-                None
-            }
+            Ok(operation) if operation.new => Reservation::Acquired(operation),
+            Ok(operation) => duplicate_reservation(&operation),
             Err(error) => {
                 self.quota_failed(context, &error).await;
-                None
+                if matches!(error, quota::Error::CommitUnknown(_)) {
+                    Reservation::OutcomeUnknown
+                } else {
+                    Reservation::Complete
+                }
             }
         }
     }
@@ -310,10 +325,14 @@ impl<R: Runtime> Controller<R> {
                     .send_reply_with_policy(context, &message, policy)
                     .await;
             }
-            quota::Error::Unavailable
-            | quota::Error::Store(_)
-            | quota::Error::Expired
-            | quota::Error::CommitUnknown(_) => {
+            quota::Error::CommitUnknown(_) => {
+                tracing::warn!(
+                    error = error as &(dyn std::error::Error + 'static),
+                    "draw_quota_commit_unknown"
+                );
+                self.say(context, super::settle::OUTCOME_UNKNOWN).await;
+            }
+            quota::Error::Unavailable | quota::Error::Store(_) | quota::Error::Expired => {
                 tracing::warn!(
                     error = error as &(dyn std::error::Error + 'static),
                     "draw_quota_unavailable"

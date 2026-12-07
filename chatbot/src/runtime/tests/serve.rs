@@ -92,12 +92,13 @@ impl Listener {
             .and_then(|socket| socket.local_addr())
             .expect("pick a free port")
             .port();
+        let ca = identity.ca_file.to_str().expect("ca path");
         let cert = identity.cert_file.to_str().expect("cert path");
         fixture
             .set("VALKEY_URL", &format!("redis://{valkey}/0"))
             .set("IRIS_WEBHOOK_TOKEN", WEBHOOK_TOKEN)
             .set("IRIS_BASE_URL", "https://127.0.0.1:9")
-            .set("IRIS_H3_CA_FILE", cert)
+            .set("IRIS_H3_CA_FILE", ca)
             .set("CHATBOTRS_H3_ADDR", &format!("127.0.0.1:{port}"))
             .set("CHATBOTRS_H3_CERT_FILE", cert)
             .set(

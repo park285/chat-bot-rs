@@ -13,7 +13,7 @@ pub(super) const SAFETY_BLOCKED: Notice = Notice::new(
 );
 pub(super) const NO_IMAGE: Notice =
     Notice::new("bot.draw.no_image", "send_draw_no_image_message_failed");
-const OUTCOME_UNKNOWN: Notice = Notice {
+pub(super) const OUTCOME_UNKNOWN: Notice = Notice {
     phase: "draw-outcome-unknown",
     ..Notice::new(
         "bot.draw.outcome_unknown",
@@ -103,15 +103,8 @@ impl<R: Runtime> Controller<R> {
             .finish_operation(&ticket.operation, finish.outcome)
             .await;
         let unknown = landed == DrawOutcome::Unknown;
-        let remaining = (stage != Stage::Queued)
-            .then_some(ticket.operation.remaining)
-            .flatten()
-            .map(|remaining| remaining + i64::from(landed == DrawOutcome::Released));
-        let notice = if unknown {
-            Some(OUTCOME_UNKNOWN)
-        } else {
-            finish.notice
-        };
+        let (notice, remaining) =
+            settlement_feedback(stage, finish, landed, ticket.operation.remaining);
         if let Some(notice) = notice {
             self.say(meta, notice).await;
         }
@@ -185,4 +178,28 @@ const fn interruption_notice(outcome: JobOutcome) -> Option<Notice> {
         }
         JobOutcome::Success | JobOutcome::Rejected | JobOutcome::Shutdown => None,
     }
+}
+
+fn settlement_feedback(
+    stage: Stage,
+    finish: Finish,
+    landed: DrawOutcome,
+    remaining: Option<i64>,
+) -> (Option<Notice>, Option<i64>) {
+    let notice =
+        if landed == DrawOutcome::Unknown && finish.outcome != DrawOutcome::HandoffCompleted {
+            Some(OUTCOME_UNKNOWN)
+        } else {
+            finish.notice
+        };
+    let announce_remaining = match stage {
+        Stage::Queued => false,
+        Stage::Started => notice.is_some(),
+        Stage::ProviderRequested | Stage::Done(_) => true,
+    };
+    let remaining = announce_remaining
+        .then_some(remaining)
+        .flatten()
+        .map(|left| left + i64::from(landed == DrawOutcome::Released));
+    (notice, remaining)
 }

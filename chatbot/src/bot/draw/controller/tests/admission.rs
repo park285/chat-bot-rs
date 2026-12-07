@@ -193,3 +193,52 @@ async fn blocked_prompts_and_anonymous_senders_never_reserve() {
     assert_eq!(harness.used().await, 0);
     harness.close().await;
 }
+
+#[tokio::test]
+async fn reserve_commit_unknown_reports_outcome_unknown_without_charging() {
+    let harness = Harness::new(Vec::new()).await;
+    harness
+        .state
+        .exec(
+            "CREATE TABLE commit_probe_parent (id INTEGER PRIMARY KEY)",
+            Vec::new(),
+        )
+        .await
+        .expect("create probe parent");
+    harness
+        .state
+        .exec(
+            "CREATE TABLE commit_probe (parent_id INTEGER REFERENCES commit_probe_parent (id) DEFERRABLE INITIALLY DEFERRED)",
+            Vec::new(),
+        )
+        .await
+        .expect("create probe child");
+    harness
+        .state
+        .exec(
+            "CREATE TRIGGER commit_probe_trigger AFTER INSERT ON draw_operations BEGIN INSERT INTO commit_probe (parent_id) VALUES (1); END",
+            Vec::new(),
+        )
+        .await
+        .expect("create commit probe trigger");
+    let processing = harness.submit(Base::Previous).await;
+    assert_eq!(processing.settled().await, Outcome::Unknown);
+    assert_eq!(harness.replies(), ["unknown"]);
+    assert!(locked(&harness.fake().jobs).is_empty());
+    assert_eq!(harness.used().await, 0);
+    harness.close().await;
+}
+
+#[tokio::test]
+async fn redelivered_reserved_draw_operation_reports_outcome_unknown() {
+    let harness = Harness::new(Vec::new()).await;
+    let _ = harness.submit(Base::Previous).await;
+    let _ = harness.replies();
+    locked(&harness.fake().jobs).clear();
+    let duplicate = harness.submit(Base::Previous).await;
+    assert_eq!(duplicate.settled().await, Outcome::Unknown);
+    assert_eq!(harness.replies(), Vec::<String>::new());
+    assert!(locked(&harness.fake().jobs).is_empty());
+    assert_eq!(harness.used().await, 1);
+    harness.close().await;
+}

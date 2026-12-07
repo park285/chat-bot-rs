@@ -136,7 +136,7 @@ async fn probe(failing_valkey: bool, admin: bool) -> Report {
         ..target("127.0.0.1", admin, &config)
     };
     let trust = Trust {
-        ca_file: harness.identity.cert_file.to_string_lossy().into_owned(),
+        ca_file: harness.identity.ca_file.to_string_lossy().into_owned(),
         server_name: "localhost".to_owned(),
     };
     let report = fetch(&target, &trust).await.expect("probe ready runtime");
