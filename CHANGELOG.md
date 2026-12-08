@@ -6,6 +6,8 @@
 
 ## 미출시
 
+- **문서의 Go 시절 참조 정리:** 로그 롤링 정책은 shared-rs `logging`(`iris-shared-logging`, crates.io 버전 고정)을, webhook inbox runbook은 `iris_client::webhook::decode_message`와 `manual_review_inbox.sql`을 기준으로 다시 썼습니다. Fallback delta: none.
+
 ## r1.0.35 - 2026-12-08
 
 - **캐시·singleflight를 공용 `iris-shared-cache` `0.1.0`으로 통합 및 최적화:** 이모티콘(`bot/emoticon/cache.rs`, `bot/emoticon/store.rs`)의 수동 SIEVE 캐시와 비동기 singleflight를 `cache::sieve::SieveCache`·`cache::flight::SingleFlight`로 교체하고, 프롬프트 가드(`platform/promptguard/cache.rs`, `guard.rs`)를 읽기 무경합 `ConcurrentSieveCache`와 동기 `SyncFlight`로 전환했습니다(리더 패닉 시 팔로워 1회 재병합으로 thundering herd 방지). Fallback delta: none.

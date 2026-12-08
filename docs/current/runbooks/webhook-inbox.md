@@ -7,7 +7,7 @@ Execution lane, persisted partition encoding, paid-work admission, timeout, draw
 `POST /webhook/iris` returns `200 OK` only after the HMAC-verified original Iris webhook body is committed to the SQLite state database table `iris_webhook_inbox`. A commit failure returns `503`, so Iris keeps its existing outbox retry contract. `X-Iris-Message-Id` is the unique idempotency key. The stored payload is the Iris body itself, not an SDK struct encoding; a claim restores it with the Rust `iris-client` `webhook::decode_message`, and a row that cannot be restored goes to `manual_review` without retry.
 
 The runtime keeps all common inbox writes (admission, claims, transitions, recovery, and terminal
-pruning) in `chatbot/src/storage/webhook_inbox/queries/`, byte-identical to the former shared-go `sqlitestore` SQL. Every write runs in one `BEGIN IMMEDIATE` transaction on the single
+pruning) in `chatbot/src/storage/webhook_inbox/queries/`. Every write runs in one `BEGIN IMMEDIATE` transaction on the single
 writer connection. Bot-owned bounded recovery calls the required `RecoveryReconciler`
 (`quota::InboxDrawReconciler`) in the same transaction: it reads the candidates' `draw_operations`, expires
 lease-expired draws through the quota ledger `expire_draws` (the single owner of the draw expiry transition and grouped
@@ -74,12 +74,12 @@ The repository constructor rejects retention shorter than the shared replay hori
    이미지 사용 가능/불가 결과를 확인한 다음 상위 전달을 재개합니다. 이전 inbox가 남았다면
    배포를 중단하고 old consumer로 drain한 뒤 다시 검증합니다.
 
-## SDK v4 raw-body inbox cutover
+## Raw-body inbox cutover
 
-iris-client-go v4로 옮긴 릴리스부터 `iris_webhook_inbox.payload`는 HMAC 검증을 통과한 Iris 원본
-webhook 본문이며 claim 때 `webhook.DecodeMessage`로 복원합니다. 이전 릴리스가 저장한 SDK 구조체
+2026-10-28 raw-body 전환(`3b60c8cb`)을 포함한 릴리스부터 `iris_webhook_inbox.payload`는 HMAC 검증을 통과한 Iris 원본
+webhook 본문이며 claim 때 `iris_client::webhook::decode_message`로 복원합니다. 이전 릴리스가 저장한 SDK 구조체
 형식 행은 복원에 실패해 재시도 없이 `manual_review`로 갑니다. 이때 수동 검토 전이가 본문을 `{}`로
-지우므로(`DiscardInboxManualReviewPayload`) 되살릴 수 없습니다. 활성 행을 남긴 채 전환하지 않습니다.
+지우므로(`manual_review_inbox.sql`) 되살릴 수 없습니다. 활성 행을 남긴 채 전환하지 않습니다.
 같은 릴리스부터 Iris 송신 요청에 `threadScope`를 넣지 않습니다. Iris의 `clientRequestId` semantic
 hash가 `thread_scope` 원값을 입력으로 쓰는 동안에는, 전환 전에 `threadScope=2`로 admission된 답장을
 전환 뒤 같은 `clientRequestId`로 재발송하면 `CLIENT_REQUEST_ID_PAYLOAD_MISMATCH`가 나고 ChatBotRs는
