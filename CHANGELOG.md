@@ -6,6 +6,8 @@
 
 ## 미출시
 
+- **Go lint 규칙 제거:** Go 퇴역에 따라 메타에서 동기화하던 ast-grep 규칙 `.ast-grep/rules/no-real-sleep-in-go-tests.yml`을 지웠습니다. Fallback delta: none.
+
 - **문서의 Go 시절 참조 정리:** 로그 롤링 정책은 shared-rs `logging`(`iris-shared-logging`, crates.io 버전 고정)을, webhook inbox runbook은 `iris_client::webhook::decode_message`와 `manual_review_inbox.sql`을 기준으로 다시 썼습니다. Fallback delta: none.
 
 ## r1.0.35 - 2026-12-08
