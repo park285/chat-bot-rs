@@ -383,7 +383,7 @@ fn embedded_events_carry_the_policy_digest() {
     observe(&guard, "ordinary input");
     let events = recorded(&events);
     assert_eq!(events.len(), 1);
-    assert_eq!(events[0].policy_digest, EMBEDDED_POLICY_DIGEST);
+    assert_eq!(&*events[0].policy_digest, EMBEDDED_POLICY_DIGEST);
 }
 
 #[test]

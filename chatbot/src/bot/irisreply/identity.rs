@@ -92,7 +92,7 @@ pub fn image_client_request_id(meta: &MessageContext, image_data: &[u8]) -> Opti
         format!(
             "chatbotrs:{}:image:{}",
             truncated_log_hash(&seed).unwrap_or_default(),
-            truncated_log_hash(&sha256_hex(image_data)).unwrap_or_default()
+            truncated_hash(&sha256_hex(image_data))
         )
     })
 }

@@ -18,6 +18,7 @@ use iris_client::REPLY_ADMISSION_RETENTION;
 use iris_client::webhook::Message;
 use sqlitedb::{Priority, WriteError, WriteOptions};
 use tokio::time::Instant;
+use tokio_util::bytes::Bytes;
 use workercontract::AdmissionResult;
 
 use crate::platform::digest::{hex, sha256_hex};
@@ -40,13 +41,11 @@ pub type PartitionResolver = fn(&Message) -> Option<String>;
 
 pub type AfterCommit = Box<dyn FnOnce() + Send>;
 
+pub type AdmissionWrite =
+    Box<dyn FnOnce(&Tx<'_>, SystemTime) -> Result<AfterCommit, BoxError> + Send>;
+
 pub trait AdmissionRecorder: Send + Sync {
-    fn record_admission(
-        &self,
-        tx: &Tx<'_>,
-        message: &Message,
-        admitted_at: SystemTime,
-    ) -> Result<AfterCommit, BoxError>;
+    fn prepare_admission(self: Arc<Self>, message: &Message) -> Option<AdmissionWrite>;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,21 +124,21 @@ impl Repository {
     pub async fn admit(
         &self,
         message: &Message,
-        body: &[u8],
+        body: &Bytes,
         deadline: Option<Instant>,
     ) -> Result<Admitted, AdmitError> {
         let row = self.admission_row(message, body)?;
-        let recorder = self.recorder.clone();
-        let message = message.clone();
+        let record = self
+            .recorder
+            .as_ref()
+            .and_then(|recorder| Arc::clone(recorder).prepare_admission(message));
         let options = WriteOptions {
             priority: Priority::Normal,
             deadline,
         };
         let outcome = self
             .db
-            .write(options, move |tx| {
-                store::admit(tx, &row, recorder.as_deref(), &message)
-            })
+            .write(options, move |tx| store::admit(tx, &row, record))
             .await;
         match outcome {
             Ok(after_commit) => {
@@ -165,7 +164,7 @@ impl Repository {
         }
     }
 
-    fn admission_row(&self, message: &Message, body: &[u8]) -> Result<AdmissionRow, AdmitError> {
+    fn admission_row(&self, message: &Message, body: &Bytes) -> Result<AdmissionRow, AdmitError> {
         let failed = |source| AdmitError::new(AdmissionResult::Failed, source);
         if body.is_empty() {
             return Err(failed(Error::Invalid(
@@ -174,7 +173,7 @@ impl Repository {
         }
         let message_id =
             stable_message_id(message).ok_or_else(|| failed(Error::MissingIdentity))?;
-        let payload = std::str::from_utf8(body).map_err(|_| {
+        std::str::from_utf8(body).map_err(|_| {
             AdmitError::new(
                 AdmissionResult::Rejected,
                 Error::Invalid("webhook inbox message body is not UTF-8"),
@@ -189,7 +188,7 @@ impl Repository {
         Ok(AdmissionRow {
             message_id,
             ordering_key: format!("{ordering_key}:{partition}"),
-            payload: payload.to_owned(),
+            payload: body.clone(),
         })
     }
 

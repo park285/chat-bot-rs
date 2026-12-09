@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use thiserror::Error;
 
-use sqlitedb::rusqlite::{self, ErrorCode, OptionalExtension, Transaction, ffi};
+use sqlitedb::rusqlite::{self, ErrorCode, OptionalExtension, Params, Row, Transaction, ffi};
 use sqlitedb::{Attached, Db, DbPath, Migration, Options, Owner, Role, WriteError, WriteOptions};
 use tokio_util::task::TaskTracker;
 
@@ -16,6 +16,7 @@ const CONNECTION_MAX_IDLE: Duration = Duration::from_secs(30);
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const JOURNAL_SIZE_LIMIT: i64 = 64 << 20;
 const CHECKPOINT_INTERVAL: Duration = Duration::from_mins(5);
+const WRITER_STATEMENT_CACHE_CAPACITY: usize = 256;
 
 const MIGRATIONS: [(&str, &str); 5] = [
     (
@@ -104,6 +105,7 @@ impl<R: Role> StateDb<R> {
     {
         self.db
             .write(options, move |transaction| {
+                transaction.set_prepared_statement_cache_capacity(WRITER_STATEMENT_CACHE_CAPACITY);
                 apply(&Tx {
                     transaction,
                     now: SystemTime::now(),
@@ -173,6 +175,18 @@ impl Tx<'_> {
 
     pub fn now_ms(&self) -> i64 {
         unix_ms(self.now)
+    }
+
+    pub fn execute<P: Params>(&self, sql: &str, params: P) -> rusqlite::Result<usize> {
+        self.transaction.prepare_cached(sql)?.execute(params)
+    }
+
+    pub fn query_row<T, P, F>(&self, sql: &str, params: P, f: F) -> rusqlite::Result<T>
+    where
+        P: Params,
+        F: FnOnce(&Row<'_>) -> rusqlite::Result<T>,
+    {
+        self.transaction.prepare_cached(sql)?.query_row(params, f)
     }
 }
 

@@ -5,7 +5,6 @@ use iris_client::webhook::MessageAdmitter;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
-use tokio_util::bytes::Bytes;
 use workercontract::{AttemptTotals, DiscardTotals};
 
 use super::{
@@ -146,7 +145,7 @@ async fn parent_cancellation_stops_loops_and_admission_but_not_running_handlers(
     let request = body("after", "after");
     let rejected = running
         .inbox
-        .admit_message(&message(&request), &Bytes::from(request.clone()))
+        .admit_message(&message(&request), &request)
         .await
         .expect_err("stopped admission");
     assert_eq!(

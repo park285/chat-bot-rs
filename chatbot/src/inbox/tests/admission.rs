@@ -11,7 +11,7 @@ use crate::platform::errorchain::Chain;
 async fn admit(inbox: &Inbox, id: &str) -> Result<Admission, String> {
     let request = body(id, id);
     inbox
-        .admit_message(&message(&request), &Bytes::from(request.clone()))
+        .admit_message(&message(&request), &request)
         .await
         .map_err(|error| Chain(&*error).to_string())
 }

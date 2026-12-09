@@ -1,6 +1,8 @@
 use iris_client::webhook::{Message, decode_message};
 use serde_json::Value;
+use sqlitedb::rusqlite::types::{ToSqlOutput, ValueRef};
 use sqlitedb::rusqlite::{OptionalExtension, params};
+use tokio_util::bytes::Bytes;
 
 use super::queries::{
     ADMIT_INBOX, CLAIM_CANDIDATES, CLAIM_INBOX, COMPLETE_INBOX, COUNT_CLAIM_METADATA,
@@ -8,7 +10,7 @@ use super::queries::{
     PRUNE_INBOX_MANUAL_REVIEW, RELEASE_CLAIM_TOKEN, RELEASE_INBOX_AT, UPDATE_RETRY_ERRORS,
 };
 use super::settle::dead_change;
-use super::{AdmissionRecorder, AfterCommit, ClaimResult, Error, Item, SCOPE};
+use super::{AdmissionWrite, AfterCommit, ClaimResult, Error, Item, SCOPE};
 use crate::storage::statedb::{Tx, from_unix_ms};
 
 const DECODE_FAILURE_DETAIL: &str = "webhook inbox payload decode failed";
@@ -19,7 +21,7 @@ type Head = (i64, i64);
 pub(super) struct AdmissionRow {
     pub(super) message_id: String,
     pub(super) ordering_key: String,
-    pub(super) payload: String,
+    pub(super) payload: Bytes,
 }
 
 pub(super) enum AdmitAbort {
@@ -30,14 +32,19 @@ pub(super) enum AdmitAbort {
 pub(super) fn admit(
     tx: &Tx<'_>,
     row: &AdmissionRow,
-    recorder: Option<&dyn AdmissionRecorder>,
-    message: &Message,
+    record: Option<AdmissionWrite>,
 ) -> Result<Option<AfterCommit>, AdmitAbort> {
     let failed = |action| move |source| AdmitAbort::Failed(Error::Sql(action, source));
     let now = tx.now_ms();
     tx.query_row(
         ADMIT_INBOX,
-        params![SCOPE, row.message_id, row.ordering_key, row.payload, now],
+        params![
+            SCOPE,
+            row.message_id,
+            row.ordering_key,
+            ToSqlOutput::Borrowed(ValueRef::Text(&row.payload)),
+            now
+        ],
         |inserted| inserted.get::<_, i64>(0),
     )
     .optional()
@@ -50,8 +57,8 @@ pub(super) fn admit(
             |admitted| admitted.get(0),
         )
         .map_err(failed("insert inbox metadata"))?;
-    recorder
-        .map(|recorder| recorder.record_admission(tx, message, from_unix_ms(admitted_ms)))
+    record
+        .map(|record| record(tx, from_unix_ms(admitted_ms)))
         .transpose()
         .map_err(|source| AdmitAbort::Failed(Error::Recorder(source)))
 }

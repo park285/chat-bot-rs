@@ -308,7 +308,7 @@ async fn a_failing_statement_rolls_back_the_whole_admission() {
         .state
         .db
         .write(sqlitedb::WriteOptions::default(), move |tx| {
-            recorder.record(tx, &rejected, at(3_600))
+            super::record_message(&recorder, tx, &rejected, at(3_600))
         })
         .await
         .map_err(Error::from_write);

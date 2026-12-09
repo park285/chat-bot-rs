@@ -1,6 +1,8 @@
 use std::task::Poll;
 use std::time::Duration;
 
+use tokio_util::bytes::Bytes;
+
 use super::{Fixture, Row, body, message, request};
 use crate::storage::webhook_inbox::{ClaimResult, Error, Settlement};
 
@@ -53,7 +55,7 @@ async fn undecodable_payload_is_dead_lettered_inside_the_claim() {
     let broken = message(&body(&request("broken", "")));
     fixture
         .repo
-        .admit(&broken, b"{}", None)
+        .admit(&broken, &Bytes::from_static(b"{}"), None)
         .await
         .expect("admit undecodable payload");
     fixture.admit_in("next", "").await;

@@ -61,7 +61,7 @@ struct Active {
     engine: Engine,
     cache: TtlCache,
     inflight: SyncFlight<String, Evaluation>,
-    digest: String,
+    digest: Arc<str>,
     max_input_bytes: usize,
     on_evaluation: Option<OnEvaluation>,
 }
@@ -126,7 +126,7 @@ impl Guard {
                 engine: Engine::new(compiled.policy, compiled.rules),
                 cache: TtlCache::new(cache_max_size, cache_ttl),
                 inflight: SyncFlight::new(),
-                digest,
+                digest: digest.into(),
                 max_input_bytes,
                 on_evaluation: config.on_evaluation,
             }),
@@ -134,9 +134,7 @@ impl Guard {
     }
 
     pub fn policy_digest(&self) -> &str {
-        self.active
-            .as_ref()
-            .map_or("", |active| active.digest.as_str())
+        self.active.as_ref().map_or("", |active| &*active.digest)
     }
 
     pub fn max_input_bytes(&self) -> usize {
@@ -266,7 +264,7 @@ impl Active {
             source: evaluation.source,
             decision: evaluation.decision,
             cache_hit,
-            policy_digest: self.digest.clone(),
+            policy_digest: Arc::clone(&self.digest),
             score: evaluation.score,
             families: distinct_positive_families(&evaluation.hits),
             rule_ids,

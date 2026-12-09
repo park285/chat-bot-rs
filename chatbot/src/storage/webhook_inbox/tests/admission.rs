@@ -5,14 +5,15 @@ use std::time::{Duration, SystemTime};
 use iris_client::REPLY_ADMISSION_RETENTION;
 use iris_client::webhook::Message;
 use tokio::time::Instant;
+use tokio_util::bytes::Bytes;
 use workercontract::AdmissionResult;
 
 use super::{Draws, Fixture, POLICY, body, message, request, unpartitioned};
 use crate::platform::errorchain::Chain;
 use crate::storage::statedb::{Tx, from_unix_ms};
 use crate::storage::webhook_inbox::{
-    AdmissionRecorder, Admitted, AfterCommit, BoxError, InboxPolicy, Repository, stable_message_id,
-    stable_ordering_key,
+    AdmissionRecorder, AdmissionWrite, Admitted, AfterCommit, BoxError, InboxPolicy, Repository,
+    stable_message_id, stable_ordering_key,
 };
 use crate::tests::support::TempState;
 
@@ -32,22 +33,19 @@ struct Recorder {
 }
 
 impl AdmissionRecorder for Recorder {
-    fn record_admission(
-        &self,
-        _tx: &Tx<'_>,
-        _message: &Message,
-        admitted_at: SystemTime,
-    ) -> Result<AfterCommit, BoxError> {
-        self.admitted
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(admitted_at);
-        if self.fail {
-            return Err("mention capture failed".into());
-        }
-        let committed = Arc::clone(&self.committed);
-        Ok(Box::new(move || {
-            committed.fetch_add(1, Ordering::SeqCst);
+    fn prepare_admission(self: Arc<Self>, _message: &Message) -> Option<AdmissionWrite> {
+        Some(Box::new(move |_tx: &Tx<'_>, admitted_at: SystemTime| {
+            self.admitted
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(admitted_at);
+            if self.fail {
+                return Err(BoxError::from("mention capture failed"));
+            }
+            let committed = Arc::clone(&self.committed);
+            Ok(Box::new(move || {
+                committed.fetch_add(1, Ordering::SeqCst);
+            }) as AfterCommit)
         }))
     }
 }
@@ -90,7 +88,7 @@ async fn admission_is_idempotent_and_keeps_the_body_verbatim() {
     let payload: String = fixture
         .scalar("SELECT payload FROM iris_webhook_inbox")
         .await;
-    assert_eq!(payload.as_bytes(), body(&request).as_slice());
+    assert_eq!(payload.as_bytes(), &body(&request)[..]);
     assert_eq!(
         fixture
             .count("SELECT count(*) FROM chatbot_webhook_inbox_metadata")
@@ -107,7 +105,7 @@ async fn admission_without_body_or_identity_fails_before_writing() {
     let mut anonymous = message(&encoded);
     let empty = fixture
         .repo
-        .admit(&anonymous, b"", None)
+        .admit(&anonymous, &Bytes::new(), None)
         .await
         .expect_err("empty body");
     anonymous.json.message_id = " ".to_owned();

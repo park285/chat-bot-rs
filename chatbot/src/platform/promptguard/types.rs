@@ -1,4 +1,5 @@
 use std::fmt;
+use std::sync::Arc;
 
 use serde::Serialize;
 use thiserror::Error;
@@ -94,7 +95,7 @@ pub struct EvaluationEvent {
     pub source: Option<Source>,
     pub decision: Decision,
     pub cache_hit: bool,
-    pub policy_digest: String,
+    pub policy_digest: Arc<str>,
     pub score: f64,
     pub families: Vec<String>,
     pub rule_ids: Vec<String>,

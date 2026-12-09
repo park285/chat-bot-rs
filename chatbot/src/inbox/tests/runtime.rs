@@ -2,7 +2,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use iris_client::webhook::{Admission, MessageAdmitter};
-use tokio_util::bytes::Bytes;
 use workercontract::AttemptTotals;
 
 use super::{
@@ -22,7 +21,7 @@ async fn admitted_message_runs_with_its_claimed_identity_and_succeeds() {
     let request = body("hello", "hello");
     let admitted = running
         .inbox
-        .admit_message(&message(&request), &Bytes::from(request.clone()))
+        .admit_message(&message(&request), &request)
         .await
         .expect("admit webhook");
     assert_eq!(admitted, Admission::Accepted);

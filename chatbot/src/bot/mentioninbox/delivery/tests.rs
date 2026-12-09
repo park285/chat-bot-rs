@@ -379,7 +379,7 @@ impl Fixture {
             .state
             .db
             .write(WriteOptions::default(), move |tx| {
-                recorder.record(tx, &message, admitted_at)
+                super::super::tests::record_message(&recorder, tx, &message, admitted_at)
             })
             .await
             .expect("record admission");
