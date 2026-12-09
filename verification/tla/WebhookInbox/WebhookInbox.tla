@@ -1,6 +1,8 @@
 ---- MODULE WebhookInbox ----
 EXTENDS Naturals, FiniteSets
 
+CONSTANT Mutation
+
 Messages == {"A", "B"}
 ClockSamples == {1, 2}
 
@@ -43,7 +45,7 @@ Commit(m) ==
     /\ phase[m] = "withMetadata"
     /\ phase' = [phase EXCEPT ![m] = "committed"]
     /\ status' = [status EXCEPT ![m] = "pending"]
-    /\ metadata' = metadata \cup {m}
+    /\ metadata' = IF Mutation = "CommitWithoutMetadata" THEN metadata ELSE metadata \cup {m}
     /\ UNCHANGED <<insertedAt, rowID, acknowledged, wrongResponse>>
 
 CommitResult(m) ==
@@ -58,7 +60,7 @@ Rollback(m) ==
     /\ IF phase[m] = "conflict"
           THEN /\ phase' = [phase EXCEPT ![m] = "duplicate"]
                /\ UNCHANGED <<insertedAt, rowID>>
-          ELSE /\ phase' = [phase EXCEPT ![m] = "failed"]
+          ELSE /\ phase' = [phase EXCEPT ![m] = IF Mutation = "RollbackAccepts" THEN "accepted" ELSE "failed"]
                /\ insertedAt' = [insertedAt EXCEPT ![m] = 0]
                /\ rowID' = [rowID EXCEPT ![m] = 0]
     /\ UNCHANGED <<status, metadata, acknowledged, wrongResponse>>
@@ -66,7 +68,7 @@ Rollback(m) ==
 WriteHeader(m) ==
     /\ Running
     /\ phase[m] \in {"accepted", "duplicate", "failed"}
-    /\ LET code == IF phase[m] = "failed" THEN 503 ELSE 200
+    /\ LET code == IF phase[m] = "failed" \/ (Mutation = "DuplicateUnavailable" /\ phase[m] = "duplicate") THEN 503 ELSE 200
        IN /\ phase' = [phase EXCEPT ![m] = IF code = 200 THEN "ok" ELSE "unavailable"]
           /\ acknowledged' = IF code = 200 THEN acknowledged \cup {m} ELSE acknowledged
           /\ wrongResponse' = (wrongResponse \/ ((phase[m] = "failed") /= (code = 503)))
@@ -90,7 +92,10 @@ StartProcess ==
     /\ phase' = [m \in Messages |-> "request"]
     /\ UNCHANGED <<insertedAt, rowID, status, metadata, acknowledged, wrongResponse>>
 
-Older(a, b) == rowID[a] < rowID[b]
+Older(a, b) ==
+    IF Mutation = "OrderByInsertedAt"
+       THEN insertedAt[a] < insertedAt[b] \/ (insertedAt[a] = insertedAt[b] /\ rowID[a] < rowID[b])
+       ELSE rowID[a] < rowID[b]
 
 ClaimBatch(m) ==
     /\ Running

@@ -1,6 +1,8 @@
 ---- MODULE WebhookInboxRecovery ----
 EXTENDS Naturals, FiniteSets
 
+CONSTANT Mutation
+
 Msgs == {"A", "B"}
 Order == [m \in Msgs |-> IF m = "A" THEN 1 ELSE 2]
 Tokens == 1..4
@@ -31,7 +33,9 @@ PartitionHead(m) == \A n \in Msgs : Order[n] < Order[m] => st[n] \in Terminal
 
 Claim(m) ==
     /\ st[m] = "pending"
-    /\ PartitionHead(m)
+    /\ IF Mutation = "HeadPendingOnly"
+          THEN \A n \in Msgs : Order[n] < Order[m] => st[n] # "pending"
+          ELSE PartitionHead(m)
     /\ nextTok \in Tokens
     /\ st' = [st EXCEPT ![m] = "processing"]
     /\ tok' = [tok EXCEPT ![m] = nextTok]
@@ -100,7 +104,7 @@ Settle(t) ==
     /\ held' = [held EXCEPT ![t] = FALSE]
     /\ CASE o = "success" /\ owned /\ live[m] -> ToTerminal(m, "completed")
           [] dead /\ owned -> ToTerminal(m, "manual_review")
-          [] o = "failed" /\ ~dead /\ owned -> ToPending(m, att[m])
+          [] o = "failed" /\ ~dead /\ (owned \/ (Mutation = "ReleaseWithoutToken" /\ st[m] = "processing")) -> ToPending(m, att[m])
           [] o = "unattempted" /\ owned -> ToPending(m, IF att[m] > 0 THEN att[m] - 1 ELSE 0)
           [] o = "stale" /\ owned /\ live[m] /\ ev[m] # "live" -> Reconcile(m, TRUE)
           [] OTHER -> UNCHANGED rowVars
@@ -115,7 +119,7 @@ LeaseExpires(m) ==
 
 RecoverExpired(m) ==
     /\ st[m] = "processing"
-    /\ ~live[m]
+    /\ (~live[m] \/ Mutation = "RecoverLiveLease")
     /\ ev[m] # "live"
     /\ Reconcile(m, FALSE)
     /\ UNCHANGED <<ev, nextTok, exec, held>>
