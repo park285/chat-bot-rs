@@ -64,7 +64,7 @@ async fn origin_is_required_and_sealed() {
 }
 
 #[tokio::test]
-async fn numeric_identifier_checks_match_the_postgres_pattern() {
+async fn numeric_identifier_checks_reject_invalid_ids() {
     let state = TempState::open().await;
     let insert = "INSERT INTO mention_digest_claims (id, room_id, target_user_id, return_message_id, reply_thread_id, returned_at, created_at, updated_at) VALUES (?1, ?2, 'user', '1', '1', 0, 0, 0)";
     let digest = |c: char| c.to_string().repeat(64);

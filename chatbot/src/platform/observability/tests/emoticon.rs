@@ -1,81 +1,64 @@
 use std::time::Duration;
 
-use iris_client::webhook::SignatureVersionDiagnostics;
-use serde::Deserialize;
-use serde_json::Value;
-
+use super::{assert_lines, render};
 use crate::bot::emoticon::{CachePath, Eviction, LoadOutcome, Lookup, Observer};
-use crate::platform::observability::{Metrics, Moment, Scrape};
+use crate::platform::observability::Metrics;
 
-const GOLDEN: &str = include_str!("../testdata/emoticon.jsonl");
-const FIRST: &str = "# HELP chat_bot_emoticon_cache_requests_total ";
-const NEXT: &str = "# HELP chat_bot_mention_inbox_record_total ";
-
-#[derive(Deserialize)]
-struct Case {
-    name: String,
-    ops: Vec<Vec<Value>>,
-    section: String,
-}
-
-fn label<T: Copy>(all: &[T], name: fn(T) -> &'static str, value: &Value) -> T {
-    let text = value.as_str().expect("label text");
-    *all.iter()
-        .find(|label| name(**label) == text)
-        .expect("known label")
-}
-
-fn count(value: &Value) -> usize {
-    usize::try_from(value.as_u64().expect("count")).expect("count fits")
-}
-
-fn apply(metrics: &Metrics, op: &[Value]) {
-    let path = || label(CachePath::ALL, CachePath::as_str, &op[1]);
-    match op[0].as_str().expect("op name") {
-        "lookup" => {
-            metrics.observe_emoticon_lookup(path(), label(Lookup::ALL, Lookup::as_str, &op[2]));
-        }
-        "evict" => {
-            metrics.observe_emoticon_eviction(label(Eviction::ALL, Eviction::as_str, &op[1]));
-        }
-        "state" => metrics.observe_emoticon_cache_state(count(&op[1]), count(&op[2])),
-        "load" => metrics.observe_emoticon_load(
-            path(),
-            label(LoadOutcome::ALL, LoadOutcome::as_str, &op[2]),
-            Duration::from_nanos(op[3].as_u64().expect("nanoseconds")),
-        ),
-        other => panic!("unknown op {other}"),
-    }
-}
-
-fn section(metrics: &Metrics) -> String {
-    let scrape = Scrape {
-        signatures: SignatureVersionDiagnostics::default(),
-        inbox: None,
-        workers: None,
-        at: Moment::now(),
-    };
-    let text = String::from_utf8(metrics.render(&scrape)).expect("exposition is UTF-8");
-    let start = text.find(FIRST).expect("emoticon families rendered");
-    let end = text.find(NEXT).expect("mention families follow");
-    text[start..end].to_owned()
+#[test]
+fn empty_emoticon_metrics_expose_zero_gauges_and_family_headers() {
+    let metrics = Metrics::default();
+    let text = render(&metrics);
+    assert_lines(
+        &text,
+        &[
+            "# TYPE chat_bot_emoticon_cache_requests_total counter",
+            "# TYPE chat_bot_emoticon_cache_evictions_total counter",
+            "# TYPE chat_bot_emoticon_load_duration_seconds histogram",
+            "chat_bot_emoticon_cache_entries 0",
+            "chat_bot_emoticon_cache_bytes 0",
+        ],
+    );
+    assert!(!text.contains("chat_bot_emoticon_cache_requests_total{"));
+    assert!(!text.contains("chat_bot_emoticon_cache_evictions_total{"));
+    assert!(!text.contains("chat_bot_emoticon_load_duration_seconds_count{"));
 }
 
 #[test]
-fn emoticon_observations_render_the_recorded_families() {
-    let mut differing = Vec::new();
-    let mut checked = 0;
-    for line in GOLDEN.lines() {
-        let case: Case = serde_json::from_str(line).expect("golden row");
-        let metrics = Metrics::default();
-        for op in &case.ops {
-            apply(&metrics, op);
+fn emoticon_observations_render_all_label_combinations_and_gauges() {
+    let metrics = Metrics::default();
+    for path in CachePath::ALL {
+        for lookup in Lookup::ALL {
+            metrics.observe_emoticon_lookup(*path, *lookup);
         }
-        if section(&metrics) != case.section {
-            differing.push(case.name);
+        for outcome in LoadOutcome::ALL {
+            metrics.observe_emoticon_load(*path, *outcome, Duration::from_micros(500));
         }
-        checked += 1;
     }
-    assert!(checked >= 10, "{checked}");
-    assert_eq!(differing, Vec::<String>::new());
+    for eviction in Eviction::ALL {
+        metrics.observe_emoticon_eviction(*eviction);
+    }
+    metrics.observe_emoticon_cache_state(12, 65_536);
+    let text = render(&metrics);
+    assert_lines(
+        &text,
+        &[
+            r#"chat_bot_emoticon_cache_requests_total{path="request",result="hit"} 1"#,
+            r#"chat_bot_emoticon_cache_requests_total{path="request",result="miss"} 1"#,
+            r#"chat_bot_emoticon_cache_requests_total{path="prewarm",result="hit"} 1"#,
+            r#"chat_bot_emoticon_cache_requests_total{path="prewarm",result="miss"} 1"#,
+            r#"chat_bot_emoticon_cache_evictions_total{reason="bytes"} 1"#,
+            r#"chat_bot_emoticon_load_duration_seconds_bucket{outcome="loaded",path="request",le="0.0005"} 1"#,
+            r#"chat_bot_emoticon_load_duration_seconds_count{outcome="loaded",path="request"} 1"#,
+            r#"chat_bot_emoticon_load_duration_seconds_sum{outcome="loaded",path="request"} 0.0005"#,
+            "chat_bot_emoticon_cache_entries 12",
+            "chat_bot_emoticon_cache_bytes 65536",
+        ],
+    );
+    for eviction in Eviction::ALL {
+        let line = format!(
+            r#"chat_bot_emoticon_cache_evictions_total{{reason="{}"}} 1"#,
+            eviction.as_str()
+        );
+        assert!(text.lines().any(|candidate| candidate == line), "{line}");
+    }
 }

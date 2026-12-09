@@ -82,23 +82,20 @@ fn stops_at_the_first_positional_or_double_dash() {
 }
 
 #[test]
-fn reports_flag_errors_like_the_standard_flag_package() {
-    assert_eq!(
-        usage_failure(&["-nope"]),
-        "flag provided but not defined: -nope"
-    );
-    assert_eq!(usage_failure(&["-count"]), "flag needs an argument: -count");
+fn reports_flag_errors_with_usage() {
+    assert_eq!(usage_failure(&["-nope"]), "unknown flag: --nope");
+    assert_eq!(usage_failure(&["-count"]), "missing value for flag --count");
     assert_eq!(
         usage_failure(&["---count=1"]),
-        "bad flag syntax: ---count=1"
+        "invalid flag syntax: ---count=1"
     );
     assert_eq!(
         usage_failure(&["-count", "abc"]),
-        "invalid value \"abc\" for flag -count: parse error"
+        "invalid value \"abc\" for --count: parse error"
     );
     assert_eq!(
         usage_failure(&["-wait", "5"]),
-        "invalid value \"5\" for flag -wait: parse error"
+        "invalid value \"5\" for --wait: parse error"
     );
 }
 
@@ -110,7 +107,7 @@ fn help_lists_flags_in_name_order() {
     );
     assert_eq!(
         usage::<Sample>(),
-        "Usage of sample:\n  -count int\n    \trequest count (default 3)\n  -url string\n    \ttarget URL\n  -wait duration\n    \tpause (default 1s)\n"
+        "Usage: sample\n  --count <int>  request count (default 3)\n  --url <string>  target URL\n  --wait <duration>  pause (default 1s)\n"
     );
 }
 

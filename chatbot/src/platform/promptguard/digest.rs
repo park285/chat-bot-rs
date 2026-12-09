@@ -33,6 +33,12 @@ fn push_string(document: &mut String, value: &str) {
     document.push_str(&serde_json::to_string(value).unwrap_or_default());
 }
 
+fn push_number(document: &mut String, value: f64) {
+    if value.is_finite() {
+        document.push_str(&serde_json::to_string(&value).unwrap_or_default());
+    }
+}
+
 fn push_entries(document: &mut String, entries: &[(&str, f64)]) {
     document.push('[');
     for (index, (name, value)) in entries.iter().enumerate() {
@@ -41,21 +47,21 @@ fn push_entries(document: &mut String, entries: &[(&str, f64)]) {
         }
         document.push_str("{\"name\":");
         push_string(document, name);
-        let _ = write!(
-            document,
-            ",\"value\":{}}}",
-            crate::platform::numeric::format_json(*value).unwrap_or_default()
-        );
+        document.push_str(",\"value\":");
+        push_number(document, *value);
+        document.push('}');
     }
     document.push(']');
 }
 
 fn push_policy(document: &mut String, policy: &CompiledPolicy) {
+    document.push_str("{\"review_threshold\":");
+    push_number(document, policy.review_threshold);
+    document.push_str(",\"block_threshold\":");
+    push_number(document, policy.block_threshold);
     let _ = write!(
         document,
-        "{{\"review_threshold\":{},\"block_threshold\":{},\"min_block_families\":{},\"segment_multipliers\":",
-        crate::platform::numeric::format_json(policy.review_threshold).unwrap_or_default(),
-        crate::platform::numeric::format_json(policy.block_threshold).unwrap_or_default(),
+        ",\"min_block_families\":{},\"segment_multipliers\":",
         policy.min_block_families
     );
     push_entries(document, &policy.segment_entries());
@@ -108,11 +114,8 @@ fn push_rule(document: &mut String, rule: &CompiledRule) {
         document.push_str(",\"phrases\":");
         push_strings(document, &phrases);
     }
-    let _ = write!(
-        document,
-        ",\"weight\":{}",
-        crate::platform::numeric::format_json(rule.weight).unwrap_or_default()
-    );
+    document.push_str(",\"weight\":");
+    push_number(document, rule.weight);
     if !rule.match_mode.as_str().is_empty() {
         push_field(document, "match_mode", rule.match_mode.as_str());
     }

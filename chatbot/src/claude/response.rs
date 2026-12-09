@@ -1,4 +1,3 @@
-use crate::platform::plaintext::quoted;
 use serde_json::Value;
 use thiserror::Error;
 
@@ -92,9 +91,9 @@ fn visible_text(message: &Message) -> String {
 
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum Invalid {
-    #[error("refusal category {}: claude declined the request", quoted(.0))]
+    #[error("refusal category {:?}: claude declined the request", .0)]
     Refused(String),
-    #[error("terminal stop reason {}: claude response is invalid", quoted(.0))]
+    #[error("terminal stop reason {:?}: claude response is invalid", .0)]
     StopReason(String),
     #[error("empty visible text: claude response is invalid")]
     EmptyText,

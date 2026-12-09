@@ -10,7 +10,6 @@ use std::path::Path;
 use chatbot::integrations::tossinvest::pinned_routes;
 use chatbot::platform::digest::sha256_hex;
 use chatbot::platform::jsonstrict::{self, JsonObject};
-use chatbot::platform::plaintext::quoted;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
@@ -154,9 +153,8 @@ fn check_document(document: &Document, provenance: &Provenance) -> Result<(), St
     let openapi = document.openapi.as_deref().unwrap_or_default();
     if openapi != provenance.openapi_version {
         return Err(format!(
-            "toss OpenAPI version = {}, want {}",
-            quoted(openapi),
-            quoted(&provenance.openapi_version)
+            "toss OpenAPI version = {openapi:?}, want {:?}",
+            provenance.openapi_version
         ));
     }
     let version = document
@@ -166,9 +164,8 @@ fn check_document(document: &Document, provenance: &Provenance) -> Result<(), St
         .unwrap_or_default();
     if version != provenance.api_version {
         return Err(format!(
-            "toss API version = {}, want {}",
-            quoted(version),
-            quoted(&provenance.api_version)
+            "toss API version = {version:?}, want {:?}",
+            provenance.api_version
         ));
     }
     let empty = PathItems::new();

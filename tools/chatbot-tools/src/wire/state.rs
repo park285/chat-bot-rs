@@ -97,7 +97,7 @@ fn append(output: &mut Vec<u8>, value: ValueRef<'_>) {
         ValueRef::Null => {}
         ValueRef::Integer(number) => output.extend_from_slice(number.to_string().as_bytes()),
         ValueRef::Real(number) => {
-            output.extend_from_slice(chatbot::platform::numeric::format_g(number).as_bytes());
+            output.extend_from_slice(number.to_string().as_bytes());
         }
         ValueRef::Text(bytes) | ValueRef::Blob(bytes) => output.extend_from_slice(bytes),
     }

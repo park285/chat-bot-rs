@@ -35,7 +35,7 @@ impl<'a> Token<'a> {
             None => flag,
         };
         if name.starts_with(['-', '=']) {
-            return Err(Rejection::Invalid(format!("bad flag syntax: {arg}")));
+            return Err(Rejection::Invalid(format!("invalid flag syntax: {arg}")));
         }
         Ok(match name.split_once('=') {
             Some((name, value)) => Self::Flag {
@@ -57,16 +57,13 @@ impl Spec {
         match (self.kind, inline) {
             (Kind::Switch, None) => Ok("true".to_owned()),
             (Kind::Switch, Some(raw)) => switch_value(raw).ok_or_else(|| {
-                Rejection::Invalid(format!(
-                    "invalid boolean value {} for -{name}: parse error",
-                    quoted(raw)
-                ))
+                Rejection::Invalid(format!("invalid boolean value {raw:?} for --{name}"))
             }),
             (Kind::Text, Some(value)) => Ok(value.to_owned()),
             (Kind::Text, None) => remaining
                 .next()
                 .cloned()
-                .ok_or_else(|| Rejection::Invalid(format!("flag needs an argument: -{name}"))),
+                .ok_or_else(|| Rejection::Invalid(format!("missing value for flag --{name}"))),
         }
     }
 }
@@ -126,7 +123,7 @@ impl FlagSet<'_> {
                 if matches!(name, "h" | "help") {
                     Rejection::Help
                 } else {
-                    Rejection::Invalid(format!("flag provided but not defined: -{name}"))
+                    Rejection::Invalid(format!("unknown flag: --{name}"))
                 }
             })
     }
@@ -135,18 +132,17 @@ impl FlagSet<'_> {
         let mut text = if self.name.is_empty() {
             "Usage:\n".to_owned()
         } else {
-            format!("Usage of {}:\n", self.name)
+            format!("Usage: {}\n", self.name)
         };
         let mut specs: Vec<&Spec> = self.specs.iter().collect();
         specs.sort_by_key(|spec| spec.name);
         for spec in specs {
-            let mut line = format!("  -{}", spec.name);
-            if spec.kind == Kind::Text {
-                line.push_str(" string");
-            }
-            line.push_str(if line.len() <= 4 { "\t" } else { "\n    \t" });
-            line.push_str(&spec.usage.replace('\n', "\n    \t"));
-            let _ = writeln!(text, "{line}");
+            let suffix = if spec.kind == Kind::Text {
+                " <string>"
+            } else {
+                ""
+            };
+            let _ = writeln!(text, "  --{}{suffix}  {}", spec.name, spec.usage);
         }
         text
     }
@@ -161,12 +157,8 @@ impl FlagSet<'_> {
 
 fn switch_value(raw: &str) -> Option<String> {
     match raw {
-        "1" | "t" | "T" | "TRUE" | "true" | "True" => Some("true".to_owned()),
-        "0" | "f" | "F" | "FALSE" | "false" | "False" => Some("false".to_owned()),
+        "true" => Some("true".to_owned()),
+        "false" => Some("false".to_owned()),
         _ => None,
     }
-}
-
-fn quoted(raw: &str) -> String {
-    crate::platform::plaintext::quoted(raw)
 }

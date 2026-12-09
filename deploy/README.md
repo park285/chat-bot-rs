@@ -23,7 +23,7 @@ bot은 SQLite 상태 DB(`/var/lib/chat-bot-rs/state/chatbotrs-state.db`, 컨테�
 
 1. **일반 재배포**는 상태 DB 파일이 있어야 합니다. 파일이 없으면 helper는 writer를 멈추기 전에 거절하고 기존 writer를 그대로 둡니다. origin 영수증은 bot이 기동할 때 검사합니다.
 2. **새 호스트**는 `--fresh-install`을 사용합니다. 상태 DB 파일이 이미 있으면 writer를 멈추기 전에 거절합니다. helper는 writer를 정지한 뒤 후보 이미지의 `/app/chat-bot --fresh-install`을 bot과 같은 runtime 자격·마운트·MCS level로 한 번 실행해 빈 상태 DB에 `fresh` 영수증을 기록합니다. 기존 설치·빈 Valkey·미해결 시도의 재시작은 신규 초기화 근거가 아닙니다.
-3. 초기화 전에 helper는 `/var/lib/chat-bot-rs/state-cutover.pending`에 후보 이미지 ID와 초기화 선택(`fresh`)을 기록합니다. 초기화가 실패하거나 결과를 확인하지 못하면 이 파일을 남기고 writer를 기동하지 않습니다. 이 파일이 있으면 helper는 실행을 거절합니다. 상태 DB의 `chatbot_state_origin`과 writer 차단 상태를 독립 확인한 뒤 운영자가 정리합니다.
+3. 초기화 전에 helper는 `/var/lib/chat-bot-rs/fresh-install.pending`에 후보 이미지 ID와 초기화 선택(`fresh`)을 기록합니다. 초기화가 실패하거나 결과를 확인하지 못하면 이 파일을 남기고 writer를 기동하지 않습니다. 이 파일이 있으면 helper는 실행을 거절합니다. 상태 DB의 `chatbot_state_origin`과 writer 차단 상태를 독립 확인한 뒤 운영자가 정리합니다.
 
 운영자는 `sudo` 전에 후보 checkout의 게시 출처를 확인합니다. 후보는 신뢰할 수 있는 위치에 준비한 root 소유·타 사용자 쓰기 불가의 독립 clone이며, 외부 worktree·object alternates·config include 없이 공식 annotated tag의 detached HEAD여야 합니다. 기존 서비스 사용자 소유 checkout의 `.git`을 후보에 복사하거나 그 위치에서 root로 Git·hook·filter·스크립트를 실행하지 않습니다.
 

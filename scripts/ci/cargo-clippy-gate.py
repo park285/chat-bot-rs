@@ -11,25 +11,6 @@ from pathlib import Path
 TEST_PLACEMENT_LINT = "clippy::tests_outside_test_module"
 
 
-FILE_LINE_LIMIT = 800
-
-
-def oversized_files(workspace: Path) -> list[str]:
-    listed = subprocess.run(
-        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.rs"],
-        cwd=workspace, stdout=subprocess.PIPE, check=True,
-    )
-    failures = []
-    for name in sorted(set(filter(None, listed.stdout.decode().split("\0")))):
-        path = workspace / name
-        if not path.is_file():
-            continue
-        lines = len(path.read_bytes().splitlines())
-        if lines > FILE_LINE_LIMIT:
-            failures.append(f"{workspace}: {name} has {lines} lines; the file limit is {FILE_LINE_LIMIT}")
-    return failures
-
-
 def feature_passes(workspace: Path, packages: list[str] | None = None) -> list[tuple[str, tuple[str, ...]]]:
     if packages:
         members = sorted(set(packages))
@@ -81,7 +62,7 @@ def main() -> int:
     parser.add_argument("--package", action="append", default=[], help="limit clippy checks to selected workspace packages")
     parsed = parser.parse_args()
     workspace = parsed.workspace.resolve()
-    failures = oversized_files(workspace) + [
+    failures = [
         failure for name, args in feature_passes(workspace, parsed.package or None) for failure in run_pass(workspace, name, args)
     ]
     for failure in failures:

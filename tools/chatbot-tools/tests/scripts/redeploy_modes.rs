@@ -1,4 +1,4 @@
-use crate::flow::{BOT_SERVICE, Flow, NEW_IMAGE, OLD_IMAGE, absent, count, image};
+use crate::flow::{BOT_SERVICE, Flow, NEW_IMAGE, OLD_IMAGE, count, image};
 use crate::support::{read_text, write_file};
 
 #[test]
@@ -79,60 +79,4 @@ fn operator_mask_keeps_current_install_as_rollback() {
         );
         assert_eq!(read_text(&rollback), current, "attempt {attempt}");
     }
-}
-
-#[test]
-fn retires_postgres_era_install() {
-    let flow = Flow::new();
-    flow.must_deploy(&[&image(OLD_IMAGE)]);
-    let legacy = format!(
-        "POSTGRES_IMAGE=sha256:085329dbeb20e68f3eb57a46c47b3b38f9bf912163897e64d1a6dd6fab9c31d0\nCHATBOTRS_POSTGRES_CONFIG_DIGEST={}\n",
-        "d".repeat(64)
-    );
-    write_file(&flow.state_file, &(flow.state() + &legacy), 0o600);
-    let retired = [
-        "chatbotrs-postgres.container",
-        "chatbotrs-pgdata19.volume",
-        "chatbotrs-db-migrate.container",
-    ];
-    for unit in retired {
-        write_file(&flow.quadlet_dir.join(unit), "[Unit]\n", 0o644);
-    }
-    let policy = flow
-        .mcs_policy_dir("chatbotrs-postgres")
-        .join("50-mcs-level.conf");
-    write_file(
-        &policy,
-        "[Container]\nSecurityLabelLevel=s0:c902,c903\n",
-        0o644,
-    );
-    let events = flow.must_deploy(&[&image(NEW_IMAGE)]);
-    assert_upgraded(&flow, &events, &retired);
-    assert!(policy.is_file());
-    assert!(
-        read_text(&flow.state_dir().join("quadlet.env.rollback"))
-            .contains("CHATBOTRS_POSTGRES_CONFIG_DIGEST=")
-    );
-}
-
-fn assert_upgraded(flow: &Flow, events: &[String], retired: &[&str]) {
-    assert_eq!(
-        flow.state_image(),
-        format!("sha256:{NEW_IMAGE}"),
-        "{}",
-        events.join("\n")
-    );
-    assert!(flow.exists("bot-active") && !flow.exists("bot-masked"));
-    assert!(!flow.state().contains("POSTGRES"), "{}", flow.state());
-    for unit in retired {
-        assert!(
-            absent(&flow.quadlet_dir.join(unit)),
-            "retired unit {unit} stayed installed"
-        );
-    }
-    assert!(
-        !events.iter().any(|event| event.contains("postgres")),
-        "{}",
-        events.join("\n")
-    );
 }

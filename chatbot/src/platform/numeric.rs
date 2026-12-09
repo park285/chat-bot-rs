@@ -21,21 +21,8 @@ pub fn format_g(value: f64) -> String {
     if (-4..6).contains(&exponent) {
         decimal.fixed()
     } else {
-        decimal.scientific(true)
+        decimal.scientific()
     }
-}
-
-pub fn format_json(value: f64) -> Option<String> {
-    if !value.is_finite() {
-        return None;
-    }
-    let decimal = Decimal::of(value);
-    let magnitude = value.abs();
-    Some(if magnitude != 0.0 && !(1e-6..1e21).contains(&magnitude) {
-        decimal.scientific(false)
-    } else {
-        decimal.fixed()
-    })
 }
 
 struct Decimal {
@@ -120,17 +107,13 @@ impl Decimal {
         text
     }
 
-    fn scientific(&self, padded: bool) -> String {
+    fn scientific(&self) -> String {
         let (lead, rest) = self.digits().split_at(1);
         let dot = if rest.is_empty() { "" } else { "." };
         let exponent = self.point - 1;
         let direction = if exponent < 0 { '-' } else { '+' };
         let magnitude = exponent.unsigned_abs();
-        let width = if padded || direction == '+' { 2 } else { 1 };
-        format!(
-            "{}{lead}{dot}{rest}e{direction}{magnitude:0width$}",
-            self.sign()
-        )
+        format!("{}{lead}{dot}{rest}e{direction}{magnitude:02}", self.sign())
     }
 }
 

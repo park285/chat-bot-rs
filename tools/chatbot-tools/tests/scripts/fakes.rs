@@ -97,7 +97,7 @@ case "$1" in
     mounted=
     for arg in "$@"; do [[ $arg != *:/app/state:idmap ]] || mounted=${arg%%:*}; done
     [[ $mounted == "$state_dir/state" && -d $mounted ]] || exit 95
-    [[ -e $s/bot-masked && ! -e $s/bot-active && -s $state_dir/state-cutover.pending ]] || exit 94
+    [[ -e $s/bot-masked && ! -e $s/bot-active && -s $state_dir/fresh-install.pending ]] || exit 94
     printf 'state-init --fresh-install\n' >>"$s/events"
     case "${FAKE_INIT_RESULT:-ok}" in
       failed) exit 1 ;;

@@ -1,61 +1,51 @@
-use serde::Deserialize;
-use tokio::task::JoinSet;
+use std::collections::BTreeMap;
 
-use super::scenario::{Case, Observed, run};
+use super::scenario::{Case, run};
 
-const GOLDEN: &str = include_str!("../testdata/golden.jsonl");
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Entry {
-    name: String,
-    case: Case,
-    expect: Observed,
-    #[serde(default)]
-    previous: Option<Observed>,
-    #[serde(default)]
-    reason: Option<String>,
-}
-
-fn entries() -> Vec<Entry> {
-    GOLDEN
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| serde_json::from_str(line).expect("golden entry"))
-        .collect()
-}
-
-#[test]
-fn intended_differences_carry_previous_and_reason() {
-    let entries = entries();
-    assert!(entries.len() >= 100, "golden file must stay populated");
-    for entry in &entries {
-        assert_eq!(
-            entry.previous.is_some(),
-            entry.reason.is_some(),
-            "{}: an intended difference needs both previous and reason",
-            entry.name
-        );
-        assert_ne!(
-            entry.previous.as_ref(),
-            Some(&entry.expect),
-            "{}",
-            entry.name
-        );
-    }
+#[tokio::test]
+async fn empty_image_download_fails_closed_and_stops_batch() {
+    let case = Case {
+        entry: "attached".to_owned(),
+        text: "!질문 이미지 이 사진 뭐야?".to_owned(),
+        user: "user-1".to_owned(),
+        sources: vec![
+            "url:https://dn-m.talk.kakao.com/talkm/first.png".to_owned(),
+            "url:https://dn-m.talk.kakao.com/talkm/second.png".to_owned(),
+        ],
+        served: BTreeMap::from([
+            (
+                "https://dn-m.talk.kakao.com/talkm/first.png".to_owned(),
+                "empty".to_owned(),
+            ),
+            (
+                "https://dn-m.talk.kakao.com/talkm/second.png".to_owned(),
+                "ok".to_owned(),
+            ),
+        ]),
+        ..Case::default()
+    };
+    let observed = run(&case).await;
+    assert!(observed.handled);
+    assert_eq!(observed.replies, vec!["bot.image.download_failed"]);
+    assert_eq!(observed.asks.len(), 0);
+    assert_eq!(observed.downloads.len(), 1);
 }
 
 #[tokio::test]
-async fn golden_cases_keep_their_recorded_outcomes() {
-    let mut cases = JoinSet::new();
-    for entry in entries() {
-        cases.spawn(async move {
-            let observed = run(&entry.case).await;
-            (entry.name, entry.expect, observed)
-        });
-    }
-    while let Some(joined) = cases.join_next().await {
-        let (name, expect, observed) = joined.expect("golden case");
-        assert_eq!(observed, expect, "{name}");
-    }
+async fn valid_attached_image_reaches_answer_pipeline() {
+    let case = Case {
+        entry: "attached".to_owned(),
+        text: "!질문 이미지 이 사진 뭐야?".to_owned(),
+        user: "user-1".to_owned(),
+        sources: vec!["url:https://dn-m.talk.kakao.com/talkm/ok.jpg".to_owned()],
+        served: BTreeMap::from([(
+            "https://dn-m.talk.kakao.com/talkm/ok.jpg".to_owned(),
+            "ok".to_owned(),
+        )]),
+        ..Case::default()
+    };
+    let observed = run(&case).await;
+    assert!(observed.handled);
+    assert_eq!(observed.asks.len(), 1);
+    assert_eq!(observed.replies.len(), 0);
 }

@@ -1,30 +1,10 @@
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::bot::draw::tests::support::{BRIEF, edit_reply, fixture, grounding_reply, image_reply};
 use crate::bot::types::ImageDownloadResult;
 use crate::openaicompat::tests::support::{Captured, deadline};
-
-const CREATOR: &str = include_str!("../../testdata/creator.json");
-
-#[derive(Deserialize)]
-struct Golden {
-    previous: Previous,
-    generate_prompt: String,
-}
-
-#[derive(Deserialize)]
-struct Previous {
-    grounding: Value,
-    generate: Value,
-    edit: Value,
-}
-
-fn golden() -> Golden {
-    serde_json::from_str(CREATOR).expect("creator golden")
-}
 
 fn multipart(captured: &Captured) -> Value {
     let content_type = captured.header("content-type").expect("content type");
@@ -70,13 +50,30 @@ async fn generation_requests_match_the_shared_contract() {
         .await
         .expect("image");
     assert_eq!(image.image.data, &b"hello"[..]);
-    let golden = golden();
     let requests = server.requests();
     assert_eq!(requests.len(), 2);
-    assert_eq!(requests[0].json(), golden.previous.grounding);
-    let mut expected = golden.previous.generate;
-    expected["input"][0]["content"][0]["text"] = Value::String(golden.generate_prompt);
-    assert_eq!(requests[1].json(), expected);
+
+    let grounding = requests[0].json();
+    assert_eq!(grounding["model"], "gpt-test");
+    assert_eq!(grounding["tool_choice"], "required");
+    assert_eq!(grounding["tools"], json!([{"type": "web_search"}]));
+    assert_eq!(grounding["input"][0]["role"], "developer");
+    assert_eq!(grounding["input"][1]["role"], "user");
+    assert_eq!(grounding["input"][1]["content"], "보라색 고양이");
+    assert_eq!(grounding["text"]["format"]["name"], "image_grounding_brief");
+
+    let generate = requests[1].json();
+    assert_eq!(generate["model"], "gpt-test");
+    assert_eq!(generate["store"], false);
+    assert_eq!(generate["tool_choice"], json!({"type": "image_generation"}));
+    assert_eq!(generate["tools"][0]["action"], "generate");
+    assert_eq!(generate["tools"][0]["output_format"], "png");
+    let prompt_text = generate["input"][0]["content"][0]["text"]
+        .as_str()
+        .expect("prompt text");
+    assert!(prompt_text.contains("보라색 고양이"));
+    assert!(prompt_text.contains("violet face"));
+    assert!(prompt_text.contains("hair length"));
 }
 
 #[tokio::test]
@@ -94,7 +91,18 @@ async fn edit_requests_match_the_shared_contract() {
     let requests = server.requests();
     assert_eq!(requests.len(), 1);
     assert!(requests[0].request_line().contains("/v1/images/edits"));
-    assert_eq!(multipart(&requests[0]), golden().previous.edit);
+    let form = multipart(&requests[0]);
+    assert_eq!(
+        form["image"],
+        json!({"filename": "input.png", "content_type": "image/png", "bytes": "PNGDATA"})
+    );
+    assert_eq!(form["model"], json!(["gpt-image-2"]));
+    assert_eq!(form["output_format"], json!(["png"]));
+    let prompt = form["prompt"][0].as_str().expect("edit prompt text");
+    assert!(
+        prompt.ends_with("Apply this edit to the provided input image:\n모자 추가"),
+        "{prompt}"
+    );
 }
 
 fn gemini_test_creator(url: &str) -> crate::bot::draw::creator::Creator {

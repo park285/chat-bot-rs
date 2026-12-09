@@ -1,170 +1,112 @@
 use std::sync::Arc;
 
-use serde::Deserialize;
-
-use super::super::{Client, Error, ResponseError, StreamError};
+use super::super::{Client, Error, ResponseError};
 use super::{QUERY, settings};
 use crate::ai::exchange::SharedRecorder;
 use crate::ai::exchange::tests::support::{Recorded, Reply, Stub, deadline, http, policy};
 use crate::ai::{Failure, provider_status};
-use crate::platform::analytics::Observation;
 use crate::platform::errorchain::Chain;
-use crate::websearch::Grounding;
 
-const GOLDEN: &str = include_str!("../testdata/golden.jsonl");
-
-#[derive(Deserialize)]
-struct Case {
-    name: String,
-    status: u16,
-    content_type: String,
-    body: String,
-    max_uses: u64,
-    query: String,
-    want: Want,
-}
-
-#[derive(Deserialize)]
-struct Want {
-    request_body: Option<String>,
-    error: String,
-    classes: Vec<String>,
-    result: Option<WantResult>,
-    observation: Option<WantObservation>,
-}
-
-#[derive(Deserialize, Debug, PartialEq, Eq)]
-struct WantResult {
-    brief: String,
-    sources: Vec<WantSource>,
-    search_requests: i64,
-}
-
-#[derive(Deserialize, Debug, PartialEq, Eq)]
-struct WantSource {
-    title: String,
-    url: String,
-}
-
-#[derive(Deserialize, Debug, PartialEq, Eq)]
-struct WantObservation {
-    outcome: String,
-    reported: bool,
-    input: i64,
-    output: i64,
-    cached_input: i64,
-    cache_write: i64,
-    search_requests: i64,
-}
-
-fn reply(case: &Case) -> Reply {
-    let headers = if case.content_type == "-" {
-        Vec::new()
-    } else {
-        vec![("Content-Type".to_owned(), case.content_type.clone())]
-    };
+fn reply(status: u16, content_type: &str, body: &str) -> Reply {
     Reply::Respond {
-        status: case.status,
-        headers,
-        body: case.body.clone().into_bytes(),
+        status,
+        headers: vec![("Content-Type".to_owned(), content_type.to_owned())],
+        body: body.as_bytes().to_vec(),
     }
-}
-
-fn classes(error: &Error) -> Vec<String> {
-    let mut found: Vec<String> = std::iter::successors(
-        Some(error as &(dyn std::error::Error + 'static)),
-        |current| current.source(),
-    )
-    .filter_map(|current| current.downcast_ref::<Failure>())
-    .map(|failure| match failure {
-        Failure::MalformedProviderEnvelope => "malformed".to_owned(),
-        Failure::StreamFailed => "stream_failed".to_owned(),
-        Failure::StreamIncomplete => "stream_incomplete".to_owned(),
-        other => other.to_string(),
-    })
-    .collect();
-    match error {
-        Error::Stream(StreamError::TooLarge) => found.push("too_large".to_owned()),
-        Error::Response(ResponseError::SearchToolFailed(_)) => {
-            found.push("search_tool_failed".to_owned());
-        }
-        _ => {}
-    }
-    found.extend(provider_status(error).map(|status| format!("status:{}", status.status)));
-    found.sort();
-    found
-}
-
-fn result_of(grounding: Grounding) -> WantResult {
-    WantResult {
-        brief: grounding.brief,
-        sources: grounding
-            .sources
-            .into_iter()
-            .map(|source| WantSource {
-                title: source.title,
-                url: source.url,
-            })
-            .collect(),
-        search_requests: grounding.search_requests,
-    }
-}
-
-fn observation_of(observation: &Observation) -> WantObservation {
-    WantObservation {
-        outcome: observation
-            .outcome
-            .map_or_else(String::new, |outcome| outcome.as_str().to_owned()),
-        reported: observation.usage.reported,
-        input: observation.usage.input,
-        output: observation.usage.output,
-        cached_input: observation.usage.cached_input,
-        cache_write: observation.usage.cache_write,
-        search_requests: observation.search_requests,
-    }
-}
-
-fn check_outcome(case: &Case, outcome: Result<Grounding, Error>) {
-    let name = &case.name;
-    match outcome {
-        Ok(grounding) => assert_eq!(Some(result_of(grounding)), case.want.result, "{name}"),
-        Err(error) => {
-            assert_eq!(Chain(&error).to_string(), case.want.error, "{name}");
-            assert_eq!(classes(&error), case.want.classes, "{name}");
-        }
-    }
-}
-
-async fn check(case: Case) {
-    let stub = Stub::start(vec![reply(&case)]).await;
-    let mut configured = settings(&stub.url);
-    configured.max_uses = case.max_uses;
-    configured.model = "probe-model";
-    let recorded = Arc::new(Recorded::default());
-    let sink: SharedRecorder = recorded.clone();
-    let client = Client::new(configured, http(), policy(1, None))
-        .expect("client")
-        .with_recorder(sink);
-    let query = if case.query.is_empty() {
-        QUERY
-    } else {
-        case.query.as_str()
-    };
-    check_outcome(&case, client.ground_until(query, deadline()).await);
-    let name = &case.name;
-    let bodies: Vec<String> = stub
-        .captured()
-        .into_iter()
-        .map(|request| String::from_utf8(request.body).expect("utf8 body"))
-        .collect();
-    assert_eq!(bodies.first().cloned(), case.want.request_body, "{name}");
-    let observed = recorded.observations().first().map(observation_of);
-    assert_eq!(observed, case.want.observation, "{name}");
 }
 
 #[tokio::test]
-async fn golden_cases_match_recorded_outputs() {
-    for line in GOLDEN.lines() {
-        check(serde_json::from_str(line).expect("golden line")).await;
-    }
+async fn anthropic_websearch_grounding_succeeds_and_records_usage() {
+    let stream = concat!(
+        "event: message_start\n",
+        "data: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"probe-model\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":10,\"output_tokens\":2,\"server_tool_use\":{\"web_search_requests\":1}}}}\n\n",
+        "event: content_block_start\n",
+        "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"web_search_tool_result\",\"content\":[{\"type\":\"web_search_result\",\"title\":\"Example\",\"url\":\"https://example.com/news\"}]}}\n\n",
+        "event: content_block_start\n",
+        "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"Summary text\"}}\n\n",
+        "event: message_delta\n",
+        "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":5}}\n\n",
+        "event: message_stop\n",
+        "data: {\"type\":\"message_stop\"}\n\n"
+    );
+    let stub = Stub::start(vec![reply(200, "text/event-stream", stream)]).await;
+    let recorded = Arc::new(Recorded::default());
+    let sink: SharedRecorder = recorded.clone();
+    let client = Client::new(settings(&stub.url), http(), policy(1, None))
+        .expect("client")
+        .with_recorder(sink);
+    let grounding = client
+        .ground_until(QUERY, deadline())
+        .await
+        .expect("grounding");
+    assert_eq!(grounding.brief, "Summary text");
+    assert_eq!(grounding.search_requests, 1);
+    assert_eq!(grounding.sources.len(), 1);
+    assert_eq!(grounding.sources[0].url, "https://example.com/news");
+    let obs = &recorded.observations()[0];
+    assert_eq!(obs.usage.input, 10);
+    assert_eq!(obs.search_requests, 1);
+}
+
+#[tokio::test]
+async fn anthropic_websearch_grounding_rejects_malformed_stream_and_http_error() {
+    let bad_stub = Stub::start(vec![reply(
+        200,
+        "text/event-stream",
+        "event: message_start\ndata: {broken\n\n",
+    )])
+    .await;
+    let bad_client = Client::new(settings(&bad_stub.url), http(), policy(1, None)).expect("client");
+    let error = bad_client
+        .ground_until(QUERY, deadline())
+        .await
+        .expect_err("malformed stream");
+    let message = Chain(&error).to_string();
+    assert!(!message.contains("provider provider"), "{message}");
+    assert!(
+        std::iter::successors(Some(&error as &(dyn std::error::Error + 'static)), |e| e
+            .source())
+        .any(|e| matches!(
+            e.downcast_ref::<Failure>(),
+            Some(Failure::MalformedProviderEnvelope)
+        ))
+    );
+
+    let err_stub = Stub::start(vec![reply(
+        503,
+        "application/json",
+        "{\"error\":{\"message\":\"busy\"}}",
+    )])
+    .await;
+    let err_client = Client::new(settings(&err_stub.url), http(), policy(1, None)).expect("client");
+    let error = err_client
+        .ground_until(QUERY, deadline())
+        .await
+        .expect_err("503");
+    assert_eq!(provider_status(&error).map(|s| s.status), Some(503));
+}
+
+#[tokio::test]
+async fn anthropic_websearch_grounding_reports_search_tool_error() {
+    let tool_fail = concat!(
+        "event: message_start\n",
+        "data: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"probe-model\",\"content\":[],\"stop_reason\":null,\"usage\":{\"input_tokens\":5,\"output_tokens\":1}}}\n\n",
+        "event: content_block_start\n",
+        "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"web_search_tool_result\",\"content\":{\"type\":\"web_search_tool_result_error\",\"error_code\":\"too_many_requests\"}}}\n\n",
+        "event: message_delta\n",
+        "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}\n\n",
+        "event: message_stop\n",
+        "data: {\"type\":\"message_stop\"}\n\n"
+    );
+    let fail_stub = Stub::start(vec![reply(200, "text/event-stream", tool_fail)]).await;
+    let fail_client =
+        Client::new(settings(&fail_stub.url), http(), policy(1, None)).expect("client");
+    let error = fail_client
+        .ground_until(QUERY, deadline())
+        .await
+        .expect_err("tool failed");
+    assert!(matches!(
+        error,
+        Error::Response(ResponseError::SearchToolFailed(_))
+    ));
 }

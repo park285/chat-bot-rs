@@ -8,6 +8,7 @@
 
 - **지정 사용자 이름 runbook 정정:** 정적 비밀 원본·manifest 변경은 `chatbotrs-ops`가 준비하고 `stack-platform-ops`를 거쳐 실행한다고 고치고, 점검할 컨테이너 이름을 `chatbotrs-bot`으로 바로잡았습니다. Fallback delta: none.
 - **Go 퇴역 잔재 정리:** 메타에서 동기화하는 ast-grep 규칙 `.ast-grep/rules/no-comments.yml`에서 Go 블록(`no-comments-go`)을 지웠습니다. TLA+ `DrawQuota`·`WebhookInbox`·`WebhookInboxRecovery` 커버리지 문서의 Go 비교 절을 모델과 현재 구현의 차이로 다시 쓰고, 장기기억 퇴역 계약·이미지 quota runbook·feature map에서 Go 경로와 옛 서비스 이름을 지웠습니다. 배포 문서의 2026-10-23 Go 시절 배포·전용 CLIProxy 퇴역 기록과 날짜가 붙은 Go 시절 작업 문서·인계·리뷰 기록 6개를 지웠습니다(Git 이력에 남음). 시험이 읽지 않던 `cli.jsonl`의 Go 오류 문자열(`previous`) 156개를 지우고, provenance 시험 fixture의 출처를 `iris-client-rs`로 바꿨습니다. Fallback delta: none.
+- **Go 비교 어댑터·골든 코퍼스와 PostgreSQL 시대 잔재 정리:** 시험의 Go 비교 어댑터(`Case { previous, expected, reason }`, golden의 `"previous"`·`"reason"`, `RUST_ONLY` 제외)를 모두 지우고 현재 Rust 기댓값만 비교합니다. `RUST_ONLY`로 빠져 있던 지표도 이제 단언합니다. Go 덤프 36개(5.61MB, `runtime/testdata/cli.jsonl` 포함)를 지우고 도메인 불변식·경계·오류 단위 시험으로 바꿔, `testdata/`가 47개 5.70MB에서 11개 94.2KB로 줄었습니다. `plaintext/quote.rs`와 내부 전용 `numeric::format_json`을 지웠고(`format_g`는 외부 계약이라 유지), `flags`·`resolve`, 관측 `# HELP` 문구, `promptguard` 정규식 오류 문구, `exposition` 시험의 `go_` 부정 단언을 정리했습니다. `scripts/ci/cargo-clippy-gate.py`의 파일 800줄 한도, 시험의 퇴역 PostgreSQL 비밀 키 4개, `retires_postgres_era_install` 시험을 지웠습니다. `--fresh-install` 대기 파일 이름은 `state-cutover.pending`에서 `fresh-install.pending`으로 바뀌었습니다. 이 파일은 신규 설치 때만 쓰므로 기존 상태 DB가 있는 배포에는 영향이 없습니다. 웹훅·상태 DB 스키마·`chatbot_state_origin` 영수증·지표 형식은 그대로입니다. Fallback delta: none.
 
 ## r1.0.37 - 2026-12-09
 

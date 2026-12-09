@@ -24,10 +24,7 @@ impl Target {
             .parse()
             .map_err(|error| format!("parse URL: {error}", error = Chain(&error)))?;
         if uri.scheme_str() != Some("https") {
-            return Err(format!(
-                "unsupported URL scheme in {}",
-                chatbot::platform::plaintext::quoted(url)
-            ));
+            return Err(format!("unsupported URL scheme in {url:?}"));
         }
         let host = uri
             .host()
