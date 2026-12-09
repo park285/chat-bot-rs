@@ -28,8 +28,9 @@ key rule. The error reports only entry counts or positions, never ids or names.
 
 ## Source of Truth
 
-- Static-secret master and manifest: resolved by `chatbotrs-ops`, which routes any
-  separately approved distribution step through `stack-platform-ops`
+- Static-secret master and manifest: `chatbotrs-ops` prepares the change and owns its
+  approval boundary; the master edit, manifest read and host sync run through
+  `stack-platform-ops`, the only access path to stack secrets
 - Host runtime mirror: resolved and verified by the owning ops workflow
 - Unit input: the `chatbotrs-bot` Quadlet unit reads the host runtime mirror (`bot.env`)
 - Runtime effect: the bot container must be recreated after the rendered env changes
@@ -61,7 +62,7 @@ Verify with counts rather than values:
   designated-name match count `1`
 - after recreate: container env has the same counts
 - service health: `GET /health` and `GET /ready` return ok/ready
-- container status: `bot-chatbotrs` is healthy
+- container status: `chatbotrs-bot` is healthy
 
 For env-only redeploys, `scripts/chatbotrs-redeploy.sh --no-build` first checks the candidate image's binaries against the checkout's `Cargo.lock` (embedded dependency list and lock digest) and refuses before any host change when they differ; that is a separate binary-sync signal, not proof that the env failed to apply. Env success requires container recreation plus the redacted env counts and health checks above.
 

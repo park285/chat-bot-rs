@@ -6,6 +6,7 @@
 
 ## 미출시
 
+- **지정 사용자 이름 runbook 정정:** 정적 비밀 원본·manifest 변경은 `chatbotrs-ops`가 준비하고 `stack-platform-ops`를 거쳐 실행한다고 고치고, 점검할 컨테이너 이름을 `chatbotrs-bot`으로 바로잡았습니다. Fallback delta: none.
 - **Go 퇴역 잔재 정리:** 메타에서 동기화하는 ast-grep 규칙 `.ast-grep/rules/no-comments.yml`에서 Go 블록(`no-comments-go`)을 지웠습니다. TLA+ `DrawQuota`·`WebhookInbox`·`WebhookInboxRecovery` 커버리지 문서의 Go 비교 절을 모델과 현재 구현의 차이로 다시 쓰고, 장기기억 퇴역 계약·이미지 quota runbook·feature map에서 Go 경로와 옛 서비스 이름을 지웠습니다. 배포 문서의 2026-10-23 Go 시절 배포·전용 CLIProxy 퇴역 기록과 날짜가 붙은 Go 시절 작업 문서·인계·리뷰 기록 6개를 지웠습니다(Git 이력에 남음). 시험이 읽지 않던 `cli.jsonl`의 Go 오류 문자열(`previous`) 156개를 지우고, provenance 시험 fixture의 출처를 `iris-client-rs`로 바꿨습니다. Fallback delta: none.
 
 ## r1.0.37 - 2026-12-09
