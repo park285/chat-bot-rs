@@ -430,6 +430,7 @@ fn turn(turn_id: i64, role: TurnRole, content: &str) -> Turn {
         content: content.to_owned(),
         created_at: Timestamp::default(),
         replay_tokens_est: 0,
+        persona: None,
     }
 }
 

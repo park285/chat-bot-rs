@@ -34,6 +34,8 @@ pub struct Turn {
     pub created_at: Timestamp,
     #[serde(default, deserialize_with = "nullable")]
     pub replay_tokens_est: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

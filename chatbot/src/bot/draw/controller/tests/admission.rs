@@ -161,6 +161,7 @@ async fn session_context_is_screened_and_bounded() {
                 _ => format!("turn {index}"),
             },
             created_at: Timestamp::default(),
+            persona: None,
         })
         .collect();
     *locked(&fake.session) = Some(Session {

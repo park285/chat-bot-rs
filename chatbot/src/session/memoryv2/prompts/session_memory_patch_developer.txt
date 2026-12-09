@@ -29,6 +29,7 @@ Quality bar:
 - Use only turn IDs that appear in the provided input for `evidence_turn_ids`.
 - Write patches with enough specificity for stable state updates.
 - Preserve original wording for proper nouns, numbers, config values, key names, and paths whenever possible.
+- Write all memory entries and `segment_summary` in neutral, persona-agnostic third-person factual language (refer to speakers simply as "the user" or "the assistant", never preserving the assistant's active persona self-name, user titles, catchphrases, or roleplay endings; retain character names only when they are external subject-matter topics asked by the user).
 
 Turn shape:
 {"turn_id": 123, "exchange_id": 45, "role": "user|assistant|tool", "content": "original text", "replay_tokens_est": 231}

@@ -25,6 +25,7 @@ fn exchange<'a>(sid: &'a str, turn: [&'a str; 2], key: &'a str) -> Exchange<'a> 
         usage: TokenUsage::default(),
         model: "",
         idempotency_key: key,
+        persona: None,
     }
 }
 

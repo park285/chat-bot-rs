@@ -17,6 +17,7 @@ pub struct Turn<'a> {
     pub answer: &'a str,
     pub usage: TokenUsage,
     pub model: &'a str,
+    pub persona: Option<&'a str>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -140,6 +141,7 @@ impl<M: Memory> Finalizer<'_, M> {
             usage: turn.usage,
             model: turn.model,
             idempotency_key: target.idempotency_key,
+            persona: turn.persona,
         };
         tokio::time::timeout_at(deadline, self.memory.append(&exchange, deadline))
             .await

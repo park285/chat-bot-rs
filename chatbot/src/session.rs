@@ -31,7 +31,9 @@ pub use thread_binding::{
     THREAD_BINDINGS_PER_OWNER, ThreadBinding, ThreadResolution, ThreadResolutionSource,
     bind_reply_thread,
 };
-pub use turn_messages::{Session, Turn, context_messages, normalize_turn_messages};
+pub use turn_messages::{
+    Session, Turn, context_messages, context_messages_for_persona, normalize_turn_messages,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SessionOwner<'a> {

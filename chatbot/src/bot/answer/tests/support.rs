@@ -312,6 +312,7 @@ pub struct Appended {
     pub model: String,
     pub key: String,
     pub input_tokens: i64,
+    pub persona: Option<String>,
 }
 
 #[derive(Default)]
@@ -359,6 +360,7 @@ impl Memory for FakeMemory {
                 model: exchange.model.to_owned(),
                 key: exchange.idempotency_key.to_owned(),
                 input_tokens: exchange.usage.input,
+                persona: exchange.persona.map(str::to_owned),
             });
         }
         Ok(())

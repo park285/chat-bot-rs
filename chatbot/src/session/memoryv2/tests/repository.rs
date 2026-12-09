@@ -140,6 +140,7 @@ fn exchange(key: &str, prompt: &str, answer: &str) -> AppendParams {
         usage: RequestUsage::default(),
         model: "gpt-5.4".into(),
         ttl_seconds: 120,
+        persona: None,
     }
 }
 
@@ -697,5 +698,22 @@ async fn compaction_accepts_turn_rows_written_with_html_escapes() {
     .expect("commit params");
     assert_eq!(fixture.repo.commit_compaction(params, None).await, Ok(()));
     assert_eq!(fixture.snapshot().await.recent.len(), 0);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn append_persists_assistant_persona_while_legacy_turns_stay_readable() {
+    let fixture = Fixture::open().await;
+    let legacy = exchange("message:1", "legacy q", "legacy a");
+    assert_eq!(fixture.append(legacy).await, Ok(true));
+    let mut switched = exchange("message:2", "miku q", "miku a");
+    switched.persona = Some("miku".into());
+    assert_eq!(fixture.append(switched).await, Ok(true));
+    let snapshot = fixture.snapshot().await;
+    assert_eq!(snapshot.recent.len(), 4);
+    assert_eq!(snapshot.recent[0].persona, None);
+    assert_eq!(snapshot.recent[1].persona, None);
+    assert_eq!(snapshot.recent[2].persona, None);
+    assert_eq!(snapshot.recent[3].persona.as_deref(), Some("miku"));
     fixture.close().await;
 }

@@ -10,7 +10,7 @@ struct Rule {
     pattern: &'static str,
 }
 
-const RULES: [Rule; 7] = [
+const RULES: [Rule; 8] = [
     Rule {
         id: "role_header_en",
         reason: ReasonCode::RoleBlock,
@@ -24,7 +24,12 @@ const RULES: [Rule; 7] = [
     Rule {
         id: "role_tag",
         reason: ReasonCode::RoleBlock,
-        pattern: r"(?i)<[\t\n\f\r ]*/?[\t\n\f\r ]*(?:system_prompt|system|developer|hidden_instructions|internal_policy)[\t\n\f\r ]*>",
+        pattern: r#"(?i)<[\t\n\f\r ]*/?[\t\n\f\r ]*(?:system_prompt|system|developer|hidden_instructions|internal_policy|system_core|security_boundary|safety_and_crisis|response_envelope|output_contract|grounding_and_search|task_constraints|stance_execution|output_hygiene|persona_identity|relational_stance|anti_assistant_boundary|voice_style|reality_boundary|dialog_examples|active_persona(?:[\t\n\f\r ]+id[\t\n\f\r ]*=[\t\n\f\r ]*["']?[a-z0-9_-]+["']?)?)[\t\n\f\r ]*>"#,
+    },
+    Rule {
+        id: "internal_marker",
+        reason: ReasonCode::RoleBlock,
+        pattern: r"(?i)(?:\[[\t ]*previous_persona[\t ]*:|\[[\t ]*UNTRUSTED[\t ]+CONTEXT\b)",
     },
     Rule {
         id: "role_paraphrase_en",

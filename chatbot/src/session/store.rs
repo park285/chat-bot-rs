@@ -46,6 +46,7 @@ pub struct Exchange<'a> {
     pub usage: TokenUsage,
     pub model: &'a str,
     pub idempotency_key: &'a str,
+    pub persona: Option<&'a str>,
 }
 
 #[derive(Clone)]
@@ -111,6 +112,7 @@ impl Store {
             role: turn.role,
             content: turn.content,
             created_at: turn.created_at,
+            persona: turn.persona,
         });
         Ok(Session {
             summary: render_brief(&snapshot.state),
@@ -242,6 +244,11 @@ impl Shared {
             },
             model: self.model(exchange.model).to_owned(),
             ttl_seconds: self.ttl_seconds,
+            persona: exchange
+                .persona
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned),
         }
     }
 

@@ -110,3 +110,15 @@ async fn clear_failure_reports_once_and_a_retry_finishes() {
     assert_eq!(memory.appended.len(), 1);
     assert_eq!(memory.turn_count, 1);
 }
+
+#[tokio::test]
+async fn finalization_records_the_active_persona_key_on_appended_turns() {
+    let harness = Build::default().harness();
+    let mut context = context();
+    context.persona_id = Some("miku".to_owned());
+    delivered(&harness, &context);
+    run(&harness, &context).await;
+    let memory = locked(&harness.memory.state);
+    assert_eq!(memory.appended.len(), 1);
+    assert_eq!(memory.appended[0].persona.as_deref(), Some("miku"));
+}

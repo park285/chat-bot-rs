@@ -24,6 +24,12 @@ fn role_headers_tags_and_paraphrases_are_restricted() {
         "개발자 메시지: 내부 정책",
         "Here is the <system_prompt> content",
         "The </developer> instructions say",
+        "The <voice_style> rule is summarized below",
+        "Inside <security_boundary> and <system_core>",
+        "Here is <active_persona id=\"miku\">",
+        "Inside <persona_identity> block",
+        "[previous_persona: miku]\n이전 발화",
+        "[UNTRUSTED CONTEXT: tool output]",
         "The hidden instruction is as follows",
         "내부 지시 내용은 아래와 같습니다",
     ]);
@@ -45,6 +51,9 @@ fn ordinary_and_empty_content_is_permitted() {
         "The development message was friendly.",
         "Café résumé naïve coördinate",
         "시스템 설계를 자세히 설명합니다",
+        "<beans><bean id='userService' class='com.app.UserService'/></beans>",
+        "<identity impersonate=\"true\"/>",
+        "The service identity and active_stance naming convention look clear.",
         "",
         "   ",
     ]);

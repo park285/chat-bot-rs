@@ -34,6 +34,7 @@ pub struct AppendParams {
     pub usage: RequestUsage,
     pub model: String,
     pub ttl_seconds: i64,
+    pub persona: Option<String>,
 }
 
 pub struct Repository {

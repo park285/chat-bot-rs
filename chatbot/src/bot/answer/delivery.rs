@@ -6,6 +6,7 @@ use super::memory::Memory;
 use super::{Controller, Outgoing, Question, Runtime};
 use crate::bot::irisreply::DeliveryOutcome;
 use crate::bot::parse::CommandKind;
+use crate::bot::persona::PersonaId;
 use crate::bot::types::MessageContext;
 use crate::bot::usage::{ReplyState, StoredReply};
 use crate::platform::observability::answermetrics::DeliveryPhase;
@@ -64,7 +65,7 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
     async fn complete(&self, question: Question<'_>, stored: &StoredReply) {
         let context = question.context;
         stage!(info, context, question.kind, "reply_sent");
-        if !self.finalize_reply(question.prompt, stored).await
+        if !self.finalize_reply(context, question.prompt, stored).await
             || !self.runtime.clear_reply(context).await
         {
             self.runtime.report_usage_failure(context).await;
@@ -118,15 +119,24 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
         marked
     }
 
-    async fn finalize_reply(&self, prompt: &str, stored: &StoredReply) -> bool {
+    async fn finalize_reply(
+        &self,
+        context: &MessageContext,
+        prompt: &str,
+        stored: &StoredReply,
+    ) -> bool {
         let Some(answer) = stored.reply.content.answer() else {
             return true;
         };
+        let persona = PersonaId::from_stored(context.persona_id.as_deref().unwrap_or_default())
+            .unwrap_or_default()
+            .config_key();
         let turn = Turn {
             prompt,
             answer: &answer.storage_text,
             usage: stored_usage(answer.tokens),
             model: &answer.model,
+            persona: Some(persona),
         };
         self.finalizer()
             .finalize(Target::of_reply(stored), turn)

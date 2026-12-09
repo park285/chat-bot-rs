@@ -46,13 +46,27 @@ impl PersonaId {
 
     pub const fn aliases(self) -> &'static [&'static str] {
         match self {
-            Self::Default => &["기본", "카푸봇", "default", "kapubot"],
-            Self::Sosuke => &["소스케", "아이젠", "아이젠 소스케", "sosuke", "aizen"],
-            Self::Miku => &["미쿠", "하츠네 미쿠", "하츠네미쿠", "miku"],
+            Self::Default => &["기본", "카푸봇", "default", "kapubot", "capubot"],
+            Self::Sosuke => &[
+                "소스케",
+                "아이젠",
+                "아이젠 소스케",
+                "藍染惣右介",
+                "sosuke",
+                "aizen",
+            ],
+            Self::Miku => &[
+                "미쿠",
+                "하츠네 미쿠",
+                "하츠네미쿠",
+                "ミク",
+                "初音ミク",
+                "miku",
+            ],
         }
     }
 
-    const fn config_key(self) -> &'static str {
+    pub const fn config_key(self) -> &'static str {
         match self {
             Self::Default => "default",
             Self::Sosuke => "sosuke",

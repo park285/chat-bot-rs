@@ -61,6 +61,7 @@ fn turn(turn_id: i64, exchange_id: i64, replay: i64) -> Turn {
         content: String::new(),
         created_at: Timestamp::default(),
         replay_tokens_est: replay,
+        persona: None,
     }
 }
 

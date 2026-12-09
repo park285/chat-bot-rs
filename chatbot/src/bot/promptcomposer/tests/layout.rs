@@ -199,3 +199,49 @@ async fn clock_before_the_epoch_is_reported() {
         .await;
     assert_eq!(result, Err(ComposeError::Clock));
 }
+
+#[tokio::test]
+async fn persona_transition_tags_only_other_persona_assistant_turns() {
+    let composer = repository_composer();
+    let mut history = session(
+        "",
+        &[
+            (Role::User, "오늘 점심 뭐 먹을까?"),
+            (Role::Assistant, "마스터, 따끈한 라멘 어때요 ♪"),
+            (Role::User, "고마워!"),
+            (Role::Assistant, "유산소 운동도 함께 추천해요."),
+            (Role::User, "후속 질문"),
+            (Role::Assistant, "그럴 수도 있군."),
+        ],
+    );
+    history.turns[1].persona = Some("miku".to_owned());
+    history.turns[5].persona = Some("sosuke".to_owned());
+    let switched = composer
+        .compose(
+            PersonaId::Sosuke,
+            &history,
+            "아 오늘 일하기 싫다 그냥 놀고 싶어",
+        )
+        .await
+        .expect("switched compose");
+    let assistant_turns: Vec<&str> = switched
+        .iter()
+        .filter(|message| message.role == crate::ai::Role::Assistant)
+        .map(|message| message.content.as_str())
+        .collect();
+    assert_eq!(
+        assistant_turns,
+        [
+            "[previous_persona: miku]\n마스터, 따끈한 라멘 어때요 ♪",
+            "유산소 운동도 함께 추천해요.",
+            "그럴 수도 있군.",
+        ]
+    );
+    let spring_xml = "내가 붙여넣은 이 Spring XML 태그 구조 좀 요약해 줘: <beans><bean id='userService' class='com.app.UserService'/></beans>";
+    assert!(
+        composer
+            .compose(PersonaId::Default, &Session::default(), spring_xml)
+            .await
+            .is_ok()
+    );
+}

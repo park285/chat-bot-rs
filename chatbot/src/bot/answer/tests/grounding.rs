@@ -174,15 +174,22 @@ async fn without_grounder_request_is_unchanged() {
     }
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn hanging_grounder_is_bounded_by_grounding_timeout() {
     let grounder = FakeGrounder::new(Script::Hang);
-    let harness = grounded(FakeGenerator::default(), &grounder);
+    let mut settings = super::support::settings();
+    settings.grounding_timeout = std::time::Duration::from_millis(50);
+    let harness = Build {
+        grounder: Some(Arc::clone(&grounder) as Arc<dyn Grounder>),
+        settings,
+        ..Build::default()
+    }
+    .harness();
     let context = context();
     let started = Instant::now();
     harness.controller.ask(ask(&context, QUESTION)).await;
     let deadline = locked(&grounder.queries)[0].1;
-    assert!(deadline <= started + std::time::Duration::from_secs(6));
+    assert!(deadline <= started + std::time::Duration::from_secs(1));
     assert_eq!(developer_positions(&harness, GROUNDING_FAILED).len(), 1);
     assert_eq!(locked(&harness.memory.state).appended.len(), 1);
 }
