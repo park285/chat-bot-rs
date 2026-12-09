@@ -4,9 +4,9 @@ ChatBotRs의 사용자 장기기억 저장·검색·추출 기능은 제거되�
 
 ## 제거 범위
 
-- `internal/agentmemory`, `internal/memcapture`와 Gemini memory extraction
+- 장기기억 저장·capture 모듈과 Gemini memory extraction
 - 장기기억 recall/capture/prune worker와 관련 metric, prompt, command, admin surface, benchmark
-- `LONG_TERM_MEMORY_ENABLED`, `MEMORY_*`, memory index 설정과 worker profile의 `capture_pool`. `LONG_TERM_MEMORY_ENABLED`와 제거 직전 로더가 읽던 `MEMORY_*` 12개 키(합계 13개)는 읽지 않습니다. 존재 기준 거절 가드는 2026-10-06 chatbotgo 운영 원천(stack-secrets master, kt032 `bot.env`·`common.env`, 운영 컨테이너 env, worker profile)에서 키 0건을 확인한 뒤 삭제했습니다.
+- `LONG_TERM_MEMORY_ENABLED`, `MEMORY_*`, memory index 설정과 worker profile의 `capture_pool`. `LONG_TERM_MEMORY_ENABLED`와 제거 직전 로더가 읽던 `MEMORY_*` 12개 키(합계 13개)는 읽지 않습니다. 존재 기준 거절 가드는 2026-10-06 당시 운영 원천(stack-secrets master, kt032 `bot.env`·`common.env`, 운영 컨테이너 env, worker profile)에서 키 0건을 확인한 뒤 삭제했습니다.
 - `memories`, `memory_capture_runs`, `user_preferences.memory_enabled`
 - `question_reply_outbox.capture_thread_id`, `question_reply_outbox.memory_enabled`
 - 장기기억 전용 `pg_trgm` extension

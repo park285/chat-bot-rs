@@ -2,9 +2,9 @@
 
 **결과:** 같은 사용자의 메시지 2개, 메시지마다 겹칠 수 있는 처리 시도 2개, 날짜 2개, 한도 1과 2에서 다섯 불변식이 모두 통과했다. 사용량 행은 과금 뒤 환불되지 않은 draw 수와 항상 같고, 한 메시지의 공급자 호출은 한 번만 일어나며, 이미지를 보냈을 수 있는 draw는 환불되지 않는다.
 
-동기화 커밋: 0021c28f3e5206d697a891249e02cefc23b72c64
+동기화 커밋: d55af9de00b89e343aff9a322c0984c7a96b6023
 
-검사 대상은 `chatbot/src/bot/quota`(`draws.rs`, `ledger.rs`, `retention.rs`, `reconciler.rs`)의 draw 원장과 사용량 SQL, 이를 부르는 `chatbot/src/bot/draw/controller`(`admit.rs`, `job.rs`, `settle.rs`), 작업 실행과 정산 순서를 정하는 `chatbot/src/bot/service/lane.rs`(거절 정산을 누가 맡는지는 `lane/admission.rs`의 `Refusal::holds_reservation`이 정한다)와 `chatbot/src/bot/types/job.rs`의 `ChildJob`, 그리고 만료·정리 로직인 `chatbot/src/bot/quota/retention.rs`(정리 대상 목록은 `chatbot/src/bot/question/targets.rs`)다. 쓰기는 모두 `chatbot/src/storage/statedb.rs`의 `StateDb::write`가 `shared-rs` `sqlitedb`의 단일 writer 트랜잭션으로 실행하므로, 아래 동작 하나는 트랜잭션 하나다. 검토한 코드는 현재 작업 트리의 Rust 구현과 고정 의존성(`iris-shared-sqlitedb`, `iris-client-rs`)이다. Go에서 옮긴 SQL 파일은 `chatbot/src/bot/quota/queries/`에 있고, 내용이 바뀐 파일은 처리권이 살아 있는 `provider_started` → `released` 전이를 더한 `transition_draw.sql` 하나다.
+검사 대상은 `chatbot/src/bot/quota`(`draws.rs`, `ledger.rs`, `retention.rs`, `reconciler.rs`)의 draw 원장과 사용량 SQL, 이를 부르는 `chatbot/src/bot/draw/controller`(`admit.rs`, `job.rs`, `settle.rs`), 작업 실행과 정산 순서를 정하는 `chatbot/src/bot/service/lane.rs`(거절 정산을 누가 맡는지는 `lane/admission.rs`의 `Refusal::holds_reservation`이 정한다)와 `chatbot/src/bot/types/job.rs`의 `ChildJob`, 그리고 만료·정리 로직인 `chatbot/src/bot/quota/retention.rs`(정리 대상 목록은 `chatbot/src/bot/question/targets.rs`)다. 쓰기는 모두 `chatbot/src/storage/statedb.rs`의 `StateDb::write`가 `shared-rs` `sqlitedb`의 단일 writer 트랜잭션으로 실행하므로, 아래 동작 하나는 트랜잭션 하나다. 공급자에 보내지 않은 오류의 판정은 `chatbot/src/bot/draw/creator/error.rs`의 `ProviderFailure::never_sent`(Gemini/Vertex는 `chatbot/src/vertexai/image.rs`의 `ImageError::never_sent`)다. 검토한 코드는 main `d55af9de0` 트리의 Rust 구현과 고정 의존성 `iris-shared-sqlitedb` 0.2.0, `iris-client-rs` 0.3.1(crates.io, `Cargo.lock`)이다. Go에서 옮긴 SQL 파일은 `chatbot/src/bot/quota/queries/`에 있고, 내용이 바뀐 파일은 처리권이 살아 있는 `provider_started` → `released` 전이를 더한 `transition_draw.sql`과, 정리 대상 scope를 `'chatbotrs'`로 바꾼 `prune_draw_operations.sql`이다.
 
 ## 실행
 
@@ -14,7 +14,7 @@
 TLC_WORKERS=2 bash scripts/ci/verify-tools.sh tlc verification/tla/DrawQuota/DrawQuota.tla
 ```
 
-`TLC_WORKERS=2 bash scripts/ci/verify-tools.sh formal`도 이 모델을 함께 실행한다. 고정 `tla2tools` 1.7.4(TLC 2.19)와 작업자 2개로 생성 상태 23,306,400개, 고유 상태 5,245,636개, 깊이 27, 남은 상태 0개, 종료 코드 0이었다(2026-12-06, main `0021c28f3` 동기화). 약 52초 걸린다.
+`TLC_WORKERS=2 bash scripts/ci/verify-tools.sh formal`도 이 모델을 함께 실행한다. 고정 `tla2tools` 1.7.4(TLC 2.19)와 작업자 2개로 생성 상태 23,306,400개, 고유 상태 5,245,636개, 깊이 27, 남은 상태 0개, 종료 코드 0이었다(2026-12-09, main `d55af9de0` 동기화). 약 52초 걸린다.
 
 ## 규칙과 위반 시 피해
 
@@ -35,7 +35,7 @@ TLC_WORKERS=2 bash scripts/ci/verify-tools.sh tlc verification/tla/DrawQuota/Dra
 | `Reserve` | `quota/draws.rs:Enforcer::reserve_draw`의 `StateDb::write` 트랜잭션 하나다. 새 행이면 `insert_draw.sql`과 사용량 과금(`reserve_usage.sql`, `set_draw_remaining.sql`)을 실행한다. 기존 행이면 `replay`가 `quota/ledger.rs:expire_draw`(`expire_draws.sql`, `refund_usage.sql`)로 만료분을 먼저 정산하고 `read_draw.sql`로 상태를 읽는다. `released`이면 `reclaim_draw.sql`로 새 토큰과 현재 날짜를 넣고 그 날짜에 다시 과금한다. `released`가 아니면 새 예약이 아님을 돌려주고, `draw/controller/admit.rs`의 `reserve`는 작업을 만들지 않는다. 한도 초과(`Exceeded`)면 트랜잭션 오류로 삽입·만료 정산·회수가 모두 rollback된다. |
 | `SkipStart` | 공급자 시작 전에 정산으로 가는 경우다. `service/lane.rs`의 거절·큐 대기 만료·종료, `draw/controller/job.rs`의 유료 작업 슬롯 거절, 시작 전 grounding 실패가 해당한다. 대기열 포화 거절은 정산 예약을 잡은 `finish_refused` task가 정산 세마포어 안에서, 정산 예약 한도 초과·닫힌 lane 거절은 `submit`이 끝까지 기다리는 별도 task가 정산 세마포어 없이 `settle`을 부른다. 종료 단계의 `quiesce` 뒤에는 대기 중인 작업이 시작하지 않고 `Shutdown`으로 정산된다. 단계 기록이 `Queued`나 `Started`이므로 `draw/controller/settle.rs`의 `settled`는 `released`를 요청한다. 아래 `Start`에서 시작 전이가 커밋되지 않은 실패도 같은 결과다. |
 | `Start` | `draw/controller/job.rs:Controller::start` → `quota/draws.rs:start_draw` → `transition_draw.sql`의 `reserved` → `provider_started`다. 토큰이 같고 `claim_expires_at > Tx::now_ms()`일 때만 적용된다. 커밋 결과가 불명(`CommitUnknown`)이면 `outcome_unknown`으로 정산한다. 그 밖의 실패(적용 행 없음, 마감 초과, 저장 오류)는 시작이 커밋되지 않은 경우라 `released`로 정산하고 환불한다. |
-| `Generate` | `draw/controller/job.rs`의 `generation_finish`다. 공급자에 보내지 않은 오류(`draw/creator/error.rs`의 `ProviderFailure::never_sent`: OpenAI의 차단기 열림·잘못된 요청·미지원·지시문 오류, Gemini/Vertex의 요청 빌드·토큰 획득·모델 파라미터 오류)는 `released`(`unsent`)라 호출로 세지 않는다. 재시도 중 앞 시도를 보낸 뒤 열린 차단기는 `openaicompat`이 `BreakerOpenAfterAttempt`로 구분하므로 `never_sent`가 아니고 `outcome_unknown`이다. 거절·이미지 없음·크기 초과는 `failed`, 그 밖의 오류는 `outcome_unknown`이고, 이미지가 있으면 발송 단계로 간다. 이 셋과 이미지는 호출로 센다. |
+| `Generate` | `draw/controller/job.rs`의 `generation_finish`다. 공급자에 보내지 않은 오류(`draw/creator/error.rs`의 `ProviderFailure::never_sent`: OpenAI의 차단기 열림·잘못된 요청·미지원·지시문 오류, Gemini/Vertex의 요청 빌드·토큰 획득·모델 파라미터 오류)는 `released`(`unsent`)라 호출로 세지 않는다. 재시도 중 앞 시도를 보낸 뒤 열린 차단기는 `openaicompat`이 `BreakerOpenAfterAttempt`로 구분하므로 `never_sent`가 아니고 `outcome_unknown`이다. Gemini/Vertex 이미지 요청은 hedge 없이 한 번만 시도한다(`vertexai/image.rs`의 `policy.max_attempts = NonZeroU32::MIN`). 거절·이미지 없음·크기 초과는 `failed`, 그 밖의 오류는 `outcome_unknown`이고, 이미지가 있으면 발송 단계로 간다. 이 셋과 이미지는 호출로 센다. |
 | `CheckClaim` | `quota/draws.rs:check_draw`(`check_draw.sql`, reader 연결, 벽시계)다. 실패하면 보내지 않고 `outcome_unknown`으로 정산한다. |
 | `SendImage` | `draw/controller/job.rs`의 `send_mention`과 `send_image_reply`다. 확인과 발송 사이에 만료·정리가 끼어들 수 있다. 발송 오류여도 이미 전달됐을 수 있어 `delivered`를 참으로 둔다. 성공이면 `handoff_completed`, 실패면 `outcome_unknown`이다. 성공 기록은 대화 상태 저장 전에 단계 기록에 남으므로 그 뒤 시간 초과가 나도 `handoff_completed`로 정산한다. |
 | `Finish` | `draw/controller/settle.rs:finish_operation` → `quota/draws.rs:finish_draw` → `transition`이 한 트랜잭션(`Priority::High`)에서 `transition_draw.sql`과, 결과가 `released`이고 과금된 draw면 `refund_usage.sql`을 실행한다. `transition_draw.sql`은 `provider_started`에서 `handoff_completed`·`failed`·`released`로 갈 때 처리권이 살아 있어야 한다(`claim_expires_at > ?4`, 모델의 `rowLive`). 적용되지 않으면 `ClaimLost`이고 행은 그대로다. `service/lane.rs`는 실행 task가 끝나거나 시간 초과·종료로 중단된 task의 종료를 기다린 뒤에만(또는 실행하지 않고) `ChildJob`의 `settle`을 한 번 부르므로 정산은 실행 단계 뒤에 온다. 거절된 작업은 `run`을 실행하지 않고 버린 뒤 `settle`만 한 번 부른다. |
@@ -44,17 +44,17 @@ TLC_WORKERS=2 bash scripts/ci/verify-tools.sh tlc verification/tla/DrawQuota/Dra
 | `NextDay` | KST 날짜가 바뀐다. |
 | `PruneUsage` | `quota/retention.rs:prune_usage_before` → `prune_usage_before.sql`이다. 과금된 활성 draw(`charged`이고 `reserved`, `provider_started`, `outcome_unknown`)가 가리키지 않는 과거 날짜 행만 지운다. 모델은 오늘보다 이른 모든 날짜를 허용하므로 실제 보존 기간(`AI_USAGE_RETENTION_DAYS`, 기본 30, 최소 7)보다 넓다. |
 
-## Rust 이식에서 달라진 점
+## 모델과 구현의 차이
 
-- **시작 실패:** Go는 `StartDraw`의 모든 오류를 `outcome_unknown`으로 정산했다. Rust는 커밋 결과 불명만 `outcome_unknown`이고, 시작 전이가 커밋되지 않은 실패는 `released`와 환불이다. 공급자를 부르지 않았으므로 의도한 변경으로 분류한다. 모델의 `Start` 실패 분기(`outcome_unknown`)는 이제 Go 동작만 나타내고, Rust의 결과는 같은 상태에서 가능한 `SkipStart` → `Finish`(`released`) 경로와 같다. 모델은 이 경로를 이미 탐색하므로 고치지 않았다. 이 분기를 직접 검사하는 Rust 테스트는 없다.
-- **grounding 순서:** Go는 `StartDraw` 뒤 생성 안에서 grounding을 했고 실패를 `outcome_unknown`으로 정산했다. Rust는 시작 전에 grounding을 하고 실패하면 `released`와 환불이다(`grounding_failures_are_refunded`, `interruptions_before_the_provider_call_are_refunded`). `SkipStart`에 해당한다.
-- **보내지 않은 공급자 오류:** Rust는 공급자에 닿지 않은 오류(차단기 열림, 잘못된 요청, 미지원, 지시문 오류)를 `provider_started` → `released`로 정산하고 환불한다. Go는 `outcome_unknown`으로 과금을 유지했다. 2026-12-05 사용자 결정으로 바꿨고, `errors_raised_before_the_provider_call_are_refunded`(잘못된 편집 이미지 형식)가 검사한다. 환불된 draw는 재전달 때 다시 회수될 수 있으므로 `SingleProviderCall`이 공급자 호출만 센다.
-- **발송 뒤 시간 초과:** Go는 결과가 비어 있고 공급자를 시도했으면 `outcome_unknown`이었다. Rust는 발송 성공을 먼저 기록해 `handoff_completed`로 정산한다(`delivered_images_are_not_reported_as_failures_after_a_timeout`). `SendImage` 성공 경로에 해당한다.
+- **시작 실패:** 커밋 결과 불명만 `outcome_unknown`이고, 시작 전이가 커밋되지 않은 실패는 공급자를 부르지 않았으므로 `released`와 환불이다. 모델의 `Start` 실패 분기(`outcome_unknown`)에 대응하는 구현 경로는 없고, 구현의 결과는 같은 상태에서 가능한 `SkipStart` → `Finish`(`released`) 경로와 같다. 모델은 이 경로를 이미 탐색하므로 고치지 않았다. 이 분기를 직접 검사하는 Rust 테스트는 없다.
+- **grounding 순서:** 시작 전에 grounding을 하고 실패하면 `released`와 환불이다(`grounding_failures_are_refunded`, `interruptions_before_the_provider_call_are_refunded`). `SkipStart`에 해당한다. Gemini/Vertex 백엔드는 grounding 없이 프롬프트를 그대로 넘기므로(`Grounded::passthrough`) 이 실패 분기는 OpenAI 백엔드에만 있다.
+- **보내지 않은 공급자 오류:** 공급자에 닿지 않은 오류(OpenAI의 차단기 열림·잘못된 요청·미지원·지시문 오류, Gemini/Vertex의 요청 빌드·토큰 획득·모델 파라미터 오류)는 `provider_started` → `released`로 정산하고 환불한다(2026-12-05 사용자 결정). `errors_raised_before_the_provider_call_are_refunded`(잘못된 편집 이미지 형식)가 검사한다. 환불된 draw는 재전달 때 다시 회수될 수 있으므로 `SingleProviderCall`이 공급자 호출만 센다.
+- **발송 뒤 시간 초과:** 발송 성공을 먼저 기록하므로 시간 초과 뒤에도 `handoff_completed`로 정산한다(`delivered_images_settle_as_handled_after_a_timeout`). `SendImage` 성공 경로에 해당한다.
 - **inbox 복구 연결:** 운영 조립 `runtime/production.rs:core`가 `Core.reconciler`에 `InboxDrawReconciler`를 넣는다. `runtime/serve.rs:launch`가 이를 `Parts.reconciler`로 넘기고, `app/assemble.rs`가 inbox `Repository::new`에 주입해 `recover_expired_claims`가 부른다.
 
 ## 검출력 확인
 
-아래 `DoubleRefund` 변이는 `mutations/DoubleRefund.cfg`로 저장소 안에서 `verify-tools.sh formal`과 함께 자동 실행되며, 나머지 다섯 변이는 저장소 밖 사본에 하나씩 넣었다. 다른 불변식이 먼저 위반되는 변이는 대상 불변식만 둔 설정으로 다시 실행했다. 변이 없는 원본은 위 결과대로 통과했다. Rust 코드로 대응을 다시 쓴 뒤(2026-12-04) 다섯 변이를 다시 넣어 모두 같은 깊이에서 종료 12와 해당 불변식 위반을 확인했다. 공급자에 보내지 않은 오류의 환불을 반영한 뒤(2026-12-05) 다섯 변이와 새 분류 변이를 다시 넣어 모두 종료 12와 표의 불변식 위반을 확인했다. 깊이가 바뀐 행에는 날짜를 적었다. r1.0.26 동기화(2026-12-05)에서 여섯 변이를 다시 넣어 모두 표와 같은 깊이에서 종료 12와 표의 불변식 위반을 확인했다. main `0021c28f3` 동기화(2026-12-06)에서도 여섯 변이를 다시 넣어 모두 표와 같은 깊이에서 종료 12와 표의 불변식 위반을 확인했다.
+아래 `DoubleRefund` 변이는 `mutations/DoubleRefund.cfg`로 저장소 안에서 `verify-tools.sh formal`과 함께 자동 실행되며, 나머지 다섯 변이는 저장소 밖 사본에 하나씩 넣었다. 다른 불변식이 먼저 위반되는 변이는 대상 불변식만 둔 설정으로 다시 실행했다. 변이 없는 원본은 위 결과대로 통과했다. Rust 코드로 대응을 다시 쓴 뒤(2026-12-04) 다섯 변이를 다시 넣어 모두 같은 깊이에서 종료 12와 해당 불변식 위반을 확인했다. 공급자에 보내지 않은 오류의 환불을 반영한 뒤(2026-12-05) 다섯 변이와 새 분류 변이를 다시 넣어 모두 종료 12와 표의 불변식 위반을 확인했다. 깊이가 바뀐 행에는 날짜를 적었다. r1.0.26 동기화(2026-12-05)에서 여섯 변이를 다시 넣어 모두 표와 같은 깊이에서 종료 12와 표의 불변식 위반을 확인했다. main `d55af9de0` 동기화(2026-12-09)에서도 여섯 변이를 다시 넣어 모두 표와 같은 깊이에서 종료 12와 표의 불변식 위반을 확인했다.
 
 | 규칙 | 망가뜨린 경계 | 관찰한 결과 |
 |---|---|---|
@@ -62,7 +62,7 @@ TLC_WORKERS=2 bash scripts/ci/verify-tools.sh tlc verification/tla/DrawQuota/Dra
 | `UsageMatchesLedger` | `quota/draws.rs:transition`의 환불 조건에서 `landed == DrawState::Released`를 뺀다. | 한도 1. 예약 → 공급자 시작에서 환불. 깊이 3, 종료 12. |
 | `WithinLimit` | `reserve_usage.sql`의 `WHERE image_quota_usage.usage_count < ?3`을 뺀다. | 한도 1. 두 메시지 예약. 깊이 3, 종료 12. |
 | `SingleProviderCall` | `reclaim_draw.sql`이 `outcome_unknown`도 회수한다. | 대상만 둔 설정: 예약 → 시작 → 생성 → 정산 → 재전달 예약 → 시작 → 생성. 깊이 8, 종료 12(2026-12-05). |
-| `SingleProviderCall` | `draw/controller/job.rs`의 `never_sent`가 공급자에 닿은 오류도 포함한다(모델: `outcome_unknown` 결과를 `released`로 정산). | 기본 설정. 예약 → 시작 → 생성 → 정산 환불 → 재전달 예약 → 시작 → 생성. 깊이 8, 종료 12(2026-12-05). |
+| `SingleProviderCall` | `draw/creator/error.rs`의 `ProviderFailure::never_sent`가 공급자에 닿은 오류도 포함한다(모델: `outcome_unknown` 결과를 `released`로 정산). | 기본 설정. 예약 → 시작 → 생성 → 정산 환불 → 재전달 예약 → 시작 → 생성. 깊이 8, 종료 12(2026-12-05). |
 | `DeliveredStaysCharged` | `expire_draws.sql`이 만료된 `provider_started`도 `released`로 바꾸고 환불한다. | 기본 설정에서는 `SingleProviderCall`이 먼저 위반된다(깊이 8). 대상만 둔 설정: 예약 → 시작 → 생성 → 확인 → 발송 → 만료 → 재전달 예약. 깊이 8, 종료 12(2026-12-05). |
 
 ## 범위와 한계
@@ -72,4 +72,4 @@ TLC_WORKERS=2 bash scripts/ci/verify-tools.sh tlc verification/tla/DrawQuota/Dra
 - 날짜는 트랜잭션 시점의 `day`로 둔다. 실제로는 `Enforcer::reserve_draw`가 KST 날짜를 트랜잭션 직전에 읽어 자정 근처에서는 전날로 과금될 수 있다. 최소 보존 기간이 7일이라 그 날짜 행이 이미 정리됐을 수는 없다.
 - `prune_draw_operations.sql`의 draw 행 삭제는 제외했다. 같은 메시지의 inbox 행이 남아 있으면 지우지 않으므로, 재전달은 기존 draw를 본다. inbox 보존 기간 뒤의 재전달은 inbox 계약 밖이다.
 - 소유자·대상 불일치 오류와 DB 오류의 rollback, `remaining` 표시값, 사용자 메시지, `Processing::report(Outcome::Unknown)`, `classify_inbox.sql`의 inbox 상태 분류는 TLA+ 모델에서 제외했다. `chatbot/src/bot/quota/tests/properties.rs`의 SQLite `proptest` 상태 머신 오라클이 실제 SQLite 트랜잭션 위에서 예약·한도 초과 롤백·시작·체크·정산·만료·수거·구식 토큰 거부(`ClaimLost`)와 `draw_operations.state`·사용량 행 일치를 추가 검증하며, 그 밖의 경로는 `chatbot/src/bot/quota/tests/draws.rs`, `chatbot/src/bot/quota/tests/reconciler.rs`, `chatbot/src/storage/webhook_inbox/tests/recovery.rs`, `chatbot/src/bot/quota/tests/retention.rs`, `chatbot/src/bot/question/tests/prune.rs`와 `chatbot/src/bot/draw/controller/tests/`가 검사한다.
-- 위 파일(`seal.sha256`에 봉인한 quota SQL·control/reconciler/job 경로 포함)이나 `shared-rs` `sqlitedb` 버전이 바뀌면 각 동작의 트랜잭션 경계를 다시 확인한다. 기본 설정의 통과와 위 변이의 위반을 다시 확인한 뒤에만 동기화 커밋을 옮긴다.
+- 위 파일(`seal.sha256`에 봉인한 quota SQL·control/reconciler/job 경로와 `never_sent` 판정 파일 포함)이나 `shared-rs` `sqlitedb` 버전이 바뀌면 각 동작의 트랜잭션 경계를 다시 확인한다. 기본 설정의 통과와 위 변이의 위반을 다시 확인한 뒤에만 동기화 커밋을 옮긴다.

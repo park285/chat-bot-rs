@@ -39,22 +39,6 @@ AI 설정은 [직접 API 일괄 전환](../README.md#직접-api-설정-일괄-�
 
 공급자별 요청 제한은 전체 5초, 연결·TLS handshake 각각 2초이며 재시도나 redirect는 허용하지 않습니다. 인증 실패 시 응답 본문·키를 출력하지 않고 배포를 중단합니다. 이 검사는 생성·편집 모델의 가용성과 비용을 검증하지 않습니다. 운영 키·모델·환경변수 전환과 배포는 별도 승인 대상입니다.
 
-2026-10-23 09:58 KST에 kt032를 `f07ca6c7d54e20f90084aca9548f01acfcdadd9b`의 `release-f07ca6c7d54e-r1` 이미지로 전환했습니다. 기존 eMudhra CA 차단 bundle·실행 설정을 보존한 amd64 후보를 kapu에서 빌드·검증하고 전송했으며 원격 빌드는 없었습니다. 승인된 `common.env`·`bot.env` 이관 후 후보의 공식 OpenAI models 인증, H3 health/readiness, 인증된 `/ready/runtime`, metrics의 무인증 401·인증 200, 기존 worker profile hash 일치를 확인했습니다. 실행 환경의 `CLIPROXY_*`는 0개이며 일반 답변의 Vertex 모델과 그림 모델·timeout·프로필은 바꾸지 않았습니다. PostgreSQL·Valkey는 기존 보안 이미지를 유지했고 재생성되지 않았습니다. 유료 생성·메시지 발송 스모크는 하지 않았습니다.
-
-당시 공유 infra 설정의 immutable ID를 유지하기 위해 배포 호출에는 정본 `POSTGRES_IMAGE=iris-stack-postgres:18.6-gosu-abfbf36aa6e8db5967697d0a8bca82d3c2c9c2b8`를 명시했습니다. 이 태그가 실행 중인 보안 이미지와 같은 ID임을 먼저 확인했고, helper의 provenance·전환 검사가 이를 다시 검증했습니다. `ALLOW_PG_IMAGE_SWAP`은 사용하지 않았습니다.
-
-첫 직접 API 전환 당시의 직전 복구 이미지는 CA 차단을 포함한 `release-c25aee241d97-r2`였습니다. 아래 후속 배포 후 현재·직전 두 release만 남기는 보존 정책에 따라 해당 태그를 양 호스트에서 제거했습니다. 더 오래된 proxy 기반 바이너리를 복구하려면 검증된 이미지 재준비, 전용 proxy의 명시적 재활성화, 구형 AI 설정 이름·키 파일 참조 복원을 함께 승인받아야 합니다. 비밀값 없는 이전 설정 자료는 kapu의 `/home/kapu/work/releases/chatbotgo-direct-ai-f07ca6c7d54e/rollback-ai-settings.json`에 보존했습니다. 이미지나 구 설정만 되돌려서는 복구되지 않습니다.
-
-### 전용 CLIProxy 퇴역 — 2026-10-23
-
-제공된 `local://dedicated-proxy-retirement-results.json`과 `local://proxy-retirement-consumer-health.json`의 완료 기록에 따르면 kapu·kt032 양쪽의 `cliproxy-chatbotgo-compose.service`는 disabled·inactive(dead)이며, 전용 컨테이너와 8788 listener는 각각 0개입니다. 전용 bind 데이터·설정·이미지·launcher는 복구용으로 보존했습니다. kapu의 공유 8787과 공개 API는 그대로 유지하며, 다른 봇 컨테이너는 재생성하지 않았습니다. 제공된 후속 상태 기록은 ChatBotGo·TwentyQ의 healthy 및 health/readiness 성공, Hololive 내부 readiness 성공, 공유 공개 API health `ok`를 보고합니다.
-
-2026-10-23 13:29 KST에 후속 정리 revision `a4efff5edf9cffe9722a9a04a2b36f9d1f3c7a75`를 kt032에 배포했습니다. 영상 full-static 초안은 폐기했고 기존 정책을 유지하며 실패 안내 문구·grounding 테스트 fixture만 독립적으로 반영했습니다. kapu의 전체 게시 게이트(PostgreSQL 통합·generation 포함 race·lint·NilAway·취약점 검사)와 실제 메시지 로더 스모크를 통과한 소스로 이미지를 만들었습니다. 기존 CA bundle·런타임 설정·source layer 보존과 이미지 안 메시지 파일 일치를 확인한 뒤 원격 no-build helper로 적용했습니다.
-
-배포 후 실제 H3 health/readiness, 무인증 `/ready/runtime`의 401과 관리자 인증 성공, 배포된 메시지 로더, metrics의 무인증 401·인증 200, loaded/source worker profile hash 일치를 확인했습니다. 기존 모델·timeout·프로필과 CA 차단을 유지했으며 PostgreSQL·Valkey는 재생성하지 않았습니다. 기동 이후 새 오류는 관측되지 않았고 유료 생성·메시지 발송은 하지 않았습니다.
-
-현재 `release-a4efff5edf9c-r1`과 직전 `release-f07ca6c7d54e-r1`을 양 호스트에 보존합니다. 즉시 롤백은 `f07ca6c7d54e` checkout·이미지와 현재 직접 API 설정을 사용하므로 전용 proxy 재기동이 필요하지 않습니다. 운영 코드나 실패 경로의 신규 fallback은 없습니다.
-
 Use repository scripts for operational restarts:
 
 ```bash
