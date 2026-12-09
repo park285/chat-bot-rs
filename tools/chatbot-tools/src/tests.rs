@@ -1,76 +1,118 @@
 use std::time::{Duration, Instant};
 
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::wire::provider::markers;
 use crate::wire::record::{accepted, decode, line};
 
-const GOLDEN: &str = include_str!("../testdata/golden.jsonl");
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Case {
-    kind: String,
-    input: String,
-    #[serde(default)]
-    requested: String,
-    previous: Value,
-    #[serde(default)]
-    expected: Option<Value>,
-    #[serde(default)]
-    reason: Option<String>,
+#[test]
+fn reply_decode_and_line_encode_valid_payloads() {
+    let valid = br#"{"clientRequestId":"m1","type":"text","room":"81","threadId":"t1","data":"hello","mentions":[{"userId":42,"at":[0],"len":3}]}"#;
+    let reply = decode(valid).expect("valid reply");
+    let encoded = line(&reply, &accepted(&reply)).expect("encode reply record");
+    let parsed: Value = serde_json::from_str(&encoded).expect("record json");
+    assert_eq!(parsed["request"]["room"], "81");
+    assert_eq!(parsed["request"]["type"], "text");
+    assert_eq!(parsed["request"]["data"], "hello");
+    assert_eq!(parsed["request"]["threadId"], "t1");
+    assert_eq!(
+        parsed["request"]["mentions"],
+        json!([{"userId": 42, "at": [0], "len": 3}])
+    );
+    assert_eq!(parsed["response"]["room"], "81");
 }
 
-impl Case {
-    fn actual(&self) -> Value {
-        let input = self.input.as_bytes();
-        match self.kind.as_str() {
-            "reply" => decode(input).map_or(Value::Null, |reply| {
-                Value::String(line(&reply, &accepted(&reply)).expect("encode reply record"))
-            }),
-            "markers" => {
-                markers(input).map_or(Value::Null, |(seed, followup)| json!([seed, followup]))
-            }
-            "message_id" => match crate::webhook_smoke::message_id(input, &self.requested) {
-                Ok(id) => json!({ "ok": id }),
-                Err(error) => json!({ "error": error }),
-            },
-            other => panic!("unknown golden kind {other}"),
-        }
-    }
+#[test]
+fn reply_decode_and_line_encode_plain_payload() {
+    let plain = br#"{"type":"text","room":"81","data":"x"}"#;
+    let reply = decode(plain).expect("plain reply");
+    let encoded = line(&reply, &accepted(&reply)).expect("encode plain");
+    let parsed: Value = serde_json::from_str(&encoded).expect("plain json");
+    assert_eq!(parsed["request"]["room"], "81");
+    assert_eq!(parsed["request"]["data"], "x");
+}
 
-    fn want(&self) -> &Value {
-        self.expected.as_ref().unwrap_or(&self.previous)
+#[test]
+fn reply_decode_rejects_invalid_payloads() {
+    for invalid in [
+        &b""[..],
+        b"[]",
+        b"123",
+        b"{\"type\":1}",
+        b"{\"room\":false}",
+        b"{\"clientRequestId\":\"m1\",\"type\":\"text\",\"room\":\"81\",\"data\":\"x\",\"mentions\":[{\"userId\":1e3}]}",
+        b"{broken",
+    ] {
+        assert_eq!(
+            decode(invalid),
+            None,
+            "{}",
+            String::from_utf8_lossy(invalid)
+        );
     }
 }
 
 #[test]
-fn golden_cases_match() {
-    let mismatches: Vec<String> = GOLDEN
-        .lines()
-        .enumerate()
-        .filter_map(|(index, text)| {
-            let case: Case = serde_json::from_str(text).expect("golden line");
-            assert_eq!(
-                case.expected.is_some(),
-                case.reason.is_some(),
-                "line {}",
-                index + 1
-            );
-            let actual = case.actual();
-            (actual != *case.want()).then(|| {
-                format!(
-                    "line {}: {} {:?} gave {actual}, want {}",
-                    index + 1,
-                    case.kind,
-                    case.input,
-                    case.want()
-                )
-            })
-        })
-        .collect();
-    assert_eq!(mismatches, Vec::<String>::new());
+fn provider_markers_match_decoded_json_strings_including_escapes() {
+    for (payload, expected) in [
+        (&br#"{"input":"C1-SEED-71"}"#[..], (true, false)),
+        (br#"{"input":"C1-SEED\u002d71"}"#, (true, false)),
+        (
+            br#"{"input":[{"text":"\u0043\u0031-FOLLOW-83"}]}"#,
+            (false, true),
+        ),
+        (br#"{"input":["C1-SEED-71","C1-FOLLOW-83"]}"#, (true, true)),
+        (br#"{"input":"ordinary prompt"}"#, (false, false)),
+        (b"{}", (false, false)),
+    ] {
+        assert_eq!(markers(payload), Some(expected));
+    }
+}
+
+#[test]
+fn provider_markers_reject_non_object_and_broken_json() {
+    for invalid in [&b""[..], b"true", b"[1]", b"{broken"] {
+        assert_eq!(
+            markers(invalid),
+            None,
+            "{}",
+            String::from_utf8_lossy(invalid)
+        );
+    }
+}
+
+#[test]
+fn webhook_smoke_message_id_validates_payload_and_override() {
+    let payload = br#"{"messageId":"m-1","room":"81"}"#;
+    assert_eq!(
+        crate::webhook_smoke::message_id(payload, ""),
+        Ok("m-1".to_owned())
+    );
+    assert_eq!(
+        crate::webhook_smoke::message_id(payload, "m-1"),
+        Ok("m-1".to_owned())
+    );
+    assert_eq!(
+        crate::webhook_smoke::message_id(payload, "m-2"),
+        Err("-message-id must match stdin JSON messageId".to_owned())
+    );
+    assert_eq!(
+        crate::webhook_smoke::message_id(b"   ", ""),
+        Err("stdin JSON body is required".to_owned())
+    );
+    for invalid in [
+        &b"{"[..],
+        b"{}",
+        b"{\"messageId\":\"\"}",
+        b"{\"messageId\":123}",
+        b"[]",
+    ] {
+        assert!(
+            crate::webhook_smoke::message_id(invalid, "").is_err(),
+            "{}",
+            String::from_utf8_lossy(invalid)
+        );
+    }
 }
 
 const REPLY_BODY_LIMIT: usize = 16 << 20;

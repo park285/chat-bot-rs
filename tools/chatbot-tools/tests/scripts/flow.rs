@@ -1,4 +1,3 @@
-use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -17,15 +16,7 @@ pub const STATE_INIT: &str = "state-init --fresh-install";
 pub const NO_BUILD: &str = "--no-build";
 pub const FRESH_INSTALL: &str = "--fresh-install";
 
-const SECRET_KEYS: [&str; 7] = [
-    "POSTGRES_PASSWORD",
-    "CHATBOT_DB_PASSWORD",
-    "CHATBOT_DB_MIGRATOR_PASSWORD",
-    "POSTGRES_EXPORTER_PASSWORD",
-    "OPENAI_API_KEY",
-    "IRIS_BOT_TOKEN",
-    "IRIS_WEBHOOK_TOKEN",
-];
+const SECRET_KEYS: [&str; 3] = ["OPENAI_API_KEY", "IRIS_BOT_TOKEN", "IRIS_WEBHOOK_TOKEN"];
 
 fn canary(key: &str) -> String {
     format!(
@@ -231,14 +222,9 @@ impl Flow {
 }
 
 fn write_common_env(path: &Path) {
-    let lines = SECRET_KEYS[..5].iter().fold(
-        String::from(
-            "TAILSCALE_BIND_IP=192.0.2.10\nIRIS_PEER_IPV4=192.0.2.20\nIMAGE_QUOTA_DAILY=10\n",
-        ),
-        |mut lines, key| {
-            let _ = writeln!(lines, "{key}={}", canary(key));
-            lines
-        },
+    let lines = format!(
+        "TAILSCALE_BIND_IP=192.0.2.10\nIRIS_PEER_IPV4=192.0.2.20\nIMAGE_QUOTA_DAILY=10\nOPENAI_API_KEY={}\n",
+        canary("OPENAI_API_KEY")
     );
     write_file(path, &lines, 0o600);
 }

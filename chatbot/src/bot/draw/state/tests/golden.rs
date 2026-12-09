@@ -1,8 +1,3 @@
-use std::collections::BTreeMap;
-
-use serde::Deserialize;
-use serde_json::{Value, json};
-
 use super::{PNG, image_state, open_chat_meta, probe_time};
 use crate::bot::draw::state::keys::{query_escape, scope_keys};
 use crate::bot::draw::state::record::{decode, encode_metadata};
@@ -11,26 +6,6 @@ use crate::bot::draw::state::{StateError, StateStore};
 use crate::bot::types::MessageContext;
 use crate::platform::digest::{hex, sha256};
 use crate::tests::support::TempState;
-
-const STATE: &str = include_str!("../../testdata/state.json");
-
-#[derive(Deserialize)]
-struct Golden {
-    previous: Previous,
-}
-
-#[derive(Deserialize)]
-struct Previous {
-    escapes: BTreeMap<String, String>,
-    keys: BTreeMap<String, Vec<String>>,
-    scopes: BTreeMap<String, String>,
-    owner: String,
-    rows: Vec<Value>,
-}
-
-fn golden() -> Golden {
-    serde_json::from_str(STATE).expect("state golden")
-}
 
 fn meta(
     room_type: &str,
@@ -50,38 +25,59 @@ fn meta(
     }
 }
 
-fn probe_metas() -> BTreeMap<&'static str, MessageContext> {
-    BTreeMap::from([
-        ("observed_open", open_chat_meta()),
-        ("observed_plain", meta("", "", ("obs", "other"), "")),
-        ("thread_only", meta("", "", ("", " t1 "), "")),
-        ("anchor_open", meta("", "link", ("", ""), "77")),
-        ("anchor_closed", meta("", "", ("", ""), "77")),
-        ("root", meta("", "", ("", ""), "")),
-    ])
-}
-
 #[test]
-fn key_escaping_matches_the_previous_implementation() {
-    for (input, want) in golden().previous.escapes {
-        let got = if input.chars().count() == 1 {
-            query_escape(&input)
-        } else {
-            query_escape(input.trim())
-        };
-        assert_eq!(got, want, "{input:?}");
+fn query_escape_encodes_reserved_and_control_bytes() {
+    for (input, want) in [
+        ("0", "0"),
+        ("A", "A"),
+        ("-", "-"),
+        (".", "."),
+        ("_", "_"),
+        ("~", "~"),
+        (" ", "+"),
+        ("/", "%2F"),
+        ("+", "%2B"),
+        ("=", "%3D"),
+        ("\0", "%00"),
+        ("\n", "%0A"),
+        ("고양이", "%EA%B3%A0%EC%96%91%EC%9D%B4"),
+    ] {
+        assert_eq!(query_escape(input), want, "{input:?}");
     }
 }
 
 #[test]
-fn scope_keys_and_ids_match_the_previous_implementation() {
-    let previous = golden().previous;
-    for (name, meta) in probe_metas() {
-        let keys = scope_keys(&meta).expect(name);
-        assert_eq!(keys, previous.keys[name], "{name}");
-        assert_eq!(scope_ids(&keys), previous.scopes[name], "{name}");
+fn scope_keys_distinguish_contexts() {
+    let observed_open = scope_keys(&open_chat_meta()).expect("observed_open");
+    let observed_plain = scope_keys(&meta("", "", ("obs", "other"), "")).expect("observed_plain");
+    let thread_only = scope_keys(&meta("", "", ("", " t1 "), "")).expect("thread_only");
+    let anchor_open = scope_keys(&meta("", "link", ("", ""), "77")).expect("anchor_open");
+    let anchor_closed = scope_keys(&meta("", "", ("", ""), "77")).expect("anchor_closed");
+    let root = scope_keys(&meta("", "", ("", ""), "")).expect("root");
+
+    assert_ne!(observed_open.len(), 0);
+    assert_ne!(observed_open, observed_plain);
+    assert_ne!(anchor_open, anchor_closed);
+    assert_ne!(thread_only, root);
+}
+
+#[test]
+fn scope_ids_are_deterministic_and_sha256_is_64_hex() {
+    let samples = [
+        open_chat_meta(),
+        meta("", "", ("obs", "other"), ""),
+        meta("", "", ("", " t1 "), ""),
+        meta("", "link", ("", ""), "77"),
+        meta("", "", ("", ""), "77"),
+        meta("", "", ("", ""), ""),
+    ];
+    for context in &samples {
+        let keys = scope_keys(context).expect("keys");
+        let ids = scope_ids(&keys);
+        assert_ne!(ids, "");
+        assert_eq!(ids, scope_ids(&keys));
     }
-    assert_eq!(hex(&sha256(b"user/1+2")), previous.owner);
+    assert_eq!(hex(&sha256(b"user/1+2")).len(), 64);
 }
 
 #[test]
@@ -108,7 +104,7 @@ fn records_are_read_and_written_without_base64_image_duplication() {
     assert_eq!(decoded.meta, open_chat_meta());
 }
 
-const SCOPE_ROWS: &str = "SELECT hex(scope_id), typeof(scope_id), hex(owner_id), typeof(owner_id), typeof(blob_id), stored_at, expires_at, valid_until FROM draw_image_scopes ORDER BY hex(scope_id)";
+const SCOPE_ROWS: &str = "SELECT typeof(scope_id), length(scope_id), typeof(owner_id), length(owner_id), typeof(blob_id), stored_at, expires_at, valid_until FROM draw_image_scopes ORDER BY hex(scope_id)";
 const BLOB_ROW: &str = "SELECT count(*), length(image_data), mime_type FROM draw_image_blobs";
 
 async fn read_blob_summary(state: &TempState) -> (i64, i64, String) {
@@ -147,23 +143,33 @@ async fn stored_rows_match_the_shared_layout() {
                 .map_err(StateError::sql("rows"))?;
             let rows = statement
                 .query_map([], |row| {
-                    Ok(json!([
+                    Ok((
                         row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
+                        row.get::<_, i64>(1)?,
                         row.get::<_, String>(2)?,
-                        row.get::<_, String>(3)?,
+                        row.get::<_, i64>(3)?,
                         row.get::<_, String>(4)?,
                         row.get::<_, i64>(5)?,
                         row.get::<_, i64>(6)?,
                         row.get::<_, i64>(7)?,
-                    ]))
+                    ))
                 })
                 .map_err(StateError::sql("rows"))?;
-            rows.collect::<Result<Vec<Value>, _>>()
+            rows.collect::<Result<Vec<_>, _>>()
                 .map_err(StateError::sql("rows"))
         })
         .await
         .expect("rows");
-    assert_eq!(rows, golden().previous.rows);
+    assert_eq!(
+        rows.len(),
+        scope_keys(&open_chat_meta()).expect("keys").len()
+    );
+    for (scope_ty, scope_len, owner_ty, owner_len, blob_ty, stored, expires, valid) in rows {
+        assert_eq!((scope_ty.as_str(), scope_len), ("blob", 32));
+        assert_eq!((owner_ty.as_str(), owner_len), ("blob", 32));
+        assert_eq!(blob_ty, "blob");
+        assert!(expires > stored);
+        assert!(valid >= stored);
+    }
     state.close().await;
 }

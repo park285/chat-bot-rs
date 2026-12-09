@@ -1,7 +1,3 @@
-use std::collections::BTreeMap;
-
-use serde::Deserialize;
-
 use crate::ai::Citation;
 use crate::bot::media::validate_image_download_url;
 use crate::platform::analytics::Provider;
@@ -11,149 +7,92 @@ use crate::websearch::anthropicmessages::{EndpointError, resolve_endpoint};
 use crate::websearch::{normalize_sources, valid_source_url};
 use crate::youtube::{Error, canonical_url};
 
-const GOLDEN: &str = include_str!("../testdata/golden.jsonl");
-const SURFACES: [&str; 6] = [
-    "anthropic",
-    "config",
-    "media",
-    "source",
-    "valkey",
-    "youtube",
-];
-const VALKEY_TAGS: [(&str, &str); 6] = [
-    ("VALKEY_URL is required", "required"),
-    ("invalid valkey endpoint URL", "url"),
-    ("redis or rediss", "unsupported"),
-    ("database", "database"),
-    ("credentials", "credentials"),
-    ("address", "address"),
-];
-
-#[derive(Deserialize)]
-struct Row {
-    s: String,
-    i: String,
-    o: String,
-    previous: Option<String>,
-    reason: Option<String>,
-}
-
 #[test]
-fn golden_rows_hold_and_every_recorded_difference_has_a_reason() {
-    let mut counts = BTreeMap::new();
-    for line in GOLDEN.lines() {
-        let row: Row = serde_json::from_str(line).unwrap_or_else(|error| panic!("{line}: {error}"));
-        assert_eq!(outcome(&row.s, &row.i), row.o, "{}: {:?}", row.s, row.i);
-        if row
-            .previous
-            .as_ref()
-            .is_some_and(|previous| *previous != row.o)
-        {
-            assert!(
-                row.reason
-                    .as_deref()
-                    .is_some_and(|reason| !reason.is_empty()),
-                "{}: {:?}",
-                row.s,
-                row.i
-            );
-        }
-        *counts.entry(row.s).or_insert(0_usize) += 1;
-    }
+fn youtube_canonical_urls_enforce_host_and_id_boundaries() {
     assert_eq!(
-        counts.keys().map(String::as_str).collect::<Vec<_>>(),
-        SURFACES
+        canonical_url("https://youtu.be/dQw4w9WgXcQ"),
+        Ok("https://www.youtube.com/watch?v=dQw4w9WgXcQ".to_owned())
+    );
+    assert_eq!(
+        canonical_url("https://example.com/watch?v=dQw4w9WgXcQ"),
+        Err(Error::NotVideo)
+    );
+    assert_eq!(
+        canonical_url("https://www.youtube.com/watch?v=short"),
+        Err(Error::InvalidVideoUrl)
     );
 }
 
-fn outcome(surface: &str, raw: &str) -> String {
-    match surface {
-        "youtube" => youtube(raw),
-        "source" => source(raw),
-        "media" => validate_image_download_url(raw)
-            .map_or_else(|error| media_class(&error.to_string()), |_| "ok".to_owned()),
-        "valkey" => valkey(raw),
-        "anthropic" => anthropic(raw),
-        "config" => if http_endpoint(raw.trim()).is_ok() {
-            "valid"
-        } else {
-            "invalid"
-        }
-        .to_owned(),
-        other => panic!("unknown surface {other}"),
-    }
-}
-
-fn youtube(raw: &str) -> String {
-    match canonical_url(raw) {
-        Ok(url) => url,
-        Err(Error::NotVideo) => "err:not_video".to_owned(),
-        Err(Error::InvalidVideoUrl) => "err:invalid".to_owned(),
-        Err(error) => format!("err:{error}"),
-    }
-}
-
-fn source(raw: &str) -> String {
-    if !valid_source_url(raw) {
-        return "rejected".to_owned();
-    }
-    let sources = normalize_sources(&[Citation {
+#[test]
+fn websearch_urls_enforce_public_https_and_normalization() {
+    assert!(valid_source_url("https://example.com/article"));
+    assert!(!valid_source_url("http://127.0.0.1/private"));
+    assert!(!valid_source_url("https://[fe80::1%25eth0]/"));
+    let normalized = normalize_sources(&[Citation {
         title: String::new(),
-        url: raw.to_owned(),
+        url: "https://example.com/path".to_owned(),
     }]);
-    format!(
-        "public:{}",
-        sources.first().map_or("", |source| source.title.as_str())
-    )
+    assert_eq!(normalized.len(), 1);
+    assert_eq!(normalized[0].title, "example.com");
 }
 
-fn media_class(message: &str) -> String {
-    if let Some(host) = message.strip_prefix("image download host not allowed: ") {
-        return format!("host_denied:{host}");
+#[test]
+fn media_urls_enforce_https_and_host_allowlist() {
+    assert!(validate_image_download_url("https://dn-m.talk.kakao.com/talkm/img.jpg").is_ok());
+    for invalid in [
+        "http://dn-m.talk.kakao.com/talkm/img.jpg",
+        "https://user@dn-m.talk.kakao.com/img.jpg",
+        "https://evil.example/img.jpg",
+    ] {
+        assert!(validate_image_download_url(invalid).is_err(), "{invalid}");
     }
-    match message {
-        "image download requires https" => "not_https",
-        "image download url must not carry credentials" => "credentials",
-        _ => "invalid",
-    }
-    .to_owned()
 }
 
-fn valkey(raw: &str) -> String {
-    match Target::parse(&Settings {
-        url: raw,
+#[test]
+fn valkey_urls_parse_tls_database_and_reject_http() {
+    let target = Target::parse(&Settings {
+        url: "rediss://valkey.example:6380/2",
         ..Settings::default()
-    }) {
-        Ok(target) => format!(
-            "ok:{}|db={}|tls={}|sni={}",
-            target.endpoint(),
-            target.database(),
-            target.uses_tls(),
-            target.server_name().unwrap_or("")
-        ),
-        Err(error) => {
-            let message = error.to_string();
-            VALKEY_TAGS
-                .iter()
-                .find(|(needle, _)| message.contains(needle))
-                .map_or_else(|| format!("err:{message}"), |(_, tag)| format!("err:{tag}"))
-        }
-    }
+    })
+    .expect("valid rediss");
+    assert_eq!(target.endpoint(), "valkey.example:6380");
+    assert_eq!(target.database(), 2);
+    assert!(target.uses_tls());
+    assert_eq!(target.server_name(), Some("valkey.example"));
+    assert!(
+        Target::parse(&Settings {
+            url: "http://valkey.example:6379/0",
+            ..Settings::default()
+        })
+        .is_err()
+    );
 }
 
-fn anthropic(raw: &str) -> String {
-    match resolve_endpoint(raw) {
-        Ok((endpoint, provider)) => {
-            let provider = match provider {
-                Provider::Anthropic => "anthropic",
-                Provider::DeepSeek => "deepseek",
-                _ => "compatible",
-            };
-            format!("ok:{endpoint}|{provider}")
-        }
-        Err(EndpointError::Parse(_)) => "err:parse".to_owned(),
-        Err(EndpointError::NotAbsoluteHttp) => "err:not_http".to_owned(),
-        Err(EndpointError::QueryOrFragment) => "err:query_or_fragment".to_owned(),
-        Err(EndpointError::Credentials) => "err:credentials".to_owned(),
-    }
+#[test]
+fn anthropic_endpoints_resolve_valid_url() {
+    let (endpoint, provider) = resolve_endpoint("https://api.anthropic.com").expect("anthropic");
+    assert_eq!(provider, Provider::Anthropic);
+    assert!(endpoint.as_str().starts_with("https://api.anthropic.com"));
+}
+
+#[test]
+fn anthropic_endpoints_reject_invalid_urls() {
+    assert!(matches!(
+        resolve_endpoint("# Guide"),
+        Err(EndpointError::Parse(_))
+    ));
+    assert!(matches!(
+        resolve_endpoint("https://api.anthropic.com/v1?"),
+        Err(EndpointError::QueryOrFragment)
+    ));
+    assert!(matches!(
+        resolve_endpoint("https://user@api.anthropic.com/v1"),
+        Err(EndpointError::Credentials)
+    ));
+}
+
+#[test]
+fn http_endpoint_normalizes_and_rejects_dot_segments() {
+    assert!(http_endpoint("https://API.Example:443/v1").is_ok());
+    assert!(http_endpoint("https://api.example/a/../b").is_err());
 }

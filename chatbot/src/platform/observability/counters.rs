@@ -88,7 +88,7 @@ const EVENT_FAMILIES: [Family; Event::ALL.len()] = [
     ),
     Family::counter(
         "chat_bot_bot_generation_failures_total",
-        "Total number of generation failures returned by OpenAI.",
+        "Total number of generation failures returned by the LLM provider.",
     ),
     Family::counter(
         "chat_bot_bot_reply_failures_total",

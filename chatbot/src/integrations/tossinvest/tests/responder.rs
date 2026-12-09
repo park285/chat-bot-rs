@@ -2,8 +2,6 @@ use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use base64ct::{Base64, Encoding};
-use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -35,28 +33,6 @@ impl Reply {
         self
     }
 
-    pub(super) fn from_fixture(value: &Value) -> Self {
-        let headers = value["headers"].as_object().map_or_default(|headers| {
-            headers
-                .iter()
-                .map(|(name, value)| {
-                    (
-                        name.clone(),
-                        value.as_str().expect("fixture header is text").to_owned(),
-                    )
-                })
-                .collect()
-        });
-        let status = value["status"]
-            .as_u64()
-            .expect("fixture status is a number");
-        Self {
-            status: u16::try_from(status).expect("fixture status fits u16"),
-            headers,
-            body: fixture_body(&value["body"]),
-        }
-    }
-
     fn encode(&self) -> Vec<u8> {
         let mut head = format!("HTTP/1.1 {} Fixture\r\n", self.status);
         for (name, value) in &self.headers {
@@ -72,25 +48,6 @@ impl Reply {
         bytes.extend_from_slice(&self.body);
         bytes
     }
-}
-
-fn fixture_body(body: &Value) -> Vec<u8> {
-    if let Some(text) = body.as_str() {
-        return text.as_bytes().to_vec();
-    }
-    if let Some(encoded) = body["b64"].as_str() {
-        return Base64::decode_vec(encoded).expect("fixture body is base64");
-    }
-    let size = body["size"]
-        .as_u64()
-        .expect("fixture body has a known form");
-    let mut bytes = br#"{"result":{"candles":[],"pad":""#.to_vec();
-    bytes.resize(
-        bytes.len() + usize::try_from(size).expect("fixture size fits usize"),
-        b'a',
-    );
-    bytes.extend_from_slice(br#""}}"#);
-    bytes
 }
 
 #[derive(Clone, Debug)]

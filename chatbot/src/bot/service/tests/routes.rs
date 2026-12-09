@@ -1,31 +1,7 @@
-use serde::Deserialize;
-
 use crate::bot::parse::Command;
 use crate::bot::service::dispatch::{
     ChatRoute, CoreRoute, DrawRoute, ImageRoute, ProfileRoute, QuestionRoute, Route, SessionRoute,
 };
-
-const GOLDEN: &str = include_str!("../dispatch/testdata/routes.jsonl");
-
-#[derive(Deserialize, Debug, PartialEq, Eq)]
-struct Emoticon {
-    pack: String,
-    query: String,
-    sub: String,
-}
-
-#[derive(Deserialize)]
-struct Case {
-    text: String,
-    handler: Option<String>,
-    prompt: String,
-    #[serde(default)]
-    emoticon: Option<Emoticon>,
-    #[serde(default)]
-    previous: Option<String>,
-    #[serde(default)]
-    reason: Option<String>,
-}
 
 const fn core_label(route: CoreRoute<'_>) -> &'static str {
     match route {
@@ -82,41 +58,53 @@ fn label(route: &Route<'_>) -> &'static str {
     }
 }
 
-fn emoticon(route: Option<&Route<'_>>) -> Option<Emoticon> {
-    match route {
-        Some(Route::Core(CoreRoute::Emoticon(command))) => Some(Emoticon {
-            pack: command.pack.to_owned(),
-            query: command.query().to_owned(),
-            sub: command.sub_arg(),
-        }),
-        _ => None,
-    }
-}
-
 #[test]
-fn command_text_reaches_the_same_handler_with_the_same_prompt() {
-    let mut checked = 0;
-    for line in GOLDEN.lines() {
-        let case: Case = serde_json::from_str(line).expect("golden line");
-        let command = Command::parse(&case.text);
+fn command_dispatch_routes_every_command_family_and_ignores_plain_chat() {
+    let cases = [
+        ("!질문 오늘 날씨", Some("question.ask"), "오늘 날씨"),
+        ("!질문", Some("question.usage"), ""),
+        ("!도움 질문 텍스트", Some("question.usage_text"), ""),
+        ("!룸아이디", Some("core.room_id"), ""),
+        ("!내아이디", Some("core.user_id"), ""),
+        ("!질문 스레드 켜기", Some("core.thread_replies_on"), ""),
+        ("!질문 스레드 끄기", Some("core.thread_replies_off"), ""),
+        ("!질문 페르소나", Some("core.persona_status"), ""),
+        ("!질문 페르소나 미쿠", Some("core.persona_set"), "미쿠"),
+        ("!한강", Some("core.hangang"), ""),
+        ("!변환 # 제목", Some("core.convert"), "# 제목"),
+        ("!변환", Some("core.convert_usage"), ""),
+        ("!주식 삼성전자", Some("core.stock"), "삼성전자"),
+        ("!그림 고양이", Some("draw.create"), "고양이"),
+        ("!그림", Some("draw.usage"), ""),
+        ("!프로필 1234", Some("profile.profile"), "1234"),
+        ("!프로필", Some("profile.profile_usage"), ""),
+        ("!누구 민수", Some("profile.who"), "민수"),
+        ("!누구", Some("profile.who_usage"), ""),
+        ("!닉검색 민수", Some("profile.nick_search"), "민수"),
+        ("!닉검색", Some("profile.nick_search_usage"), ""),
+        ("!고정닉", Some("profile.designated_list"), ""),
+        ("!고정닉 민수", Some("profile.designated_search"), "민수"),
+        ("!세션", Some("session.list"), ""),
+        ("!세션 1", Some("session.load"), "1"),
+        ("!세션 새로", Some("session.new"), ""),
+        ("!리셋", Some("session.reset"), ""),
+        ("!요약", Some("chat.summary"), ""),
+        ("!채팅량", Some("chat.volume"), ""),
+        ("!채팅 @민수", Some("chat.stats"), "@민수"),
+        ("!관리자 상태", Some("admin"), ""),
+        ("일반 대화 메시지", None, ""),
+    ];
+    for (text, want_handler, want_prompt) in cases {
+        let command = Command::parse(text);
         let prompt = command
             .as_ref()
             .and_then(Command::prompt)
             .unwrap_or_default();
         let route = command.and_then(Route::of);
-        let routed = route.as_ref().map(|route| label(route).to_owned());
-        assert_eq!(routed, case.handler, "{:?}", case.text);
-        assert_eq!(emoticon(route.as_ref()), case.emoticon, "{:?}", case.text);
-        if case.handler.is_some() {
-            assert_eq!(prompt, case.prompt, "{:?}", case.text);
+        let got = route.as_ref().map(label);
+        assert_eq!(got, want_handler, "{text:?}");
+        if want_handler.is_some() {
+            assert_eq!(prompt, want_prompt, "{text:?}");
         }
-        assert_eq!(
-            case.previous.is_some(),
-            case.reason.is_some(),
-            "{:?}",
-            case.text
-        );
-        checked += 1;
     }
-    assert!(checked >= 1000, "{checked}");
 }

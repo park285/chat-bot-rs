@@ -132,7 +132,7 @@ async fn dump(fixture: &Fixture, table: &'static str) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn persisted_rows_match_the_previous_implementation() {
+async fn persisted_rows_match_recorded_schema() {
     let fixture = Fixture::open().await;
     run_operations(&fixture).await;
     let mut got = BTreeMap::new();

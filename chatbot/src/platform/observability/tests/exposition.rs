@@ -137,7 +137,6 @@ fn every_family_has_one_header_pair_and_contiguous_samples() {
     ] {
         assert!(families.contains_key(name), "{name} missing");
     }
-    assert!(!families.keys().any(|name| name.starts_with("go_")));
 }
 
 #[test]

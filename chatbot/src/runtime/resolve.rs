@@ -1,5 +1,5 @@
 use std::fmt;
-use std::num::IntErrorKind;
+use std::num::ParseIntError;
 
 use super::cli::Invocation;
 use super::flags::{FlagSet, Kind, Spec};
@@ -28,7 +28,10 @@ pub(super) const FLAGS: &[Spec] = &[
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum IdError {
     Missing,
-    Invalid { field: String, overflow: bool },
+    Invalid {
+        field: String,
+        source: ParseIntError,
+    },
 }
 
 impl std::error::Error for IdError {}
@@ -36,17 +39,10 @@ impl std::error::Error for IdError {}
 impl fmt::Display for IdError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Missing => formatter.write_str("dead resolution requires -ids"),
-            Self::Invalid { field, overflow } => write!(
-                formatter,
-                "dead resolution id: parsing {}: {}",
-                crate::platform::plaintext::quoted(field),
-                if *overflow {
-                    "value out of range"
-                } else {
-                    "invalid syntax"
-                }
-            ),
+            Self::Missing => formatter.write_str("dead resolution requires --ids"),
+            Self::Invalid { field, source } => {
+                write!(formatter, "invalid dead resolution id {field:?}: {source}")
+            }
         }
     }
 }
@@ -57,12 +53,9 @@ pub(super) fn parse_ids(raw: &str) -> Result<Vec<i64>, IdError> {
     }
     let mut ids = Vec::with_capacity(DECISIVE_IDS);
     for field in raw.split(',') {
-        let id = field.parse::<i64>().map_err(|error| IdError::Invalid {
+        let id = field.parse::<i64>().map_err(|source| IdError::Invalid {
             field: field.to_owned(),
-            overflow: matches!(
-                error.kind(),
-                IntErrorKind::PosOverflow | IntErrorKind::NegOverflow
-            ),
+            source,
         })?;
         if ids.len() < DECISIVE_IDS {
             ids.push(id);

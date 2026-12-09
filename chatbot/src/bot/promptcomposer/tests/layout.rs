@@ -38,7 +38,7 @@ async fn compose(skill: &str, history: &Session, prompt: &str) -> Vec<Message> {
 }
 
 #[tokio::test]
-async fn bundles_match_the_previous_composer() {
+async fn bundles_match_expected_layout() {
     let long = session(
         "  long path summary  ",
         &[

@@ -29,9 +29,9 @@ const NFA_SIZE_LIMIT: usize = 64 << 20;
 
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum PatternError {
-    #[error("error parsing regexp: {0}")]
+    #[error("invalid regular expression: {0}")]
     Syntax(String),
-    #[error("pattern uses {0}, which cannot be matched with its Go regexp meaning")]
+    #[error("unsupported regular expression construct: {0}")]
     Unsupported(String),
     #[error("pattern cannot be compiled: {0}")]
     Build(String),

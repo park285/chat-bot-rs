@@ -85,7 +85,7 @@ async fn resolve_dead_attaches_beside_a_running_bot() {
     assert!(
         invalid
             .stderr
-            .contains("dead resolution id: parsing \\\"x\\\": invalid syntax"),
+            .contains("invalid dead resolution id \\\"x\\\": invalid digit found in string"),
         "{}",
         invalid.stderr
     );
@@ -117,7 +117,7 @@ async fn resolve_dead_requires_ids_and_rejects_stray_arguments() {
     let without = command(fixture.env(), &["chat-bot", "resolve-webhook-inbox-dead"]).await;
     assert_eq!(without.code, 2);
     assert!(
-        without.stderr.contains("dead resolution requires -ids"),
+        without.stderr.contains("dead resolution requires --ids"),
         "{}",
         without.stderr
     );
@@ -130,7 +130,7 @@ async fn resolve_dead_requires_ids_and_rejects_stray_arguments() {
     assert!(
         stray
             .stderr
-            .starts_with("Usage of resolve-webhook-inbox-dead:\n"),
+            .starts_with("Usage: resolve-webhook-inbox-dead\n"),
         "{}",
         stray.stderr
     );
@@ -181,12 +181,12 @@ async fn main_flags_follow_the_command_line_contract() {
     assert_eq!(unknown.code, 2);
     assert_eq!(
         unknown.stderr,
-        format!("flag provided but not defined: -nope\n{}", main_usage())
+        format!("unknown flag: --nope\n{}", main_usage())
     );
     let subcommand_help = command(fixture.env(), &["chat-bot", "probe-ready-runtime", "-h"]).await;
     assert_eq!(
         (subcommand_help.code, subcommand_help.stderr.as_str()),
-        (2, "Usage of probe-ready-runtime:\n")
+        (2, "Usage: probe-ready-runtime\n")
     );
 }
 
@@ -217,7 +217,7 @@ fn id_lists_keep_only_the_ids_that_decide_the_outcome() {
     let late_typo = "1,".repeat(100_000) + "x";
     assert_eq!(
         parse_ids(&late_typo).map_err(|error| error.to_string()),
-        Err("dead resolution id: parsing \"x\": invalid syntax".to_owned())
+        Err("invalid dead resolution id \"x\": invalid digit found in string".to_owned())
     );
 }
 

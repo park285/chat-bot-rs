@@ -40,7 +40,7 @@ pub fn parse<O: Options>(args: &[String]) -> Result<Parsed<O>, Exit> {
         };
         let flag = flag.strip_prefix('-').unwrap_or(flag);
         if flag.is_empty() || flag.starts_with(['-', '=']) {
-            return Err(usage_error::<O>(&format!("bad flag syntax: {arg}")));
+            return Err(usage_error::<O>(&format!("invalid flag syntax: {arg}")));
         }
         let (name, inline) = flag
             .split_once('=')
@@ -50,13 +50,10 @@ pub fn parse<O: Options>(args: &[String]) -> Result<Parsed<O>, Exit> {
             Some(value) => value,
             None => rest
                 .next()
-                .ok_or_else(|| usage_error::<O>(&format!("flag needs an argument: -{name}")))?,
+                .ok_or_else(|| usage_error::<O>(&format!("missing value for flag --{name}")))?,
         };
         options.set(name, value).map_err(|reason| {
-            usage_error::<O>(&format!(
-                "invalid value {} for flag -{name}: {reason}",
-                chatbot::platform::plaintext::quoted(value)
-            ))
+            usage_error::<O>(&format!("invalid value {value:?} for --{name}: {reason}"))
         })?;
     }
     Ok((options, rest.cloned().collect()))
@@ -69,9 +66,7 @@ fn known<O: Options>(name: &str) -> Result<(), Exit> {
     if name == "help" || name == "h" {
         return Err(Exit::Help(usage::<O>()));
     }
-    Err(usage_error::<O>(&format!(
-        "flag provided but not defined: -{name}"
-    )))
+    Err(usage_error::<O>(&format!("unknown flag: --{name}")))
 }
 
 fn usage_error<O: Options>(message: &str) -> Exit {
@@ -83,7 +78,7 @@ pub fn usage<O: Options>() -> String {
     flags.sort_by_key(|flag| flag.name);
     flags
         .into_iter()
-        .fold(format!("Usage of {}:\n", O::NAME), |mut text, flag| {
+        .fold(format!("Usage: {}\n", O::NAME), |mut text, flag| {
             let default = if flag.default.is_empty() {
                 String::new()
             } else {
@@ -91,7 +86,7 @@ pub fn usage<O: Options>() -> String {
             };
             let _ = writeln!(
                 text,
-                "  -{} {}\n    \t{}{default}",
+                "  --{} <{}>  {}{default}",
                 flag.name, flag.kind, flag.usage
             );
             text

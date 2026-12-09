@@ -9,7 +9,6 @@ use super::stream::ChunkFailure;
 use crate::ai::DeadlineExceeded;
 use crate::ai::exchange::BodyError;
 use crate::ai::{CompletionResult, Failure, StatusError, TransportError};
-use crate::platform::plaintext::quoted;
 use crate::youtube;
 
 const PROVIDER_FAILED: &str = "vertex ai provider request failed";
@@ -92,7 +91,7 @@ impl Error for ProviderError {
 
 #[derive(Clone, Debug, PartialEq, Eq, DeriveError)]
 pub enum Invalid {
-    #[error("terminal finish reason {}: {INVALID}", quoted(.0))]
+    #[error("terminal finish reason {:?}: {INVALID}", .0)]
     FinishReason(String),
     #[error("empty visible text: {INVALID}")]
     EmptyText,

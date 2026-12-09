@@ -1,149 +1,133 @@
-use std::collections::BTreeMap;
-
 use http::StatusCode;
-use serde::Deserialize;
 use time::OffsetDateTime;
 
 use super::super::cli::{self, Mode};
-use super::super::flags::{FlagSet, Rejection, Spec};
+use super::super::flags::{FlagSet, Rejection};
 use super::super::probe::Report;
 use super::super::report;
-use super::super::resolve::{self, parse_ids};
+use super::super::resolve::{self, DECISIVE_IDS, IdError, parse_ids};
 
-const GOLDEN: &str = include_str!("../testdata/cli.jsonl");
-
-#[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
-enum Row {
-    Flags {
-        set: String,
-        args: Vec<String>,
-        code: i32,
-        stderr: String,
-        values: BTreeMap<String, String>,
-        rest: Vec<String>,
-    },
-    Ids {
-        raw: String,
-        ids: Vec<String>,
-        error: String,
-    },
-    Failure {
-        ms: i64,
-        event: String,
-        error: String,
-        line: String,
-    },
-    Ready {
-        status: u16,
-        body: String,
-        report: Option<String>,
-    },
+fn owned(args: &[&str]) -> Vec<String> {
+    args.iter().map(|arg| (*arg).to_owned()).collect()
 }
 
-type FlagOutcome = (i32, String, BTreeMap<String, String>, Vec<String>);
-
-fn flag_set(set: &str) -> FlagSet<'static> {
-    let (name, specs): (&'static str, &'static [Spec]) = match set {
-        "main" => ("chat-bot", cli::FLAGS),
-        "resolve" => (resolve::COMMAND, resolve::FLAGS),
-        _ => ("probe-ready-runtime", &[]),
+#[test]
+fn main_flag_set_parses_switches_help_and_rejects_bad_syntax() {
+    let main = FlagSet {
+        name: "chat-bot",
+        specs: cli::FLAGS,
     };
-    FlagSet { name, specs }
+    let parsed = main
+        .parse(&owned(&[
+            "--check-worker-profile=true",
+            "-fresh-install=false",
+        ]))
+        .expect("parse switches");
+    assert_eq!(
+        Mode::from_flags(&parsed),
+        Some(Mode::Check { providers: false })
+    );
+    assert_eq!(main.parse(&owned(&["-h"])), Err(Rejection::Help));
+    assert_eq!(main.parse(&owned(&["--help"])), Err(Rejection::Help));
+    assert_eq!(
+        main.parse(&owned(&["--fresh-install=1"])),
+        Err(Rejection::Invalid(
+            "invalid boolean value \"1\" for --fresh-install".to_owned()
+        ))
+    );
+    assert_eq!(
+        main.parse(&owned(&["---bad"])),
+        Err(Rejection::Invalid("invalid flag syntax: ---bad".to_owned()))
+    );
+    assert_eq!(
+        main.parse(&owned(&["--=x"])),
+        Err(Rejection::Invalid("invalid flag syntax: --=x".to_owned()))
+    );
+    assert_eq!(
+        main.parse(&owned(&["--unknown"])),
+        Err(Rejection::Invalid("unknown flag: --unknown".to_owned()))
+    );
 }
 
-fn parse(set: &str, args: &[String]) -> FlagOutcome {
-    let flags = flag_set(set);
-    let main = set == "main";
-    match flags.parse(args) {
-        Err(rejection) => {
-            let code = if main && rejection == Rejection::Help {
-                0
-            } else {
-                2
-            };
-            (code, flags.report(&rejection), BTreeMap::new(), Vec::new())
-        }
-        Ok(parsed) => {
-            let valid = if main {
-                Mode::from_flags(&parsed).is_some()
-            } else {
-                parsed.rest.is_empty()
-            };
-            let (code, stderr) = if valid {
-                (-1, String::new())
-            } else {
-                (2, flags.usage())
-            };
-            let values = parsed
-                .values
-                .iter()
-                .map(|(name, value)| ((*name).to_owned(), value.clone()))
-                .collect();
-            (code, stderr, values, parsed.rest)
-        }
-    }
+#[test]
+fn resolve_flag_set_parses_text_values_and_rejects_missing_value() {
+    let resolve_set = FlagSet {
+        name: resolve::COMMAND,
+        specs: resolve::FLAGS,
+    };
+    assert_eq!(
+        resolve_set.parse(&owned(&["--ids"])),
+        Err(Rejection::Invalid(
+            "missing value for flag --ids".to_owned()
+        ))
+    );
+    let parsed = resolve_set
+        .parse(&owned(&["-ids=1,2", "--operator", "kapu", "--", "tail"]))
+        .expect("parse resolve");
+    assert_eq!(parsed.text("ids"), "1,2");
+    assert_eq!(parsed.text("operator"), "kapu");
+    assert_eq!(parsed.rest, ["tail"]);
 }
 
-fn ready(status: u16, body: &str) -> Option<String> {
-    let status = StatusCode::from_u16(status).expect("status");
-    Report::decode(status, body.as_bytes())
-        .ok()
-        .map(|report| serde_json::to_string(&report).expect("encode report"))
-}
-
-fn check(row: Row) -> Option<String> {
-    match row {
-        Row::Flags {
-            set,
-            args,
-            code,
-            stderr,
-            values,
-            rest,
-        } => {
-            let got = parse(&set, &args);
-            (got != (code, stderr, values, rest)).then(|| format!("{set} {args:?}: {got:?}"))
-        }
-        Row::Ids { raw, ids, error } => {
-            let got = parse_ids(&raw)
-                .map(|ids| ids.iter().map(i64::to_string).collect())
-                .map_err(|error| error.to_string());
-            let want = if error.is_empty() {
-                Ok(ids)
-            } else {
-                Err(error)
-            };
-            (got != want).then(|| format!("ids {raw:?}: {got:?}"))
-        }
-        Row::Failure {
-            ms,
-            event,
-            error,
-            line,
-        } => {
-            let at = OffsetDateTime::from_unix_timestamp_nanos(i128::from(ms) * 1_000_000)
-                .expect("time");
-            let got = report::render(at, &event, &error);
-            (got != line).then(|| format!("failure {error:?}: {got}"))
-        }
-        Row::Ready {
-            status,
-            body,
-            report,
-        } => {
-            let got = ready(status, &body);
-            (got != report).then(|| format!("ready {body:?}: {got:?}"))
-        }
+#[test]
+fn parse_ids_handles_empty_valid_overflow_and_capped_lists() {
+    assert_eq!(parse_ids(""), Err(IdError::Missing));
+    assert_eq!(parse_ids("1"), Ok(vec![1]));
+    assert_eq!(parse_ids("1,2,-3,0"), Ok(vec![1, 2, -3, 0]));
+    assert_eq!(
+        parse_ids("1,2,3,4,5,6,7,8,9,10"),
+        Ok((1..=i64::try_from(DECISIVE_IDS).expect("decisive")).collect())
+    );
+    for invalid in [
+        "x",
+        "1,",
+        ",1",
+        " 1",
+        "9223372036854775808",
+        "-9223372036854775809",
+    ] {
+        let error = parse_ids(invalid).expect_err(invalid);
+        assert!(
+            matches!(error, IdError::Invalid { .. }),
+            "{invalid}: {error}"
+        );
     }
 }
 
 #[test]
-fn command_line_surfaces_match_the_golden_corpus() {
-    let mismatches: Vec<String> = GOLDEN
-        .lines()
-        .map(|line| serde_json::from_str::<Row>(line).expect("golden row"))
-        .filter_map(check)
-        .collect();
-    assert_eq!(mismatches, Vec::<String>::new());
+fn failure_report_renders_utc_json_line() {
+    let at = OffsetDateTime::from_unix_timestamp_nanos(1_764_822_474_677_i128 * 1_000_000)
+        .expect("timestamp");
+    let line = report::render(at, "app_run_failed", "load \"config\"\nfailed");
+    let parsed: serde_json::Value = serde_json::from_str(&line).expect("json line");
+    assert!(line.ends_with('\n'));
+    assert_eq!(parsed["time"], "2025-12-04T04:27:54.677Z");
+    assert_eq!(parsed["level"], "ERROR");
+    assert_eq!(parsed["msg"], "app_run_failed");
+    assert_eq!(parsed["error"], "load \"config\"\nfailed");
+}
+
+#[test]
+fn ready_probe_report_decodes_valid_and_rejects_malformed_payloads() {
+    let body = br#"{"status":"ready","startedAt":"","uptimeSeconds":0,"dependencies":{"valkey":true,"stateDB":true,"iris":true},"runtime":{"metricsEnabled":true,"stackWorkerProfile":{"contractVersion":1,"profileId":"chatbotrs-test","profileHash":"abc"}}}"#;
+    let decoded = Report::decode(StatusCode::OK, body).expect("valid report");
+    let encoded: serde_json::Value =
+        serde_json::from_str(&serde_json::to_string(&decoded).expect("encode")).expect("json");
+    assert_eq!(encoded["httpStatus"], 200);
+    assert_eq!(encoded["status"], "ready");
+    assert_eq!(encoded["stackWorkerProfile"]["profileId"], "chatbotrs-test");
+
+    let not_ready = Report::decode(StatusCode::SERVICE_UNAVAILABLE, body).expect("503 report");
+    assert_eq!(not_ready.http_status, 503);
+
+    let empty_obj = Report::decode(StatusCode::OK, b"{}").expect("empty object report");
+    assert!(!empty_obj.ready());
+
+    for invalid in [&b""[..], b"not-json", b"[]", b"123"] {
+        assert!(
+            Report::decode(StatusCode::OK, invalid).is_err(),
+            "{}",
+            String::from_utf8_lossy(invalid)
+        );
+    }
 }

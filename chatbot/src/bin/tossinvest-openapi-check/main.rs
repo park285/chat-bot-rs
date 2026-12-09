@@ -2,7 +2,7 @@ mod conformance;
 
 use std::process::ExitCode;
 
-const USAGE: &str = "Usage of tossinvest-openapi-check:\n  -spec string\n    \tpath to an explicitly supplied official Toss OpenAPI JSON file\n";
+const USAGE: &str = "Usage: tossinvest-openapi-check\n  --spec <string>  path to an explicitly supplied official Toss OpenAPI JSON file\n";
 
 enum Parsed {
     Spec(String),
@@ -27,9 +27,9 @@ fn parse(args: &[String]) -> Parsed {
             }
             "spec" => match inline.map(str::to_owned).or_else(|| rest.next().cloned()) {
                 Some(value) => spec = value,
-                None => return usage_error(&format!("flag needs an argument: -{name}")),
+                None => return usage_error(&format!("missing value for flag --{name}")),
             },
-            _ => return usage_error(&format!("flag provided but not defined: -{name}")),
+            _ => return usage_error(&format!("unknown flag: --{name}")),
         }
     }
     Parsed::Spec(spec)
@@ -47,7 +47,7 @@ fn main() -> ExitCode {
         Parsed::Exit(code) => return code,
     };
     if spec.is_empty() {
-        eprintln!("-spec is required");
+        eprintln!("--spec is required");
         return ExitCode::from(2);
     }
     match conformance::check(std::path::Path::new(&spec)) {

@@ -5,7 +5,6 @@ mod fold;
 mod links;
 mod math;
 mod name;
-mod quote;
 mod scan;
 mod unicode;
 
@@ -16,7 +15,6 @@ pub use bidi::strip_bidi_controls;
 pub use fold::{fold_eq_ascii, lossy_string, lower};
 pub use math::render_math_markdown;
 pub use name::{MAX_DISPLAY_NAME_CHARS, MAX_DISPLAY_NAME_SCAN_BYTES, display_name};
-pub use quote::quoted;
 
 pub fn render_plain_after_mention(input: &str, nickname: &str) -> String {
     let mention_line = format!("@{nickname}\n\n");

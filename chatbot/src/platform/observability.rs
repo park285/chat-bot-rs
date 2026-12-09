@@ -81,7 +81,7 @@ impl Default for Metrics {
             ),
             thread_binding: CounterVec::new(
                 "chat_bot_session_thread_binding_failures_total",
-                "Session thread binding failures treated as terminal, by bounded SQLSTATE code (ptb01, ptb02, other).",
+                "Session thread binding failures treated as terminal, by bounded failure code (ptb01, ptb02, other).",
             ),
             llm: llm::Llm::default(),
             attempts: attempts::Attempts::default(),
