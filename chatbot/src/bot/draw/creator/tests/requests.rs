@@ -96,3 +96,79 @@ async fn edit_requests_match_the_shared_contract() {
     assert!(requests[0].request_line().contains("/v1/images/edits"));
     assert_eq!(multipart(&requests[0]), golden().previous.edit);
 }
+
+fn gemini_test_creator(url: &str) -> crate::bot::draw::creator::Creator {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use crate::ai::exchange::tests::support::{http, policy};
+    use crate::bot::draw::creator::{Creator, ImageSettings};
+    use crate::vertexai::{Client, GeminiSettings, ImageThinkingLevel};
+
+    let client = Arc::new(
+        Client::gemini(
+            GeminiSettings {
+                base_url: url,
+                api_key: "test-gemini-key",
+                model: "gemini-nano-banana-3",
+                thinking_level: "low",
+            },
+            http(),
+            policy(1, None),
+        )
+        .expect("gemini client"),
+    );
+    Creator::gemini(
+        client,
+        ImageSettings {
+            model: "gemini-nano-banana-3".to_owned(),
+            edit_model: "gemini-nano-banana-3".to_owned(),
+            size: "2K".to_owned(),
+            aspect_ratio: String::new(),
+            thinking_level: ImageThinkingLevel::Medium,
+            quality: "high".to_owned(),
+            moderation: "low".to_owned(),
+            grounding_timeout: Duration::from_secs(5),
+        },
+    )
+}
+
+#[tokio::test]
+async fn gemini_creator_grounds_inline_in_a_single_request() {
+    use crate::ai::exchange::tests::support::{Reply, Stub};
+
+    let reply = Reply::json(
+        200,
+        r#"{"candidates":[{"content":{"role":"model","parts":[{"inlineData":{"mimeType":"image/png","data":"aGVsbG8="}}]},"finishReason":"STOP"}],"modelVersion":"gemini-nano-banana-3"}"#,
+    );
+    let stub = Stub::start(vec![reply]).await;
+    let creator = gemini_test_creator(&stub.url);
+    let grounded = creator
+        .ground("  보라색 고양이  ", deadline())
+        .await
+        .expect("passthrough ground");
+    assert_eq!(grounded.as_str(), "보라색 고양이");
+    assert!(stub.captured().is_empty());
+
+    let image = creator
+        .generate(&grounded, "System rules.", deadline())
+        .await
+        .expect("generated");
+    assert_eq!(image.image.data, &b"hello"[..]);
+    assert_eq!(image.image.mime_type, "image/png");
+    let captured = stub.captured();
+    assert_eq!(captured.len(), 1);
+    assert_eq!(
+        captured[0].target,
+        "/v1beta/models/gemini-nano-banana-3:generateContent"
+    );
+    let body = captured[0].json();
+    assert_eq!(
+        body["tools"],
+        json!([{"googleSearch": {"searchTypes": {"webSearch": {}, "imageSearch": {}}}}])
+    );
+    assert_eq!(
+        body["generationConfig"]["imageConfig"],
+        json!({"imageSize": "2K"})
+    );
+}

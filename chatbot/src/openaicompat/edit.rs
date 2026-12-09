@@ -184,6 +184,7 @@ fn image_billing(details: Option<&Value>) -> Billing {
             image: Some(ImageUsage {
                 text_input,
                 image_input,
+                image_output: None,
             }),
             ..Billing::default()
         },

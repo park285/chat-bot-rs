@@ -13,7 +13,7 @@ use logging::LogLevel;
 use tempfile::TempDir;
 use workercontract::PROFILE_FILE_ENV;
 
-use super::{AdminRole, Config, Error, WebSearch};
+use super::{AdminRole, Config, Error, ImageProvider, WebSearch};
 
 const PROFILE: &str = include_str!("testdata/stack-worker-profile.json");
 const ADMIN_TOKEN: &str = "0123456789abcdef0123456789abcdef";
@@ -29,7 +29,7 @@ fn configs(path: &str) -> String {
     format!("{}/../configs/{path}", env!("CARGO_MANIFEST_DIR"))
 }
 
-const FIXED_VARS: [(&str, &str); 51] = [
+const FIXED_VARS: [(&str, &str); 52] = [
     ("LOG_LEVEL", "warn"),
     ("LOG_DIR", "test-logs"),
     ("LOG_FILE", "test.log"),
@@ -62,6 +62,7 @@ const FIXED_VARS: [(&str, &str); 51] = [
     ("IMAGE_QUOTA_EXEMPT_ROOM_IDS", "room-1,room-2"),
     ("IMAGE_QUOTA_EXEMPT_USER_IDS", "user-1,user-2"),
     ("OPENAI_API_KEY", "proxy-key"),
+    ("GEMINI_API_KEY", "gemini-fixture-key"),
     ("AI_MAX_IDLE_CONNS", "40"),
     ("AI_MAX_IDLE_CONNS_PER_HOST", "18"),
     ("AI_STREAM_TIMEOUT", "4m"),
@@ -328,8 +329,22 @@ fn log_and_timeout_defaults_apply_when_unset() {
 fn feature_defaults_apply_when_unset() {
     let config = defaults();
     assert_eq!(
-        (config.image.size.as_str(), config.image.edit_model.as_str()),
-        ("1024x1536", "gpt-image-2")
+        (
+            config.image.provider,
+            config.image.generation_model.as_str(),
+            config.image.edit_model.as_str(),
+            config.image.size.as_str(),
+            config.image.aspect_ratio.as_str(),
+            config.image.thinking_level.as_str(),
+        ),
+        (
+            ImageProvider::Gemini,
+            "gemini-nano-banana-3",
+            "gemini-nano-banana-3",
+            "2K",
+            "",
+            "medium",
+        )
     );
     assert_eq!(config.hangang.api_url, "https://api.hangang.life/");
     assert_eq!(
@@ -350,6 +365,25 @@ fn feature_defaults_apply_when_unset() {
     assert_eq!(
         config.state_db_path.to_str(),
         Some("/var/lib/chatbotrs/state/chatbot.db")
+    );
+}
+
+#[test]
+fn openai_draw_defaults_apply_when_selected() {
+    let openai_draw = Fixture::new().set("IMAGE_PROVIDER", "openai").config();
+    assert_eq!(
+        (
+            openai_draw.image.provider,
+            openai_draw.image.generation_model.as_str(),
+            openai_draw.image.edit_model.as_str(),
+            openai_draw.image.size.as_str(),
+        ),
+        (
+            ImageProvider::OpenAi,
+            "gpt-5.6-terra",
+            "gpt-image-2",
+            "1024x1536",
+        )
     );
 }
 

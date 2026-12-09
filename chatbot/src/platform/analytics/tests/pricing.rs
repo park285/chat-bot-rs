@@ -375,6 +375,7 @@ fn direct_image_cost_separates_text_and_image_input() {
     observation.billing.image = Some(ImageUsage {
         text_input: 100,
         image_input: 200,
+        image_output: None,
     });
     assert_eq!(
         observation.estimate(),
@@ -383,6 +384,102 @@ fn direct_image_cost_separates_text_and_image_input() {
     observation.billing.image = Some(ImageUsage {
         text_input: 101,
         image_input: 200,
+        image_output: None,
     });
     assert_eq!(observation.estimate(), unpriced("unpriced-image"));
+}
+
+#[test]
+fn nano_banana_3_cost_separates_text_and_image_output() {
+    let mut observation = observation(
+        Provider::GeminiApi,
+        "gemini-nano-banana-3",
+        "",
+        day(2026, Month::December, 8),
+    );
+    observation.operation = "image_generation".to_owned();
+    observation.usage = Usage {
+        reported: true,
+        input: 1000,
+        output: 2080,
+        cached_input: 0,
+        cache_write: 0,
+        reasoning_output: 300,
+    };
+    observation.billing.image = Some(ImageUsage {
+        text_input: 1000,
+        image_input: 0,
+        image_output: Some(1680),
+    });
+    assert_eq!(
+        observation.estimate(),
+        priced(54_900_000, true, "gemini-images-2026-12-08")
+    );
+    observation.search_requests = 2;
+    assert_eq!(
+        observation.estimate(),
+        priced(54_900_000, false, "gemini-images-2026-12-08")
+    );
+    let mut vertex = observation;
+    vertex.provider = Provider::Vertex;
+    vertex.region = "global".to_owned();
+    vertex.search_requests = 0;
+    assert_eq!(
+        vertex.estimate(),
+        priced(54_900_000, true, "gemini-images-2026-12-08")
+    );
+    vertex.billing.service_tier = "priority".to_owned();
+    assert_eq!(vertex.estimate(), unpriced("unpriced-image-tier"));
+}
+
+#[test]
+fn nano_banana_3_prices_zero_image_output_and_rejects_invalid_cases() {
+    let launch = day(2026, Month::December, 8);
+    let mut refused = observation(Provider::GeminiApi, "gemini-nano-banana-3", "", launch);
+    refused.usage = Usage {
+        reported: true,
+        input: 100,
+        output: 40,
+        cached_input: 0,
+        cache_write: 0,
+        reasoning_output: 40,
+    };
+    refused.billing.image = Some(ImageUsage {
+        text_input: 100,
+        image_input: 0,
+        image_output: Some(0),
+    });
+    assert_eq!(
+        refused.estimate(),
+        priced(450_000, true, "gemini-images-2026-12-08")
+    );
+
+    let mut pre_launch = observation(
+        Provider::GeminiApi,
+        "gemini-nano-banana-3",
+        "",
+        launch - SECOND_MS,
+    );
+    pre_launch.usage = refused.usage;
+    pre_launch.billing = refused.billing.clone();
+    assert_eq!(pre_launch.estimate(), unpriced("unpriced-image"));
+
+    let mut cached = refused.clone();
+    cached.usage.cached_input = 10;
+    assert_eq!(cached.estimate(), unpriced("unpriced-image"));
+
+    let mut over_output = refused.clone();
+    over_output.billing.image = Some(ImageUsage {
+        text_input: 100,
+        image_input: 0,
+        image_output: Some(41),
+    });
+    assert_eq!(over_output.estimate(), unpriced("unpriced-image"));
+
+    refused.billing.image = Some(ImageUsage {
+        text_input: 100,
+        image_input: 0,
+        image_output: None,
+    });
+    assert_eq!(refused.estimate(), unpriced("unpriced-image"));
 }

@@ -160,7 +160,7 @@ state_db=/work/state/chatbotrs-state.db
 state_sql() { podman exec "$sandbox" /work/chatbot-tools wire state-sql "$state_db" "$1"; }
 bot_env=(--workdir /work -e STACK_WORKER_PROFILE_FILE=/work/profile.json -e "STATE_DB_PATH=$state_db" -e LOG_DIR=/tmp/bot-logs -e VALKEY_URL=rediss://127.0.0.1:6379/0 -e VALKEY_TLS_CA_FILE=/work/cert.pem
   -e VALKEY_USERNAME=chatbotrs-cache -e VALKEY_PASSWORD_FILE=/work/valkey-cache-password
-  -e CHAT_PROVIDER=openai -e CHAT_MODEL=gpt-5.6-terra
+  -e CHAT_PROVIDER=openai -e CHAT_MODEL=gpt-5.6-terra -e IMAGE_PROVIDER=openai
   -e "OPENAI_API_KEY=$(openssl rand -hex 20)" -e SSL_CERT_FILE=/work/cert.pem -e WEB_SEARCH_MODE=disabled -e IRIS_BASE_URL=https://127.0.0.1:3001
   -e IRIS_TRANSPORT=h3 -e IRIS_H3_CA_FILE=/work/cert.pem -e "IRIS_WEBHOOK_TOKEN=$sign" -e "IRIS_BOT_TOKEN=$(openssl rand -hex 32)"
   -e CHATBOTRS_H3_ADDR=127.0.0.1:31001 -e CHATBOTRS_H3_CERT_FILE=/work/cert.pem -e CHATBOTRS_H3_KEY_FILE=/work/key.pem

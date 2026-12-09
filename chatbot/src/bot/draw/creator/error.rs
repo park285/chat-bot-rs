@@ -1,6 +1,6 @@
 use thiserror::Error;
 
-use crate::openaicompat;
+use crate::{openaicompat, vertexai};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum CreatorError {
@@ -8,6 +8,29 @@ pub enum CreatorError {
     ImageGenerationUnsupported,
     #[error("grounding client does not support web search")]
     WebSearchUnsupported,
+}
+
+#[derive(Debug, Error)]
+pub enum ProviderFailure {
+    #[error(transparent)]
+    OpenAi(#[from] openaicompat::Error),
+    #[error(transparent)]
+    Gemini(#[from] vertexai::ImageError),
+}
+
+impl ProviderFailure {
+    pub const fn never_sent(&self) -> bool {
+        match self {
+            Self::OpenAi(error) => matches!(
+                error,
+                openaicompat::Error::BreakerOpen
+                    | openaicompat::Error::InvalidRequest(_)
+                    | openaicompat::Error::Unsupported(_)
+                    | openaicompat::Error::Instructions(_)
+            ),
+            Self::Gemini(error) => error.never_sent(),
+        }
+    }
 }
 
 #[derive(Debug, Error)]
@@ -19,7 +42,7 @@ pub enum CreateError {
     #[error("generated image has {0} bytes")]
     TooLarge(usize),
     #[error("image provider failed")]
-    Provider(#[source] openaicompat::Error),
+    Provider(#[source] ProviderFailure),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]

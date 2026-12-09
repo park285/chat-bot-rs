@@ -6,12 +6,13 @@
 
 ## 미출시
 
+## r1.0.36 - 2026-12-09
+
+- **Nano Banana 3(`gemini-nano-banana-3`) 이미지 생성·편집 지원 및 기본 백엔드 전환:** `IMAGE_PROVIDER`(`gemini`|`vertex`|`openai`, 기본 `gemini`), `IMAGE_GENERATION_SIZE`(기본 `2K`), `IMAGE_GENERATION_ASPECT_RATIO`(기본 비움), `IMAGE_GENERATION_THINKING_LEVEL`(기본 `medium`)을 추가하고 Gemini/Vertex `:generateContent` 기반 단일 호출 이미지 생성(내장 Google 웹+이미지 검색 그라운딩)과 인라인 이미지 편집(`image/png`·`image/jpeg`·`image/webp` 전송 전 정규화 및 환불 계약)을 구현했습니다. 기존 OpenAI 2단계 그라운딩·편집 백엔드(`IMAGE_PROVIDER=openai`)와 일일 이미지 할당량·`draw_operations` 원장 정산 계약은 그대로 유지하며, 공급자별 모델 계열 검증(`gemini-*` vs OpenAI)·비스트리밍 헤더 타임아웃(`deadline` 맞춤)·`GOOGLE_SEARCH_IMAGE` 검색 호출 집계·`gemini-nano-banana-3` 토큰 단가(`gemini-images-2026-12-08`, `image_output == 0` 포함)를 적용했습니다. Fallback delta: none.
 - **공유 라이브러리 버전 상향:** `iris-client-rs` 0.3.1(웹훅 서명 검증과 서명 헤더 복사 축소), `iris-shared-logging` 0.2.2(로그 필드 병합 복사 축소), `iris-shared-httputil` 0.2.1(aws-lc-rs 상수 시간 비교)로 올리고, crates.io에서 yank된 serde·serde_core·serde_derive 1.0.229를 1.0.230으로 올렸습니다. Fallback delta: none.
 - **상태 DB 쓰기 트랜잭션의 SQL 컴파일 재사용:** `storage/statedb.rs`의 `Tx::execute`·`Tx::query_row`가 연결의 prepared statement cache를 거치도록 해, 웹훅 nonce 기록·inbox 수락·claim·settle을 비롯한 쓰기 SQL을 호출마다 다시 컴파일하지 않습니다. 정적 SQL이 약 200개라 기본 캐시 용량 16에서는 LRU가 계속 밀려나 오히려 느려지므로(실측), 쓰기 연결의 캐시 용량을 256으로 잡습니다. 실제 스키마에서 웹훅 경로 SQL 6개를 실행하는 데 드는 CPU가 246~312µs에서 92~103µs로 줄었습니다(트랜잭션 롤백, fsync 제외 마이크로벤치). 이미지 답장의 `client_request_id` 계산에서 hex 다이제스트의 공백 정규화 단계를 뺐고 값은 같습니다. Fallback delta: none.
 - **웹훅 수락의 본문 복사와 메시지 복제 제거:** inbox 수락이 `iris-client`가 넘긴 본문 `Bytes`를 그대로 TEXT로 바인딩해 본문 전체를 `String`으로 복사하지 않습니다. UTF-8 검사와 거절 결과는 같습니다. 멘션 recorder는 `AdmissionRecorder::prepare_admission`이 쓰기 잠금 밖에서 입력을 미리 만들고 같은 트랜잭션에서 기록하므로, 수락마다 하던 `Message` 전체 복제가 없어지고 단일 writer를 쥔 시간도 줄어듭니다. 멘션 기능이 꺼져 있으면 준비 단계도 건너뜁니다. prompt guard 평가 이벤트는 정책 다이제스트를 복제하지 않고 `Arc<str>`로 공유합니다(재지 않음). Fallback delta: none.
-
 - **Go lint 규칙 제거:** Go 퇴역에 따라 메타에서 동기화하던 ast-grep 규칙 `.ast-grep/rules/no-real-sleep-in-go-tests.yml`을 지웠습니다. Fallback delta: none.
-
 - **문서의 Go 시절 참조 정리:** 로그 롤링 정책은 shared-rs `logging`(`iris-shared-logging`, crates.io 버전 고정)을, webhook inbox runbook은 `iris_client::webhook::decode_message`와 `manual_review_inbox.sql`을 기준으로 다시 썼습니다. Fallback delta: none.
 
 ## r1.0.35 - 2026-12-08
@@ -21,8 +22,3 @@
 ## r1.0.34 - 2026-12-08
 
 - **릴리즈 버전 범프:** `r1.0.33` 이후 추가 코드 변경 없이 요청에 따라 버전 번호를 `1.0.34`로 올렸습니다. Fallback delta: none.
-
-## r1.0.33 - 2026-12-07
-
-- **이모티콘(`!팩콘`) SQLite 상태 DB 편입 및 핫 패스 최적화:** 호스트 파일 경로(`EMOTICON_DIR`, `/app/state/emoticons`) 의존성과 `EMOTICON_WORK` 오프로드 스레드 풀을 제거하고, `0005_emoticon_packs.sql` 마이그레이션(`STRICT, WITHOUT ROWID` 메타데이터 테이블 + 콘텐츠 주소 지정 `emoticon_blobs` + `idx_emoticon_items_blob`)으로 이모티콘 데이터를 `chatbotrs-state.db`에 일원화했습니다. 적재 시 사전 트랜스코딩(`transcode::smaller`, APNG `acTL` 보존)으로 정본 127장 용량을 15MB → 3.89MB로 절감하고, zero-`unsafe` O(1) SIEVE 캐시·`AtomicU64` 리비전 확인·단일 읽기 스냅샷(`unchecked_transaction`)·취소 안전 Async SingleFlight·사전 포맷팅 캐시·라이브 동기화 중 `MissingBlob` 자동 리로드 재시도를 적용했습니다. `chat-bot sync-emoticons` 서브커맨드와 `chatbotrs-redeploy.sh --emoticons-dir`(심볼릭 링크·비일반 파일 사전 차단, `cp -RP`, 최소 권한, 시그널 정리 트랩)을 추가했습니다. Fallback delta: none.
-- **크레이트 의존성(`iris-shared-h3`·`iris-shared-healthprobe`·`iris-client-rs` `0.3.0`, `iris-shared-logging` `0.2.1`, `serde_json` 보안 패치) 동기화 및 적대적 리뷰 결함 수정:** `claim_inbox.sql`에 `AND status = 'pending'` 방어 조건을 추가하고, `bot/quota/tests/properties.rs`를 독립 오라클·전체 `draw_operations` 행 대조(`48`케이스)·CA 픽스처(`startup.rs`/`startup.jsonl`)로 강화했으며, `DrawQuota`(`seal.sha256`, `COVERAGE.md`, `mutations/DoubleRefund.cfg`)와 `WebhookInbox{,Recovery}` 설명 및 검증 자산(`verify-tools.sh`)을 동기화했습니다. Fallback delta: none.

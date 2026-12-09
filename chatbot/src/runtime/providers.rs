@@ -44,7 +44,7 @@ pub(super) async fn check(
     endpoints: &Endpoints<'_>,
     credentials: Option<PathBuf>,
 ) -> Result<(), String> {
-    if matches!(config.chat.provider, ChatProvider::Vertex) {
+    if config.requires_vertex_credentials() {
         vertex_credentials(credentials).map_err(|error| {
             format!(
                 "Vertex AI credentials are not usable: {}",

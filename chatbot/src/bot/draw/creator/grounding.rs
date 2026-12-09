@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::time::Instant;
 
-use super::{BriefError, Creator, GroundingError};
+use super::{Backend, BriefError, Creator, GroundingError};
 use crate::ai::{CompletionRequest, Message, ResponseFormat, Role, WebSearch};
 use crate::openaicompat::Error;
 use crate::platform::jsonstrict::{self, JsonObject};
@@ -22,6 +22,10 @@ const UNCERTAINTY: &str = "uncertainty";
 pub struct Grounded(String);
 
 impl Grounded {
+    pub fn passthrough(prompt: &str) -> Self {
+        Self(prompt.trim().to_owned())
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -41,6 +45,9 @@ impl Creator {
         prompt: &str,
         deadline: Instant,
     ) -> Result<Grounded, GroundingError> {
+        let Backend::OpenAi { grounding, .. } = &self.backend else {
+            return Ok(Grounded::passthrough(prompt));
+        };
         let deadline = deadline.min(Instant::now() + self.settings.grounding_timeout);
         let request = CompletionRequest {
             messages: vec![
@@ -53,8 +60,7 @@ impl Creator {
             response_format: Some(response_format()),
             ..CompletionRequest::default()
         };
-        let result = self
-            .grounding
+        let result = grounding
             .complete(&request, deadline)
             .await
             .map_err(|error| request_failure(&error))?;
