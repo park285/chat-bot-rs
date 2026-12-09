@@ -4,6 +4,8 @@
 
 동기화 커밋: d55af9de00b89e343aff9a322c0984c7a96b6023
 
+`seal.sha256`이 모델·설정과 아래 대응표의 구현 파일과 고정 의존성 버전을 봉인한다. 봉인한 파일이 바뀌면 `verify-tools.sh formal`이 실패하므로, 대응을 다시 확인한 뒤 `formal --update-seal`로 갱신한다.
+
 검사 대상은 `chatbot/src/storage/webhook_inbox/queries/`의 inbox SQL과 `chatbot/src/storage/webhook_inbox`·`chatbot/src/inbox`의 정산·복구 경로다. `claim_inbox.sql`에는 `AND status = 'pending'` 방어 조건이 있다. 검토한 코드는 main `d55af9de0` 트리의 Rust 구현과 고정 의존성 `iris-shared-sqlitedb` 0.2.0, `iris-client-rs` 0.3.1(crates.io, `Cargo.lock`)이다. 수락과 HTTP 응답은 `../WebhookInbox/`가, draw 원장 내부(과금, 공급자 호출 1회)는 `../DrawQuota/`가 검사한다. 이 모델은 draw 원장의 상태를 증거 값으로만 쓴다.
 
 ## 실행
@@ -47,7 +49,9 @@ SQL의 기준 경로는 `chatbot/src/storage/webhook_inbox/queries/`, Rust 파�
 
 ## 검출력 확인
 
-아래 변이는 저장소 밖 사본에 하나씩 넣었다. 변이 없는 원본은 위 결과대로 통과했다. Rust 코드로 대응을 다시 쓴 뒤(2026-12-04) 다섯 변이를 다시 넣어 모두 같은 깊이에서 종료 12와 해당 불변식 위반을 확인했다. r1.0.26 동기화(2026-12-05)에서 다섯 변이를 다시 넣어 모두 표와 같은 깊이에서 종료 12와 해당 불변식 위반을 확인했다. main `d55af9de0` 동기화(2026-12-09)에서도 다섯 변이를 다시 넣어 모두 표와 같은 깊이에서 종료 12와 해당 불변식 위반을 확인했다. 선두 집합 변이는 `Claim`의 선두 조건만 바꾸고 불변식의 `PartitionHead`는 그대로 둔다.
+다음 변이는 `CONSTANT Mutation`과 `mutations/*.cfg`로 저장소 안에 두어 `verify-tools.sh formal`이 매번 실행하며, 각각 종료 12와 표시한 불변식 위반을 기대한다: `HeadPendingOnly`(선두 집합을 `pending` 행만으로 계산 → `ClaimFollowsPartitionOrder`), `ReleaseWithoutToken`(`release_inbox_at.sql`의 토큰 확인 생략 → `LiveClaimKeepsRow`), `RecoverLiveLease`(`select_expired_inbox.sql`의 lease 확인 생략 → `LiveClaimKeepsRow`). 변이 설정은 대상 불변식만 검사하고, 기본 설정은 `Mutation = "None"`이라 상태 공간이 그대로다.
+
+아래 표의 변이는 저장소 밖 사본에 하나씩 넣어 확인했다. 그중 위 문단에 적은 변이만 `mutations/*.cfg`로 저장소 안에서 자동 실행된다. 변이 없는 원본은 위 결과대로 통과했다. Rust 코드로 대응을 다시 쓴 뒤(2026-12-04) 다섯 변이를 다시 넣어 모두 같은 깊이에서 종료 12와 해당 불변식 위반을 확인했다. r1.0.26 동기화(2026-12-05)에서 다섯 변이를 다시 넣어 모두 표와 같은 깊이에서 종료 12와 해당 불변식 위반을 확인했다. main `d55af9de0` 동기화(2026-12-09)에서도 다섯 변이를 다시 넣어 모두 표와 같은 깊이에서 종료 12와 해당 불변식 위반을 확인했다. 선두 집합 변이는 `Claim`의 선두 조건만 바꾸고 불변식의 `PartitionHead`는 그대로 둔다.
 
 | 규칙 | 망가뜨린 경계 | 관찰한 결과 |
 |---|---|---|

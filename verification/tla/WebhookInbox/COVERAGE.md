@@ -4,6 +4,8 @@
 
 동기화 커밋: d55af9de00b89e343aff9a322c0984c7a96b6023
 
+`seal.sha256`이 모델·설정과 아래 대응표의 구현 파일과 고정 의존성 버전을 봉인한다. 봉인한 파일이 바뀌면 `verify-tools.sh formal`이 실패하므로, 대응을 다시 확인한 뒤 `formal --update-seal`로 갱신한다.
+
 검사 대상은 두 가지다. 하나는 `shared-rs`의 `sqlitedb` 단일 writer와 `chatbot/src/storage/webhook_inbox/queries/`의 inbox SQL이고, 다른 하나는 `iris-client-rs` 저장소의 Rust `iris-client` webhook 처리기다. inbox SQL은 `chatbot/src/storage/webhook_inbox/queries/`에 있고, `claim_inbox.sql`에는 `AND status = 'pending'` 방어 조건이 있다. 검토한 코드는 main `d55af9de0` 트리의 Rust 구현과 고정 의존성 `iris-shared-sqlitedb` 0.2.0, `iris-client-rs` 0.3.1(crates.io, `Cargo.lock`)이다. 실행 파티션은 `README.md`의 Durable webhook admission 절과 `docs/current/runbooks/webhook-inbox.md`가 정의한다.
 
 상태 DB는 `chatbot/src/storage/statedb/migrations/0003_rename_scope_chatbotrs.sql`이 한 트랜잭션에서 다시 만든 `iris_webhook_inbox`(`id INTEGER PRIMARY KEY AUTOINCREMENT`, `CHECK (scope = 'chatbotrs')`, `UNIQUE (scope, message_id)`; 기존 `id`와 `sqlite_sequence` 최댓값을 보존한다)와 `0001_baseline.sql`의 `chatbot_webhook_inbox_metadata`를 쓴다. 쓰기는 모두 `chatbot/src/storage/statedb.rs`의 `StateDb::write`를 거쳐 `sqlitedb`의 단일 writer 연결에서 `BEGIN IMMEDIATE` 트랜잭션(`writer.rs`의 `TransactionBehavior::Immediate`)으로 실행된다. writer gate는 한 번에 한 보유자만 들인다. 그래서 수락 트랜잭션이 열려 있는 동안에는 다른 수락, claim, 성공 정산이 실행되지 않는다. 모델은 이를 `HoldingWriter = {}` 가드로 나타낸다. 마이그레이션 러너와 nonce 구현은 이 모델로 검증하지 않았다.
@@ -63,7 +65,9 @@ HTTP 상태는 서버의 `WriteHeader` 호출이지, 발신자가 응답을 읽�
 
 ## 검출력 확인
 
-아래 변이는 모두 저장소 밖 사본에서 SQLite 기준 모델에 하나씩 넣어 확인했다. 변이를 넣지 않은 사본은 다시 통과했다(29,599개 생성, 종료 0). Rust 코드로 대응을 다시 쓴 뒤(2026-12-04) 네 변이를 다시 넣어 모두 같은 깊이에서 종료 12와 해당 불변식 위반을 확인했다. r1.0.26 동기화(2026-12-05)에서 네 변이를 다시 넣어 모두 표와 같은 깊이에서 종료 12와 해당 불변식 위반을 확인했다. main `d55af9de0` 동기화(2026-12-09)에서도 네 변이를 다시 넣어 모두 표와 같은 깊이에서 종료 12와 해당 불변식 위반을 확인했다.
+다음 변이는 `CONSTANT Mutation`과 `mutations/*.cfg`로 저장소 안에 두어 `verify-tools.sh formal`이 매번 실행하며, 각각 종료 12와 표시한 불변식 위반을 기대한다: `RollbackAccepts` → `AcknowledgedIsDurable`, `CommitWithoutMetadata` → `VisibleRowsHaveMetadata`, `DuplicateUnavailable` → `AdmissionResponseMatchesResult`, `OrderByInsertedAt` → `OneProcessingPerPartition`. 변이 설정은 대상 불변식만 검사하고, 기본 설정은 `Mutation = "None"`이라 상태 공간이 그대로다.
+
+아래 표의 변이는 모두 저장소 밖 사본에서 SQLite 기준 모델에 하나씩 넣어 확인했다. 그중 위 문단에 적은 변이만 `mutations/*.cfg`로 저장소 안에서 자동 실행된다. 변이를 넣지 않은 사본은 다시 통과했다(29,599개 생성, 종료 0). Rust 코드로 대응을 다시 쓴 뒤(2026-12-04) 네 변이를 다시 넣어 모두 같은 깊이에서 종료 12와 해당 불변식 위반을 확인했다. r1.0.26 동기화(2026-12-05)에서 네 변이를 다시 넣어 모두 표와 같은 깊이에서 종료 12와 해당 불변식 위반을 확인했다. main `d55af9de0` 동기화(2026-12-09)에서도 네 변이를 다시 넣어 모두 표와 같은 깊이에서 종료 12와 해당 불변식 위반을 확인했다.
 
 | 규칙 | 망가뜨린 경계 | 관찰한 결과 |
 |---|---|---|
