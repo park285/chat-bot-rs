@@ -39,11 +39,11 @@ SQL의 기준 경로는 `chatbot/src/storage/webhook_inbox/queries/`, Rust 파�
 | `RecoverExpired` | `inbox/maintain.rs` → `storage/webhook_inbox/recovery.rs:Repository::recover_expired_claims` → `reconcile`이 한 트랜잭션에서 `select_expired_inbox.sql`, `bot/quota/reconciler.rs:InboxDrawReconciler::reconcile_inbox_draws`(`read_inbox_draws.sql`, 만료분 `expire_draws`; draw claim이 살아 있으면 blocked로 제외), `classify_inbox.sql`, `apply_inbox_recovery.sql`(같은 토큰·`lease_until`·`attempts`일 때만), 메타데이터 기록을 실행한다. 판정은 `started` → `manual_review`, `done` → `completed`, 시도 한도 → `manual_review`, 그 밖 → `pending`이다. 적용 행이 하나라도 어긋나면 draw·quota·메타데이터 변경까지 함께 되돌린다. |
 | `SweepStalePending` | `inbox/maintain.rs` → `recovery.rs:Repository::mark_stale_before` → `select_stale_inbox.sql`(큐 최대 대기보다 오래된 `pending`) → `reconcile`(stale)이다. `started`면 `manual_review`, 그 밖은 `completed`(`inbox age exceeded`)다. 나이는 추상화해 언제든 정리될 수 있게 둔다. |
 
-## Rust 이식에서 달라진 점
+## 모델과 구현의 차이
 
-- 디코드 실패는 claim과 같은 트랜잭션 안에서 `manual_review`로 보낸다(`store.rs:claim`). Go는 claim 뒤 별도 `markDead` 트랜잭션이었고 오류가 나면 토큰을 반납했다. 디코드 전이가 실패하면 claim 전체가 되돌려져 행은 시도 수 그대로 `pending`에 남는다. 의도한 변경이며 "동작 하나가 트랜잭션 하나"라는 모델 가정에 더 가깝다. 이 모델은 디코드 실패를 다루지 않는다.
+- 디코드 실패는 claim과 같은 트랜잭션 안에서 `manual_review`로 보낸다(`store.rs:claim`). 디코드 전이가 실패하면 claim 전체가 되돌려져 행은 시도 수 그대로 `pending`에 남는다. "동작 하나가 트랜잭션 하나"라는 모델 가정과 맞는다. 이 모델은 디코드 실패를 다루지 않는다.
 - claim future가 결과를 받기 전에 버려지면 `ReleaseGuard`가 `release_claim_token.sql`을 높은 우선순위로 실행하고, 커밋 결과가 불명이면 같은 토큰으로 반납한다(`storage/webhook_inbox.rs`). 반납이 실패하면 lease 회수가 처리한다. 모델 밖이다.
-- `config/workers.rs`는 프로필에 없는 worker를 0으로 더한다. Go는 프로필 항목을 바로 참조했다. lease 조건의 형식은 같다.
+- `config/workers.rs`는 프로필에 없는 worker를 0으로 더한다.
 
 ## 검출력 확인
 

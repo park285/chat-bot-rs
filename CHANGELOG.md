@@ -6,6 +6,9 @@
 
 ## 미출시
 
+- **지정 사용자 이름 runbook 정정:** 정적 비밀 원본·manifest 변경은 `chatbotrs-ops`가 준비하고 `stack-platform-ops`를 거쳐 실행한다고 고치고, 점검할 컨테이너 이름을 `chatbotrs-bot`으로 바로잡았습니다. Fallback delta: none.
+- **Go 퇴역 잔재 정리:** 메타에서 동기화하는 ast-grep 규칙 `.ast-grep/rules/no-comments.yml`에서 Go 블록(`no-comments-go`)을 지웠습니다. TLA+ `DrawQuota`·`WebhookInbox`·`WebhookInboxRecovery` 커버리지 문서의 Go 비교 절을 모델과 현재 구현의 차이로 다시 쓰고, 장기기억 퇴역 계약·이미지 quota runbook·feature map에서 Go 경로와 옛 서비스 이름을 지웠습니다. 배포 문서의 2026-10-23 Go 시절 배포·전용 CLIProxy 퇴역 기록과 날짜가 붙은 Go 시절 작업 문서·인계·리뷰 기록 6개를 지웠습니다(Git 이력에 남음). 시험이 읽지 않던 `cli.jsonl`의 Go 오류 문자열(`previous`) 156개를 지우고, provenance 시험 fixture의 출처를 `iris-client-rs`로 바꿨습니다. Fallback delta: none.
+
 ## r1.0.37 - 2026-12-09
 
 - **Nano Banana 3(`gemini-nano-banana-3`) 이미지 생성·편집 지원 및 기본 백엔드 전환:** `IMAGE_PROVIDER`(`gemini`|`vertex`|`openai`, 기본 `gemini`), `IMAGE_GENERATION_SIZE`(기본 `2K`), `IMAGE_GENERATION_ASPECT_RATIO`(기본 비움), `IMAGE_GENERATION_THINKING_LEVEL`(기본 `medium`)을 추가하고 Gemini/Vertex `:generateContent` 기반 단일 호출 이미지 생성(내장 Google 웹+이미지 검색 그라운딩)과 인라인 이미지 편집(`image/png`·`image/jpeg`·`image/webp` 전송 전 정규화 및 환불 계약)을 구현했습니다. 기존 OpenAI 2단계 그라운딩·편집 백엔드(`IMAGE_PROVIDER=openai`)와 일일 이미지 할당량·`draw_operations` 원장 정산 계약은 그대로 유지하며, 공급자별 모델 계열 검증(`gemini-*` vs OpenAI)·비스트리밍 헤더 타임아웃(`deadline` 맞춤)·`GOOGLE_SEARCH_IMAGE` 검색 호출 집계·`gemini-nano-banana-3` 토큰 단가(`gemini-images-2026-12-08`, `image_output == 0` 포함)를 적용했습니다. Fallback delta: none.

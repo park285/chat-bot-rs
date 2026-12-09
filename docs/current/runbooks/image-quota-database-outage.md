@@ -4,7 +4,7 @@
 (`ReserveDraw`)이 실패하면 image generation을 허용하지 않습니다. quota 사용량(`image_quota_usage`)과
 draw 원장(`draw_operations`)은 모두 상태 DB에 있습니다. `IMAGE_QUOTA_FAIL_OPEN`은 읽지 않는
 퇴역 설정입니다(fail-open 경로 삭제 08a61af12). 키가 있으면 시작을 막던 존재 기준 가드는 2026-10-06
-chatbotgo 운영 원천(stack-secrets master, kt032 `bot.env`·`common.env`, 운영 컨테이너 env)에서 키 0건을
+당시 운영 원천(stack-secrets master, kt032 `bot.env`·`common.env`, 운영 컨테이너 env)에서 키 0건을
 확인한 뒤 삭제했습니다.
 
 ## 진단

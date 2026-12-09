@@ -48,18 +48,18 @@ HTTP 상태는 서버의 `WriteHeader` 호출이지, 발신자가 응답을 읽�
 | `ClaimBatch` | `chatbot/src/inbox/consume.rs`의 poll → `webhook_inbox.rs:Repository::claim` → `store.rs:claim`이 writer 트랜잭션 하나에서 `claim_candidates.sql`과 후보별 `claim_inbox.sql`, 메타데이터 확인을 실행해 `processing`을 확정한다. 후보는 같은 `(scope, ordering_key)`의 `pending`·`processing` 중 `min(id)`인 선두가 `pending`이고 `available_at <= now`일 때만 허용된다. 만료된 lease는 자동으로 회수하지 않는다. 여러 키의 적격 선두 사이에서만 `(available_at, created_at, id)` 순서로 한도를 적용한다. 이 모델은 키 하나만 다룬다. 한 행이라도 실패하면 배치 전체가 rollback된다. |
 | `MarkSucceeded` | `chatbot/src/inbox/settle.rs` → `webhook_inbox/settle.rs:Repository::settle` → `store.rs:transition`이다. 자식 작업에 일을 넘긴 행은 `inbox/item.rs:run`이 `settlements` 추적기에 띄운 task에서 자식 결과를 기다린 뒤 같은 정산을 부른다. 한 트랜잭션에서 `complete_inbox.sql`, 적용 행 수 확인(`fenced`), `update_retry_errors.sql`을 실행하고 COMMIT한다. `complete_inbox.sql`이 살아 있는 토큰으로 성공한 정산만 그린다. 정산 쓰기는 `Priority::High`라 대기 중인 일반 쓰기보다 먼저 writer를 얻는다(`gate.rs`의 높은 우선순위 대기열). writer는 여전히 하나이고 대기 순서만 바뀐다. 모델의 `HoldingWriter = {}` 가드는 writer가 빌 때 어느 동작이든 고를 수 있으므로 이 순서도 이미 탐색 범위 안에 있다. |
 
-## Rust 이식에서 달라진 점
+## 모델과 구현의 차이
 
-Go 구현과 비교해 아래가 달라졌다. 모두 모델의 동작 안에 들어가거나 모델 범위 밖이며, 모델을 고치지 않았다.
+아래 구현 동작은 모두 모델의 동작 안에 들어가거나 모델 범위 밖이며, 모델을 고치지 않았다.
 
-- 수락 전에 본문이 UTF-8이 아니면 `AdmissionResult::Rejected`로 트랜잭션 없이 503을 돌려준다(`webhook_inbox.rs:admission_row`, 테스트 `store_rejection_is_counted_as_rejected`). 행이 생기지 않는 실패 응답이라 `Rollback` 뒤 503과 같은 결과다. 의도한 변경이다.
-- 마감을 넘긴 쓰기는 커밋하지 않고 되돌린다(`WriteError::Expired`, 테스트 `expired_admission_deadline_writes_nothing`). `Rollback`의 실패 분기에 해당한다. 의도한 변경이다.
-- 디코드할 수 없는 본문은 claim과 같은 트랜잭션 안에서 `manual_review`로 보낸다(`store.rs:claim`, 테스트 `undecodable_payload_is_dead_lettered_inside_the_claim`). Go는 claim 뒤 별도 트랜잭션이었다. 이 모델은 디코드 실패를 다루지 않는다.
+- 수락 전에 본문이 UTF-8이 아니면 `AdmissionResult::Rejected`로 트랜잭션 없이 503을 돌려준다(`webhook_inbox.rs:admission_row`, 테스트 `store_rejection_is_counted_as_rejected`). 행이 생기지 않는 실패 응답이라 `Rollback` 뒤 503과 같은 결과다.
+- 마감을 넘긴 쓰기는 커밋하지 않고 되돌린다(`WriteError::Expired`, 테스트 `expired_admission_deadline_writes_nothing`). `Rollback`의 실패 분기에 해당한다.
+- 디코드할 수 없는 본문은 claim과 같은 트랜잭션 안에서 `manual_review`로 보낸다(`store.rs:claim`, 테스트 `undecodable_payload_is_dead_lettered_inside_the_claim`). 이 모델은 디코드 실패를 다루지 않는다.
 - claim 결과를 받기 전에 future가 버려지거나 커밋 결과가 불명이면 `release_claim_token.sql`로 토큰을 반납한다(`webhook_inbox.rs`의 `ReleaseGuard`, `ClaimUnknown`). 이 모델 밖이다.
 
-## 과거 반례: `shared-go/postgres` v1.0.3 채택으로 닫힘
+## 선두 선택 규칙
 
-`v1.0.2`에서는 늦게 커밋한 B의 수락 시각이 A보다 이르면, A가 처리 중이어도 B가 선두가 됐다. `v1.0.3`부터 선두를 수락 순번(`id`)으로 고른다. SQLite 구현도 같은 `min(id)` 규칙을 쓴다. 시계 범위와 불변식은 바꾸지 않고 이 검사를 기본 설정에 두었다.
+선두는 수락 시각이 아니라 수락 순번(`id`)이 가장 작은 행이다(`min(id)`). 시각으로 고르면 늦게 커밋한 B의 수락 시각이 A보다 이를 때 A가 처리 중이어도 B가 선두가 된다(아래 `OneProcessingPerPartition` 변이). 모델은 시계 범위와 불변식을 그대로 두고 이 경우를 기본 설정에서 검사한다.
 
 ## 검출력 확인
 

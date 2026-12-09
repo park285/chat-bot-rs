@@ -44,12 +44,12 @@ TLC_WORKERS=2 bash scripts/ci/verify-tools.sh tlc verification/tla/DrawQuota/Dra
 | `NextDay` | KST 날짜가 바뀐다. |
 | `PruneUsage` | `quota/retention.rs:prune_usage_before` → `prune_usage_before.sql`이다. 과금된 활성 draw(`charged`이고 `reserved`, `provider_started`, `outcome_unknown`)가 가리키지 않는 과거 날짜 행만 지운다. 모델은 오늘보다 이른 모든 날짜를 허용하므로 실제 보존 기간(`AI_USAGE_RETENTION_DAYS`, 기본 30, 최소 7)보다 넓다. |
 
-## Rust 이식에서 달라진 점
+## 모델과 구현의 차이
 
-- **시작 실패:** Go는 `StartDraw`의 모든 오류를 `outcome_unknown`으로 정산했다. Rust는 커밋 결과 불명만 `outcome_unknown`이고, 시작 전이가 커밋되지 않은 실패는 `released`와 환불이다. 공급자를 부르지 않았으므로 의도한 변경으로 분류한다. 모델의 `Start` 실패 분기(`outcome_unknown`)는 이제 Go 동작만 나타내고, Rust의 결과는 같은 상태에서 가능한 `SkipStart` → `Finish`(`released`) 경로와 같다. 모델은 이 경로를 이미 탐색하므로 고치지 않았다. 이 분기를 직접 검사하는 Rust 테스트는 없다.
-- **grounding 순서:** Go는 `StartDraw` 뒤 생성 안에서 grounding을 했고 실패를 `outcome_unknown`으로 정산했다. Rust는 시작 전에 grounding을 하고 실패하면 `released`와 환불이다(`grounding_failures_are_refunded`, `interruptions_before_the_provider_call_are_refunded`). `SkipStart`에 해당한다. Gemini/Vertex 백엔드는 grounding 없이 프롬프트를 그대로 넘기므로(`Grounded::passthrough`) 이 실패 분기는 OpenAI 백엔드에만 있다.
-- **보내지 않은 공급자 오류:** Rust는 공급자에 닿지 않은 오류(OpenAI의 차단기 열림·잘못된 요청·미지원·지시문 오류, Gemini/Vertex의 요청 빌드·토큰 획득·모델 파라미터 오류)를 `provider_started` → `released`로 정산하고 환불한다. Go는 `outcome_unknown`으로 과금을 유지했다. 2026-12-05 사용자 결정으로 바꿨고, `errors_raised_before_the_provider_call_are_refunded`(잘못된 편집 이미지 형식)가 검사한다. 환불된 draw는 재전달 때 다시 회수될 수 있으므로 `SingleProviderCall`이 공급자 호출만 센다.
-- **발송 뒤 시간 초과:** Go는 결과가 비어 있고 공급자를 시도했으면 `outcome_unknown`이었다. Rust는 발송 성공을 먼저 기록해 `handoff_completed`로 정산한다(`delivered_images_settle_as_handled_after_a_timeout`). `SendImage` 성공 경로에 해당한다.
+- **시작 실패:** 커밋 결과 불명만 `outcome_unknown`이고, 시작 전이가 커밋되지 않은 실패는 공급자를 부르지 않았으므로 `released`와 환불이다. 모델의 `Start` 실패 분기(`outcome_unknown`)에 대응하는 구현 경로는 없고, 구현의 결과는 같은 상태에서 가능한 `SkipStart` → `Finish`(`released`) 경로와 같다. 모델은 이 경로를 이미 탐색하므로 고치지 않았다. 이 분기를 직접 검사하는 Rust 테스트는 없다.
+- **grounding 순서:** 시작 전에 grounding을 하고 실패하면 `released`와 환불이다(`grounding_failures_are_refunded`, `interruptions_before_the_provider_call_are_refunded`). `SkipStart`에 해당한다. Gemini/Vertex 백엔드는 grounding 없이 프롬프트를 그대로 넘기므로(`Grounded::passthrough`) 이 실패 분기는 OpenAI 백엔드에만 있다.
+- **보내지 않은 공급자 오류:** 공급자에 닿지 않은 오류(OpenAI의 차단기 열림·잘못된 요청·미지원·지시문 오류, Gemini/Vertex의 요청 빌드·토큰 획득·모델 파라미터 오류)는 `provider_started` → `released`로 정산하고 환불한다(2026-12-05 사용자 결정). `errors_raised_before_the_provider_call_are_refunded`(잘못된 편집 이미지 형식)가 검사한다. 환불된 draw는 재전달 때 다시 회수될 수 있으므로 `SingleProviderCall`이 공급자 호출만 센다.
+- **발송 뒤 시간 초과:** 발송 성공을 먼저 기록하므로 시간 초과 뒤에도 `handoff_completed`로 정산한다(`delivered_images_settle_as_handled_after_a_timeout`). `SendImage` 성공 경로에 해당한다.
 - **inbox 복구 연결:** 운영 조립 `runtime/production.rs:core`가 `Core.reconciler`에 `InboxDrawReconciler`를 넣는다. `runtime/serve.rs:launch`가 이를 `Parts.reconciler`로 넘기고, `app/assemble.rs`가 inbox `Repository::new`에 주입해 `recover_expired_claims`가 부른다.
 
 ## 검출력 확인
