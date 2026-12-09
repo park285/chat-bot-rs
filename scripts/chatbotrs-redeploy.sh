@@ -286,7 +286,7 @@ if ! flock -n "$CHATBOTRS_DEPLOY_LOCK_FD"; then
   echo "[chatbotrs-redeploy] another redeploy owns the deployment state" >&2
   exit 1
 fi
-if [[ -e "$CHATBOTRS_STATE_DIR/state-cutover.pending" || -L "$CHATBOTRS_STATE_DIR/state-cutover.pending" ]]; then
+if [[ -e "$CHATBOTRS_STATE_DIR/fresh-install.pending" || -L "$CHATBOTRS_STATE_DIR/fresh-install.pending" ]]; then
   echo '[chatbotrs-redeploy] 미해결 상태 초기화입니다. 상태 DB와 writer 차단 상태를 확인하기 전에는 재시도하지 마십시오.' >&2
   exit 1
 fi
@@ -402,7 +402,7 @@ require_chatbotrs_writer_absent
 write_chatbotrs_state "${CURRENT_BOT_IMAGE_ID:-$CHATBOTRS_CANDIDATE_IMAGE_ID}"
 activate_chatbotrs_bot_interpolated_env "$CHATBOTRS_BOT_INTERPOLATED_ENV_FILE"
 
-if (( FRESH_INSTALL )) && ! complete_chatbotrs_state_cutover; then
+if (( FRESH_INSTALL )) && ! complete_chatbotrs_fresh_install; then
   echo '[chatbotrs-redeploy] SQLite 상태 초기화를 수용하지 않았습니다. writer를 열지 말고 차단 상태와 상태 DB를 확인하십시오.' >&2
   exit 1
 fi

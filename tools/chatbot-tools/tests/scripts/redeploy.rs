@@ -37,7 +37,7 @@ fn initializes_state_before_first_writer_start() {
         events.join("\n")
     );
     assert!(!flow.exists("bot-masked") && flow.state_db_exists());
-    assert!(absent(&flow.state_dir().join("state-cutover.pending")));
+    assert!(absent(&flow.state_dir().join("fresh-install.pending")));
 }
 
 #[test]
@@ -232,16 +232,16 @@ struct Disposition {
     masked: bool,
 }
 
-struct Cutover {
+struct FreshInstall {
     result: &'static str,
     fresh: bool,
     state: bool,
     expect: Disposition,
 }
 
-const fn cutover(result: &'static str, flags: [bool; 5]) -> Cutover {
+const fn fresh_install(result: &'static str, flags: [bool; 5]) -> FreshInstall {
     let [fresh, state, start, attempted, masked] = flags;
-    Cutover {
+    FreshInstall {
         result,
         fresh,
         state,
@@ -254,23 +254,23 @@ const fn cutover(result: &'static str, flags: [bool; 5]) -> Cutover {
 }
 
 #[test]
-fn state_cutover_disposition() {
+fn fresh_install_disposition() {
     let cases = [
-        cutover("", [false, false, false, false, true]),
-        cutover("", [false, true, true, false, false]),
-        cutover("", [true, false, true, true, false]),
-        cutover("", [true, true, false, false, false]),
-        cutover("missing-db", [true, false, false, true, true]),
-        cutover("failed", [true, false, false, true, true]),
-        cutover("unknown", [true, false, false, true, true]),
-        cutover("writer-returned", [true, false, false, true, true]),
+        fresh_install("", [false, false, false, false, true]),
+        fresh_install("", [false, true, true, false, false]),
+        fresh_install("", [true, false, true, true, false]),
+        fresh_install("", [true, true, false, false, false]),
+        fresh_install("missing-db", [true, false, false, true, true]),
+        fresh_install("failed", [true, false, false, true, true]),
+        fresh_install("unknown", [true, false, false, true, true]),
+        fresh_install("writer-returned", [true, false, false, true, true]),
     ];
     for case in cases {
-        run_cutover(&case);
+        run_fresh_install(&case);
     }
 }
 
-fn run_cutover(case: &Cutover) {
+fn run_fresh_install(case: &FreshInstall) {
     let flow = Flow::new();
     let args: &[&str] = if case.fresh {
         &[NO_BUILD, FRESH_INSTALL]
@@ -311,7 +311,7 @@ fn assert_followup(flow: &Flow, args: &[&str], env: &[&str], expect: Disposition
         );
     }
     if !expect.attempted {
-        assert!(absent(&flow.state_dir().join("state-cutover.pending")));
+        assert!(absent(&flow.state_dir().join("fresh-install.pending")));
     }
 }
 

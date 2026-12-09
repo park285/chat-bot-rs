@@ -44,12 +44,12 @@ run_chatbotrs_state_init() {
     esac
   done <"$conf" || return 1
   require_chatbotrs_writer_absent || return 1
-  record_chatbotrs_state_cutover_pending || return 1
+  record_chatbotrs_fresh_install_pending || return 1
   podman "${args[@]}" --entrypoint /app/chat-bot "$CHATBOTRS_CANDIDATE_IMAGE_ID" --fresh-install 2>/dev/null || return 1
 }
 
-record_chatbotrs_state_cutover_pending() {
-  local pending="$CHATBOTRS_STATE_DIR/state-cutover.pending"
+record_chatbotrs_fresh_install_pending() {
+  local pending="$CHATBOTRS_STATE_DIR/fresh-install.pending"
   (umask 077; set -o noclobber; printf '%s\n' "$CHATBOTRS_CANDIDATE_IMAGE_ID" fresh >"$pending") || return 1
   sync -f "$pending" && sync -f "$CHATBOTRS_STATE_DIR"
 }
@@ -61,7 +61,7 @@ chatbotrs_scoped_container_args() {
     --network "$2" --cap-drop=all --security-opt=no-new-privileges --memory=512m --pids-limit=256 --tmpfs '/tmp:size=64m,mode=1777,noexec,nosuid,nodev' --log-driver=none)
 }
 
-confirm_chatbotrs_cutover_hold() {
+confirm_chatbotrs_fresh_install_hold() {
   if require_chatbotrs_writer_absent; then return 0; fi
   if ! stop_chatbotrs_writer || ! require_chatbotrs_writer_absent; then
     echo '[chatbotrs-redeploy] writer 차단 상태를 확인할 수 없습니다. 호스트에서 즉시 확인하십시오.' >&2
@@ -69,17 +69,17 @@ confirm_chatbotrs_cutover_hold() {
   return 1
 }
 
-complete_chatbotrs_state_cutover() {
-  local pending="$CHATBOTRS_STATE_DIR/state-cutover.pending"
-  confirm_chatbotrs_cutover_hold || return 1
+complete_chatbotrs_fresh_install() {
+  local pending="$CHATBOTRS_STATE_DIR/fresh-install.pending"
+  confirm_chatbotrs_fresh_install_hold || return 1
   if ! run_chatbotrs_state_init; then
-    confirm_chatbotrs_cutover_hold || return 1
+    confirm_chatbotrs_fresh_install_hold || return 1
     if [[ -e $pending ]]; then
       echo '[chatbotrs-redeploy] SQLite 상태 초기화 결과를 확정하지 못했습니다. 상태 DB를 확인하기 전에는 재실행하지 마십시오.' >&2
     fi
     return 1
   fi
-  confirm_chatbotrs_cutover_hold && require_chatbotrs_state_db || return 1
+  confirm_chatbotrs_fresh_install_hold && require_chatbotrs_state_db || return 1
   rm -- "$pending" && sync -f "$CHATBOTRS_STATE_DIR"
 }
 
