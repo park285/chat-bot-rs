@@ -13,7 +13,6 @@ use crate::bot::quota::{self, DrawOperation};
 use crate::bot::types::{
     ChildJob, ExecutionLane, ImageDownloadResult, ImageReplyCommand, MessageContext,
 };
-use crate::openaicompat::Error;
 use crate::platform::observability::{DrawOutcome, Event};
 
 const DELIVERY_REQUEST: &str = "draw-result";
@@ -211,7 +210,7 @@ impl<R: Runtime> Controller<R> {
                 tracing::warn!(reason = "no_image_part", %room, "draw_generation_no_image");
                 Finish::failed(NO_IMAGE)
             }
-            CreateError::Provider(source) if never_sent(source) => {
+            CreateError::Provider(source) if source.never_sent() => {
                 tracing::error!(error = error as &(dyn std::error::Error + 'static), %room, "draw_generation_failed");
                 Finish::refunded()
             }
@@ -286,14 +285,4 @@ impl<R: Runtime> Controller<R> {
             tracing::warn!(room = %meta.room_id, "draw_session_finalize_failed");
         }
     }
-}
-
-const fn never_sent(error: &Error) -> bool {
-    matches!(
-        error,
-        Error::BreakerOpen
-            | Error::InvalidRequest(_)
-            | Error::Unsupported(_)
-            | Error::Instructions(_)
-    )
 }

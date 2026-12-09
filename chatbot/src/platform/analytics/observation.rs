@@ -93,9 +93,11 @@ impl Billing {
         let billable = self
             .billable_search_requests
             .is_none_or(|billable| (0..=search_requests).contains(&billable));
-        let image = self
-            .image
-            .is_none_or(|image| image.text_input >= 0 && image.image_input >= 0);
+        let image = self.image.is_none_or(|image| {
+            image.text_input >= 0
+                && image.image_input >= 0
+                && image.image_output.is_none_or(|output| output >= 0)
+        });
         billable && image && (self.service_tier.is_empty() || is_label(&self.service_tier))
     }
 }
@@ -104,6 +106,8 @@ impl Billing {
 pub struct ImageUsage {
     pub text_input: i64,
     pub image_input: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_output: Option<i64>,
 }
 
 #[derive(Clone, Debug)]

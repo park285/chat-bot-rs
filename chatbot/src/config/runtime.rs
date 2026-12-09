@@ -1,16 +1,21 @@
 #[cfg(test)]
 mod tests;
 
+use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use iris_client::TransportKind;
 
+use super::ai::Chat;
 use super::reader::Reader;
 use super::workers::Draw;
-use super::{Secret, at_least_one, failed, non_zero};
+use super::{ChatProvider, Secret, at_least_one, failed, non_zero};
 use crate::platform::weburl;
 
+pub const DEFAULT_GEMINI_IMAGE_MODEL: &str = "gemini-nano-banana-3";
+pub const DEFAULT_GEMINI_IMAGE_SIZE: &str = "2K";
+pub const DEFAULT_IMAGE_THINKING_LEVEL: &str = "medium";
 pub const DEFAULT_IMAGE_GENERATION_MODEL: &str = super::DEFAULT_CHAT_MODEL;
 pub const DEFAULT_IMAGE_EDIT_MODEL: &str = "gpt-image-2";
 pub const DEFAULT_IMAGE_GENERATION_SIZE: &str = "1024x1536";
@@ -20,6 +25,43 @@ const IMAGE_MIN_PIXELS: u64 = 655_360;
 const IMAGE_MAX_PIXELS: u64 = 8_294_400;
 const IMAGE_MAX_SIDE: u64 = 3_840;
 const IMAGE_MAX_RATIO: u64 = 3;
+const GEMINI_CUSTOM_MIN_PIXELS: u64 = 262_144;
+const GEMINI_CUSTOM_MAX_PIXELS: u64 = 4_194_304;
+const GEMINI_CUSTOM_MIN_SIDE: u64 = 16;
+const GEMINI_CUSTOM_MAX_SIDE: u64 = 4_096;
+const GEMINI_CUSTOM_MAX_RATIO: u64 = 8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageProvider {
+    Gemini,
+    Vertex,
+    OpenAi,
+}
+
+impl ImageProvider {
+    fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "gemini" => Some(Self::Gemini),
+            "vertex" => Some(Self::Vertex),
+            "openai" => Some(Self::OpenAi),
+            _ => None,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Gemini => "gemini",
+            Self::Vertex => "vertex",
+            Self::OpenAi => "openai",
+        }
+    }
+}
+
+impl fmt::Display for ImageProvider {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct H3Server {
@@ -125,9 +167,12 @@ pub struct ImageQuota {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Image {
+    pub provider: ImageProvider,
     pub generation_model: String,
     pub edit_model: String,
     pub size: String,
+    pub aspect_ratio: String,
+    pub thinking_level: String,
     pub quality: String,
     pub moderation: String,
     pub grounding_timeout: Duration,
@@ -140,18 +185,20 @@ pub struct Image {
 
 impl Image {
     pub(super) fn read(reader: &mut Reader<'_>) -> Self {
-        let quota = ImageQuota {
-            exempt_room_ids: reader.list("IMAGE_QUOTA_EXEMPT_ROOM_IDS"),
-            exempt_user_ids: reader.list("IMAGE_QUOTA_EXEMPT_USER_IDS"),
-            daily: reader.count("IMAGE_QUOTA_DAILY", 0),
-            disabled: reader.flag("IMAGE_QUOTA_DISABLED", false),
-        };
+        let provider = read_image_provider(reader);
+        let (generation_model, edit_model) = read_image_models(reader, provider);
+        let size = read_image_size(reader, provider);
         let vision_model = reader.string("IMAGE_VISION_MODEL", "");
         Self {
-            generation_model: reader
-                .string("IMAGE_GENERATION_MODEL", DEFAULT_IMAGE_GENERATION_MODEL),
-            edit_model: reader.string("IMAGE_EDIT_MODEL", DEFAULT_IMAGE_EDIT_MODEL),
-            size: reader.string("IMAGE_GENERATION_SIZE", DEFAULT_IMAGE_GENERATION_SIZE),
+            provider,
+            generation_model,
+            edit_model,
+            size,
+            aspect_ratio: reader.string("IMAGE_GENERATION_ASPECT_RATIO", ""),
+            thinking_level: reader.lowercase(
+                "IMAGE_GENERATION_THINKING_LEVEL",
+                DEFAULT_IMAGE_THINKING_LEVEL,
+            ),
             quality: reader.lowercase("IMAGE_GENERATION_QUALITY", DEFAULT_IMAGE_GENERATION_QUALITY),
             moderation: reader.string(
                 "IMAGE_GENERATION_MODERATION",
@@ -165,18 +212,70 @@ impl Image {
                 "IMAGE_GENERATION_GROUNDING_RESPONSE_HEADER_TIMEOUT",
                 Duration::from_mins(10),
             ),
-            quota,
+            quota: ImageQuota {
+                exempt_room_ids: reader.list("IMAGE_QUOTA_EXEMPT_ROOM_IDS"),
+                exempt_user_ids: reader.list("IMAGE_QUOTA_EXEMPT_USER_IDS"),
+                daily: reader.count("IMAGE_QUOTA_DAILY", 0),
+                disabled: reader.flag("IMAGE_QUOTA_DISABLED", false),
+            },
             vision_model: (!vision_model.is_empty()).then_some(vision_model),
             vision_timeout: reader.duration("IMAGE_VISION_TIMEOUT", Duration::from_secs(90)),
             vision_min_budget: reader.duration("IMAGE_VISION_MIN_BUDGET", Duration::from_secs(30)),
         }
     }
 
-    pub(super) fn problems(&self, draw: &Draw) -> Vec<String> {
+    pub(super) fn problems(&self, draw: &Draw, chat: &Chat) -> Vec<String> {
         if !draw.enabled {
             return Vec::new();
         }
+        let mut problems = failed(&[(
+            self.quota.daily > 0 || self.quota.disabled,
+            "IMAGE_QUOTA_DAILY must be > 0 when image generation is enabled (set IMAGE_QUOTA_DISABLED=true to opt out for dev)",
+        )]);
+        match self.provider {
+            ImageProvider::OpenAi => problems.extend(self.openai_problems(draw)),
+            ImageProvider::Gemini => {
+                problems.extend(self.gemini_common_problems());
+                if chat.provider != ChatProvider::Gemini && chat.gemini.api_key.is_empty() {
+                    problems.push(
+                        "GEMINI_API_KEY or GEMINI_API_KEY_FILE is required when IMAGE_PROVIDER=gemini"
+                            .to_owned(),
+                    );
+                }
+            }
+            ImageProvider::Vertex => {
+                problems.extend(self.gemini_common_problems());
+                if chat.provider != ChatProvider::Vertex {
+                    problems.extend(failed(&[
+                        (
+                            !chat.vertex.project.is_empty(),
+                            "GOOGLE_CLOUD_PROJECT is required when IMAGE_PROVIDER=vertex",
+                        ),
+                        (
+                            !chat.vertex.location.is_empty(),
+                            "GOOGLE_CLOUD_LOCATION is required when IMAGE_PROVIDER=vertex",
+                        ),
+                        (
+                            matches!(chat.vertex.location.as_str(), "" | "global"),
+                            "GOOGLE_CLOUD_LOCATION must be global when IMAGE_PROVIDER=vertex",
+                        ),
+                    ]));
+                }
+            }
+        }
+        problems
+    }
+
+    fn openai_problems(&self, draw: &Draw) -> Vec<String> {
         let mut problems = failed(&[
+            (
+                !is_gemini_or_claude_model(&self.generation_model),
+                "IMAGE_GENERATION_MODEL must not be a gemini-* or claude-* model when IMAGE_PROVIDER=openai",
+            ),
+            (
+                !is_gemini_or_claude_model(&self.edit_model),
+                "IMAGE_EDIT_MODEL must not be a gemini-* or claude-* model when IMAGE_PROVIDER=openai",
+            ),
             (
                 valid_image_size(&self.size),
                 "IMAGE_GENERATION_SIZE must be auto or WxH with 16px-aligned sides, max side <= 3840, ratio <= 3:1, and 655360-8294400 total pixels",
@@ -206,12 +305,46 @@ impl Image {
                 self.grounding_timeout <= draw.pool.attempt_timeout,
                 "IMAGE_GENERATION_GROUNDING_TIMEOUT must be <= draw.executor.attempt_timeout",
             ),
-            (
-                self.quota.daily > 0 || self.quota.disabled,
-                "IMAGE_QUOTA_DAILY must be > 0 when image generation is enabled (set IMAGE_QUOTA_DISABLED=true to opt out for dev)",
-            ),
         ]));
         problems
+    }
+
+    fn gemini_common_problems(&self) -> Vec<String> {
+        let is_custom = is_gemini_custom_size(&self.size);
+        failed(&[
+            (
+                !self.generation_model.is_empty(),
+                "IMAGE_GENERATION_MODEL is required when draw is enabled",
+            ),
+            (
+                self.generation_model.is_empty() || is_gemini_model(&self.generation_model),
+                "IMAGE_GENERATION_MODEL must be a gemini-* model when IMAGE_PROVIDER is gemini or vertex",
+            ),
+            (
+                !self.edit_model.is_empty(),
+                "IMAGE_EDIT_MODEL is required when draw is enabled",
+            ),
+            (
+                self.edit_model.is_empty() || is_gemini_model(&self.edit_model),
+                "IMAGE_EDIT_MODEL must be a gemini-* model when IMAGE_PROVIDER is gemini or vertex",
+            ),
+            (
+                valid_gemini_image_size(&self.size),
+                "IMAGE_GENERATION_SIZE must be 1K, 2K, 4K, 8K, or WxH with sides in 16..=4096, ratio <= 8:1, and 262144-4194304 total pixels",
+            ),
+            (
+                self.aspect_ratio.is_empty() || valid_gemini_aspect_ratio(&self.aspect_ratio),
+                "IMAGE_GENERATION_ASPECT_RATIO must be empty or one of 1:1, 1:4, 4:1, 1:8, 8:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9, or 21:9",
+            ),
+            (
+                !is_custom || self.aspect_ratio.is_empty(),
+                "IMAGE_GENERATION_ASPECT_RATIO cannot be combined with custom WxH IMAGE_GENERATION_SIZE",
+            ),
+            (
+                matches!(self.thinking_level.as_str(), "minimal" | "medium" | "high"),
+                "IMAGE_GENERATION_THINKING_LEVEL must be minimal, medium, or high",
+            ),
+        ])
     }
 
     pub(super) fn timeout_problems(&self) -> Vec<String> {
@@ -222,14 +355,99 @@ impl Image {
     }
 }
 
+fn read_image_provider(reader: &mut Reader<'_>) -> ImageProvider {
+    let raw = reader.lowercase("IMAGE_PROVIDER", "gemini");
+    ImageProvider::parse(&raw).unwrap_or_else(|| {
+        reader.fail(
+            "IMAGE_PROVIDER",
+            "IMAGE_PROVIDER must be gemini, vertex, or openai",
+        );
+        ImageProvider::Gemini
+    })
+}
+
+fn read_image_models(reader: &mut Reader<'_>, provider: ImageProvider) -> (String, String) {
+    let default_generation = match provider {
+        ImageProvider::Gemini | ImageProvider::Vertex => DEFAULT_GEMINI_IMAGE_MODEL,
+        ImageProvider::OpenAi => DEFAULT_IMAGE_GENERATION_MODEL,
+    };
+    let generation = reader.string("IMAGE_GENERATION_MODEL", default_generation);
+    let edit = match provider {
+        ImageProvider::Gemini | ImageProvider::Vertex => {
+            reader.string("IMAGE_EDIT_MODEL", &generation)
+        }
+        ImageProvider::OpenAi => reader.string("IMAGE_EDIT_MODEL", DEFAULT_IMAGE_EDIT_MODEL),
+    };
+    (generation, edit)
+}
+
+fn read_image_size(reader: &mut Reader<'_>, provider: ImageProvider) -> String {
+    let default_size = match provider {
+        ImageProvider::Gemini | ImageProvider::Vertex => DEFAULT_GEMINI_IMAGE_SIZE,
+        ImageProvider::OpenAi => DEFAULT_IMAGE_GENERATION_SIZE,
+    };
+    let raw = reader.string("IMAGE_GENERATION_SIZE", default_size);
+    match provider {
+        ImageProvider::Gemini | ImageProvider::Vertex => normalize_gemini_size(&raw),
+        ImageProvider::OpenAi => raw,
+    }
+}
+
+fn normalize_gemini_size(raw: &str) -> String {
+    let trimmed = raw.trim();
+    match crate::platform::plaintext::lower(trimmed).as_str() {
+        "1k" => "1K".to_owned(),
+        "2k" => "2K".to_owned(),
+        "4k" => "4K".to_owned(),
+        "8k" => "8K".to_owned(),
+        _ => trimmed.to_owned(),
+    }
+}
+
+const GEMINI_ASPECT_RATIOS: [&str; 14] = [
+    "1:1", "1:4", "4:1", "1:8", "8:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9",
+    "21:9",
+];
+
+fn parse_dimensions(size: &str) -> Option<(u64, u64)> {
+    let (width, height) = size.split_once('x')?;
+    Some((width.parse().ok()?, height.parse().ok()?))
+}
+
+fn is_gemini_custom_size(size: &str) -> bool {
+    let Some((width, height)) = parse_dimensions(size) else {
+        return false;
+    };
+    let (long, short) = (width.max(height), width.min(height));
+    short >= GEMINI_CUSTOM_MIN_SIDE
+        && long <= GEMINI_CUSTOM_MAX_SIDE
+        && long <= short.saturating_mul(GEMINI_CUSTOM_MAX_RATIO)
+        && width.checked_mul(height).is_some_and(|pixels| {
+            (GEMINI_CUSTOM_MIN_PIXELS..=GEMINI_CUSTOM_MAX_PIXELS).contains(&pixels)
+        })
+}
+
+fn is_gemini_model(model: &str) -> bool {
+    crate::platform::plaintext::lower(model.trim()).starts_with("gemini-")
+}
+
+fn is_gemini_or_claude_model(model: &str) -> bool {
+    is_gemini_model(model) || crate::ai::is_claude_family(model)
+}
+
+fn valid_gemini_image_size(size: &str) -> bool {
+    matches!(size, "1K" | "2K" | "4K" | "8K") || is_gemini_custom_size(size)
+}
+
+fn valid_gemini_aspect_ratio(ratio: &str) -> bool {
+    GEMINI_ASPECT_RATIOS.contains(&ratio)
+}
+
 fn valid_image_size(size: &str) -> bool {
     if size == "auto" {
         return true;
     }
-    let Some((width, height)) = size.split_once('x') else {
-        return false;
-    };
-    let (Ok(width), Ok(height)) = (width.parse::<u64>(), height.parse::<u64>()) else {
+    let Some((width, height)) = parse_dimensions(size) else {
         return false;
     };
     let (long, short) = (width.max(height), width.min(height));
@@ -322,7 +540,7 @@ impl WebSearch {
         }
     }
 
-    pub(super) fn problems(&self, provider: super::ChatProvider) -> Vec<String> {
+    pub(super) fn problems(&self, provider: ChatProvider) -> Vec<String> {
         match self {
             Self::Disabled => Vec::new(),
             Self::Native => failed(&[(

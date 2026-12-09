@@ -93,12 +93,13 @@ fn request_summary(head: &str) -> (String, String) {
     (line, authorization)
 }
 
-fn config(provider: &str, draw: bool) -> Config {
+fn config(provider: &str, image_provider: &str, draw: bool) -> Config {
     let mut fixture = Fixture::new();
     fixture
         .set("OPENAI_API_KEY", OPENAI_KEY)
         .set("DEEPSEEK_API_KEY", DEEPSEEK_KEY)
-        .set("CHAT_PROVIDER", provider);
+        .set("CHAT_PROVIDER", provider)
+        .set("IMAGE_PROVIDER", image_provider);
     if provider == "deepseek" {
         fixture
             .set("WEB_SEARCH_MODE", "disabled")
@@ -141,28 +142,34 @@ fn deepseek() -> (String, String) {
 #[tokio::test]
 async fn readiness_probes_only_the_authenticated_targets_in_use() {
     let cases = [
-        ("anthropic", false, vec![]),
-        ("anthropic", true, vec![openai()]),
-        ("openai", false, vec![openai()]),
-        ("openai", true, vec![openai()]),
-        ("deepseek", false, vec![deepseek()]),
-        ("deepseek", true, vec![openai(), deepseek()]),
+        ("anthropic", "gemini", false, vec![]),
+        ("anthropic", "gemini", true, vec![]),
+        ("anthropic", "openai", true, vec![openai()]),
+        ("openai", "gemini", false, vec![openai()]),
+        ("openai", "openai", true, vec![openai()]),
+        ("deepseek", "gemini", false, vec![deepseek()]),
+        ("deepseek", "gemini", true, vec![deepseek()]),
+        ("deepseek", "openai", true, vec![openai(), deepseek()]),
     ];
-    for (provider, draw, expected) in cases {
+    for (provider, image_provider, draw, expected) in cases {
         let responder = Responder::start(204).await;
-        let config = config(provider, draw);
+        let config = config(provider, image_provider, draw);
         assert_eq!(
             check(&config, &responder).await,
             Ok(()),
-            "{provider} draw={draw}"
+            "{provider} image={image_provider} draw={draw}"
         );
-        assert_eq!(responder.seen(), expected, "{provider} draw={draw}");
+        assert_eq!(
+            responder.seen(),
+            expected,
+            "{provider} image={image_provider} draw={draw}"
+        );
     }
 }
 
 #[tokio::test]
 async fn http_failures_neither_follow_redirects_nor_disclose_secrets() {
-    let config = config("openai", false);
+    let config = config("openai", "gemini", false);
     for status in [200, 204, 299, 300, 302, 307, 401, 403, 429, 500] {
         let responder = Responder::start(status).await;
         let outcome = check(&config, &responder).await;
@@ -199,7 +206,7 @@ async fn unreachable_provider_is_not_ready() {
         openai: &openai,
         deepseek: &deepseek,
     };
-    let config = config("deepseek", false);
+    let config = config("deepseek", "gemini", false);
     let client = providers::client().expect("readiness client");
     let error = providers::check(&config, &client, &endpoints, None)
         .await

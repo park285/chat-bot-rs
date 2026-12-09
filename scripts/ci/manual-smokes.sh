@@ -7,13 +7,15 @@ cd "${ROOT_DIR}"
 
 usage() {
   cat <<'EOF'
-usage: bash scripts/ci/manual-smokes.sh <claude-live|openai-live|vertex-live|gemini-live>
+usage: bash scripts/ci/manual-smokes.sh <claude-live|openai-live|vertex-live|gemini-live|gemini-image-live|vertex-image-live>
 
   Billed provider smokes (stream, count, required search, image, memoryv2; Google adds YouTube video, a 20-minute agentic video and a one-minute clip of it):
-  claude-live  ANTHROPIC_API_KEY[_FILE], ANTHROPIC_WORKSPACE_ID, CHAT_MODEL.
-  openai-live  OPENAI_API_KEY[_FILE], CHAT_MODEL (official OpenAI API only).
-  vertex-live  GOOGLE_APPLICATION_CREDENTIALS, GOOGLE_CLOUD_PROJECT, CHAT_MODEL.
-  gemini-live  GEMINI_API_KEY[_FILE], CHAT_MODEL.
+  claude-live        ANTHROPIC_API_KEY[_FILE], ANTHROPIC_WORKSPACE_ID, CHAT_MODEL.
+  openai-live        OPENAI_API_KEY[_FILE], CHAT_MODEL (official OpenAI API only).
+  vertex-live        GOOGLE_APPLICATION_CREDENTIALS, GOOGLE_CLOUD_PROJECT, CHAT_MODEL.
+  gemini-live        GEMINI_API_KEY[_FILE], CHAT_MODEL.
+  gemini-image-live  GEMINI_API_KEY[_FILE], optional IMAGE_GENERATION_MODEL (default gemini-nano-banana-3).
+  vertex-image-live  GOOGLE_APPLICATION_CREDENTIALS, GOOGLE_CLOUD_PROJECT, optional IMAGE_GENERATION_MODEL.
 EOF
 }
 
@@ -33,6 +35,8 @@ case "$1" in
   openai-live) live_smoke RUN_OPENAI_LIVE_SMOKE openaicompat::tests::live::openai_responses_live_smoke ;;
   vertex-live) live_smoke RUN_VERTEX_LIVE_SMOKE vertexai::tests::live::vertex_live_smoke ;;
   gemini-live) live_smoke RUN_GEMINI_LIVE_SMOKE vertexai::tests::live::gemini_api_live_smoke ;;
+  gemini-image-live) live_smoke RUN_GEMINI_IMAGE_LIVE_SMOKE vertexai::tests::live::gemini_image_live_smoke ;;
+  vertex-image-live) live_smoke RUN_VERTEX_IMAGE_LIVE_SMOKE vertexai::tests::live::vertex_image_live_smoke ;;
   -h|--help) usage ;;
   *)
     usage >&2

@@ -38,7 +38,7 @@ impl Search {
             .grounding_metadata
             .as_ref()
             .map(|metadata| Grounding {
-                queries: metadata.web_search_queries.len(),
+                queries: metadata.web_search_queries.len() + metadata.image_search_queries.len(),
                 sources: metadata
                     .grounding_chunks
                     .iter()
@@ -211,7 +211,7 @@ fn visible_text(candidate: &Candidate) -> String {
         .collect()
 }
 
-fn traffic_tier(traffic: &str) -> String {
+pub(super) fn traffic_tier(traffic: &str) -> String {
     match traffic {
         "" | "TRAFFIC_TYPE_UNSPECIFIED" => String::new(),
         "ON_DEMAND" => "standard".to_owned(),
@@ -223,7 +223,7 @@ fn traffic_tier(traffic: &str) -> String {
     }
 }
 
-fn token_usage(usage: Option<&UsageMetadata>) -> TokenUsage {
+pub(super) fn token_usage(usage: Option<&UsageMetadata>) -> TokenUsage {
     usage.map_or_else(TokenUsage::default, |usage| TokenUsage {
         input: usage.prompt_token_count.into(),
         output: usage.candidates_token_count.into(),

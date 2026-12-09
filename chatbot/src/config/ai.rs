@@ -293,7 +293,7 @@ impl Ai {
         let mut problems = failed(&[
             (
                 !requires_openai || !self.openai_api_key.is_empty(),
-                "OPENAI_API_KEY or OPENAI_API_KEY_FILE is required for openai chat or enabled draw",
+                "OPENAI_API_KEY or OPENAI_API_KEY_FILE is required for openai chat or openai draw",
             ),
             (!self.chat_model.is_empty(), "CHAT_MODEL is required"),
         ]);

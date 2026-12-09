@@ -4,6 +4,7 @@ use std::time::Duration;
 use crate::bot::draw::creator::{Creator, ImageSettings};
 use crate::openaicompat::Provider;
 use crate::openaicompat::tests::support::{Fixture, Reply, Server, events, policy, stream};
+use crate::vertexai::ImageThinkingLevel;
 
 pub const IMAGE_B64: &str = "aGVsbG8=";
 
@@ -12,6 +13,8 @@ pub fn settings() -> ImageSettings {
         model: "gpt-test".to_owned(),
         edit_model: "gpt-image-2".to_owned(),
         size: "1024x1536".to_owned(),
+        aspect_ratio: String::new(),
+        thinking_level: ImageThinkingLevel::Medium,
         quality: "high".to_owned(),
         moderation: "low".to_owned(),
         grounding_timeout: Duration::from_secs(5),

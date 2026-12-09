@@ -68,7 +68,8 @@ async fn default_configuration_builds_every_boundary_client() {
     drop(guard);
     assert_eq!(logs.count("prompt_guard_policy_loaded"), 1);
     assert!(clients.openai.is_some());
-    assert!(clients.image_grounding.is_some());
+    assert!(clients.gemini_image.is_some());
+    assert!(clients.image_grounding.is_none());
     assert!(clients.stock.is_none());
     assert!(matches!(clients.web_search, WebSearch::Native));
     clients
@@ -89,14 +90,24 @@ async fn default_configuration_builds_every_boundary_client() {
 }
 
 #[tokio::test]
-async fn image_grounding_client_exists_only_for_enabled_draw() {
+async fn image_grounding_client_exists_only_for_enabled_openai_draw() {
     let metrics = Arc::new(Metrics::default());
-    let fixture = fixture();
-    let mut config = load(&fixture);
-    config.workers.draw.enabled = false;
-    let clients = build(&config, &metrics).await.expect("build clients");
+    let mut openai_draw = fixture();
+    openai_draw.set("IMAGE_PROVIDER", "openai");
+    let config = load(&openai_draw);
+    let clients = build(&config, &metrics).await.expect("build openai draw");
+    assert!(clients.openai.is_some());
+    assert!(clients.image_grounding.is_some());
+    assert!(clients.gemini_image.is_none());
+
+    let mut disabled = config;
+    disabled.workers.draw.enabled = false;
+    let clients = build(&disabled, &metrics)
+        .await
+        .expect("build disabled draw");
     assert!(clients.openai.is_some());
     assert!(clients.image_grounding.is_none());
+    assert!(clients.gemini_image.is_none());
 }
 
 #[tokio::test]
@@ -180,7 +191,8 @@ async fn chat_generator_follows_the_configured_provider() {
     let config = load(&anthropic);
     let clients = build(&config, &metrics).await.expect("anthropic");
     assert!(matches!(clients.web_search, WebSearch::Native));
-    assert_eq!(clients.openai.is_some(), config.workers.draw.enabled);
+    assert!(clients.openai.is_none());
+    assert!(clients.gemini_image.is_some());
     let mut gemini = fixture();
     gemini
         .set("CHAT_PROVIDER", "gemini")
