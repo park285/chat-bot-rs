@@ -57,8 +57,6 @@ kimi.env
 artifacts/perf/
 artifacts/garak-e2e/
 artifacts/review/*.tar.gz
-chatbot_go_kakao_duplicate_refactor_llm_sections_*.tar.gz
-docs/hololive-admin-dashboard-go-migration.tar.gz
 
 # Agent workflow scratch
 .agents/

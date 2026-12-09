@@ -20,7 +20,7 @@ dependencies = [
 [[package]]
 name = "iris-client"
 version = "0.1.0"
-source = "git+https://github.com/park285/iris-client-go.git?rev=f0c3de2#f0c3de2"
+source = "git+https://github.com/park285/iris-client-rs.git?rev=f0c3de2#f0c3de2"
 
 [[package]]
 name = "serde"
