@@ -39,6 +39,7 @@ impl Fixture {
             ("IRIS_WEBHOOK_TOKEN", "fixture-webhook-token"),
             ("IRIS_BOT_TOKEN", "fixture-bot-token"),
             ("OPENAI_API_KEY", "fixture-openai-key"),
+            ("GEMINI_API_KEY", "fixture-gemini-key"),
             ("IMAGE_QUOTA_DAILY", "9"),
             ("VALKEY_URL", "redis://127.0.0.1:6379/1"),
             (

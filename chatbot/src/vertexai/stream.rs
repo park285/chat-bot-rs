@@ -51,8 +51,18 @@ pub struct Part {
     pub text: String,
     #[serde(deserialize_with = "nullable")]
     pub thought: bool,
+    pub inline_data: Option<InlineData>,
     pub tool_call: Option<ToolCall>,
     pub tool_response: Option<ToolResponse>,
+}
+
+#[derive(Deserialize, Default, Debug)]
+#[serde(default, rename_all = "camelCase")]
+pub struct InlineData {
+    #[serde(deserialize_with = "nullable")]
+    pub mime_type: String,
+    #[serde(deserialize_with = "nullable")]
+    pub data: String,
 }
 
 #[derive(Deserialize, Default, Debug)]
@@ -76,6 +86,8 @@ pub struct ToolResponse {
 pub struct GroundingMetadata {
     #[serde(deserialize_with = "nullable")]
     pub web_search_queries: Vec<Option<String>>,
+    #[serde(deserialize_with = "nullable")]
+    pub image_search_queries: Vec<Option<String>>,
     #[serde(deserialize_with = "nullable")]
     pub grounding_chunks: Vec<Option<GroundingChunk>>,
 }
@@ -120,9 +132,17 @@ pub struct UsageMetadata {
     #[serde(deserialize_with = "nullable")]
     pub prompt_tokens_details: Vec<Option<ModalityCount>>,
     #[serde(deserialize_with = "nullable")]
+    pub candidates_tokens_details: Vec<Option<ModalityCount>>,
+    #[serde(deserialize_with = "nullable")]
     pub tool_use_prompt_tokens_details: Vec<Option<ModalityCount>>,
     #[serde(deserialize_with = "nullable")]
     pub traffic_type: String,
+}
+
+impl Chunk {
+    pub const fn take_error(&mut self) -> Option<ApiError> {
+        self.error.take()
+    }
 }
 
 #[derive(Deserialize, Default, Debug)]

@@ -6,13 +6,14 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-pub use error::{BriefError, CreateError, CreatorError, GroundingError};
+pub use error::{BriefError, CreateError, CreatorError, GroundingError, ProviderFailure};
 pub use grounding::Grounded;
 
 use crate::ai::{ImageGenerationRequest, ImageGenerationResult, InputImage};
 use crate::bot::media::MAX_IMAGE_BYTES;
 use crate::bot::types::ImageDownloadResult;
 use crate::openaicompat::{Client, Error};
+use crate::vertexai::{self, ImageError, ImageRequest, ImageThinkingLevel};
 
 #[cfg(test)]
 mod tests;
@@ -30,14 +31,23 @@ pub struct ImageSettings {
     pub model: String,
     pub edit_model: String,
     pub size: String,
+    pub aspect_ratio: String,
+    pub thinking_level: ImageThinkingLevel,
     pub quality: String,
     pub moderation: String,
     pub grounding_timeout: Duration,
 }
 
+pub(super) enum Backend {
+    OpenAi {
+        images: Arc<Client>,
+        grounding: Arc<Client>,
+    },
+    Gemini(Arc<vertexai::Client>),
+}
+
 pub struct Creator {
-    images: Arc<Client>,
-    grounding: Arc<Client>,
+    backend: Backend,
     settings: ImageSettings,
 }
 
@@ -60,10 +70,16 @@ impl Creator {
             return Err(CreatorError::WebSearchUnsupported);
         }
         Ok(Self {
-            images,
-            grounding,
+            backend: Backend::OpenAi { images, grounding },
             settings,
         })
+    }
+
+    pub const fn gemini(client: Arc<vertexai::Client>, settings: ImageSettings) -> Self {
+        Self {
+            backend: Backend::Gemini(client),
+            settings,
+        }
     }
 
     pub async fn generate(
@@ -72,14 +88,34 @@ impl Creator {
         system: &str,
         deadline: Instant,
     ) -> Result<GeneratedImage, CreateError> {
-        let request = ImageGenerationRequest {
-            prompt: prompt.as_str().to_owned(),
-            instructions: crate::ai::specified(&generate_instructions(system)),
-            model: crate::ai::specified(&self.settings.model),
-            action: Some("generate".to_owned()),
-            ..self.base_request()
-        };
-        generated(self.images.generate_image(&request, deadline).await)
+        match &self.backend {
+            Backend::OpenAi { images, .. } => {
+                let request = ImageGenerationRequest {
+                    prompt: prompt.as_str().to_owned(),
+                    instructions: crate::ai::specified(&generate_instructions(system)),
+                    model: crate::ai::specified(&self.settings.model),
+                    action: Some("generate".to_owned()),
+                    ..self.base_request()
+                };
+                generated_openai(images.generate_image(&request, deadline).await)
+            }
+            Backend::Gemini(client) => {
+                let instructions = gemini_generate_instructions(system);
+                let request = ImageRequest {
+                    prompt: prompt.as_str(),
+                    instructions: Some(instructions.as_str()),
+                    model: Some(self.settings.model.as_str()),
+                    size: Some(self.settings.size.as_str()),
+                    aspect_ratio: (!self.settings.aspect_ratio.is_empty())
+                        .then_some(self.settings.aspect_ratio.as_str()),
+                    thinking_level: self.settings.thinking_level,
+                    search_grounding: true,
+                    input_images: &[],
+                    operation: "image_generation",
+                };
+                generated_gemini(client.generate_image(&request, deadline).await)
+            }
+        }
     }
 
     pub async fn edit(
@@ -88,21 +124,42 @@ impl Creator {
         base: ImageDownloadResult,
         deadline: Instant,
     ) -> Result<GeneratedImage, CreateError> {
-        let request = ImageGenerationRequest {
-            prompt: format!(
-                "{VISIBLE_TEXT_CONTRACT}\n\n{EDIT_INSTRUCTION}{}",
-                prompt.trim()
-            ),
-            model: crate::ai::specified(&self.settings.edit_model),
-            action: Some("edit".to_owned()),
-            input_images: vec![InputImage {
-                data: base.data,
-                mime_type: base.mime_type,
-                detail: EDIT_DETAIL.to_owned(),
-            }],
-            ..self.base_request()
-        };
-        generated(self.images.generate_image_edit(&request, deadline).await)
+        let input = [InputImage {
+            data: base.data,
+            mime_type: base.mime_type,
+            detail: EDIT_DETAIL.to_owned(),
+        }];
+        match &self.backend {
+            Backend::OpenAi { images, .. } => {
+                let request = ImageGenerationRequest {
+                    prompt: format!(
+                        "{VISIBLE_TEXT_CONTRACT}\n\n{EDIT_INSTRUCTION}{}",
+                        prompt.trim()
+                    ),
+                    model: crate::ai::specified(&self.settings.edit_model),
+                    action: Some("edit".to_owned()),
+                    input_images: input.to_vec(),
+                    ..self.base_request()
+                };
+                generated_openai(images.generate_image_edit(&request, deadline).await)
+            }
+            Backend::Gemini(client) => {
+                let edit_prompt = format!("{EDIT_INSTRUCTION}{}", prompt.trim());
+                let request = ImageRequest {
+                    prompt: &edit_prompt,
+                    instructions: Some(VISIBLE_TEXT_CONTRACT),
+                    model: Some(self.settings.edit_model.as_str()),
+                    size: Some(self.settings.size.as_str()),
+                    aspect_ratio: (!self.settings.aspect_ratio.is_empty())
+                        .then_some(self.settings.aspect_ratio.as_str()),
+                    thinking_level: self.settings.thinking_level,
+                    search_grounding: false,
+                    input_images: &input,
+                    operation: "image_edit",
+                };
+                generated_gemini(client.generate_image(&request, deadline).await)
+            }
+        }
     }
 
     fn base_request(&self) -> ImageGenerationRequest {
@@ -149,12 +206,38 @@ fn generate_instructions(system: &str) -> String {
     instructions
 }
 
-fn generated(outcome: Result<ImageGenerationResult, Error>) -> Result<GeneratedImage, CreateError> {
+fn gemini_generate_instructions(system: &str) -> String {
+    let system = system.trim();
+    if system.is_empty() {
+        return VISIBLE_TEXT_CONTRACT.to_owned();
+    }
+    format!("{system}\n\n{VISIBLE_TEXT_CONTRACT}")
+}
+
+fn generated_openai(
+    outcome: Result<ImageGenerationResult, Error>,
+) -> Result<GeneratedImage, CreateError> {
     let result = outcome.map_err(|error| match error {
         Error::Refused(_) => CreateError::Refused,
         Error::NoImage | Error::ImageStreamIncomplete => CreateError::NoImage,
-        error => CreateError::Provider(error),
+        error => CreateError::Provider(ProviderFailure::OpenAi(error)),
     })?;
+    finish_generated(result)
+}
+
+fn generated_gemini(
+    outcome: Result<ImageGenerationResult, ImageError>,
+) -> Result<GeneratedImage, CreateError> {
+    let result = outcome.map_err(|error| match error {
+        ImageError::Refused(_) => CreateError::Refused,
+        ImageError::NoImage => CreateError::NoImage,
+        ImageError::TooLarge(bytes) => CreateError::TooLarge(bytes),
+        error => CreateError::Provider(ProviderFailure::Gemini(error)),
+    })?;
+    finish_generated(result)
+}
+
+fn finish_generated(result: ImageGenerationResult) -> Result<GeneratedImage, CreateError> {
     if result.image_data.is_empty() {
         return Err(CreateError::NoImage);
     }

@@ -1,5 +1,5 @@
 use super::{Fixture, assert_contains};
-use crate::config::{ChatProvider, DEFAULT_VERTEX_CHAT_MODEL, Error, WebSearch};
+use crate::config::{ChatProvider, DEFAULT_VERTEX_CHAT_MODEL, Error, ImageProvider, WebSearch};
 
 fn vertex() -> Fixture {
     let mut fixture = Fixture::new();
@@ -94,6 +94,7 @@ fn anthropic_requires_key_model_and_known_effort() {
 #[test]
 fn gemini_requires_key_model_and_known_thinking_level() {
     let problems = Fixture::new()
+        .unset("GEMINI_API_KEY")
         .set("CHAT_PROVIDER", "gemini")
         .set("GEMINI_THINKING_LEVEL", "max")
         .problems();
@@ -162,16 +163,100 @@ fn openai_key_is_required_only_for_openai_chat_or_draw() {
     let problems = Fixture::new().unset("OPENAI_API_KEY").problems();
     assert_eq!(
         problems,
-        ["OPENAI_API_KEY or OPENAI_API_KEY_FILE is required for openai chat or enabled draw"]
+        ["OPENAI_API_KEY or OPENAI_API_KEY_FILE is required for openai chat or openai draw"]
     );
-    let mut fixture = Fixture::new();
-    fixture
+    let mut gemini_draw = Fixture::new();
+    gemini_draw
+        .unset("OPENAI_API_KEY")
+        .set("CHAT_PROVIDER", "gemini")
+        .set("GEMINI_API_KEY", "key")
+        .set("CHAT_MODEL", "gemini-4-neon");
+    let config = gemini_draw.config();
+    assert!(!config.requires_openai_client());
+    assert_eq!(config.image.provider, ImageProvider::Gemini);
+
+    let openai_draw = Fixture::new()
+        .unset("OPENAI_API_KEY")
+        .set("CHAT_PROVIDER", "gemini")
+        .set("GEMINI_API_KEY", "key")
+        .set("CHAT_MODEL", "gemini-4-neon")
+        .set("IMAGE_PROVIDER", "openai")
+        .problems();
+    assert_eq!(
+        openai_draw,
+        ["OPENAI_API_KEY or OPENAI_API_KEY_FILE is required for openai chat or openai draw"]
+    );
+
+    let mut disabled = Fixture::new();
+    disabled
         .disable_worker("draw")
         .unset("OPENAI_API_KEY")
         .set("CHAT_PROVIDER", "gemini")
         .set("GEMINI_API_KEY", "key")
         .set("CHAT_MODEL", "gemini-4-neon");
-    assert!(!fixture.config().requires_openai_client());
+    assert!(!disabled.config().requires_openai_client());
+}
+
+#[test]
+fn image_provider_requirements_and_defaults() {
+    let unknown = Fixture::new().set("IMAGE_PROVIDER", "flux").failures();
+    assert_eq!(
+        unknown,
+        ["load IMAGE_PROVIDER: IMAGE_PROVIDER must be gemini, vertex, or openai"]
+    );
+    let missing_gemini = Fixture::new().unset("GEMINI_API_KEY").problems();
+    assert_contains(
+        &missing_gemini,
+        "GEMINI_API_KEY or GEMINI_API_KEY_FILE is required when IMAGE_PROVIDER=gemini",
+    );
+    let missing_vertex = Fixture::new().set("IMAGE_PROVIDER", "vertex").problems();
+    assert_contains(
+        &missing_vertex,
+        "GOOGLE_CLOUD_PROJECT is required when IMAGE_PROVIDER=vertex",
+    );
+    assert_contains(
+        &missing_vertex,
+        "GOOGLE_CLOUD_LOCATION is required when IMAGE_PROVIDER=vertex",
+    );
+    let vertex_config = Fixture::new()
+        .set("IMAGE_PROVIDER", "vertex")
+        .set("GOOGLE_CLOUD_PROJECT", "project-1")
+        .set("GOOGLE_CLOUD_LOCATION", "global")
+        .config();
+    assert_eq!(vertex_config.image.provider, ImageProvider::Vertex);
+    assert_eq!(vertex_config.image.generation_model, "gemini-nano-banana-3");
+    assert_eq!(vertex_config.image.edit_model, "gemini-nano-banana-3");
+    assert!(vertex_config.requires_vertex_credentials());
+}
+
+#[test]
+fn image_provider_rejects_mismatched_model_families() {
+    let mismatched_gemini = Fixture::new()
+        .set("IMAGE_GENERATION_MODEL", "gpt-5.6-terra")
+        .set("IMAGE_EDIT_MODEL", "gpt-image-2")
+        .problems();
+    assert_contains(
+        &mismatched_gemini,
+        "IMAGE_GENERATION_MODEL must be a gemini-* model when IMAGE_PROVIDER is gemini or vertex",
+    );
+    assert_contains(
+        &mismatched_gemini,
+        "IMAGE_EDIT_MODEL must be a gemini-* model when IMAGE_PROVIDER is gemini or vertex",
+    );
+
+    let mismatched_openai = Fixture::new()
+        .set("IMAGE_PROVIDER", "openai")
+        .set("IMAGE_GENERATION_MODEL", "gemini-nano-banana-3")
+        .set("IMAGE_EDIT_MODEL", "claude-sonnet-4-5")
+        .problems();
+    assert_contains(
+        &mismatched_openai,
+        "IMAGE_GENERATION_MODEL must not be a gemini-* or claude-* model when IMAGE_PROVIDER=openai",
+    );
+    assert_contains(
+        &mismatched_openai,
+        "IMAGE_EDIT_MODEL must not be a gemini-* or claude-* model when IMAGE_PROVIDER=openai",
+    );
 }
 
 fn anthropic_search() -> Fixture {

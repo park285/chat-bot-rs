@@ -205,7 +205,52 @@ fn disabled_draw_skips_image_generation_validation() {
 }
 
 #[test]
-fn image_generation_settings_are_validated_when_draw_runs() {
+fn gemini_image_generation_settings_are_validated_when_draw_runs() {
+    for (size, valid) in [
+        ("1k", true),
+        ("2K", true),
+        ("4k", true),
+        ("8K", true),
+        ("1024x1536", true),
+        ("2048x2048", true),
+        ("512x512", true),
+        ("auto", false),
+        ("256x256", false),
+        ("4096x4096", false),
+        ("1024x1024x1", false),
+    ] {
+        let result = Fixture::new().set("IMAGE_GENERATION_SIZE", size).load();
+        assert_eq!(result.is_ok(), valid, "gemini {size}: {result:?}");
+    }
+    let gemini_problems = Fixture::new()
+        .set("IMAGE_GENERATION_SIZE", "1024x1536")
+        .set("IMAGE_GENERATION_ASPECT_RATIO", "16:9")
+        .set("IMAGE_GENERATION_THINKING_LEVEL", "low")
+        .set("IMAGE_QUOTA_DAILY", "0")
+        .problems();
+    for wanted in [
+        "IMAGE_GENERATION_ASPECT_RATIO cannot be combined with custom WxH IMAGE_GENERATION_SIZE",
+        "IMAGE_GENERATION_THINKING_LEVEL must be minimal, medium, or high",
+        "IMAGE_QUOTA_DAILY must be > 0 when image generation is enabled",
+    ] {
+        assert_contains(&gemini_problems, wanted);
+    }
+    let bad_ratio = Fixture::new()
+        .set("IMAGE_GENERATION_ASPECT_RATIO", "7:3")
+        .problems();
+    assert_contains(&bad_ratio, "IMAGE_GENERATION_ASPECT_RATIO must be empty");
+    let custom_gemini = Fixture::new()
+        .set("IMAGE_GENERATION_SIZE", "4k")
+        .set("IMAGE_GENERATION_ASPECT_RATIO", "16:9")
+        .set("IMAGE_GENERATION_THINKING_LEVEL", "HIGH")
+        .config();
+    assert_eq!(custom_gemini.image.size, "4K");
+    assert_eq!(custom_gemini.image.aspect_ratio, "16:9");
+    assert_eq!(custom_gemini.image.thinking_level, "high");
+}
+
+#[test]
+fn openai_image_generation_settings_are_validated_when_draw_runs() {
     for (size, valid) in [
         ("auto", true),
         ("1024x1536", true),
@@ -218,10 +263,14 @@ fn image_generation_settings_are_validated_when_draw_runs() {
         ("624x1024", false),
         ("99999999999x99999999999", false),
     ] {
-        let result = Fixture::new().set("IMAGE_GENERATION_SIZE", size).load();
-        assert_eq!(result.is_ok(), valid, "{size}: {result:?}");
+        let result = Fixture::new()
+            .set("IMAGE_PROVIDER", "openai")
+            .set("IMAGE_GENERATION_SIZE", size)
+            .load();
+        assert_eq!(result.is_ok(), valid, "openai {size}: {result:?}");
     }
     let problems = Fixture::new()
+        .set("IMAGE_PROVIDER", "openai")
         .set("IMAGE_GENERATION_QUALITY", "ultra")
         .set("IMAGE_GENERATION_MODERATION", "strict")
         .set("IMAGE_GENERATION_GROUNDING_TIMEOUT", "11m")
@@ -238,6 +287,7 @@ fn image_generation_settings_are_validated_when_draw_runs() {
         assert_contains(&problems, wanted);
     }
     Fixture::new()
+        .set("IMAGE_PROVIDER", "openai")
         .set("IMAGE_QUOTA_DAILY", "0")
         .set("IMAGE_QUOTA_DISABLED", "true")
         .set("IMAGE_GENERATION_QUALITY", "AUTO")

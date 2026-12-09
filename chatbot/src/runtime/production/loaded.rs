@@ -7,16 +7,19 @@ use crate::bot::draw::{Creator, CreatorError, ImageSettings};
 use crate::bot::promptcomposer::Composer;
 use crate::bot::questionhelp::Help;
 use crate::bot::response::{LabelCatalog, Renderer};
-use crate::config::{self, Config};
+use crate::config::{self, Config, ImageProvider};
 use crate::prompt::SchemaStore;
 use crate::runtime::Clients;
 use crate::runtime::error::StageError;
+use crate::vertexai::ImageThinkingLevel;
 
 type Schema = Map<String, Value>;
 
 const BOT_SCHEMA: &str = "bot";
 const DRAW_PROVIDER_REQUIRED: &str =
     "build image runtime: image generation requires an OpenAI Responses provider";
+const GEMINI_DRAW_PROVIDER_REQUIRED: &str =
+    "build image runtime: image generation requires a Gemini or Vertex AI client";
 
 pub(super) struct Loaded {
     pub creator: Option<Arc<Creator>>,
@@ -63,24 +66,43 @@ fn creator(config: &Config, clients: &Clients) -> Result<Option<Arc<Creator>>, S
     if !config.workers.draw.enabled {
         return Ok(None);
     }
-    let (Some(images), Some(grounding)) = (&clients.openai, &clients.image_grounding) else {
-        return Err(StageError::leaf(DRAW_PROVIDER_REQUIRED));
-    };
     let image = &config.image;
+    let thinking_level = ImageThinkingLevel::parse(&image.thinking_level).ok_or_else(|| {
+        StageError::leaf("IMAGE_GENERATION_THINKING_LEVEL must be minimal, medium, or high")
+    })?;
     let settings = ImageSettings {
         model: image.generation_model.clone(),
         edit_model: image.edit_model.clone(),
         size: image.size.clone(),
+        aspect_ratio: image.aspect_ratio.clone(),
+        thinking_level,
         quality: image.quality.clone(),
         moderation: image.moderation.clone(),
         grounding_timeout: image.grounding_timeout,
     };
-    match Creator::new(Arc::clone(images), Arc::clone(grounding), settings) {
-        Ok(creator) => Ok(Some(Arc::new(creator))),
-        Err(CreatorError::ImageGenerationUnsupported) => {
-            Err(StageError::leaf(DRAW_PROVIDER_REQUIRED))
+    match image.provider {
+        ImageProvider::OpenAi => {
+            let (Some(images), Some(grounding)) = (&clients.openai, &clients.image_grounding)
+            else {
+                return Err(StageError::leaf(DRAW_PROVIDER_REQUIRED));
+            };
+            match Creator::new(Arc::clone(images), Arc::clone(grounding), settings) {
+                Ok(creator) => Ok(Some(Arc::new(creator))),
+                Err(CreatorError::ImageGenerationUnsupported) => {
+                    Err(StageError::leaf(DRAW_PROVIDER_REQUIRED))
+                }
+                Err(error) => Err(StageError::wrap("build image creator", error)),
+            }
         }
-        Err(error) => Err(StageError::wrap("build image creator", error)),
+        ImageProvider::Gemini | ImageProvider::Vertex => {
+            let Some(client) = &clients.gemini_image else {
+                return Err(StageError::leaf(GEMINI_DRAW_PROVIDER_REQUIRED));
+            };
+            Ok(Some(Arc::new(Creator::gemini(
+                Arc::clone(client),
+                settings,
+            ))))
+        }
     }
 }
 

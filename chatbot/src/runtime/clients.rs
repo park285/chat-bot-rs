@@ -8,7 +8,7 @@ use super::error::StageError;
 use crate::ai::attempt::Policy;
 use crate::ai::{Generator, transport};
 use crate::bot::stock::{CardGenerator, Renderer, Resolver, SnapshotBuilder};
-use crate::config::{ChatProvider, Config, WebSearch as SearchMode};
+use crate::config::{ChatProvider, Config, ImageProvider, WebSearch as SearchMode};
 use crate::integrations::hangang::{self, CommentPicker, Reporter};
 use crate::integrations::tossinvest;
 use crate::platform::analytics::Recorder;
@@ -44,6 +44,7 @@ pub struct Clients {
     pub guard: Arc<Guard>,
     pub openai: Option<Arc<openaicompat::Client>>,
     pub image_grounding: Option<Arc<openaicompat::Client>>,
+    pub gemini_image: Option<Arc<vertexai::Client>>,
     pub generator: Arc<dyn Generator>,
     pub web_search: WebSearch,
     pub iris: Arc<iris_client::Client>,
@@ -72,8 +73,9 @@ impl Clients {
             .map_err(|error| StageError::wrap("build prompt guard", error))?;
         let ai = Ai::new(config, inputs.metrics, Arc::clone(&inputs.recorder))?;
         let openai = ai.openai()?;
+        let tokens = ai.vertex_tokens(inputs.credentials)?;
         let generator = ai
-            .generator(openai.as_ref(), inputs.credentials)
+            .generator(openai.as_ref(), tokens.as_ref())
             .map_err(|error| {
                 StageError::wrap(
                     "build chat generator",
@@ -87,12 +89,14 @@ impl Clients {
         let hangang =
             reporter(config).map_err(|error| StageError::wrap("build hangang reporter", error))?;
         let image_grounding = ai.image_grounding()?;
+        let gemini_image = ai.gemini_image(tokens.as_ref())?;
         let iris = iris(config)
             .await
             .map_err(|error| StageError::wrap("build iris client", error))?;
         Ok(Self {
             guard: Arc::new(guard),
             image_grounding,
+            gemini_image,
             openai,
             generator,
             web_search,
@@ -171,7 +175,8 @@ impl<'a> Ai<'a> {
     }
 
     fn image_grounding(&self) -> Result<Option<Arc<openaicompat::Client>>, StageError> {
-        if !self.config.workers.draw.enabled {
+        if !self.config.workers.draw.enabled || self.config.image.provider != ImageProvider::OpenAi
+        {
             return Ok(None);
         }
         let image = &self.config.image;
@@ -183,10 +188,62 @@ impl<'a> Ai<'a> {
         .map_err(|error| StageError::wrap("create OpenAI image grounding client", error))
     }
 
+    fn gemini_image(
+        &self,
+        tokens: Option<&Arc<vertexai::Tokens>>,
+    ) -> Result<Option<Arc<vertexai::Client>>, StageError> {
+        if !self.config.workers.draw.enabled {
+            return Ok(None);
+        }
+        let recorder = Arc::clone(&self.recorder);
+        let model = self.config.image.generation_model.as_str();
+        let client = match self.config.image.provider {
+            ImageProvider::OpenAi => return Ok(None),
+            ImageProvider::Gemini => vertexai::Client::gemini(
+                vertexai::GeminiSettings::for_image(&self.config.chat.gemini, model),
+                self.http.clone(),
+                self.policy,
+            )
+            .map_err(|error| StageError::wrap("create gemini image client", error))?,
+            ImageProvider::Vertex => {
+                let tokens = tokens
+                    .ok_or_else(|| StageError::leaf(format!("{CREDENTIALS_ENV} is required")))
+                    .map_err(|error| StageError::wrap("create vertex image client", error))?;
+                vertexai::Client::vertex(
+                    vertexai::VertexSettings::for_image(&self.config.chat.vertex, model),
+                    self.http.clone(),
+                    self.policy,
+                    Arc::clone(tokens),
+                )
+                .map_err(|error| StageError::wrap("create vertex image client", error))?
+            }
+        };
+        Ok(Some(Arc::new(client.with_recorder(recorder))))
+    }
+
+    fn vertex_tokens(
+        &self,
+        credentials: Option<PathBuf>,
+    ) -> Result<Option<Arc<vertexai::Tokens>>, StageError> {
+        if !self.config.requires_vertex_credentials() {
+            return Ok(None);
+        }
+        let for_chat = matches!(self.config.chat.provider, ChatProvider::Vertex);
+        let path = credentials.ok_or_else(|| {
+            wrap_vertex_error(
+                for_chat,
+                StageError::leaf(format!("{CREDENTIALS_ENV} is required")),
+            )
+        })?;
+        let credentials = vertexai::Credentials::read(&path)
+            .map_err(|error| wrap_vertex_error(for_chat, error))?;
+        Ok(Some(Arc::new(vertexai::Tokens::new(credentials))))
+    }
+
     fn generator(
         &self,
         openai: Option<&Arc<openaicompat::Client>>,
-        credentials: Option<PathBuf>,
+        tokens: Option<&Arc<vertexai::Tokens>>,
     ) -> Result<Arc<dyn Generator>, StageError> {
         let chat = &self.config.chat;
         let model = self.config.ai.chat_model.as_str();
@@ -198,7 +255,7 @@ impl<'a> Ai<'a> {
                 Arc::clone(client) as Arc<dyn Generator>
             }
             ChatProvider::DeepSeek => Arc::new(self.deepseek()?),
-            ChatProvider::Vertex => Arc::new(self.vertex(credentials)?.with_recorder(recorder)),
+            ChatProvider::Vertex => Arc::new(self.vertex(tokens)?.with_recorder(recorder)),
             ChatProvider::Anthropic => Arc::new(
                 claude::Client::new(
                     claude::Settings::new(&chat.anthropic, model),
@@ -238,16 +295,16 @@ impl<'a> Ai<'a> {
         .map_err(|error| StageError::wrap("create DeepSeek chat client", error))
     }
 
-    fn vertex(&self, credentials: Option<PathBuf>) -> Result<vertexai::Client, StageError> {
-        let path = credentials
+    fn vertex(
+        &self,
+        tokens: Option<&Arc<vertexai::Tokens>>,
+    ) -> Result<vertexai::Client, StageError> {
+        let tokens = tokens
             .ok_or_else(|| StageError::leaf(format!("{CREDENTIALS_ENV} is required")))
             .map_err(|error| StageError::wrap("create native vertex ai generator", error))?;
-        let credentials = vertexai::Credentials::read(&path)
-            .map_err(|error| StageError::wrap("create native vertex ai generator", error))?;
-        let tokens = Arc::new(vertexai::Tokens::new(credentials));
         let settings =
             vertexai::VertexSettings::new(&self.config.chat.vertex, &self.config.ai.chat_model);
-        vertexai::Client::vertex(settings, self.http.clone(), self.policy, tokens)
+        vertexai::Client::vertex(settings, self.http.clone(), self.policy, Arc::clone(tokens))
             .map_err(|error| StageError::wrap("create native vertex ai generator", error))
     }
 
@@ -277,6 +334,23 @@ impl<'a> Ai<'a> {
                     .map_err(|error| StageError::wrap("create anthropic messages grounder", error))
             }
         }
+    }
+}
+
+fn wrap_vertex_error<E: std::error::Error + Send + Sync + 'static>(
+    for_chat: bool,
+    error: E,
+) -> StageError {
+    if for_chat {
+        StageError::wrap(
+            "build chat generator",
+            StageError::wrap(
+                "select chat generator",
+                StageError::wrap("create native vertex ai generator", error),
+            ),
+        )
+    } else {
+        StageError::wrap("create vertex image client", error)
     }
 }
 

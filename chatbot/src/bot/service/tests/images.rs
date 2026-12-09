@@ -348,6 +348,8 @@ fn image_settings() -> ImageSettings {
         model: "image-model".to_owned(),
         edit_model: "image-edit-model".to_owned(),
         size: "1024x1536".to_owned(),
+        aspect_ratio: String::new(),
+        thinking_level: crate::vertexai::ImageThinkingLevel::Medium,
         quality: "high".to_owned(),
         moderation: "low".to_owned(),
         grounding_timeout: Duration::from_secs(5),

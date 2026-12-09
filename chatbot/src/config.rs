@@ -19,8 +19,8 @@ pub use self::access::{Access, Admin, AdminRole};
 pub use self::ai::{Ai, Anthropic, Breaker, Chat, ChatProvider, Gemini, Vertex};
 use self::reader::Reader;
 pub use self::runtime::{
-    AiUsage, AnthropicSearch, H3Server, Hangang, Image, ImageQuota, Iris, IrisClient, MentionInbox,
-    Session, StreamNotify, TossInvest, WebSearch,
+    AiUsage, AnthropicSearch, H3Server, Hangang, Image, ImageProvider, ImageQuota, Iris,
+    IrisClient, MentionInbox, Session, StreamNotify, TossInvest, WebSearch,
 };
 pub use self::shared::{
     Assets, Guard, GuardEscalation, HttpTimeouts, Listener, Metrics, Ready, Valkey,
@@ -162,7 +162,7 @@ impl Config {
         problems.extend(self.state_db_problems());
         problems.extend(self.h3.problems());
         problems.extend(self.iris.problems());
-        problems.extend(self.image.problems(&self.workers.draw));
+        problems.extend(self.image.problems(&self.workers.draw, &self.chat));
         problems.extend(self.ai_usage.problems());
         problems.extend(self.chat.problems(&self.ai));
         problems.extend(
@@ -185,7 +185,13 @@ impl Config {
     }
 
     pub const fn requires_openai_client(&self) -> bool {
-        matches!(self.chat.provider, ChatProvider::OpenAi) || self.workers.draw.enabled
+        matches!(self.chat.provider, ChatProvider::OpenAi)
+            || (self.workers.draw.enabled && matches!(self.image.provider, ImageProvider::OpenAi))
+    }
+
+    pub const fn requires_vertex_credentials(&self) -> bool {
+        matches!(self.chat.provider, ChatProvider::Vertex)
+            || (self.workers.draw.enabled && matches!(self.image.provider, ImageProvider::Vertex))
     }
 
     fn state_db_problems(&self) -> Vec<String> {

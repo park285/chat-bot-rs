@@ -206,3 +206,163 @@ async fn exempt_users_are_never_charged() {
     assert_eq!(harness.used().await, 0);
     harness.close().await;
 }
+
+async fn run_gemini_command(
+    controller: &std::sync::Arc<crate::bot::draw::controller::Controller<Fake>>,
+    id: &str,
+    base: Base,
+) -> Option<Outcome> {
+    let mut ctx = context();
+    ctx.canonical_message_id = id.to_owned();
+    let processing = crate::inbox::Processing::default();
+    controller
+        .handle(
+            &processing,
+            &ctx,
+            crate::bot::draw::controller::Command {
+                prompt: PROMPT.to_owned(),
+                base,
+            },
+        )
+        .await;
+    let job = locked(&controller.runtime.jobs).pop()?;
+    (job.run)(ctx.clone()).await;
+    Some((job.settle)(ctx, JobOutcome::Success).await)
+}
+
+#[tokio::test]
+async fn gemini_draw_preserves_quota_enforcement_charging_and_refunds() {
+    use crate::ai::exchange::tests::support::{Reply as StubReply, Stub};
+
+    let ok = StubReply::json(
+        200,
+        r#"{"candidates":[{"content":{"role":"model","parts":[{"inlineData":{"mimeType":"image/png","data":"aGVsbG8="}}]},"finishReason":"STOP"}],"modelVersion":"gemini-nano-banana-3"}"#,
+    );
+    let refused = StubReply::json(200, r#"{"candidates":[{"finishReason":"IMAGE_SAFETY"}]}"#);
+    let stub = Stub::start(vec![ok, refused]).await;
+    let (state, quota, controller) = gemini_draw_controller(&stub.url).await;
+
+    for (id, expected_used) in [("gemini-msg-1", 1), ("gemini-msg-2", 2)] {
+        assert_eq!(
+            run_gemini_command(&controller, id, Base::Previous).await,
+            Some(Outcome::Success)
+        );
+        assert_eq!(
+            quota.snapshot(super::USER).await.expect("snap").used,
+            expected_used
+        );
+    }
+    assert_eq!(locked(&controller.runtime.images).len(), 1);
+    assert!(
+        locked(&controller.runtime.replies)
+            .iter()
+            .any(|reply| reply == "blocked")
+    );
+    assert_eq!(
+        run_gemini_command(&controller, "gemini-msg-3", Base::Previous).await,
+        None
+    );
+    assert_eq!(stub.captured().len(), 2);
+    state.close().await;
+}
+
+#[tokio::test]
+async fn gemini_draw_refunds_never_sent_and_marks_5xx_unknown() {
+    use crate::ai::exchange::tests::support::{Reply as StubReply, Stub};
+
+    let server_err = StubReply::json(500, r#"{"error":{"code":500,"message":"boom"}}"#);
+    let stub = Stub::start(vec![server_err]).await;
+    let (state, quota, controller) = gemini_draw_controller(&stub.url).await;
+    *locked(&controller.runtime.upload) = Some(Ok(ImageDownloadResult {
+        data: b"GIF89a".to_vec().into(),
+        mime_type: "image/gif".to_owned(),
+    }));
+    let source = ImageSource::url("https://example.invalid/a.gif").expect("source");
+
+    assert_eq!(
+        run_gemini_command(&controller, "gemini-refund-1", Base::Upload(source)).await,
+        Some(Outcome::Success)
+    );
+    assert_eq!(quota.snapshot(super::USER).await.expect("snap").used, 0);
+    assert!(stub.captured().is_empty());
+
+    assert_eq!(
+        run_gemini_command(&controller, "gemini-unknown-1", Base::Previous).await,
+        Some(Outcome::Unknown)
+    );
+    assert_eq!(quota.snapshot(super::USER).await.expect("snap").used, 1);
+    assert_eq!(stub.captured().len(), 1);
+    state.close().await;
+}
+
+fn gemini_creator(url: &str) -> std::sync::Arc<crate::bot::draw::creator::Creator> {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use crate::ai::exchange::tests::support::{http, policy};
+    use crate::bot::draw::creator::{Creator, ImageSettings};
+    use crate::vertexai::{Client, GeminiSettings, ImageThinkingLevel};
+
+    let client = Arc::new(
+        Client::gemini(
+            GeminiSettings {
+                base_url: url,
+                api_key: "test-gemini-key",
+                model: "gemini-nano-banana-3",
+                thinking_level: "low",
+            },
+            http(),
+            policy(1, None),
+        )
+        .expect("gemini client"),
+    );
+    Arc::new(Creator::gemini(
+        client,
+        ImageSettings {
+            model: "gemini-nano-banana-3".to_owned(),
+            edit_model: "gemini-nano-banana-3".to_owned(),
+            size: "2K".to_owned(),
+            aspect_ratio: String::new(),
+            thinking_level: ImageThinkingLevel::Medium,
+            quality: "high".to_owned(),
+            moderation: "low".to_owned(),
+            grounding_timeout: Duration::from_secs(5),
+        },
+    ))
+}
+
+async fn gemini_draw_controller(
+    url: &str,
+) -> (
+    crate::tests::support::TempState,
+    std::sync::Arc<crate::bot::quota::Enforcer>,
+    std::sync::Arc<crate::bot::draw::controller::Controller<Fake>>,
+) {
+    use std::sync::Arc;
+
+    use crate::bot::draw::controller::{Controller, Parts};
+    use crate::bot::draw::state::StateStore;
+    use crate::bot::quota::Enforcer;
+    use crate::messages::Catalog;
+    use crate::platform::observability::Metrics;
+    use crate::prompt::Store;
+    use crate::tests::support::{TempState, guard};
+
+    let state = TempState::open().await;
+    let quota = Arc::new(Enforcer::new(Arc::clone(&state.db), 2));
+    let messages = "bot:\n  draw:\n    accepted: accepted\n    edit_accepted: edit accepted\n    failed: failed\n    no_image: no image\n    outcome_unknown: unknown\n    quota_remaining: \"remaining {Remaining}/{Limit}\"\n    quota_exceeded: \"exceeded {Used}/{Limit}\"\n    quota_unavailable: quota unavailable\n    usage: usage\n  image:\n    download_failed: download failed\n  errors:\n    safety_blocked: blocked\n";
+    let prompts =
+        "image_generation:\n  system: \"Draw.\"\n  edit_refresh_user: \"{previous}{latest}\"\n";
+    let parts = Parts {
+        creator: gemini_creator(url),
+        states: StateStore::new(Arc::clone(&state.db)),
+        quota: Arc::clone(&quota),
+        prompts: Arc::new(Store::from_yaml(prompts).expect("prompts")),
+        guard: guard(true, None),
+        messages: Arc::new(Catalog::from_yaml(messages).expect("messages")),
+        metrics: Arc::new(Metrics::default()),
+    };
+    let controller =
+        Arc::new(Controller::new(parts, settings(), Fake::default()).expect("controller"));
+    (state, quota, controller)
+}

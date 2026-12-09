@@ -13,11 +13,25 @@ fn billing_omits_only_absent_members_in_field_order() {
         image: Some(ImageUsage {
             text_input: 0,
             image_input: 2,
+            image_output: None,
         }),
     };
     assert_eq!(
         encode(&full),
         r#"{"service_tier":"priority","billable_search_requests":0,"image":{"text_input":0,"image_input":2}}"#
+    );
+    let gemini = Billing {
+        service_tier: "standard".to_owned(),
+        billable_search_requests: None,
+        image: Some(ImageUsage {
+            text_input: 100,
+            image_input: 0,
+            image_output: Some(1680),
+        }),
+    };
+    assert_eq!(
+        encode(&gemini),
+        r#"{"service_tier":"standard","image":{"text_input":100,"image_input":0,"image_output":1680}}"#
     );
 }
 

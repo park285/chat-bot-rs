@@ -1,5 +1,6 @@
 mod auth;
 mod error;
+mod image;
 mod request;
 mod response;
 mod stream;
@@ -37,6 +38,7 @@ pub use error::{
     ClientError, CompleteError, CompleteFailure, CountError, DurationError, Invalid, ProviderError,
     RequestFailure, VideoCountError,
 };
+pub use image::{ImageError, ImageRequest, ImageThinkingLevel};
 pub use request::{BuildError, ThinkingLevel};
 pub use stream::ChunkFailure;
 
@@ -77,6 +79,17 @@ impl<'a> VertexSettings<'a> {
             service_tier: &config.service_tier,
         }
     }
+
+    pub fn for_image(config: &'a Vertex, model: &'a str) -> Self {
+        Self {
+            base_url: "",
+            project: &config.project,
+            location: &config.location,
+            model,
+            thinking_level: "",
+            service_tier: "",
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -94,6 +107,15 @@ impl<'a> GeminiSettings<'a> {
             api_key: config.api_key.expose(),
             model,
             thinking_level: &config.thinking_level,
+        }
+    }
+
+    pub fn for_image(config: &'a Gemini, model: &'a str) -> Self {
+        Self {
+            base_url: "",
+            api_key: config.api_key.expose(),
+            model,
+            thinking_level: "",
         }
     }
 }
