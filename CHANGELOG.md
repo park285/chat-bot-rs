@@ -6,6 +6,7 @@
 
 ## 미출시
 
+- **공유 라이브러리 버전 상향:** `iris-client-rs` 0.3.1(웹훅 서명 검증과 서명 헤더 복사 축소), `iris-shared-logging` 0.2.2(로그 필드 병합 복사 축소), `iris-shared-httputil` 0.2.1(aws-lc-rs 상수 시간 비교)로 올리고, crates.io에서 yank된 serde·serde_core·serde_derive 1.0.229를 1.0.230으로 올렸습니다. Fallback delta: none.
 - **상태 DB 쓰기 트랜잭션의 SQL 컴파일 재사용:** `storage/statedb.rs`의 `Tx::execute`·`Tx::query_row`가 연결의 prepared statement cache를 거치도록 해, 웹훅 nonce 기록·inbox 수락·claim·settle을 비롯한 쓰기 SQL을 호출마다 다시 컴파일하지 않습니다. 정적 SQL이 약 200개라 기본 캐시 용량 16에서는 LRU가 계속 밀려나 오히려 느려지므로(실측), 쓰기 연결의 캐시 용량을 256으로 잡습니다. 실제 스키마에서 웹훅 경로 SQL 6개를 실행하는 데 드는 CPU가 246~312µs에서 92~103µs로 줄었습니다(트랜잭션 롤백, fsync 제외 마이크로벤치). 이미지 답장의 `client_request_id` 계산에서 hex 다이제스트의 공백 정규화 단계를 뺐고 값은 같습니다. Fallback delta: none.
 - **웹훅 수락의 본문 복사와 메시지 복제 제거:** inbox 수락이 `iris-client`가 넘긴 본문 `Bytes`를 그대로 TEXT로 바인딩해 본문 전체를 `String`으로 복사하지 않습니다. UTF-8 검사와 거절 결과는 같습니다. 멘션 recorder는 `AdmissionRecorder::prepare_admission`이 쓰기 잠금 밖에서 입력을 미리 만들고 같은 트랜잭션에서 기록하므로, 수락마다 하던 `Message` 전체 복제가 없어지고 단일 writer를 쥔 시간도 줄어듭니다. 멘션 기능이 꺼져 있으면 준비 단계도 건너뜁니다. prompt guard 평가 이벤트는 정책 다이제스트를 복제하지 않고 `Arc<str>`로 공유합니다(재지 않음). Fallback delta: none.
 
