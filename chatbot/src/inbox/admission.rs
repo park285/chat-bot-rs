@@ -1,5 +1,6 @@
 use iris_client::webhook::{Admission, BoxError, Message};
 use thiserror::Error;
+use tokio_util::bytes::Bytes;
 use workercontract::AdmissionResult;
 
 use super::shared::{Shared, deadline_after};
@@ -19,7 +20,7 @@ impl Shared {
     pub(super) async fn admit(
         &self,
         message: &Message,
-        body: &[u8],
+        body: &Bytes,
     ) -> Result<Admission, BoxError> {
         if let Some(failure) = self.failure.get() {
             return Err(self.reject(AdmitFailure::Unavailable(failure.clone())));

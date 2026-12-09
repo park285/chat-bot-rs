@@ -17,11 +17,25 @@ use super::{
     RepositoryMetrics, Resolution, StateRepository,
 };
 use super::{Claim, Digest, Item, Policy};
+use crate::storage::statedb::Tx;
+use crate::storage::webhook_inbox::AfterCommit;
 use crate::tests::support::TempState;
 
 const ROOM: &str = "100";
 
 type ItemRow = (String, String, Option<String>, Option<String>);
+
+pub(super) fn record_message(
+    recorder: &AdmissionRecorder,
+    tx: &Tx<'_>,
+    message: &Message,
+    admitted_at: SystemTime,
+) -> Result<AfterCommit, Error> {
+    recorder.prepare(message).map_or_else(
+        || Ok(Box::new(|| {}) as AfterCommit),
+        |input| recorder.record(tx, &input, admitted_at),
+    )
+}
 
 fn row(target: &str, state: &str, resolution: &str) -> ItemRow {
     (
@@ -163,7 +177,7 @@ impl Fixture {
             .state
             .db
             .write(WriteOptions::default(), move |tx| {
-                recorder.record(tx, &message, admitted_at)
+                record_message(&recorder, tx, &message, admitted_at)
             })
             .await
             .map_err(Error::from_write)

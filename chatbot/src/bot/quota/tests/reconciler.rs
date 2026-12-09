@@ -3,6 +3,7 @@ use std::time::{Duration, SystemTime};
 
 use iris_client::webhook::{WebhookRequest, decode_message};
 use sqlitedb::rusqlite::types::Value;
+use tokio_util::bytes::Bytes;
 
 use super::{Draw, Fixture, now_ms, text};
 use crate::bot::parse::ordering_partition_key;
@@ -52,7 +53,7 @@ impl Inbox {
             thread_id: id.to_owned(),
             ..WebhookRequest::default()
         };
-        let body = serde_json::to_vec(&request).expect("encode webhook");
+        let body = Bytes::from(serde_json::to_vec(&request).expect("encode webhook"));
         let message = decode_message(&body).expect("decode webhook");
         let admitted = self.repo.admit(&message, &body, None).await.expect("admit");
         assert_eq!(admitted, Admitted::Accepted);

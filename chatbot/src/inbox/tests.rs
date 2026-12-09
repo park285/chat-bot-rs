@@ -19,6 +19,7 @@ use sqlitedb::rusqlite::types::Value;
 use tokio::sync::{mpsc as channel, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
+use tokio_util::bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
 use super::shared::Shared;
@@ -441,7 +442,7 @@ async fn wait_until(what: &str, condition: impl Fn() -> bool) {
     }
 }
 
-fn body(id: &str, thread: &str) -> Vec<u8> {
+fn body(id: &str, thread: &str) -> Bytes {
     let request = WebhookRequest {
         message_id: id.to_owned(),
         text: "hello".to_owned(),
@@ -451,7 +452,9 @@ fn body(id: &str, thread: &str) -> Vec<u8> {
         thread_id: thread.to_owned(),
         ..WebhookRequest::default()
     };
-    serde_json::to_vec(&request).expect("encode webhook request")
+    serde_json::to_vec(&request)
+        .expect("encode webhook request")
+        .into()
 }
 
 fn message(body: &[u8]) -> Message {

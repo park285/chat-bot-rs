@@ -34,16 +34,16 @@ healthprobe = { package = "iris-shared-healthprobe", version = "0.3.0" }
 html5ever = "0.40.1"
 http = "1.6.0"
 http-body-util = "0.1.5"
-httputil = { package = "iris-shared-httputil", version = "0.2.0" }
+httputil = { package = "iris-shared-httputil", version = "0.2.1" }
 hyper = { version = "1.13.0", default-features = false, features = ["http1", "server"] }
 hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
 icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
-iris-client = { package = "iris-client-rs", version = "0.3.0" }
+iris-client = { package = "iris-client-rs", version = "0.3.1" }
 iris-h3 = { package = "iris-shared-h3", version = "0.3.0" }
 jpeg-encoder = { version = "0.7.1", default-features = false, features = ["std"] }
 jsonv = { package = "iris-shared-jsonv", version = "0.2.0" }
 kakaoformat = { package = "iris-shared-kakaoformat", version = "0.2.0" }
-logging = { package = "iris-shared-logging", version = "0.2.1" }
+logging = { package = "iris-shared-logging", version = "0.2.2" }
 markup5ever_rcdom = "0.40.1"
 redis = { version = "1.8.4", default-features = false, features = ["connection-manager", "tokio-rustls-comp"] }
 regex = "1.13.2"

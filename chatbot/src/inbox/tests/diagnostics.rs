@@ -2,6 +2,7 @@ use std::time::{Duration, SystemTime};
 
 use sqlitedb::rusqlite::types::Value;
 use tokio::time::Instant;
+use tokio_util::bytes::Bytes;
 
 use super::{Fixture, Handler, Job, Logs, Row, body, message, recorder, settings, wait_until};
 use crate::inbox::diagnostics::BacklogSchedule;
@@ -127,7 +128,7 @@ async fn payload_decode_failure_counts_as_a_dead_letter() {
     let broken = message(&body("broken", "broken"));
     fixture
         .repo
-        .admit(&broken, b"{}", None)
+        .admit(&broken, &Bytes::from_static(b"{}"), None)
         .await
         .expect("admit broken payload");
     let (handler, mut jobs) = recorder();

@@ -1,5 +1,4 @@
 use iris_client::webhook::{Admission, MessageAdmitter};
-use tokio_util::bytes::Bytes;
 
 use super::{Fixture, Logs, PATIENCE, Row, body, message, settings};
 use crate::inbox::Inbox;
@@ -8,7 +7,7 @@ use crate::inbox::supervise::{self, Loop};
 async fn admit(inbox: &Inbox, id: &str) -> Result<Admission, String> {
     let request = body(id, id);
     inbox
-        .admit_message(&message(&request), &Bytes::from(request.clone()))
+        .admit_message(&message(&request), &request)
         .await
         .map_err(|error| error.to_string())
 }

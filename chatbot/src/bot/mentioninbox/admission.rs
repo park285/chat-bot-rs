@@ -12,7 +12,7 @@ use super::policy::{Normalized, Policy};
 use super::queries::CAPTURE_ITEM;
 use super::{ClaimResult, PolicyPhase, PolicyScope, RecordResult, Resolution};
 use crate::storage::statedb::{Tx, unix_ms};
-use crate::storage::webhook_inbox::{self, AfterCommit, BoxError};
+use crate::storage::webhook_inbox::{self, AdmissionWrite, AfterCommit, BoxError};
 
 use input::Admission;
 use window::ReturnWindow;
@@ -94,35 +94,38 @@ impl AdmissionRecorder {
         })
     }
 
-    pub fn record(
+    pub(super) fn prepare(&self, message: &Message) -> Option<Admission> {
+        self.policy
+            .access
+            .enabled()
+            .then(|| Admission::from_message(message))
+    }
+
+    pub(super) fn record(
         &self,
         tx: &Tx<'_>,
-        message: &Message,
+        input: &Admission,
         admitted_at: SystemTime,
     ) -> Result<AfterCommit, Error> {
-        if !self.policy.access.enabled() {
-            return Ok(Box::new(|| {}));
-        }
-        let input = Admission::from_message(message);
         let mut observation = Observation::default();
-        let Some(source_message) = self.admissible(&input, &mut observation) else {
+        let Some(source_message) = self.admissible(input, &mut observation) else {
             observation.skipped = 1;
             return Ok(observation.commit_hook(Arc::clone(&self.metrics)));
         };
         let capture = Capture {
             tx,
-            input: &input,
+            input,
             source_message,
             admitted_ms: unix_ms(admitted_at),
         };
         capture.store_targets(
-            self.capture_targets(&input, &mut observation),
+            self.capture_targets(input, &mut observation),
             &mut observation,
         )?;
-        if self.return_blocked_by_policy(&input) {
+        if self.return_blocked_by_policy(input) {
             observation.policy_user_blocks += 1;
         }
-        match self.reply_thread(&input) {
+        match self.reply_thread(input) {
             Some(reply_thread_id) => {
                 let window = ReturnWindow::new(&self.policy, admitted_at);
                 window.resolve(&capture, reply_thread_id, &mut observation)?;
@@ -206,14 +209,11 @@ impl AdmissionRecorder {
 }
 
 impl webhook_inbox::AdmissionRecorder for AdmissionRecorder {
-    fn record_admission(
-        &self,
-        tx: &Tx<'_>,
-        message: &Message,
-        admitted_at: SystemTime,
-    ) -> Result<AfterCommit, BoxError> {
-        self.record(tx, message, admitted_at)
-            .map_err(BoxError::from)
+    fn prepare_admission(self: Arc<Self>, message: &Message) -> Option<AdmissionWrite> {
+        let input = self.prepare(message)?;
+        Some(Box::new(move |tx: &Tx<'_>, admitted_at: SystemTime| {
+            self.record(tx, &input, admitted_at).map_err(BoxError::from)
+        }))
     }
 }
 

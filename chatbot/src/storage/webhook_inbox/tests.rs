@@ -11,6 +11,7 @@ use std::time::{Duration, SystemTime};
 
 use iris_client::webhook::{Message, WebhookRequest, decode_message};
 use sqlitedb::rusqlite::types::Value;
+use tokio_util::bytes::Bytes;
 
 use super::{
     AdmitError, Admitted, BoxError, ClaimResult, DrawEvidence, Error, InboxPolicy, Item,
@@ -258,8 +259,10 @@ fn request(id: &str, thread: &str) -> WebhookRequest {
     }
 }
 
-fn body(request: &WebhookRequest) -> Vec<u8> {
-    serde_json::to_vec(request).expect("encode webhook request")
+fn body(request: &WebhookRequest) -> Bytes {
+    serde_json::to_vec(request)
+        .expect("encode webhook request")
+        .into()
 }
 
 fn message(body: &[u8]) -> Message {
