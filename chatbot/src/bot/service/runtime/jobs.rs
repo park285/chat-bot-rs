@@ -137,6 +137,7 @@ impl<P: Ports> draw::Runtime for Handle<P> {
             answer,
             usage: crate::ai::TokenUsage::default(),
             model: "",
+            persona: None,
         };
         controller.finalize(context, turn).await
     }

@@ -232,6 +232,7 @@ pub fn turn(role: &str, content: &str, created_at: &str) -> Turn {
         },
         content: content.to_owned(),
         created_at: Timestamp::parse(created_at).expect("fixture timestamp"),
+        persona: None,
     }
 }
 

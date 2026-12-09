@@ -339,6 +339,7 @@ fn turn_messages_skip_blank_content_and_label_the_summary() {
         role,
         content: content.into(),
         created_at: Timestamp::default(),
+        persona: None,
     };
     let session = Session {
         summary: "  요약  ".into(),

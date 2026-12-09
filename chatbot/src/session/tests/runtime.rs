@@ -186,6 +186,7 @@ async fn concurrent_appends_during_compaction_lose_nothing() {
                     },
                     model: MODEL,
                     idempotency_key: &key,
+                    persona: None,
                 };
                 store.append_turn_pair_idempotent(&exchange, None).await
             })

@@ -4,9 +4,13 @@ use crate::ai::Message;
 use crate::bot::service::offload::{Canceled, Offload};
 use crate::prompt::{GenerationProtection, ProtectionError};
 
-static GUARD_WORK: Offload = Offload::new(0, 4);
+static GUARD_WORK: Offload = Offload::new(4 << 10, 4);
 
 pub async fn protect(messages: &[Message]) -> Result<Arc<GenerationProtection>, ProtectionError> {
+    let total_bytes = messages.iter().map(|message| message.content.len()).sum();
+    if GUARD_WORK.fits_inline(total_bytes) {
+        return GenerationProtection::from_messages(messages).map(Arc::new);
+    }
     let messages = messages.to_vec();
     match GUARD_WORK
         .try_run(move || GenerationProtection::from_messages(&messages).map(Arc::new))

@@ -60,17 +60,24 @@ fn read_window(tx: &Tx<'_>, params: &AppendParams) -> Result<Option<RecentMeta>,
 
 fn exchange_turns(meta: &RecentMeta, params: &AppendParams, now: Timestamp) -> [Turn; 2] {
     let exchange_id = meta.exchange_seq.wrapping_add(1);
-    let turn = |offset: i64, role: Role, content: &str| Turn {
+    let assistant_persona = params
+        .persona
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
+    let turn = |offset: i64, role: Role, content: &str, persona: Option<String>| Turn {
         turn_id: meta.turn_seq.wrapping_add(offset),
         exchange_id,
         role,
         content: content.to_owned(),
         created_at: now,
         replay_tokens_est: estimate_tokens(content),
+        persona,
     };
     [
-        turn(1, Role::User, &params.prompt),
-        turn(2, Role::Assistant, &params.answer),
+        turn(1, Role::User, &params.prompt, None),
+        turn(2, Role::Assistant, &params.answer, assistant_persona),
     ]
 }
 

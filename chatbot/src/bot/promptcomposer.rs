@@ -17,7 +17,7 @@ use crate::bot::persona::{PersonaId, Registry};
 use crate::bot::types::{date_only, in_kst};
 use crate::platform::promptguard::BlockingGuard;
 use crate::prompt::{ContextTitle, Store};
-use crate::session::{Session, context_messages};
+use crate::session::{Session, context_messages_for_persona};
 
 const TIME_CONTEXT: &str = "bot.structured.time_context";
 const TIME_VARIABLE: &str = "currentTime";
@@ -67,7 +67,7 @@ impl Composer {
         let identity = &self.personas.structured_developer(persona).identity;
         let mut messages = self.prefix.clone();
         messages.push(Message::new(Role::Developer, identity.clone()).cached());
-        messages.extend(session_messages(&session));
+        messages.extend(session_messages(&session, persona));
         messages.push(Message::new(Role::User, self.time_context()?));
         messages.push(Message::new(Role::User, prompt.trim()));
         screen::bundle(&self.guard, &messages).await?;
@@ -83,8 +83,8 @@ impl Composer {
     }
 }
 
-fn session_messages(session: &Session) -> Vec<Message> {
-    let mut messages = context_messages(session, SESSION_MEMORY);
+fn session_messages(session: &Session, persona: PersonaId) -> Vec<Message> {
+    let mut messages = context_messages_for_persona(session, SESSION_MEMORY, persona.config_key());
     if let Some(last) = messages
         .iter_mut()
         .rev()

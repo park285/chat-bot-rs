@@ -85,6 +85,7 @@ fn session(summary: &str, turns: &[(Role, &str)]) -> Session {
                 role: *role,
                 content: (*content).to_owned(),
                 created_at: Timestamp::from(UNIX_EPOCH),
+                persona: None,
             })
             .collect(),
     }

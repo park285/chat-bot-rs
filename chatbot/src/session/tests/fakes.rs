@@ -404,6 +404,7 @@ impl StoreFixture {
             },
             model: MODEL,
             idempotency_key: &key,
+            persona: None,
         };
         self.store
             .append_turn_pair_idempotent(&exchange, None)
