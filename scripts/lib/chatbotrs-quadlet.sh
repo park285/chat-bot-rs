@@ -8,6 +8,8 @@ CHATBOTRS_FRESH_INSTALL_FILE="${CHATBOTRS_STATE_DIR}/.fresh-install.pending"
 CHATBOTRS_BOT_INTERPOLATED_ENV_FILE="${CHATBOTRS_STATE_DIR}/bot-interpolated.env"
 CHATBOTRS_QUADLET_GENERATOR="${CHATBOTRS_QUADLET_GENERATOR:-/usr/libexec/podman/quadlet}"
 CHATBOTRS_INSTALL_PENDING=0
+CHATBOTRS_VAULT_GATE_DROPIN="50-iris-vault-gate.conf"
+CHATBOTRS_VAULT_GATE_INSTALLED=0
 CHATBOTRS_QUADLET_UNITS=(
   chatbotrs-bot-preflight.service
   chatbotrs-bot.service
@@ -151,6 +153,103 @@ chatbotrs_previous_quadlet_dir() {
   printf '%s/.chatbotrs-quadlet.previous\n' "$(dirname -- "$(dirname -- "$CHATBOTRS_QUADLET_DIR")")"
 }
 
+chatbotrs_vault_gate_installed() {
+  (( CHATBOTRS_VAULT_GATE_INSTALLED == 1 ))
+}
+
+chatbotrs_vault_gate_dropin() {
+  local gate="iris-vault-gate@$1.service"
+  printf '[Unit]\nWants=%s\nAfter=%s\n\n[Service]\n' "$gate" "$gate"
+  printf "ExecCondition=+/bin/sh -c '/usr/bin/systemctl start --no-ask-password %s || exit 255'\n" "$gate"
+}
+
+stage_chatbotrs_vault_gate_dropins() {
+  local staging="$1" unit
+
+  inspect_chatbotrs_vault_gate_dropins || return 1
+  chatbotrs_vault_gate_installed || return 0
+  for unit in "${CHATBOTRS_MCS_UNITS[@]}"; do
+    if ! chatbotrs_vault_gate_dropin "$unit" >"$staging/${unit}.container.d/$CHATBOTRS_VAULT_GATE_DROPIN" ||
+      ! chmod 0644 -- "$staging/${unit}.container.d/$CHATBOTRS_VAULT_GATE_DROPIN"; then
+      return 1
+    fi
+  done
+}
+
+inspect_chatbotrs_vault_gate_dropins() {
+  local existing="" previous unit dir file extra canonical_existing found=0
+
+  CHATBOTRS_VAULT_GATE_INSTALLED=0
+  previous="$(chatbotrs_previous_quadlet_dir)"
+  if [[ -e "$CHATBOTRS_QUADLET_DIR" || -L "$CHATBOTRS_QUADLET_DIR" ]]; then
+    existing="$CHATBOTRS_QUADLET_DIR"
+  elif [[ -e "$previous" || -L "$previous" ]]; then
+    existing="$previous"
+  else
+    return 0
+  fi
+  if [[ -L "$existing" || ! -d "$existing" ]]; then
+    echo "[chatbotrs-redeploy] Quadlet directory is not a regular directory: ${existing}" >&2
+    return 1
+  fi
+  canonical_existing="$(realpath -e -- "$existing")" || return 1
+
+  extra="$(find "$existing" -mindepth 1 -maxdepth 1 -name '*.d' \
+    ! -name 'chatbotrs-bot.container.d' ! -name 'chatbotrs-bot-preflight.container.d' -print -quit)" || return 1
+  if [[ -n "$extra" ]]; then
+    echo "[chatbotrs-redeploy] unexpected Quadlet drop-in directory: ${extra}" >&2
+    return 1
+  fi
+
+  for unit in "${CHATBOTRS_MCS_UNITS[@]}"; do
+    dir="$existing/${unit}.container.d"
+    if [[ -L "$dir" || ( -e "$dir" && ! -d "$dir" ) ]]; then
+      echo "[chatbotrs-redeploy] ${unit} has an invalid Quadlet drop-in directory: ${dir}" >&2
+      return 1
+    fi
+    [[ -d "$dir" ]] || continue
+    extra="$(find "$dir" -mindepth 1 -maxdepth 1 \
+      ! -name 10-runtime.conf ! -name "$CHATBOTRS_VAULT_GATE_DROPIN" -print -quit)" || return 1
+    if [[ -n "$extra" ]]; then
+      echo "[chatbotrs-redeploy] ${unit} has an unmanaged Quadlet drop-in: ${extra}" >&2
+      return 1
+    fi
+    file="$dir/$CHATBOTRS_VAULT_GATE_DROPIN"
+    if [[ -e "$file" || -L "$file" ]]; then
+      found=$((found + 1))
+    fi
+  done
+
+  (( found > 0 )) || return 0
+  if (( found != ${#CHATBOTRS_MCS_UNITS[@]} )); then
+    echo "[chatbotrs-redeploy] incomplete ${CHATBOTRS_VAULT_GATE_DROPIN} across Quadlet units; run tools/ops/vault-publish.py install-units before redeploying" >&2
+    return 1
+  fi
+
+  for unit in "${CHATBOTRS_MCS_UNITS[@]}"; do
+    dir="$existing/${unit}.container.d"
+    file="$dir/$CHATBOTRS_VAULT_GATE_DROPIN"
+    if [[ -L "$file" || ! -f "$file" ]] ||
+      [[ "$(realpath -e -- "$file" 2>/dev/null || true)" != "${canonical_existing}/${unit}.container.d/${CHATBOTRS_VAULT_GATE_DROPIN}" ]] ||
+      [[ "$(stat -c '%u:%a' "$dir")" != "$EUID:755" ]]; then
+      echo "[chatbotrs-redeploy] ${unit} has an invalid ${CHATBOTRS_VAULT_GATE_DROPIN}; run tools/ops/vault-publish.py install-units before redeploying" >&2
+      return 1
+    fi
+    case "$(stat -c '%u:%a' "$file")" in
+      "$EUID":600|"$EUID":640|"$EUID":644) ;;
+      *)
+        echo "[chatbotrs-redeploy] ${unit} has insecure permissions on ${CHATBOTRS_VAULT_GATE_DROPIN}" >&2
+        return 1
+        ;;
+    esac
+    if ! cmp -s -- "$file" <(chatbotrs_vault_gate_dropin "$unit"); then
+      echo "[chatbotrs-redeploy] ${unit} ${CHATBOTRS_VAULT_GATE_DROPIN} differs from canonical gate drop-in; run tools/ops/vault-publish.py install-units before redeploying" >&2
+      return 1
+    fi
+  done
+  CHATBOTRS_VAULT_GATE_INSTALLED=1
+}
+
 install_chatbotrs_quadlet_units() {
   local parent staging previous temporary
 
@@ -162,6 +261,10 @@ install_chatbotrs_quadlet_units() {
     ! chmod -R u=rwX,go=rX -- "$staging"; then
     rm -rf -- "$staging"
     echo "[chatbotrs-redeploy] failed to stage Quadlet units" >&2
+    return 1
+  fi
+  if ! stage_chatbotrs_vault_gate_dropins "$staging"; then
+    rm -rf -- "$staging"
     return 1
   fi
   if ! QUADLET_UNIT_DIRS="$staging" "$CHATBOTRS_QUADLET_GENERATOR" -dryrun >/dev/null; then
