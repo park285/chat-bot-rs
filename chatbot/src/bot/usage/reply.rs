@@ -58,6 +58,7 @@ pub struct Answer {
     pub model: String,
     pub active_session_id: String,
     pub session_thread_id: String,
+    pub persona: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -153,6 +154,7 @@ impl Reply {
                 &mut answer.active_session_id,
                 &mut answer.session_thread_id,
                 &mut answer.model,
+                &mut answer.persona,
             ] {
                 trim_in_place(field);
             }
@@ -211,6 +213,7 @@ impl Reply {
                 .map_or_else(String::new, |answer| answer.active_session_id.clone()),
             session_thread_id: answer
                 .map_or_else(String::new, |answer| answer.session_thread_id.clone()),
+            persona: answer.map_or_else(String::new, |answer| answer.persona.clone()),
         })
     }
 }
@@ -226,6 +229,7 @@ pub(super) struct Columns {
     pub model: String,
     pub active_session_id: String,
     pub session_thread_id: String,
+    pub persona: String,
 }
 
 fn trim_in_place(field: &mut String) {
@@ -253,6 +257,7 @@ pub(super) struct StoredRow {
     kind: String,
     state: String,
     rich_text: bool,
+    persona: String,
 }
 
 impl StoredRow {
@@ -281,6 +286,7 @@ impl StoredRow {
             kind: row.get(20)?,
             state: row.get(21)?,
             rich_text: row.get(22)?,
+            persona: row.get(23)?,
         })
     }
 
@@ -295,6 +301,7 @@ impl StoredRow {
                 model: self.model,
                 active_session_id: self.active_session_id,
                 session_thread_id: self.session_thread_id,
+                persona: self.persona,
             })),
             _ => return Err(Error::Corrupt("unknown reply kind")),
         };

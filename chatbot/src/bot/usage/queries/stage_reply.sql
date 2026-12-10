@@ -10,7 +10,7 @@ INSERT INTO question_reply_outbox (
     artifact_format, artifact_file_name, artifact_content_type, artifact_content,
     input_tokens, output_tokens, total_tokens, cached_input_tokens,
     reasoning_output_tokens, model, active_session_id, session_thread_id, reply_kind,
-    state, created_at, terminal_at, rich_text
+    state, created_at, terminal_at, rich_text, persona
 )
 SELECT ?1, ?2, ?3,
        iif(deleted, '', ?4),
@@ -34,7 +34,8 @@ SELECT ?1, ?2, ?3,
        iif(deleted, 'canceled', 'staged'),
        ?23,
        iif(deleted, ?23, NULL),
-       ?22
+       ?22,
+       iif(deleted, '', ?24)
 FROM session_state
 WHERE true
 ON CONFLICT (canonical_message_id) DO NOTHING

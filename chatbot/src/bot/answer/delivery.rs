@@ -128,9 +128,15 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
         let Some(answer) = stored.reply.content.answer() else {
             return true;
         };
-        let persona = PersonaId::from_stored(context.persona_id.as_deref().unwrap_or_default())
-            .unwrap_or_default()
-            .config_key();
+        let persona = if answer.persona.is_empty() {
+            PersonaId::from_stored(context.persona_id.as_deref().unwrap_or_default())
+                .unwrap_or_default()
+                .config_key()
+        } else {
+            PersonaId::from_config_key(&answer.persona)
+                .unwrap_or_default()
+                .config_key()
+        };
         let turn = Turn {
             prompt,
             answer: &answer.storage_text,

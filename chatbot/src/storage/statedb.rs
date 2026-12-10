@@ -18,7 +18,7 @@ const JOURNAL_SIZE_LIMIT: i64 = 64 << 20;
 const CHECKPOINT_INTERVAL: Duration = Duration::from_mins(5);
 const WRITER_STATEMENT_CACHE_CAPACITY: usize = 256;
 
-const MIGRATIONS: [(&str, &str); 5] = [
+const MIGRATIONS: [(&str, &str); 6] = [
     (
         "0001_baseline.sql",
         include_str!("statedb/migrations/0001_baseline.sql"),
@@ -38,6 +38,10 @@ const MIGRATIONS: [(&str, &str); 5] = [
     (
         "0005_emoticon_packs.sql",
         include_str!("statedb/migrations/0005_emoticon_packs.sql"),
+    ),
+    (
+        "0006_question_reply_outbox_persona.sql",
+        include_str!("statedb/migrations/0006_question_reply_outbox_persona.sql"),
     ),
 ];
 

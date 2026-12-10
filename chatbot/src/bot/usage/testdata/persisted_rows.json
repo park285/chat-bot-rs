@@ -7,14 +7,14 @@
     "'delivered-1','user-1','2026-07-19',8,'delivered',set"
   ],
   "question_reply_outbox": [
-    "'answer-1','user-1','room-1','thread-a',2,'request-answer-1','session-a','session-thread-a','[finalized]','',10,5,15,3,2,'','finalized',set,set,set,'','','',X'','answer',1",
-    "'b-1','user-1','room-1','',0,'request-b-1','session-b','','[canceled]','',0,0,0,0,0,'','canceled',set,NULL,set,'','','',X'','answer',0",
-    "'b-2','user-1','room-1','',0,'request-b-2','session-b','','[canceled]','',0,0,0,0,0,'','canceled',set,NULL,set,'','','',X'','answer',0",
-    "'blocked-1','user-1','room-1','',0,'request-blocked-1','','','reply','',0,0,4,0,0,'','blocked',set,NULL,set,'','','',X'','answer',0",
-    "'c-1','user-1','room-1','thread-c-1',0,'request-c-1','session-c','','reply','c-1 storage',0,0,6,0,0,'','staged',set,NULL,NULL,'','','',X'','answer',0",
-    "'delivered-1','user-1','room-1','',0,'request-delivered-1','','','reply','',3,5,0,0,0,'','delivered',set,set,NULL,'txt','answer.txt','text/plain',X'64656C69766572656420626F6479','answer',0",
-    "'notice-1','user-1','room-1','',0,'request-notice-1','','','notice','',0,0,0,0,0,'','delivered',set,set,NULL,'','','',X'','notice',0",
-    "'zero-1','user-1','room-1','',0,'request-zero-1','','','reply','',0,0,0,0,0,'','delivered',set,set,NULL,'','','',X'','answer',0"
+    "'answer-1','user-1','room-1','thread-a',2,'request-answer-1','session-a','session-thread-a','[finalized]','',10,5,15,3,2,'','finalized',set,set,set,'','','',X'','answer',1,''",
+    "'b-1','user-1','room-1','',0,'request-b-1','session-b','','[canceled]','',0,0,0,0,0,'','canceled',set,NULL,set,'','','',X'','answer',0,''",
+    "'b-2','user-1','room-1','',0,'request-b-2','session-b','','[canceled]','',0,0,0,0,0,'','canceled',set,NULL,set,'','','',X'','answer',0,''",
+    "'blocked-1','user-1','room-1','',0,'request-blocked-1','','','reply','',0,0,4,0,0,'','blocked',set,NULL,set,'','','',X'','answer',0,''",
+    "'c-1','user-1','room-1','thread-c-1',0,'request-c-1','session-c','','reply','c-1 storage',0,0,6,0,0,'','staged',set,NULL,NULL,'','','',X'','answer',0,'miku'",
+    "'delivered-1','user-1','room-1','',0,'request-delivered-1','','','reply','',3,5,0,0,0,'','delivered',set,set,NULL,'txt','answer.txt','text/plain',X'64656C69766572656420626F6479','answer',0,'sosuke'",
+    "'notice-1','user-1','room-1','',0,'request-notice-1','','','notice','',0,0,0,0,0,'','delivered',set,set,NULL,'','','',X'','notice',0,''",
+    "'zero-1','user-1','room-1','',0,'request-zero-1','','','reply','',0,0,0,0,0,'','delivered',set,set,NULL,'','','',X'','answer',0,''"
   ],
   "session_deletion_tombstones": [
     "'session-b','deleted',set",

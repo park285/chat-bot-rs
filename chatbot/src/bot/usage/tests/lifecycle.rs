@@ -66,6 +66,7 @@ fn exact_reply() -> Reply {
     answer.model = "model-a".to_owned();
     answer.active_session_id = "session-original".to_owned();
     answer.session_thread_id = "session-thread-original".to_owned();
+    answer.persona = "miku".to_owned();
     reply
 }
 
@@ -76,6 +77,7 @@ fn conflicting_reply() -> Reply {
     let answer = answer_mut(&mut reply);
     answer.active_session_id = "session-other".to_owned();
     answer.artifact = Some(txt_artifact("other body"));
+    answer.persona = "sosuke".to_owned();
     reply
 }
 
@@ -111,8 +113,12 @@ async fn first_stage_wins_and_usage_counts_after_delivery() {
     assert_eq!(cleared.state, ReplyState::Finalized);
     assert_eq!(cleared.reply.reply_text, "[finalized]");
     assert_eq!(
-        (answer.storage_text.as_str(), answer.model.as_str()),
-        ("", "")
+        (
+            answer.storage_text.as_str(),
+            answer.model.as_str(),
+            answer.persona.as_str()
+        ),
+        ("", "", "")
     );
     assert_eq!(answer.artifact, None);
     assert_eq!(answer.session_thread_id, "session-thread-original");

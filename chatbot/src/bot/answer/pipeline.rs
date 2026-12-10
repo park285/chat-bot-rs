@@ -15,6 +15,7 @@ use super::output::{Output, OutputError, Presenter, validate};
 use super::{Controller, MAX_VISION_IMAGE_BYTES, MAX_VISION_IMAGES, Question, Runtime, Staging};
 use crate::ai::{CompletionResult, InputImage, TokenUsage};
 use crate::bot::parse::CommandKind;
+use crate::bot::persona::PersonaId;
 use crate::bot::service::offload::Offload;
 use crate::bot::types::{MessageContext, resolve_stored_model};
 use crate::bot::usage::{Answer, Content, StoredReply, Tokens};
@@ -302,6 +303,9 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
         let model =
             resolve_stored_model([self.settings.chat_model.as_str(), completion.model.as_str()])
                 .unwrap_or_default();
+        let persona = PersonaId::from_stored(context.persona_id.as_deref().unwrap_or_default())
+            .unwrap_or_default()
+            .config_key();
         Staging {
             reply_text: output.reply_text,
             content: Content::Answer(Box::new(Answer {
@@ -311,6 +315,7 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
                 model: model.to_owned(),
                 active_session_id: context.active_session_id.clone(),
                 session_thread_id: context.session_thread_key().unwrap_or_default().to_owned(),
+                persona: persona.to_owned(),
             })),
         }
     }

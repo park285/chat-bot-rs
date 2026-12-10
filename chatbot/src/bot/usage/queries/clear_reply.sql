@@ -7,5 +7,6 @@ SET state = 'finalized',
     artifact_content_type = '',
     artifact_content = x'',
     model = '',
+    persona = '',
     terminal_at = coalesce(terminal_at, ?2)
 WHERE canonical_message_id = ?1 AND state IN ('delivered', 'finalized')

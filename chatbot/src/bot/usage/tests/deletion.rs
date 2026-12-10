@@ -28,6 +28,7 @@ fn session_reply(id: &str, session: &str) -> Reply {
     answer.model = "model-private".to_owned();
     answer.active_session_id = session.to_owned();
     answer.session_thread_id = "session-thread".to_owned();
+    answer.persona = "sosuke".to_owned();
     reply
 }
 
@@ -111,8 +112,12 @@ async fn assert_scrubbed(fixture: &Fixture, id: &str) {
         ("", 0)
     );
     assert_eq!(
-        (answer.storage_text.as_str(), answer.model.as_str()),
-        ("", "")
+        (
+            answer.storage_text.as_str(),
+            answer.model.as_str(),
+            answer.persona.as_str()
+        ),
+        ("", "", "")
     );
     assert_eq!(answer.session_thread_id, "");
     assert_eq!(answer.tokens, Tokens::default(), "{id}");
@@ -139,6 +144,7 @@ async fn staging_after_deletion_records_a_canceled_reply_without_usage() {
     assert_eq!(staged.state, ReplyState::Canceled);
     assert_eq!(staged.reply.reply_text, "[canceled]");
     assert_eq!(answer_of(&staged).storage_text, "");
+    assert_eq!(answer_of(&staged).persona, "");
     assert_eq!(answer_of(&staged).tokens.total, 0);
     assert_eq!(fixture.scalar::<i64>(LEDGER_ROWS, "after-delete").await, 0);
     fixture.state.close().await;

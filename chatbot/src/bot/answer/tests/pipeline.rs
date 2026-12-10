@@ -33,6 +33,7 @@ fn staged_answer(context: &MessageContext, state: ReplyState) -> StoredReply {
             },
             model: "model-original".to_owned(),
             active_session_id: context.active_session_id.clone(),
+            persona: "miku".to_owned(),
             ..Answer::default()
         })),
     };
@@ -76,11 +77,13 @@ async fn happy_path_stages_delivers_and_finalizes_once() {
     assert_eq!(stored.model, CHAT_MODEL);
     assert_eq!(stored.tokens.total, 150);
     assert_eq!(stored.active_session_id, "session-1");
+    assert_eq!(stored.persona, "default");
     let memory = locked(&harness.memory.state);
     assert_eq!(memory.appended.len(), 1);
     assert_eq!(memory.appended[0].prompt, QUESTION);
     assert_eq!(memory.appended[0].answer, "맑고 따뜻합니다.");
     assert_eq!(memory.appended[0].key, "message:1");
+    assert_eq!(memory.appended[0].persona.as_deref(), Some("default"));
     assert_eq!(memory.turn_count, 1);
     assert_eq!(memory.removed, ["message:1"]);
     assert_eq!(harness.generator.requests().len(), 1);
@@ -92,6 +95,7 @@ async fn staged_reply_is_reused_before_generation() {
     let mut context = context();
     with_stored(&harness, staged_answer(&context, ReplyState::Staged));
     context.room_id = "room-changed".to_owned();
+    context.persona_id = Some("sosuke".to_owned());
     harness
         .controller
         .ask(ask(&context, "original prompt"))
@@ -104,6 +108,28 @@ async fn staged_reply_is_reused_before_generation() {
     assert_eq!(memory.appended[0].model, "model-original");
     assert_eq!(memory.appended[0].input_tokens, 7);
     assert_eq!(memory.appended[0].prompt, "original prompt");
+    assert_eq!(memory.appended[0].persona.as_deref(), Some("miku"));
+}
+
+#[tokio::test]
+async fn staged_persona_snapshot_survives_persona_switch_and_missing_preference() {
+    for (staged_persona, retry_persona) in [("default", Some("miku".to_owned())), ("sosuke", None)]
+    {
+        let harness = Build::default().harness();
+        let mut context = context();
+        let mut stored = staged_answer(&context, ReplyState::Staged);
+        if let Content::Answer(answer) = &mut stored.reply.content {
+            answer.persona = staged_persona.to_owned();
+        }
+        with_stored(&harness, stored);
+        context.persona_id = retry_persona;
+        harness
+            .controller
+            .ask(ask(&context, "original prompt"))
+            .await;
+        let memory = locked(&harness.memory.state);
+        assert_eq!(memory.appended[0].persona.as_deref(), Some(staged_persona));
+    }
 }
 
 #[tokio::test]

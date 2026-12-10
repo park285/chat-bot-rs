@@ -14,6 +14,7 @@ SET state = 'canceled',
     cached_input_tokens = 0,
     reasoning_output_tokens = 0,
     model = '',
+    persona = '',
     session_thread_id = '',
     delivered_at = NULL,
     terminal_at = coalesce(terminal_at, ?2)

@@ -32,6 +32,7 @@ fn answer_with_everything() -> Reply {
     answer.model = "model-a".to_owned();
     answer.active_session_id = "session-a".to_owned();
     answer.session_thread_id = "session-thread-a".to_owned();
+    answer.persona = "miku".to_owned();
     reply
 }
 
@@ -41,6 +42,7 @@ fn session_reply(id: &str) -> Reply {
     let answer = answer_mut(&mut reply);
     answer.active_session_id = format!("session-{}", &id[..1]);
     answer.storage_text = format!("{id} storage");
+    answer.persona = "miku".to_owned();
     reply
 }
 
@@ -51,6 +53,7 @@ async fn stage_all(fixture: &Fixture) {
     let answer = answer_mut(&mut delivered);
     (answer.tokens.input, answer.tokens.output) = (3, 5);
     answer.artifact = Some(txt_artifact("delivered body"));
+    answer.persona = "sosuke".to_owned();
     let replies = [
         answer_with_everything(),
         notice_reply("notice-1", "notice"),
