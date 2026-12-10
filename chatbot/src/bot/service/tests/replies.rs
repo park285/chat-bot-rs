@@ -29,6 +29,7 @@ fn answer() -> Content {
         model: String::new(),
         active_session_id: String::new(),
         session_thread_id: String::new(),
+        persona: String::new(),
     }))
 }
 

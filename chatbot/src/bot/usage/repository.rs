@@ -217,6 +217,7 @@ fn insert(tx: &Tx<'_>, reply: &Reply, columns: &Columns) -> Result<usize, Error>
             columns.kind,
             reply.rich_text,
             tx.now_ms(),
+            columns.persona,
         ],
     )
     .map_err(Error::sql("stage question reply"))

@@ -122,3 +122,20 @@ async fn finalization_records_the_active_persona_key_on_appended_turns() {
     assert_eq!(memory.appended.len(), 1);
     assert_eq!(memory.appended[0].persona.as_deref(), Some("miku"));
 }
+
+#[tokio::test]
+async fn finalization_prefers_staged_persona_snapshot_over_changed_context() {
+    let harness = Build::default().harness();
+    let mut context = context();
+    context.persona_id = Some("sosuke".to_owned());
+    delivered(&harness, &context);
+    if let Some(stored) = locked(&harness.controller.runtime().state).stored.as_mut()
+        && let Content::Answer(answer) = &mut stored.reply.content
+    {
+        answer.persona = "miku".to_owned();
+    }
+    run(&harness, &context).await;
+    let memory = locked(&harness.memory.state);
+    assert_eq!(memory.appended.len(), 1);
+    assert_eq!(memory.appended[0].persona.as_deref(), Some("miku"));
+}

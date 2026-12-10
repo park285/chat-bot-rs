@@ -64,6 +64,10 @@ fn display_names_follow_stored_ids() {
 fn every_name_resolves_to_its_own_persona() {
     for persona in PersonaId::ALL {
         assert_eq!(PersonaId::from_stored(persona.stored()), Some(persona));
+        assert_eq!(
+            PersonaId::from_config_key(persona.config_key()),
+            Some(persona)
+        );
         assert_eq!(resolve(persona.display_name()), Some(persona));
         assert_ne!(persona.aliases(), [] as [&str; 0]);
         for alias in persona.aliases() {

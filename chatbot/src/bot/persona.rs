@@ -36,6 +36,12 @@ impl PersonaId {
         Self::ALL.into_iter().find(|persona| persona.stored() == id)
     }
 
+    pub fn from_config_key(key: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|persona| persona.config_key() == key)
+    }
+
     pub const fn display_name(self) -> &'static str {
         match self {
             Self::Default => "카푸봇",
