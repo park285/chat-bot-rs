@@ -140,7 +140,6 @@ impl<'a> Ai<'a> {
             policy.header_timeout = header_timeout;
         }
         let settings = openaicompat::Settings {
-            provider: openaicompat::Provider::OpenAiResponses,
             base_url: openaicompat::OPENAI_BASE_URL,
             api_key: self.config.ai.openai_api_key.expose(),
             model,
@@ -254,7 +253,6 @@ impl<'a> Ai<'a> {
                     openai.ok_or_else(|| StageError::leaf("OpenAI chat client is required"))?;
                 Arc::clone(client) as Arc<dyn Generator>
             }
-            ChatProvider::DeepSeek => Arc::new(self.deepseek()?),
             ChatProvider::Vertex => Arc::new(self.vertex(tokens)?.with_recorder(recorder)),
             ChatProvider::Anthropic => Arc::new(
                 claude::Client::new(
@@ -277,24 +275,6 @@ impl<'a> Ai<'a> {
         })
     }
 
-    fn deepseek(&self) -> Result<openaicompat::Client, StageError> {
-        let settings = openaicompat::Settings {
-            provider: openaicompat::Provider::DeepSeekChatCompletions,
-            base_url: openaicompat::DEEPSEEK_BASE_URL,
-            api_key: self.config.ai.deepseek_api_key.expose(),
-            model: &self.config.ai.chat_model,
-            reasoning_effort: &self.config.ai.reasoning_effort,
-            policy: self.policy,
-            breaker: self.config.ai.breaker,
-        };
-        openaicompat::Client::new(
-            &settings,
-            self.http.clone(),
-            Some(Arc::clone(&self.recorder)),
-        )
-        .map_err(|error| StageError::wrap("create DeepSeek chat client", error))
-    }
-
     fn vertex(
         &self,
         tokens: Option<&Arc<vertexai::Tokens>>,
@@ -313,14 +293,7 @@ impl<'a> Ai<'a> {
         match &self.config.web_search {
             SearchMode::Disabled => Ok(WebSearch::Disabled),
             SearchMode::Native if provider.has_builtin_search_tool() => Ok(WebSearch::Native),
-            SearchMode::Native if provider.rejects_native_web_search() => {
-                Err(StageError::leaf(format!(
-                    "{} requires disabled or anthropic_messages web search",
-                    provider.as_str()
-                )))
-            }
             SearchMode::Native => openai
-                .filter(|client| client.supports_native_web_search())
                 .map(|_| WebSearch::Native)
                 .ok_or_else(|| StageError::leaf("provider lacks native web search")),
             SearchMode::AnthropicMessages(search) => {

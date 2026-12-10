@@ -9,7 +9,7 @@ use tokio::time::Instant;
 
 use crate::ai::attempt::Policy;
 use crate::ai::transport;
-use crate::openaicompat::{Client, Provider, Settings};
+use crate::openaicompat::{Client, Settings};
 use crate::platform::analytics::{Observation, Outcome, Recorder};
 
 pub const MODEL: &str = "gpt-5.4-mini";
@@ -228,13 +228,6 @@ pub fn deadline() -> Instant {
     Instant::now() + Duration::from_secs(20)
 }
 
-struct Setup {
-    provider: Provider,
-    api_key: &'static str,
-    policy: Policy,
-    breaker: Option<crate::config::Breaker>,
-}
-
 pub struct Fixture {
     pub server: Server,
     pub client: Client,
@@ -242,48 +235,26 @@ pub struct Fixture {
 }
 
 impl Fixture {
-    pub async fn new(provider: Provider, policy: Policy, replies: Vec<Reply>) -> Self {
-        Self::with_breaker(provider, policy, None, replies).await
-    }
-
-    pub async fn keyless(provider: Provider, replies: Vec<Reply>) -> Self {
-        let setup = Setup {
-            provider,
-            api_key: "",
-            policy: policy(1, None),
-            breaker: None,
-        };
-        Self::build(setup, replies).await
+    pub async fn new(policy: Policy, replies: Vec<Reply>) -> Self {
+        Self::with_breaker(policy, None, replies).await
     }
 
     pub async fn with_breaker(
-        provider: Provider,
         policy: Policy,
         breaker: Option<crate::config::Breaker>,
         replies: Vec<Reply>,
     ) -> Self {
-        let setup = Setup {
-            provider,
-            api_key: API_KEY,
-            policy,
-            breaker,
-        };
-        Self::build(setup, replies).await
-    }
-
-    async fn build(setup: Setup, replies: Vec<Reply>) -> Self {
         let server = Server::start(replies).await;
         let observed = Arc::new(Observed::default());
         let http = transport::client(Duration::from_secs(2), Duration::from_secs(30), 4)
             .expect("http client");
         let settings = Settings {
-            provider: setup.provider,
             base_url: &server.base_url,
-            api_key: setup.api_key,
+            api_key: API_KEY,
             model: MODEL,
             reasoning_effort: "",
-            policy: setup.policy,
-            breaker: setup.breaker,
+            policy,
+            breaker,
         };
         let recorder: Arc<dyn Recorder> = observed.clone();
         let client = Client::new(&settings, http, Some(recorder)).expect("client");

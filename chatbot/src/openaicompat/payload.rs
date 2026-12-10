@@ -51,7 +51,7 @@ pub fn responses_body(
 ) -> Result<Value, Error> {
     let model = preset.model(request);
     let cacheable = mode == Mode::Stream && supports_explicit_prompt_cache(model);
-    let adapted = preset.adapt(request)?;
+    let adapted = Preset::adapt(request)?;
     let entries = entries(&adapted, cacheable, !request.input_images.is_empty());
     let input = match mode {
         Mode::Stream => stream_input(&entries, &request.input_images),

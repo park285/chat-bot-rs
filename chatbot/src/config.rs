@@ -173,7 +173,7 @@ impl Config {
         problems.extend(self.ai.problems(self.requires_openai_client()));
         problems.extend(self.image.timeout_problems());
         problems.extend(self.stream.problems());
-        problems.extend(self.web_search.problems(self.chat.provider));
+        problems.extend(self.web_search.problems());
         problems.extend(self.toss_invest.iter().flat_map(TossInvest::problems));
         problems.extend(self.assets.problems());
         problems.extend(self.session.problems());

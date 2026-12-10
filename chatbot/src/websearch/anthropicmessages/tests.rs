@@ -13,7 +13,7 @@ use crate::ai::exchange::SharedRecorder;
 use crate::ai::exchange::tests::support::{Recorded, http, policy};
 
 const API_KEY: &str = "probe-key-value";
-const MODEL: &str = "deepseek-v4-flash";
+const MODEL: &str = "claude-haiku-5-5";
 const QUERY: &str = "오늘 서울 날씨";
 
 fn settings(base_url: &str) -> Settings<'_> {

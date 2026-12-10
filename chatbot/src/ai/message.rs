@@ -46,7 +46,7 @@ impl Message {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Conversation {
-    pub system: Option<Message>,
+    pub system: Vec<Message>,
     pub turns: Vec<Message>,
 }
 
@@ -60,10 +60,10 @@ pub enum ConversationError {
     EndsWithAssistant,
 }
 
-pub fn single_system_conversation(messages: &[Message]) -> Result<Conversation, ConversationError> {
-    let adapted = adapt_instruction_messages(messages, InstructionProfile::SingleSystem)
+pub fn system_conversation(messages: &[Message]) -> Result<Conversation, ConversationError> {
+    let adapted = adapt_instruction_messages(messages, InstructionProfile::System)
         .map_err(ConversationError::Instructions)?;
-    let mut system = None;
+    let mut system = Vec::new();
     let mut turns = Vec::with_capacity(adapted.len());
     for message in adapted {
         let content = message.content.trim();
@@ -76,7 +76,7 @@ pub fn single_system_conversation(messages: &[Message]) -> Result<Conversation, 
             cache_breakpoint: message.cache_breakpoint,
         };
         if message.role == Role::System {
-            system = Some(trimmed);
+            system.push(trimmed);
         } else {
             turns.push(trimmed);
         }

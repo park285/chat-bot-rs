@@ -10,7 +10,7 @@ use crate::ai::{
 };
 use crate::ai::{CompletionResult, Generator};
 use crate::config::Breaker;
-use crate::openaicompat::{Error, Malformed, Provider};
+use crate::openaicompat::{Error, Malformed};
 use crate::platform::analytics::Outcome;
 use crate::platform::errorchain::Chain;
 
@@ -53,7 +53,6 @@ fn deadline() -> tokio::time::Instant {
 #[tokio::test]
 async fn open_breaker_records_failure_without_retry() {
     let fixture = Fixture::with_breaker(
-        Provider::OpenAiResponses,
         policy(3, None),
         Some(breaker()),
         vec![Reply::Full(json(500, "{}")), Reply::Full(answer())],
@@ -75,7 +74,6 @@ async fn open_breaker_records_failure_without_retry() {
 #[tokio::test]
 async fn hedge_loser_does_not_count_against_breaker() {
     let fixture = Fixture::with_breaker(
-        Provider::OpenAiResponses,
         policy(2, Some(Duration::from_millis(80))),
         Some(breaker()),
         vec![
@@ -106,13 +104,8 @@ async fn refusals_are_excluded_from_breaker() {
             r#"[{"type":"message","status":"completed","content":[{"type":"refusal","refusal":"no"}]}]"#,
         ))
     };
-    let fixture = Fixture::with_breaker(
-        Provider::OpenAiResponses,
-        policy(1, None),
-        Some(breaker()),
-        vec![refusal(), refusal()],
-    )
-    .await;
+    let fixture =
+        Fixture::with_breaker(policy(1, None), Some(breaker()), vec![refusal(), refusal()]).await;
     for _ in 0..2 {
         let error = fixture
             .client
@@ -127,7 +120,6 @@ async fn refusals_are_excluded_from_breaker() {
 #[tokio::test]
 async fn required_search_must_be_observed() {
     let fixture = Fixture::with_breaker(
-        Provider::OpenAiResponses,
         policy(1, None),
         Some(breaker()),
         vec![Reply::Full(answer()), Reply::Full(answer())],
@@ -157,12 +149,7 @@ async fn required_search_must_be_observed() {
 
 #[tokio::test]
 async fn labeled_completion_overrides_operation() {
-    let fixture = Fixture::new(
-        Provider::OpenAiResponses,
-        policy(1, None),
-        vec![Reply::Full(answer())],
-    )
-    .await;
+    let fixture = Fixture::new(policy(1, None), vec![Reply::Full(answer())]).await;
     fixture
         .client
         .complete_labeled(Some("context_memory"), &request(), deadline())
@@ -174,7 +161,6 @@ async fn labeled_completion_overrides_operation() {
 #[tokio::test]
 async fn request_headers_follow_route() {
     let fixture = Fixture::new(
-        Provider::OpenAiResponses,
         policy(1, None),
         vec![
             Reply::Full(answer()),
@@ -215,38 +201,8 @@ async fn request_headers_follow_route() {
 }
 
 #[tokio::test]
-async fn empty_deepseek_key_sends_no_authorization() {
-    let chat = stream(&events(&[
-        (
-            "",
-            r#"{"id":"c","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}"#,
-        ),
-        ("", "[DONE]"),
-    ]));
-    let fixture =
-        Fixture::keyless(Provider::DeepSeekChatCompletions, vec![Reply::Full(chat)]).await;
-    let result = fixture
-        .client
-        .complete(&request(), deadline())
-        .await
-        .expect("completion");
-    assert_eq!(result.text, "ok");
-    let captured = fixture.server.requests();
-    assert_eq!(
-        captured[0].request_line(),
-        "POST /v1/chat/completions HTTP/1.1"
-    );
-    assert_eq!(captured[0].header("authorization"), None);
-}
-
-#[tokio::test]
 async fn input_token_rejections_map_to_unavailable() {
-    let fixture = Fixture::new(
-        Provider::OpenAiResponses,
-        policy(3, None),
-        vec![Reply::Full(json(404, "{}"))],
-    )
-    .await;
+    let fixture = Fixture::new(policy(3, None), vec![Reply::Full(json(404, "{}"))]).await;
     let error = fixture
         .client
         .count_input_tokens(&request(), deadline())
@@ -271,12 +227,7 @@ async fn input_token_body_is_bounded_at_four_kibibytes() {
         let padded = format!("{count}{}", " ".repeat(size - count.len()));
         Reply::Full(json(200, &padded))
     };
-    let fixture = Fixture::new(
-        Provider::OpenAiResponses,
-        policy(1, None),
-        vec![body(4096), body(4097)],
-    )
-    .await;
+    let fixture = Fixture::new(policy(1, None), vec![body(4096), body(4097)]).await;
     let at_limit = fixture
         .client
         .count_input_tokens(&request(), deadline())
@@ -310,7 +261,6 @@ async fn image_edit_streams_multipart_and_reports_image_billing() {
         r#"{{"type":"image_edit.completed","b64_json":"{PNG_B64}","usage":{{"input_tokens":5,"output_tokens":9,"total_tokens":14,"input_tokens_details":{{"text_tokens":3,"image_tokens":2}}}}}}"#
     );
     let fixture = Fixture::new(
-        Provider::OpenAiResponses,
         policy(1, None),
         vec![Reply::Full(stream(&events(&[(
             "image_edit.completed",
@@ -356,7 +306,6 @@ async fn image_edit_rejections() {
     );
     let wrong_type = response(200, &[("Content-Type", "application/json")], b"{}");
     let fixture = Fixture::new(
-        Provider::OpenAiResponses,
         policy(1, None),
         vec![Reply::Full(blocked), Reply::Full(wrong_type)],
     )
@@ -400,7 +349,6 @@ async fn array_containers_in_image_events_are_malformed() {
         ),
     ];
     let fixture = Fixture::new(
-        Provider::OpenAiResponses,
         policy(1, None),
         replies
             .iter()
@@ -440,7 +388,6 @@ async fn image_generation_returns_final_image() {
         r#"{{"type":"response.completed","response":{{"id":"r","status":"completed","model":"gpt-image-2","usage":{{"input_tokens":1,"output_tokens":2}},"output":[{{"type":"image_generation_call","status":"completed","result":"{PNG_B64}"}}]}}}}"#
     );
     let fixture = Fixture::new(
-        Provider::OpenAiResponses,
         policy(1, None),
         vec![Reply::Full(stream(&events(&[
             ("response.output_item.done", &item),
@@ -478,7 +425,6 @@ fn image_completed(message: &str) -> String {
 
 async fn image_text(events_list: &[(&str, &str)]) -> (String, Vec<u8>) {
     let fixture = Fixture::new(
-        Provider::OpenAiResponses,
         policy(1, None),
         vec![Reply::Full(stream(&events(events_list)))],
     )
@@ -556,7 +502,6 @@ async fn malformed_stream_opens_breaker() {
         r#"{"type":"response.completed"}"#,
     )]));
     let fixture = Fixture::with_breaker(
-        Provider::OpenAiResponses,
         policy(1, None),
         Some(breaker()),
         vec![Reply::Full(broken), Reply::Full(answer())],
@@ -580,12 +525,7 @@ async fn malformed_stream_opens_breaker() {
 async fn image_edit_honors_parent_deadline() {
     let mut short = policy(1, None);
     short.header_timeout = Duration::from_millis(10);
-    let fixture = Fixture::new(
-        Provider::OpenAiResponses,
-        short,
-        vec![Reply::Stall(Vec::new())],
-    )
-    .await;
+    let fixture = Fixture::new(short, vec![Reply::Stall(Vec::new())]).await;
     let started = tokio::time::Instant::now();
     let error = fixture
         .client
@@ -601,13 +541,8 @@ async fn image_edit_honors_parent_deadline() {
 async fn header_timeouts_count_against_breaker() {
     let mut silent = policy(1, None);
     silent.header_timeout = Duration::from_millis(50);
-    let fixture = Fixture::with_breaker(
-        Provider::OpenAiResponses,
-        silent,
-        Some(breaker()),
-        vec![Reply::Stall(Vec::new())],
-    )
-    .await;
+    let fixture =
+        Fixture::with_breaker(silent, Some(breaker()), vec![Reply::Stall(Vec::new())]).await;
     let first = fixture
         .client
         .complete(&request(), deadline())
@@ -626,7 +561,6 @@ async fn header_timeouts_count_against_breaker() {
 #[tokio::test]
 async fn deadlines_do_not_count_against_breaker() {
     let fixture = Fixture::with_breaker(
-        Provider::OpenAiResponses,
         policy(1, None),
         Some(breaker()),
         vec![
@@ -650,29 +584,9 @@ async fn deadlines_do_not_count_against_breaker() {
 }
 
 #[tokio::test]
-async fn only_openai_responses_generates_images_and_searches_natively() {
-    let openai = Fixture::new(Provider::OpenAiResponses, policy(1, None), Vec::new()).await;
-    assert!(openai.client.supports_image_generation());
-    assert!(openai.client.supports_native_web_search());
-    let deepseek = Fixture::new(
-        Provider::DeepSeekChatCompletions,
-        policy(1, None),
-        Vec::new(),
-    )
-    .await;
-    assert!(!deepseek.client.supports_image_generation());
-    assert!(!deepseek.client.supports_native_web_search());
-}
-
-#[tokio::test]
 async fn a_stalled_error_body_still_reports_the_status() {
     let partial = b"HTTP/1.1 503 Status\r\nContent-Type: application/json\r\nContent-Length: 4096\r\n\r\n{\"error\":".to_vec();
-    let fixture = Fixture::new(
-        Provider::OpenAiResponses,
-        policy(1, None),
-        vec![Reply::Stall(partial)],
-    )
-    .await;
+    let fixture = Fixture::new(policy(1, None), vec![Reply::Stall(partial)]).await;
     let started = std::time::Instant::now();
     let error = fixture
         .client
@@ -697,7 +611,6 @@ async fn a_stalled_error_body_still_reports_the_status() {
 async fn generation_failure_keeps_the_partial_usage_and_search_calls() {
     let failed = r#"{"type":"response.failed","response":{"model":"gpt-5.4-mini","status":"failed","usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15},"output":[{"type":"web_search_call","status":"completed","action":{"type":"search","query":"q"}}]}}"#;
     let fixture = Fixture::new(
-        Provider::OpenAiResponses,
         policy(1, None),
         vec![Reply::Full(stream(&events(&[("response.failed", failed)])))],
     )
@@ -723,12 +636,7 @@ async fn generation_past_the_deadline_keeps_the_usage_already_received() {
         events(&[("response.completed", completed)]).into_bytes(),
     ]
     .concat();
-    let fixture = Fixture::new(
-        Provider::OpenAiResponses,
-        policy(1, None),
-        vec![Reply::Stall(unfinished)],
-    )
-    .await;
+    let fixture = Fixture::new(policy(1, None), vec![Reply::Stall(unfinished)]).await;
     let deadline = tokio::time::Instant::now() + Duration::from_millis(500);
     let error = Generator::generate(&fixture.client, &request(), deadline, None)
         .await
@@ -747,7 +655,6 @@ async fn generation_past_the_deadline_keeps_the_usage_already_received() {
 #[tokio::test]
 async fn generation_failure_before_any_attempt_runs_carries_no_earlier_receipt() {
     let fixture = Fixture::with_breaker(
-        Provider::OpenAiResponses,
         policy(3, None),
         Some(breaker()),
         vec![Reply::Full(json(500, "{}")), Reply::Full(answer())],

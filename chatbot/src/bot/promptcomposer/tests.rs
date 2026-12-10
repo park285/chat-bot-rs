@@ -24,7 +24,6 @@ bot:
     developer_guidance:
       context: "structured developer context"
       constraints: "structured developer constraints"
-      desired_output: "structured developer desired output"
 "#;
 
 const PERSONAS: &str = r#"

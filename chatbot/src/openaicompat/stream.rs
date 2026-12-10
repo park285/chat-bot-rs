@@ -221,16 +221,6 @@ fn failure_code(payload: &[u8]) -> Option<String> {
     .find_map(|code| sanitize_code(&code))
 }
 
-pub fn code_from_error_value(code: Option<&str>, error: Option<&Value>) -> Option<String> {
-    code.and_then(sanitize_code).or_else(|| {
-        error
-            .and_then(Value::as_object)
-            .and_then(|map| map.get("code"))
-            .and_then(Value::as_str)
-            .and_then(sanitize_code)
-    })
-}
-
 fn sanitize_code(code: &str) -> Option<String> {
     let code = code.trim();
     let valid = !code.is_empty()

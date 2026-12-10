@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 
 use crate::ai::{
     CompletionRequest, ConversationError, InlineImageError, InputImage, Role, Video, VideoClip,
-    VideoProcessing, single_system_conversation,
+    VideoProcessing, system_conversation,
 };
 use crate::platform::plaintext;
 use crate::youtube;
@@ -315,12 +315,15 @@ struct Turns {
 }
 
 fn contents(request: &CompletionRequest) -> Result<Turns, BuildError> {
-    let conversation =
-        single_system_conversation(&request.messages).map_err(BuildError::Conversation)?;
-    let system = conversation
-        .system
-        .map(|message| message.content)
-        .filter(|content| !content.is_empty());
+    let conversation = system_conversation(&request.messages).map_err(BuildError::Conversation)?;
+    let system = (!conversation.system.is_empty()).then(|| {
+        conversation
+            .system
+            .iter()
+            .map(|message| message.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    });
     let mut contents: Vec<Content> = conversation
         .turns
         .iter()

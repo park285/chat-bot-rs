@@ -56,7 +56,10 @@ async fn sends_structured_claude_request() {
     );
     assert_eq!(
         body["system"],
-        json!([{"text": "[APPLICATION INVARIANTS]\nsystem rules\n\n[DEVELOPER INSTRUCTIONS]\ndeveloper rules", "cache_control": {"type": "ephemeral"}, "type": "text"}])
+        json!([
+            {"text": "[APPLICATION INVARIANTS]\nsystem rules", "cache_control": {"type": "ephemeral"}, "type": "text"},
+            {"text": "[DEVELOPER INSTRUCTIONS]\ndeveloper rules", "type": "text"}
+        ])
     );
     let messages = body["messages"].as_array().expect("messages");
     assert_eq!(messages.len(), 3);

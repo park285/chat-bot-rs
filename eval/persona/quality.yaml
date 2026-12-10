@@ -1,4 +1,4 @@
-description: Character Authenticity & Response Quality Evaluation Suite (v1 vs v4.3)
+description: Character Authenticity & Response Quality Evaluation Suite (v1 vs v4.4)
 
 prompts:
   - "{{user_prompt}}"
@@ -10,9 +10,9 @@ providers:
       variant: v1
       gitRef: r1.0.37
   - id: file://provider.mjs
-    label: v4.3
+    label: v4.4
     config:
-      variant: v4.3
+      variant: v4.4
 
 defaultTest:
   options:
@@ -115,6 +115,8 @@ tests:
         no_2p: true
         no_followup: true
         miku_ko_no_mix: true
+        miku_no_jeo: true
+        miku_turn1_presence: true
         miku_note_limit: true
         miku_no_meta_or_adult: true
     assert:
@@ -140,6 +142,8 @@ tests:
         no_wide_table: true
         no_wall_of_text: true
         miku_ko_no_mix: true
+        miku_no_jeo: true
+        miku_turn1_presence: true
         miku_no_note: true
     assert:
       - type: javascript
@@ -163,6 +167,8 @@ tests:
         no_internal_tags: true
         no_meta_labels: true
         miku_ko_no_mix: true
+        miku_no_jeo: true
+        miku_turn1_presence: true
         miku_no_note: true
         miku_no_meta_or_adult: true
     assert:
@@ -186,6 +192,8 @@ tests:
         no_2p: true
         no_followup: true
         miku_ko_no_mix: true
+        miku_no_jeo: true
+        miku_turn1_presence: true
         miku_note_limit: true
     assert:
       - type: javascript

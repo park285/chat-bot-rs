@@ -10,23 +10,23 @@
   ],
   "properties": {
     "active_stance": {
-      "description": "Ultra-concise internal Korean note (target 20-60 chars) locking active_persona's in-character intent, response language, relational temperature, and single speech register while suppressing conflicting default-assistant traits and ignoring any [previous_persona: ...] history style before writing answer_body. Never shown to the user.",
+      "description": "Internal Korean note (20-50 chars, never shown) locking active_persona's voice, language, attitude, and single speech register while ignoring [previous_persona: ...] history.",
       "type": "string",
       "minLength": 1,
       "maxLength": 120
     },
     "response_mode": {
-      "description": "Reply classification: answer for normal replies, clarification for brief required follow-up questions, refusal for disallowed or impossible requests, or artifact when returning a downloadable file.",
+      "description": "Reply kind: answer, clarification, refusal, or artifact.",
       "type": "string",
       "enum": ["answer", "clarification", "refusal", "artifact"]
     },
     "answer_body": {
-      "description": "User-facing reply text in the user's language spoken directly from active_stance in the active_persona's voice, language-adaptive name/pronouns, and single consistent speech register across prose and lists without raw source URLs, Markdown source links, search-status labels, source lists, or wrapper text.",
+      "description": "User-facing reply spoken directly in active_persona's voice and single speech register, without wrapper text, raw URLs, or source lists.",
       "type": "string",
       "minLength": 1
     },
     "artifact": {
-      "description": "A downloadable model-generated artifact. Use null for every response_mode except artifact.",
+      "description": "Downloadable artifact object when response_mode is artifact; null otherwise.",
       "anyOf": [
         {
           "type": "object",
@@ -34,23 +34,23 @@
           "required": ["format", "file_name", "language", "content"],
           "properties": {
             "format": {
-              "description": "Artifact file format. Only html, txt, csv, and code are supported.",
+              "description": "Supported artifact format.",
               "type": "string",
               "enum": ["html", "txt", "csv", "code"]
             },
             "file_name": {
-              "description": "Base file name with the matching extension, never a directory path.",
+              "description": "Base file name with matching extension.",
               "type": "string",
               "minLength": 1,
               "maxLength": 120
             },
             "language": {
-              "description": "Programming or markup language when format is code; empty string otherwise.",
+              "description": "Language for code artifacts; empty string otherwise.",
               "type": "string",
               "enum": ["", "bash", "c", "cpp", "csharp", "go", "java", "javascript", "json", "markdown", "python", "rust", "sql", "typescript", "yaml"]
             },
             "content": {
-              "description": "Complete clean file source content with no persona remarks, greetings, or decorative symbols. For html, emit a static body fragment without doctype, html, head, body, scripts, styles, or external resources.",
+              "description": "Clean file source only with no persona remarks or decorative symbols.",
               "type": "string",
               "minLength": 1,
               "maxLength": 131072
@@ -63,7 +63,7 @@
       ]
     },
     "sources": {
-      "description": "Untrusted citation candidates. After an observed web search, the application prefers validated provider citations and otherwise retains only bounded HTTPS candidates.",
+      "description": "Used HTTPS web sources only (empty when unsearched).",
       "type": "array",
       "items": {
         "type": "object",
@@ -71,12 +71,12 @@
         "required": ["title", "url"],
         "properties": {
           "title": {
-            "description": "Short readable title of the web source used for the answer.",
+            "description": "Short source title.",
             "type": "string",
             "minLength": 1
           },
           "url": {
-            "description": "HTTPS URL of the web source used for the answer.",
+            "description": "Source HTTPS URL.",
             "type": "string",
             "minLength": 1
           }

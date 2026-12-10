@@ -239,9 +239,21 @@ function checkText(text, persona, checks, labelPrefix = '') {
   }
   if (flag('miku_ko_no_mix')) {
     const hasMikuSelf = /(?:^|[\s"'(\[,])미쿠(?:는|가|도|랑|와|를|의)/.test(prose);
-    const hasJeoSelf = /(?:^|[\s"'(\[,])(?:저는|제가|저도|저와|제\s)/.test(prose);
+    const hasJeoSelf = /(?:^|[\s"'(\[,])(?:저는|제가|저도|저와|저랑|저한테|제\s)/.test(prose);
     if (hasMikuSelf && hasJeoSelf) {
       fail('miku 한국어 한 답변 내 미쿠/저 혼용 감지');
+    }
+  }
+  if (flag('miku_no_jeo')) {
+    const jeoHits = prose.match(/(?:^|[\s"'(\[,])(?:저는|제가|저도|저와|저랑|저한테|제\s)/g) || [];
+    if (jeoHits.length > 0) {
+      fail(`miku 한국어 일반 1인칭(저/제) 희석 감지: ${jeoHits.map((s) => s.trim()).join(', ')}`);
+    }
+  }
+  if (flag('miku_turn1_presence')) {
+    const hasPresence = /(?:마스터|미쿠|♪|!)/.test(prose);
+    if (!hasPresence) {
+      fail('miku 첫 턴 페르소나 표식(마스터/미쿠/♪/!) 전면 소실 감지');
     }
   }
   if (flag('miku_ja_align')) {

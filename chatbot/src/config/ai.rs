@@ -18,7 +18,6 @@ const DEFAULT_HEDGE_AFTER: Duration = Duration::from_secs(20);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChatProvider {
     OpenAi,
-    DeepSeek,
     Vertex,
     Anthropic,
     Gemini,
@@ -28,7 +27,6 @@ impl ChatProvider {
     fn parse(raw: &str) -> Option<Self> {
         match raw {
             "openai" => Some(Self::OpenAi),
-            "deepseek" => Some(Self::DeepSeek),
             "vertex" => Some(Self::Vertex),
             "anthropic" => Some(Self::Anthropic),
             "gemini" => Some(Self::Gemini),
@@ -39,7 +37,6 @@ impl ChatProvider {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::OpenAi => "openai",
-            Self::DeepSeek => "deepseek",
             Self::Vertex => "vertex",
             Self::Anthropic => "anthropic",
             Self::Gemini => "gemini",
@@ -50,21 +47,17 @@ impl ChatProvider {
         matches!(self, Self::Vertex | Self::Gemini | Self::Anthropic)
     }
 
-    pub const fn rejects_native_web_search(self) -> bool {
-        matches!(self, Self::DeepSeek)
-    }
-
     const fn default_model(self) -> &'static str {
         match self {
             Self::OpenAi => DEFAULT_CHAT_MODEL,
             Self::Vertex => DEFAULT_VERTEX_CHAT_MODEL,
-            Self::DeepSeek | Self::Anthropic | Self::Gemini => "",
+            Self::Anthropic | Self::Gemini => "",
         }
     }
 
     pub(super) fn model_family_problems(self, ai: &Ai, image: &Image) -> Vec<String> {
         let wants_claude = match self {
-            Self::OpenAi | Self::DeepSeek => false,
+            Self::OpenAi => false,
             Self::Anthropic => true,
             Self::Vertex | Self::Gemini => return Vec::new(),
         };
@@ -132,7 +125,7 @@ impl Chat {
         let provider = ChatProvider::parse(&raw_provider).unwrap_or_else(|| {
             reader.fail(
                 "CHAT_PROVIDER",
-                "CHAT_PROVIDER must be openai, deepseek, vertex, anthropic, or gemini",
+                "CHAT_PROVIDER must be openai, vertex, anthropic, or gemini",
             );
             ChatProvider::OpenAi
         });
@@ -159,10 +152,6 @@ impl Chat {
     pub(super) fn problems(&self, ai: &Ai) -> Vec<String> {
         match self.provider {
             ChatProvider::OpenAi => Vec::new(),
-            ChatProvider::DeepSeek => failed(&[(
-                !ai.deepseek_api_key.is_empty(),
-                "DEEPSEEK_API_KEY or DEEPSEEK_API_KEY_FILE is required when CHAT_PROVIDER=deepseek",
-            )]),
             ChatProvider::Vertex => self.vertex.problems(),
             ChatProvider::Anthropic => self.anthropic.problems(&ai.chat_model),
             ChatProvider::Gemini => self.gemini.problems(&ai.chat_model),
@@ -249,7 +238,6 @@ pub struct Breaker {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ai {
     pub openai_api_key: Secret,
-    pub deepseek_api_key: Secret,
     pub chat_model: String,
     pub reasoning_effort: String,
     pub max_idle_conns: u64,
@@ -273,7 +261,6 @@ impl Ai {
             max_idle_conns_per_host: reader.count("AI_MAX_IDLE_CONNS_PER_HOST", 20),
             breaker: read_breaker(reader),
             openai_api_key: reader.secret("OPENAI_API_KEY"),
-            deepseek_api_key: reader.secret("DEEPSEEK_API_KEY"),
             chat_model: reader.string("CHAT_MODEL", provider.default_model()),
             reasoning_effort: reader.string("CHAT_REASONING_EFFORT", ""),
             context_windows: context_windows(reader),

@@ -540,13 +540,9 @@ impl WebSearch {
         }
     }
 
-    pub(super) fn problems(&self, provider: ChatProvider) -> Vec<String> {
+    pub(super) fn problems(&self) -> Vec<String> {
         match self {
-            Self::Disabled => Vec::new(),
-            Self::Native => failed(&[(
-                !provider.rejects_native_web_search(),
-                "CHAT_PROVIDER=deepseek requires WEB_SEARCH_MODE=disabled or anthropic_messages",
-            )]),
+            Self::Disabled | Self::Native => Vec::new(),
             Self::AnthropicMessages(search) => search.problems(),
         }
     }

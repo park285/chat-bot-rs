@@ -1,13 +1,11 @@
 use super::{
     InstructionProfile, OutputError, SequenceError, SequenceViolation, adapt_instruction_messages,
-    instruction_profile_for_model,
 };
 use crate::ai::{Message, Role};
 
-const PROFILES: [InstructionProfile; 3] = [
-    InstructionProfile::OpenAi,
-    InstructionProfile::SingleDeveloper,
-    InstructionProfile::SingleSystem,
+const PROFILES: [(InstructionProfile, Role); 2] = [
+    (InstructionProfile::OpenAi, Role::Developer),
+    (InstructionProfile::System, Role::System),
 ];
 
 fn message(role: Role, content: &str, cached: bool) -> Message {
@@ -23,22 +21,6 @@ fn plain(role: Role, content: &str) -> Message {
 }
 
 #[test]
-fn grok_models_use_a_single_developer_message() {
-    for model in ["grok-4.5", "  GrOk-4.5  "] {
-        assert_eq!(
-            instruction_profile_for_model(model),
-            InstructionProfile::SingleDeveloper
-        );
-    }
-    for model in ["gpt-5.5", "other-model", "   "] {
-        assert_eq!(
-            instruction_profile_for_model(model),
-            InstructionProfile::OpenAi
-        );
-    }
-}
-
-#[test]
 fn layers_are_labelled_per_profile() {
     let messages = [
         plain(Role::System, "invariant one"),
@@ -48,32 +30,19 @@ fn layers_are_labelled_per_profile() {
         plain(Role::User, "question"),
         plain(Role::Assistant, "answer"),
     ];
-    let invariants = "[APPLICATION INVARIANTS]\ninvariant one\n\ninvariant two";
-    let developer = "[DEVELOPER INSTRUCTIONS]\ndeveloper one\n\ndeveloper two";
-    let flattened = format!("{invariants}\n\n{developer}");
-    let history = [
-        plain(Role::User, "question"),
-        plain(Role::Assistant, "answer"),
-    ];
-    let cases = [
-        (
-            InstructionProfile::OpenAi,
-            vec![
-                plain(Role::Developer, invariants),
-                plain(Role::Developer, developer),
-            ],
-        ),
-        (
-            InstructionProfile::SingleDeveloper,
-            vec![plain(Role::Developer, &flattened)],
-        ),
-        (
-            InstructionProfile::SingleSystem,
-            vec![plain(Role::System, &flattened)],
-        ),
-    ];
-    for (profile, mut want) in cases {
-        want.extend(history.iter().cloned());
+    for (profile, role) in PROFILES {
+        let want = vec![
+            plain(
+                role,
+                "[APPLICATION INVARIANTS]\ninvariant one\n\ninvariant two",
+            ),
+            plain(
+                role,
+                "[DEVELOPER INSTRUCTIONS]\ndeveloper one\n\ndeveloper two",
+            ),
+            plain(Role::User, "question"),
+            plain(Role::Assistant, "answer"),
+        ];
         assert_eq!(
             adapt_instruction_messages(&messages, profile),
             Ok(want),
@@ -91,45 +60,20 @@ fn cache_breakpoints_survive_every_profile() {
             message(Role::User, "question", true),
             plain(Role::Assistant, "answer"),
         ];
-        for profile in PROFILES {
-            let mut want = expected_instructions(profile, system, developer);
-            want.push(message(Role::User, "question", true));
-            want.push(plain(Role::Assistant, "answer"));
+        for (profile, role) in PROFILES {
+            let want = vec![
+                message(role, "[APPLICATION INVARIANTS]\ninvariant", system),
+                message(role, "[DEVELOPER INSTRUCTIONS]\ndeveloper", developer),
+                message(Role::User, "question", true),
+                plain(Role::Assistant, "answer"),
+            ];
             assert_eq!(adapt_instruction_messages(&messages, profile), Ok(want));
         }
     }
 }
 
-fn expected_instructions(
-    profile: InstructionProfile,
-    system: bool,
-    developer: bool,
-) -> Vec<Message> {
-    let flattened = "[APPLICATION INVARIANTS]\ninvariant\n\n[DEVELOPER INSTRUCTIONS]\ndeveloper";
-    match profile {
-        InstructionProfile::OpenAi => vec![
-            message(
-                Role::Developer,
-                "[APPLICATION INVARIANTS]\ninvariant",
-                system,
-            ),
-            message(
-                Role::Developer,
-                "[DEVELOPER INSTRUCTIONS]\ndeveloper",
-                developer,
-            ),
-        ],
-        InstructionProfile::SingleDeveloper => {
-            vec![message(Role::Developer, flattened, system || developer)]
-        }
-        InstructionProfile::SingleSystem => {
-            vec![message(Role::System, flattened, system || developer)]
-        }
-    }
-}
-
 #[test]
-fn openai_profile_splits_layers_at_each_cache_breakpoint() {
+fn every_profile_splits_layers_at_each_cache_breakpoint() {
     let messages = [
         message(Role::System, "invariant one", true),
         plain(Role::System, "invariant two"),
@@ -139,63 +83,33 @@ fn openai_profile_splits_layers_at_each_cache_breakpoint() {
         plain(Role::Developer, "runtime context"),
         message(Role::User, "question", true),
     ];
-    let want = vec![
-        message(
-            Role::Developer,
-            "[APPLICATION INVARIANTS]\ninvariant one",
-            true,
-        ),
-        message(Role::Developer, "invariant two\n\ninvariant three", true),
-        message(
-            Role::Developer,
-            "[DEVELOPER INSTRUCTIONS]\npersona-independent",
-            true,
-        ),
-        message(Role::Developer, "persona-specific", true),
-        plain(Role::Developer, "runtime context"),
-        message(Role::User, "question", true),
-    ];
-    assert_eq!(
-        adapt_instruction_messages(&messages, InstructionProfile::OpenAi),
-        Ok(want)
-    );
+    for (profile, role) in PROFILES {
+        let want = vec![
+            message(role, "[APPLICATION INVARIANTS]\ninvariant one", true),
+            message(role, "invariant two\n\ninvariant three", true),
+            message(role, "[DEVELOPER INSTRUCTIONS]\npersona-independent", true),
+            message(role, "persona-specific", true),
+            plain(role, "runtime context"),
+            message(Role::User, "question", true),
+        ];
+        assert_eq!(
+            adapt_instruction_messages(&messages, profile),
+            Ok(want),
+            "{profile:?}"
+        );
+    }
 }
 
 #[test]
-fn single_profiles_omit_a_missing_section() {
-    let cases = [
-        (
-            Role::System,
-            InstructionProfile::SingleDeveloper,
-            Role::Developer,
-            "[APPLICATION INVARIANTS]\ninvariant",
-        ),
-        (
-            Role::Developer,
-            InstructionProfile::SingleDeveloper,
-            Role::Developer,
-            "[DEVELOPER INSTRUCTIONS]\ninvariant",
-        ),
-        (
-            Role::System,
-            InstructionProfile::SingleSystem,
-            Role::System,
-            "[APPLICATION INVARIANTS]\ninvariant",
-        ),
-        (
-            Role::Developer,
-            InstructionProfile::SingleSystem,
-            Role::System,
-            "[DEVELOPER INSTRUCTIONS]\ninvariant",
-        ),
-    ];
-    for (role, profile, output_role, content) in cases {
-        let got = adapt_instruction_messages(&[plain(role, "invariant")], profile);
-        assert_eq!(
-            got,
-            Ok(vec![plain(output_role, content)]),
-            "{role:?} {profile:?}"
-        );
+fn profiles_omit_a_missing_section() {
+    for (profile, role) in PROFILES {
+        for (input, content) in [
+            (Role::System, "[APPLICATION INVARIANTS]\ninvariant"),
+            (Role::Developer, "[DEVELOPER INSTRUCTIONS]\ninvariant"),
+        ] {
+            let got = adapt_instruction_messages(&[plain(input, "invariant")], profile);
+            assert_eq!(got, Ok(vec![plain(role, content)]), "{input:?} {profile:?}");
+        }
     }
 }
 
@@ -206,7 +120,7 @@ fn blank_layers_are_omitted() {
         message(Role::Developer, "", true),
         plain(Role::User, "question"),
     ];
-    for profile in PROFILES {
+    for (profile, _) in PROFILES {
         let got = adapt_instruction_messages(&messages, profile);
         assert_eq!(got, Ok(vec![plain(Role::User, "question")]), "{profile:?}");
     }
@@ -237,7 +151,7 @@ fn out_of_order_instructions_are_rejected() {
             index: 1,
             violation,
         });
-        for profile in PROFILES {
+        for (profile, _) in PROFILES {
             assert_eq!(adapt_instruction_messages(&messages, profile), want);
         }
     }

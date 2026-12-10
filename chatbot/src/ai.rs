@@ -21,7 +21,7 @@ pub use generator::{
     BoxError, Counting, Estimating, Generation, GenerationError, Generator, InputTokenCounter,
     VideoEstimator,
 };
-pub use message::{Conversation, ConversationError, Message, Role, single_system_conversation};
+pub use message::{Conversation, ConversationError, Message, Role, system_conversation};
 pub use request::{
     CompletionRequest, ImageGenerationRequest, InlineImageError, InputImage,
     REASONING_EFFORT_LOWEST, ResponseFormat, Video, VideoClip, VideoProcessing, WebSearch,

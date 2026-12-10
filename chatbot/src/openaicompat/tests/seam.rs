@@ -7,7 +7,7 @@ use crate::ai::{
     CompletionRequest, CompletionResult, Failure, GenerationError, Generator, Message, Role, Video,
     is_deadline_exceeded, provider_failure, provider_status, provider_transport,
 };
-use crate::openaicompat::{Error, Provider};
+use crate::openaicompat::Error;
 use crate::platform::analytics::Outcome;
 
 const HEDGE_AFTER: Duration = Duration::from_millis(80);
@@ -34,41 +34,20 @@ fn responses_success() -> String {
     ])
 }
 
-fn chat_success() -> String {
-    events(&[
-        (
-            "",
-            r#"{"id":"c1","model":"deepseek-chat","choices":[{"index":0,"delta":{"content":"hi there"}}]}"#,
-        ),
-        (
-            "",
-            r#"{"id":"c1","model":"deepseek-chat","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#,
-        ),
-        (
-            "",
-            r#"{"id":"c1","model":"deepseek-chat","choices":[],"usage":{"prompt_tokens":11,"completion_tokens":7,"total_tokens":18,"completion_tokens_details":{"reasoning_tokens":3}}}"#,
-        ),
-        ("", "[DONE]"),
-    ])
+fn success() -> Vec<u8> {
+    stream(&responses_success())
 }
 
-fn success(provider: Provider) -> Vec<u8> {
-    stream(&match provider {
-        Provider::OpenAiResponses => responses_success(),
-        Provider::DeepSeekChatCompletions => chat_success(),
-    })
-}
-
-async fn retries_after_unavailable(provider: Provider) {
+#[tokio::test]
+async fn retries_after_unavailable() {
     let unavailable = response(
         503,
         &[("Content-Type", "application/json"), ("Retry-After", "1")],
         UNAVAILABLE.as_bytes(),
     );
     let fixture = Fixture::new(
-        provider,
         policy(3, None),
-        vec![Reply::Full(unavailable), Reply::Full(success(provider))],
+        vec![Reply::Full(unavailable), Reply::Full(success())],
     )
     .await;
     let started = Instant::now();
@@ -99,14 +78,11 @@ async fn retries_after_unavailable(provider: Provider) {
     );
 }
 
-async fn hedge_replaces_silent_attempt(provider: Provider) {
+#[tokio::test]
+async fn hedge_replaces_silent_attempt() {
     let fixture = Fixture::new(
-        provider,
         policy(3, Some(HEDGE_AFTER)),
-        vec![
-            Reply::Stall(stream_headers()),
-            Reply::Full(success(provider)),
-        ],
+        vec![Reply::Stall(stream_headers()), Reply::Full(success())],
     )
     .await;
     let result = fixture
@@ -121,14 +97,11 @@ async fn hedge_replaces_silent_attempt(provider: Provider) {
     assert_eq!(outcomes, [Outcome::Canceled, Outcome::Succeeded]);
 }
 
-async fn bad_request_is_final(provider: Provider) {
+#[tokio::test]
+async fn bad_request_is_final() {
     let fixture = Fixture::new(
-        provider,
         policy(3, None),
-        vec![
-            Reply::Full(json(400, BAD_REQUEST)),
-            Reply::Full(success(provider)),
-        ],
+        vec![Reply::Full(json(400, BAD_REQUEST)), Reply::Full(success())],
     )
     .await;
     let error = fixture
@@ -157,45 +130,10 @@ async fn bad_request_is_final(provider: Provider) {
 }
 
 #[tokio::test]
-async fn responses_retry_after_unavailable() {
-    retries_after_unavailable(Provider::OpenAiResponses).await;
-}
-
-#[tokio::test]
-async fn chat_retry_after_unavailable() {
-    retries_after_unavailable(Provider::DeepSeekChatCompletions).await;
-}
-
-#[tokio::test]
-async fn responses_hedge_replaces_silent_attempt() {
-    hedge_replaces_silent_attempt(Provider::OpenAiResponses).await;
-}
-
-#[tokio::test]
-async fn chat_hedge_replaces_silent_attempt() {
-    hedge_replaces_silent_attempt(Provider::DeepSeekChatCompletions).await;
-}
-
-#[tokio::test]
-async fn responses_bad_request_is_final() {
-    bad_request_is_final(Provider::OpenAiResponses).await;
-}
-
-#[tokio::test]
-async fn chat_bad_request_is_final() {
-    bad_request_is_final(Provider::DeepSeekChatCompletions).await;
-}
-
-#[tokio::test]
 async fn silent_headers_become_timeout_transport_error() {
     let mut silent = policy(1, None);
     silent.header_timeout = Duration::from_millis(100);
-    let fixture = Fixture::new(
-        Provider::OpenAiResponses,
-        silent,
-        vec![Reply::Stall(Vec::new())],
-    )
-    .await;
+    let fixture = Fixture::new(silent, vec![Reply::Stall(Vec::new())]).await;
     let error = fixture
         .client
         .complete(&request(), super::support::deadline())
@@ -208,12 +146,7 @@ async fn silent_headers_become_timeout_transport_error() {
 
 #[tokio::test]
 async fn deadline_ends_streaming_attempt() {
-    let fixture = Fixture::new(
-        Provider::OpenAiResponses,
-        policy(1, None),
-        vec![Reply::Stall(stream_headers())],
-    )
-    .await;
+    let fixture = Fixture::new(policy(1, None), vec![Reply::Stall(stream_headers())]).await;
     let error = fixture
         .client
         .complete(&request(), Instant::now() + Duration::from_millis(150))
@@ -229,7 +162,6 @@ async fn deadline_ends_streaming_attempt() {
 #[tokio::test]
 async fn image_generation_is_not_hedged() {
     let fixture = Fixture::new(
-        Provider::OpenAiResponses,
         policy(3, Some(HEDGE_AFTER)),
         vec![Reply::Stall(stream_headers()), Reply::Full(json(500, "{}"))],
     )
@@ -255,12 +187,8 @@ async fn requests_that_disable_retries_get_one_attempt() {
         UNAVAILABLE.as_bytes(),
     );
     let fixture = Fixture::new(
-        Provider::OpenAiResponses,
         policy(3, Some(HEDGE_AFTER)),
-        vec![
-            Reply::Full(unavailable),
-            Reply::Full(success(Provider::OpenAiResponses)),
-        ],
+        vec![Reply::Full(unavailable), Reply::Full(success())],
     )
     .await;
     let single = CompletionRequest {
@@ -282,12 +210,8 @@ async fn requests_that_disable_retries_get_one_attempt() {
 #[tokio::test]
 async fn requests_that_disable_retries_are_not_hedged() {
     let fixture = Fixture::new(
-        Provider::OpenAiResponses,
         policy(3, Some(HEDGE_AFTER)),
-        vec![
-            Reply::Stall(stream_headers()),
-            Reply::Full(success(Provider::OpenAiResponses)),
-        ],
+        vec![Reply::Stall(stream_headers()), Reply::Full(success())],
     )
     .await;
     let single = CompletionRequest {
@@ -305,7 +229,7 @@ async fn requests_that_disable_retries_are_not_hedged() {
 
 #[tokio::test]
 async fn generator_counts_input_tokens_but_estimates_no_videos() {
-    let fixture = Fixture::new(Provider::OpenAiResponses, policy(1, None), Vec::new()).await;
+    let fixture = Fixture::new(policy(1, None), Vec::new()).await;
     let generator: &dyn Generator = &fixture.client;
     assert!(generator.video_estimator().is_none());
     let mut request = request();
@@ -329,12 +253,7 @@ async fn generator_threads_the_operation_and_keeps_the_provider_status() {
         &[("Content-Type", "application/json")],
         BAD_REQUEST.as_bytes(),
     );
-    let fixture = Fixture::new(
-        Provider::OpenAiResponses,
-        policy(1, None),
-        vec![Reply::Full(rejected)],
-    )
-    .await;
+    let fixture = Fixture::new(policy(1, None), vec![Reply::Full(rejected)]).await;
     let generator: &dyn Generator = &fixture.client;
     let error = generator
         .generate(

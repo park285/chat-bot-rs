@@ -131,7 +131,6 @@ fn repository_prompts_satisfy_their_callers() {
         "bot.final_output_rules",
         "bot.structured.developer_guidance.context",
         "bot.structured.developer_guidance.constraints",
-        "bot.structured.developer_guidance.desired_output",
         "chat_summary.system",
         "chat_summary.developer",
         "image_generation.system",

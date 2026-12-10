@@ -215,7 +215,7 @@ fn saved_rows() -> Vec<Row> {
             price_version: "saved",
             ..Row::default()
         });
-    let deepseek = [
+    let gemini = [
         12_345_678_901_234,
         1_000_000_000,
         999_999_999,
@@ -224,7 +224,7 @@ fn saved_rows() -> Vec<Row> {
     .into_iter()
     .enumerate()
     .map(|(i, amount)| Row {
-        provider: "deepseek",
+        provider: "gemini_api",
         model: format!("cost-{i}"),
         operation: GENERATION,
         started_at: BASE + 21 * HOUR_MS,
@@ -235,7 +235,7 @@ fn saved_rows() -> Vec<Row> {
         price_version: "saved",
         ..Row::default()
     });
-    anthropic.chain(deepseek).collect()
+    anthropic.chain(gemini).collect()
 }
 
 fn edge_rows() -> Vec<Row> {

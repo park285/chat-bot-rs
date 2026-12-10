@@ -3,13 +3,12 @@ use serde_json::{Value, json};
 
 use super::{Mode, data_url, responses_body, sniff_image, supports_explicit_prompt_cache};
 use crate::ai::{CompletionRequest, InputImage, Message, ResponseFormat, Role, WebSearch};
-use crate::openaicompat::{Preset, Provider};
+use crate::openaicompat::Preset;
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
 
 fn preset(model: &str, effort: &str) -> Preset {
     Preset {
-        provider: Provider::OpenAiResponses,
         model: model.to_owned(),
         reasoning_effort: effort.to_owned(),
     }
@@ -146,7 +145,6 @@ fn explicit_prompt_cache_models() {
         ("gpt-6", true),
         ("gpt-5.5", false),
         ("gpt-5", false),
-        ("grok-4", false),
         ("gpt-x", false),
         ("gpt-5.a", false),
     ] {

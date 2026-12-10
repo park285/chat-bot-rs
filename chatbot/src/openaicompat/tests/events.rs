@@ -1,6 +1,6 @@
 use super::support::{Fixture, Reply, deadline, events, policy, stream};
 use crate::ai::{CompletionRequest, ImageGenerationRequest, InputImage, Message, Role};
-use crate::openaicompat::{Error, Malformed, Provider};
+use crate::openaicompat::{Error, Malformed};
 
 fn request() -> CompletionRequest {
     CompletionRequest {
@@ -43,7 +43,6 @@ async fn unhandled_and_headerless_failure_events_tolerate_malformed_unused_field
     ]));
     let malformed = completed(r#""not-an-array""#);
     let fixture = Fixture::new(
-        Provider::OpenAiResponses,
         policy(1, None),
         vec![Reply::Full(body), Reply::Full(malformed)],
     )
@@ -66,29 +65,6 @@ async fn unhandled_and_headerless_failure_events_tolerate_malformed_unused_field
 }
 
 #[tokio::test]
-async fn chat_error_chunk_with_numeric_code_reports_stream_failure() {
-    let payload = stream(&events(&[(
-        "",
-        r#"{"code":429,"error":{"message":"rate limit","code":"rate_limit_exceeded"}}"#,
-    )]));
-    let fixture = Fixture::new(
-        Provider::DeepSeekChatCompletions,
-        policy(1, None),
-        vec![Reply::Full(payload)],
-    )
-    .await;
-    let error = fixture
-        .client
-        .complete(&request(), deadline())
-        .await
-        .expect_err("chat stream failure");
-    assert!(
-        matches!(error, Error::StreamFailed(ref message) if message.contains("rate_limit_exceeded")),
-        "{error:?}"
-    );
-}
-
-#[tokio::test]
 async fn edit_b64_json_rejects_non_string_on_completed_and_tolerates_ignored_events() {
     let ignored_then_fail = stream(&events(&[
         (
@@ -105,7 +81,6 @@ async fn edit_b64_json_rejects_non_string_on_completed_and_tolerates_ignored_eve
         r#"{"type":"image_edit.completed","b64_json":[1,2]}"#,
     )]));
     let fixture = Fixture::new(
-        Provider::OpenAiResponses,
         policy(1, None),
         vec![Reply::Full(ignored_then_fail), Reply::Full(bad_completed)],
     )
