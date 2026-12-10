@@ -31,7 +31,7 @@ case "${MODE}" in
   p0)
     exec npx --yes promptfoo eval \
       -c "${DIR}/promptfooconfig.yaml" \
-      --filter-providers "v4.4" \
+      --filter-providers "v4.5" \
       --filter-metadata priority=P0 \
       -o "${PROMPTFOO_OUTPUT:-${OUT_DIR}/p0-results.json}" \
       -j "${PROMPTFOO_CONCURRENCY:-4}" \

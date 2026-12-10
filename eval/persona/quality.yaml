@@ -1,4 +1,4 @@
-description: Character Authenticity & Response Quality Evaluation Suite (v1 vs v4.4)
+description: Character Authenticity & Response Quality Evaluation Suite (v1 vs v4.5)
 
 prompts:
   - "{{user_prompt}}"
@@ -10,9 +10,9 @@ providers:
       variant: v1
       gitRef: r1.0.37
   - id: file://provider.mjs
-    label: v4.4
+    label: v4.5
     config:
-      variant: v4.4
+      variant: v4.5
 
 defaultTest:
   options:
