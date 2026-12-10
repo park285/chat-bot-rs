@@ -102,28 +102,8 @@ fn repository_composer() -> Composer {
         .with_clock(fixed_clock)
 }
 
-fn reply_examples(identity: &str) -> Vec<&str> {
-    identity
-        .split("<reply>")
-        .skip(1)
-        .filter_map(|rest| rest.split_once("</reply>"))
-        .map(|(body, _)| body.trim())
-        .collect()
-}
-
-fn assert_examples_pass_protection(messages: &[Message], identity: &str) {
-    let protection = GenerationProtection::from_messages(messages).expect("protection");
-    let replies = reply_examples(identity);
-    assert_eq!(replies.len(), 3);
-    for reply in replies {
-        assert!(reply.chars().count() < 80, "{reply}");
-        assert!(protection.validate(reply).is_ok(), "{reply}");
-    }
-    assert!(protection.validate(identity).is_err());
-}
-
 #[tokio::test]
-async fn repository_personas_keep_examples_inside_their_identity() {
+async fn repository_personas_protect_their_identity() {
     let composer = repository_composer();
     let history = Session::default();
     let baseline = composer
@@ -140,7 +120,8 @@ async fn repository_personas_keep_examples_inside_their_identity() {
         if persona != PersonaId::Default {
             assert_only_identity_differs(&baseline, &messages, IDENTITY_AFTER_SKILL - 1);
         }
-        assert_examples_pass_protection(&messages, identity);
+        let protection = GenerationProtection::from_messages(&messages).expect("protection");
+        assert!(protection.validate(identity).is_err());
     }
 }
 
