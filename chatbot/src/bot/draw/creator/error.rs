@@ -2,14 +2,6 @@ use thiserror::Error;
 
 use crate::{openaicompat, vertexai};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
-pub enum CreatorError {
-    #[error("image client does not support image generation")]
-    ImageGenerationUnsupported,
-    #[error("grounding client does not support web search")]
-    WebSearchUnsupported,
-}
-
 #[derive(Debug, Error)]
 pub enum ProviderFailure {
     #[error(transparent)]

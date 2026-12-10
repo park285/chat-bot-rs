@@ -7,8 +7,6 @@ use crate::ai::{DeadlineExceeded, Failure, StatusError, TransportError};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unsupported {
     VideoInput,
-    ImageGeneration,
-    ImageEdit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,7 +25,6 @@ pub enum Malformed {
     EventTooLarge,
     Completed,
     Delta,
-    Chunk,
     Image,
     MissingSearchOutput,
     MediaType,
@@ -77,16 +74,6 @@ impl Error {
     }
 }
 
-impl fmt::Display for Unsupported {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::VideoInput => "provider does not support native video input",
-            Self::ImageGeneration => "openaicompat image generation requires responses provider",
-            Self::ImageEdit => "openaicompat image edit requires responses provider",
-        })
-    }
-}
-
 impl fmt::Display for InvalidRequest {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
@@ -107,7 +94,6 @@ impl fmt::Display for Malformed {
             Self::EventTooLarge => "buffer sse event",
             Self::Completed => "validate response.completed",
             Self::Delta => "decode output_text.delta",
-            Self::Chunk => "chat completion chunk",
             Self::Image => "decode generated image",
             Self::MissingSearchOutput => {
                 "missing canonical response.completed output after web search"
@@ -124,7 +110,6 @@ impl fmt::Display for Error {
             Self::Unsupported(Unsupported::VideoInput) => {
                 formatter.write_str("build openaicompat request")
             }
-            Self::Unsupported(unsupported) => unsupported.fmt(formatter),
             Self::InvalidRequest(invalid) => invalid.fmt(formatter),
             Self::Instructions(_) => formatter.write_str("adapt instruction messages"),
             Self::Status(_) => formatter.write_str("openaicompat request failed"),

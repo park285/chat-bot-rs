@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 use super::schema::{self, SchemaError};
 use crate::ai::{
     CompletionRequest, ConversationError, Failure, InlineImageError, Message,
-    REASONING_EFFORT_LOWEST, Role, single_system_conversation,
+    REASONING_EFFORT_LOWEST, Role, system_conversation,
 };
 use crate::platform::jsonwrite::{self, Object};
 use crate::platform::plaintext;
@@ -105,7 +105,7 @@ impl std::error::Error for BuildError {
 pub struct Params {
     pub model: String,
     pub messages: Vec<String>,
-    system: Option<String>,
+    system: Vec<String>,
     output_config: Option<String>,
     tools: Option<String>,
 }
@@ -145,7 +145,7 @@ fn request_effort(requested: Option<&str>, configured: Effort) -> Result<Effort,
     }
 }
 
-type Rendered = (Option<String>, Vec<String>);
+type Rendered = (Vec<String>, Vec<String>);
 
 struct Turn {
     role: Role,
@@ -153,14 +153,10 @@ struct Turn {
 }
 
 fn messages(request: &CompletionRequest) -> Result<Rendered, BuildError> {
-    let conversation =
-        single_system_conversation(&request.messages).map_err(BuildError::Conversation)?;
-    let system = conversation
+    let conversation = system_conversation(&request.messages).map_err(BuildError::Conversation)?;
+    let breakpoints = conversation
         .system
-        .as_ref()
-        .filter(|message| !message.content.is_empty());
-    let breakpoints = system
-        .into_iter()
+        .iter()
         .chain(&conversation.turns)
         .filter(|message| message.cache_breakpoint)
         .count();
@@ -182,7 +178,10 @@ fn messages(request: &CompletionRequest) -> Result<Rendered, BuildError> {
         .iter()
         .map(|turn| message(&turn.blocks, role_name(turn.role)))
         .collect();
-    Ok((system.map(text_block), rendered))
+    Ok((
+        conversation.system.iter().map(text_block).collect(),
+        rendered,
+    ))
 }
 
 const fn role_name(role: Role) -> &'static str {
@@ -295,8 +294,8 @@ fn shared_fields(body: &mut Object<'_>, params: &Params) {
     if let Some(config) = &params.output_config {
         body.raw("output_config", config);
     }
-    if let Some(system) = &params.system {
-        jsonwrite::list(body.key("system"), [system], |out, block| {
+    if !params.system.is_empty() {
+        jsonwrite::list(body.key("system"), &params.system, |out, block| {
             out.push_str(block);
         });
     }

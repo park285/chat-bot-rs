@@ -1,6 +1,5 @@
 mod breaker;
 mod calls;
-mod chat;
 mod citations;
 mod edit;
 mod error;
@@ -28,9 +27,7 @@ use self::calls::{Exchange, JSON, Route};
 use self::meter::Receipt;
 use self::payload::Mode;
 use crate::ai::attempt::{self, Failed, Label, Policy, Probe};
-use crate::ai::llm::{
-    InstructionProfile, adapt_instruction_messages, instruction_profile_for_model,
-};
+use crate::ai::llm::{InstructionProfile, adapt_instruction_messages};
 use crate::ai::{
     BoxError, CompletionRequest, CompletionResult, Counting, Generation, GenerationError,
     Generator, ImageGenerationRequest, ImageGenerationResult, InputTokenCounter, Message,
@@ -42,33 +39,10 @@ use crate::platform::analytics::{self, Recorder};
 pub use self::error::{Error, InvalidRequest, Malformed, Unsupported};
 
 pub const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
-pub const DEEPSEEK_BASE_URL: &str = "https://api.deepseek.com/v1";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Provider {
-    OpenAiResponses,
-    DeepSeekChatCompletions,
-}
-
-impl Provider {
-    const fn analytics(self) -> analytics::Provider {
-        match self {
-            Self::OpenAiResponses => analytics::Provider::OpenAi,
-            Self::DeepSeekChatCompletions => analytics::Provider::DeepSeek,
-        }
-    }
-
-    const fn breaker_name(self) -> &'static str {
-        match self {
-            Self::OpenAiResponses => "openaicompat.openai_responses",
-            Self::DeepSeekChatCompletions => "openaicompat.deepseek_chat_completions",
-        }
-    }
-}
+const BREAKER_NAME: &str = "openaicompat.openai_responses";
 
 #[derive(Clone)]
 pub struct Settings<'a> {
-    pub provider: Provider,
     pub base_url: &'a str,
     pub api_key: &'a str,
     pub model: &'a str,
@@ -89,7 +63,6 @@ pub enum SettingsError {
 
 #[derive(Debug)]
 struct Preset {
-    provider: Provider,
     model: String,
     reasoning_effort: String,
 }
@@ -109,19 +82,16 @@ impl Preset {
         (!effort.is_empty()).then_some(effort)
     }
 
-    fn adapt(&self, request: &CompletionRequest) -> Result<Vec<Message>, Error> {
-        let profile = match self.provider {
-            Provider::DeepSeekChatCompletions => InstructionProfile::SingleSystem,
-            Provider::OpenAiResponses => instruction_profile_for_model(self.model(request)),
-        };
-        adapt_instruction_messages(&request.messages, profile).map_err(Error::Instructions)
+    fn adapt(request: &CompletionRequest) -> Result<Vec<Message>, Error> {
+        adapt_instruction_messages(&request.messages, InstructionProfile::OpenAi)
+            .map_err(Error::Instructions)
     }
 }
 
 pub struct Client {
     preset: Preset,
     base_url: String,
-    authorization: Option<HeaderValue>,
+    authorization: HeaderValue,
     policy: Policy,
     breaker: Option<Breaker>,
     http: reqwest::Client,
@@ -144,18 +114,15 @@ impl Client {
     ) -> Result<Self, SettingsError> {
         let model = settings.model.trim();
         let api_key = settings.api_key.trim();
-        if settings.provider == Provider::OpenAiResponses {
-            if model.is_empty() {
-                return Err(SettingsError::EmptyModel);
-            }
-            if api_key.is_empty() {
-                return Err(SettingsError::EmptyApiKey);
-            }
+        if model.is_empty() {
+            return Err(SettingsError::EmptyModel);
+        }
+        if api_key.is_empty() {
+            return Err(SettingsError::EmptyApiKey);
         }
         let authorization = bearer(api_key)?;
         Ok(Self {
             preset: Preset {
-                provider: settings.provider,
                 model: model.to_owned(),
                 reasoning_effort: settings.reasoning_effort.trim().to_owned(),
             },
@@ -164,18 +131,10 @@ impl Client {
             policy: settings.policy,
             breaker: settings
                 .breaker
-                .map(|breaker| Breaker::new(settings.provider.breaker_name(), breaker)),
+                .map(|breaker| Breaker::new(BREAKER_NAME, breaker)),
             http,
             recorder,
         })
-    }
-
-    pub const fn supports_image_generation(&self) -> bool {
-        matches!(self.preset.provider, Provider::OpenAiResponses)
-    }
-
-    pub const fn supports_native_web_search(&self) -> bool {
-        matches!(self.preset.provider, Provider::OpenAiResponses)
     }
 
     pub async fn complete(
@@ -236,13 +195,8 @@ impl Client {
         } else {
             ("generation", request.attempt_policy(self.policy))
         };
-        let (route, body) = match self.preset.provider {
-            Provider::DeepSeekChatCompletions => (Route::Chat, chat::body(&self.preset, request)?),
-            Provider::OpenAiResponses => (
-                Route::Responses,
-                payload::responses_body(&self.preset, request, Mode::Stream)?,
-            ),
-        };
+        let route = Route::Responses;
+        let body = payload::responses_body(&self.preset, request, Mode::Stream)?;
         let exchange = Exchange {
             route,
             body: encode(&body)?,
@@ -267,9 +221,6 @@ impl Client {
         request: &ImageGenerationRequest,
         deadline: Instant,
     ) -> Result<ImageGenerationResult, Error> {
-        if !self.supports_image_generation() {
-            return Err(Error::Unsupported(Unsupported::ImageGeneration));
-        }
         if request.prompt.trim().is_empty() {
             return Err(Error::InvalidRequest(InvalidRequest::EmptyPrompt));
         }
@@ -303,9 +254,6 @@ impl Client {
         request: &ImageGenerationRequest,
         deadline: Instant,
     ) -> Result<ImageGenerationResult, Error> {
-        if !self.supports_image_generation() {
-            return Err(Error::Unsupported(Unsupported::ImageEdit));
-        }
         let multipart = edit::multipart(request, edit::validate(request)?)?;
         let exchange = Exchange {
             route: Route::Edit,
@@ -343,9 +291,6 @@ impl Client {
         if !request.videos.is_empty() {
             return Err(Error::Unsupported(Unsupported::VideoInput));
         }
-        if self.preset.provider == Provider::DeepSeekChatCompletions {
-            return chat::estimate_input_tokens(&self.preset, request);
-        }
         let body = payload::responses_body(&self.preset, request, Mode::InputTokens)?;
         let exchange = Exchange {
             route: Route::InputTokens,
@@ -376,7 +321,7 @@ impl Client {
         Fut: Future<Output = Result<T, Error>>,
     {
         let label = Label {
-            provider: self.preset.provider.analytics(),
+            provider: analytics::Provider::OpenAi,
             operation: call.operation,
         };
         let launched = AtomicU32::new(0);
@@ -399,16 +344,13 @@ impl Client {
     }
 }
 
-fn bearer(api_key: &str) -> Result<Option<HeaderValue>, SettingsError> {
-    if api_key.is_empty() {
-        return Ok(None);
-    }
+fn bearer(api_key: &str) -> Result<HeaderValue, SettingsError> {
     let mut raw = Zeroizing::new(String::with_capacity("Bearer ".len() + api_key.len()));
     raw.push_str("Bearer ");
     raw.push_str(api_key);
     let mut value = HeaderValue::from_str(&raw).map_err(|_| SettingsError::InvalidApiKey)?;
     value.set_sensitive(true);
-    Ok(Some(value))
+    Ok(value)
 }
 
 fn encode(body: &serde_json::Value) -> Result<Vec<u8>, Error> {

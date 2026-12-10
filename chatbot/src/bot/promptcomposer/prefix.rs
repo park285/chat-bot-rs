@@ -8,10 +8,9 @@ const SYSTEM: &str = "bot.system";
 const STRUCTURED_SYSTEM: &str = "bot.structured.system";
 const DEVELOPER: &str = "bot.structured.developer";
 const FINAL_OUTPUT_RULES: &str = "bot.final_output_rules";
-const GUIDANCE: [&str; 3] = [
+const GUIDANCE: [&str; 2] = [
     "bot.structured.developer_guidance.context",
     "bot.structured.developer_guidance.constraints",
-    "bot.structured.developer_guidance.desired_output",
 ];
 const GUIDANCE_TITLE: &str = "Answering guidance:";
 

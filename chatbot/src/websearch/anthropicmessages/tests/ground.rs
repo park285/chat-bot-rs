@@ -19,7 +19,7 @@ use crate::platform::errorchain::Chain;
 use crate::websearch::Grounder;
 
 const SUCCESS: &str = r#"{
-  "id": "msg_1", "type": "message", "role": "assistant", "model": "deepseek-v4-flash",
+  "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-haiku-5-5",
   "stop_reason": "end_turn",
   "content": [
     {"type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search", "input": {"query": "서울 날씨"}},
@@ -109,7 +109,7 @@ async fn ground_sends_the_expected_request() {
         })
     );
     let body = String::from_utf8(request.body).expect("utf8 body");
-    assert!(body.starts_with(r#"{"model":"deepseek-v4-flash","max_tokens":2048,"thinking":{"type":"disabled"},"system":"#), "{body}");
+    assert!(body.starts_with(r#"{"model":"claude-haiku-5-5","max_tokens":2048,"thinking":{"type":"disabled"},"system":"#), "{body}");
 }
 
 #[tokio::test]
@@ -273,12 +273,12 @@ async fn ground_stops_at_the_callers_deadline() {
 fn endpoint_resolution_accepts_valid_bases() {
     for (base_url, want) in [
         (
-            "https://api.deepseek.com/anthropic",
-            "https://api.deepseek.com/anthropic/v1/messages",
+            "https://llm.example.com/anthropic",
+            "https://llm.example.com/anthropic/v1/messages",
         ),
         (
-            "https://api.deepseek.com/anthropic/",
-            "https://api.deepseek.com/anthropic/v1/messages",
+            "https://llm.example.com/anthropic/",
+            "https://llm.example.com/anthropic/v1/messages",
         ),
         (
             "https://api.example.com/v1",
@@ -346,7 +346,6 @@ fn endpoint_resolution_rejects_invalid_bases() {
 fn endpoint_host_selects_the_analytics_provider() {
     for (base_url, want) in [
         ("https://api.anthropic.com", Provider::Anthropic),
-        ("https://api.deepseek.com/anthropic", Provider::DeepSeek),
         ("https://API.ANTHROPIC.COM", Provider::Anthropic),
         ("http://127.0.0.1:9", Provider::AnthropicCompatible),
     ] {

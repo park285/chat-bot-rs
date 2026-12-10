@@ -211,12 +211,15 @@ function buildSystemInstruction(assets, personaId) {
     throw new Error(`Unknown persona: ${personaId}`);
   }
   const appInvariants = [bot.system.trim(), structured.system.trim()].join('\n');
-  const answeringGuidance = [
+  const answeringParts = [
     'Answering guidance:',
     guidance.context.trim(),
     guidance.constraints.trim(),
-    guidance.desired_output.trim(),
-  ].join('\n\n');
+  ];
+  if (guidance.desired_output?.trim()) {
+    answeringParts.push(guidance.desired_output.trim());
+  }
+  const answeringGuidance = answeringParts.join('\n\n');
   const developerParts = [
     structured.developer.trim(),
     bot.final_output_rules.trim(),
@@ -276,7 +279,7 @@ async function generateOne(assets, config, vars, history, userText) {
     process.env.VERTEX_THINKING_LEVEL ||
     'low'
   ).toUpperCase();
-  const variant = config.variant || 'v4.3';
+  const variant = config.variant || 'v4.4';
   const persona = vars.persona || config.persona || 'default';
   const systemInstruction = buildSystemInstruction(assets, persona);
   const contents = buildContents(assets, vars, history, userText, variant, persona);
@@ -310,6 +313,15 @@ async function generateOne(assets, config, vars, history, userText) {
       thinkingConfig: { thinkingLevel },
     },
   };
+  const useWebSearch =
+    vars.web_search === false
+      ? false
+      : config.webSearch === true ||
+        (config.webSearch !== false &&
+          (vars.web_search === true || process.env.WEB_SEARCH_MODE === 'native'));
+  if (useWebSearch) {
+    payload.tools = [{ googleSearch: {} }];
+  }
   let lastError = null;
   for (let attempt = 0; attempt < 4; attempt += 1) {
     let resp;
@@ -397,7 +409,7 @@ function tryParseTranscript(prompt) {
 
 export default class ChatBotRsVertexProvider {
   constructor(options = {}) {
-    this.providerId = options.id || `chatbotrs:${options.config?.variant || 'v4.3'}`;
+    this.providerId = options.id || `chatbotrs:${options.config?.variant || 'v4.4'}`;
     this.config = options.config || {};
   }
 
@@ -407,7 +419,7 @@ export default class ChatBotRsVertexProvider {
 
   async callApi(prompt, context = {}) {
     const vars = context.vars || {};
-    const variant = this.config.variant || 'v4.3';
+    const variant = this.config.variant || 'v4.4';
     const assets = loadAssets(variant, this.config.gitRef);
     const persona = vars.persona || this.config.persona || 'default';
     const scriptTurns = Array.isArray(vars.script?.turns)

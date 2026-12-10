@@ -11,7 +11,6 @@ const REQUEST_OPERATION: &str = "request";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Provider {
     OpenAi,
-    DeepSeek,
     Vertex,
     GeminiApi,
     Anthropic,
@@ -23,7 +22,6 @@ impl Provider {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::OpenAi => "openai",
-            Self::DeepSeek => "deepseek",
             Self::Vertex => "vertex",
             Self::GeminiApi => "gemini_api",
             Self::Anthropic => "anthropic",

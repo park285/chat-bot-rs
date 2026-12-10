@@ -14,9 +14,8 @@ pub const MAX_OPERATION_BYTES: usize = 32;
 const FIRST_EVENT_BUCKETS: [f64; 12] = [
     0.1, 0.25, 0.5, 1.0, 2.0, 3.0, 5.0, 10.0, 20.0, 30.0, 60.0, 120.0,
 ];
-const PROVIDERS: [Provider; 7] = [
+const PROVIDERS: [Provider; 6] = [
     Provider::OpenAi,
-    Provider::DeepSeek,
     Provider::Vertex,
     Provider::GeminiApi,
     Provider::Anthropic,
@@ -53,12 +52,11 @@ const fn outcome_of(ended: Ended) -> AttemptOutcome {
 const fn provider_index(provider: Provider) -> usize {
     match provider {
         Provider::OpenAi => 0,
-        Provider::DeepSeek => 1,
-        Provider::Vertex => 2,
-        Provider::GeminiApi => 3,
-        Provider::Anthropic => 4,
-        Provider::AnthropicCompatible => 5,
-        Provider::Chatbot => 6,
+        Provider::Vertex => 1,
+        Provider::GeminiApi => 2,
+        Provider::Anthropic => 3,
+        Provider::AnthropicCompatible => 4,
+        Provider::Chatbot => 5,
     }
 }
 

@@ -303,7 +303,6 @@ pub(crate) fn resolve_endpoint(base_url: &str) -> Result<(Url, Provider), Endpoi
     })?;
     let provider = match url.host_str() {
         Some("api.anthropic.com") => Provider::Anthropic,
-        Some("api.deepseek.com") => Provider::DeepSeek,
         _ => Provider::AnthropicCompatible,
     };
     Ok((url, provider))

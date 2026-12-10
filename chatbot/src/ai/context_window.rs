@@ -7,7 +7,6 @@ const CLAUDE_WINDOW: u64 = 300_000;
 const GEMINI3_WINDOW: u64 = 272_000;
 const GPT5_WINDOW: u64 = 272_000;
 const GEMINI_CLAUDE_WINDOW: u64 = 200_000;
-const DEEPSEEK_V4_WINDOW: u64 = 1_000_000;
 const GEMINI4_INPUT_LIMIT: u64 = 1_048_576;
 const GEMINI4_OUTPUT_RESERVE: u64 = 65_536;
 
@@ -28,7 +27,7 @@ const KNOWN_WINDOWS: [(&str, u64); 14] = [
     ("gpt-5.4-nano", GPT5_WINDOW),
 ];
 
-const KNOWN_PREFIXES: [(&str, u64); 11] = [
+const KNOWN_PREFIXES: [(&str, u64); 10] = [
     (GPT56_PREFIX, GPT56_WINDOW),
     ("gpt-5.3", GPT5_WINDOW),
     ("gpt-5.5", GPT5_WINDOW),
@@ -39,7 +38,6 @@ const KNOWN_PREFIXES: [(&str, u64); 11] = [
     ("gemini-claude-sonnet-", GEMINI_CLAUDE_WINDOW),
     ("gemini-3.", GEMINI3_WINDOW),
     (CLAUDE_PREFIX, CLAUDE_WINDOW),
-    ("deepseek-v4", DEEPSEEK_V4_WINDOW),
 ];
 
 const KNOWN_INPUT_LIMITS: [(&str, u64); 3] = [

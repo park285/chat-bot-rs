@@ -2,13 +2,13 @@
 
 ## Runtime contract
 
-일반 답변 provider는 `CHAT_PROVIDER=openai|deepseek|vertex|gemini|anthropic`으로 선택합니다. `gemini`는 Vertex native 흐름과 같은 genai 요청을 Gemini API 키로 보내며 `GEMINI_THINKING_LEVEL`을 씁니다. `anthropic`의 `native`는 같은 Messages 요청에 서버 측 `web_search_20260209`를 `auto`로 허용하고, `RequireWebSearch`는 응답의 `server_tool_use.web_search_requests`로 검증합니다. Vertex 사용 시에는 ADC, `CHAT_MODEL=gemini-4-neon`, `GOOGLE_CLOUD_LOCATION=global`을 설정합니다. `VERTEX_THINKING_LEVEL=low|medium|high`가 Vertex 답변과 Google Search grounding에 적용되며 기본값은 `low`입니다. `VERTEX_SERVICE_TIER=priority`는 같은 요청을 Priority PayGo로 보내며 실제 등급은 응답 `trafficType`으로 기록합니다(README 참조). Compose에서는 `common.env`의 `CHATBOTRS_CHAT_PROVIDER`·`CHATBOTRS_CHAT_MODEL` 쌍과 해당 provider의 thinking 설정으로 선택합니다. `CHAT_REASONING_EFFORT`는 Vertex·Gemini API에 적용되지 않습니다. 일반 답변 provider와 별개로 이미지 생성·편집·필수 검색은 OpenAI 직접 API가 소유합니다. `WEB_SEARCH_MODE`는 다음 세 값만 지원합니다.
+일반 답변 provider는 `CHAT_PROVIDER=openai|vertex|gemini|anthropic`으로 선택합니다. `gemini`는 Vertex native 흐름과 같은 genai 요청을 Gemini API 키로 보내며 `GEMINI_THINKING_LEVEL`을 씁니다. `anthropic`의 `native`는 같은 Messages 요청에 서버 측 `web_search_20260209`를 `auto`로 허용하고, `RequireWebSearch`는 응답의 `server_tool_use.web_search_requests`로 검증합니다. Vertex 사용 시에는 ADC, `CHAT_MODEL=gemini-4-neon`, `GOOGLE_CLOUD_LOCATION=global`을 설정합니다. `VERTEX_THINKING_LEVEL=low|medium|high`가 Vertex 답변과 Google Search grounding에 적용되며 기본값은 `low`입니다. `VERTEX_SERVICE_TIER=priority`는 같은 요청을 Priority PayGo로 보내며 실제 등급은 응답 `trafficType`으로 기록합니다(README 참조). Compose에서는 `common.env`의 `CHATBOTRS_CHAT_PROVIDER`·`CHATBOTRS_CHAT_MODEL` 쌍과 해당 provider의 thinking 설정으로 선택합니다. `CHAT_REASONING_EFFORT`는 Vertex·Gemini API에 적용되지 않습니다. 이미지 생성·편집과 생성 전 검색 grounding은 일반 답변 provider와 별개로 `IMAGE_PROVIDER`(기본 `gemini`)가 정합니다. `WEB_SEARCH_MODE`는 다음 세 값만 지원합니다.
 
 - `native`(기본값): Vertex는 같은 요청의 `GoogleSearch`와 bot JSON schema로 검색·답변을 한 stream에서 처리하고, OpenAI Responses도 단일 completion에 `web_search`를 `auto`로 허용합니다.
 - `anthropic_messages`: 답변 completion 앞에 Anthropic Messages 호환 엔드포인트의 서버 측 `web_search`로 근거를 만든 뒤 답변 프롬프트에 주입합니다. 아래 [Anthropic Messages grounding](#anthropic-messages-grounding)을 참조하십시오.
 - `disabled`: 일반 답변에서 provider web search tool을 허용하지 않습니다.
 
-`CHAT_PROVIDER=openai`는 공식 `https://api.openai.com/v1`의 Responses와 native `web_search`를 사용합니다. DeepSeek 직접 Chat Completions는 native 검색을 지원하지 않으므로 `disabled` 또는 `anthropic_messages`를 지정해야 합니다. OpenAI 그림 기능을 함께 켜도 DeepSeek 일반 답변의 검색 capability가 바뀌지는 않습니다.
+`CHAT_PROVIDER=openai`는 공식 `https://api.openai.com/v1`의 Responses와 native `web_search`를 사용합니다.
 
 ## Vertex native request flow
 
@@ -62,7 +62,7 @@ Responses의 `url_citation` annotation은 별도 model call 없이 transport 경
 
 ## Anthropic Messages grounding
 
-`WEB_SEARCH_MODE=anthropic_messages`는 일반 답변 provider가 Chat Completions 전용이라 `native`를 쓸 수 없는 배치(예: DeepSeek 직접 호출)를 위한 2단계 모드입니다. 답변 provider는 그대로 두고, 검색만 `WEB_SEARCH_ANTHROPIC_BASE_URL`의 `POST {base}/v1/messages`(`x-api-key`, `anthropic-version: 2023-06-01`)로 분리합니다. 프로토콜은 Anthropic Messages 호환이기만 하면 되므로 DeepSeek(`https://api.deepseek.com/anthropic`)와 Anthropic 본가 엔드포인트 모두 같은 설정으로 동작합니다.
+`WEB_SEARCH_MODE=anthropic_messages`는 답변 provider의 native 검색 대신 검색만 먼저 별도 엔드포인트로 실행하는 2단계 모드입니다. 답변 provider는 그대로 두고, 검색만 `WEB_SEARCH_ANTHROPIC_BASE_URL`의 `POST {base}/v1/messages`(`x-api-key`, `anthropic-version: 2023-06-01`)로 분리합니다. 프로토콜은 Anthropic Messages 호환이기만 하면 되므로 Anthropic 본가 엔드포인트(`https://api.anthropic.com`)와 다른 호환 엔드포인트가 같은 설정으로 동작합니다.
 
 ### Request flow
 

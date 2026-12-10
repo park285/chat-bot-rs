@@ -55,9 +55,7 @@ fn unknown_provider_fails_to_load() {
     let failures = Fixture::new().set("CHAT_PROVIDER", "mistral").failures();
     assert_eq!(
         failures,
-        [
-            "load CHAT_PROVIDER: CHAT_PROVIDER must be openai, deepseek, vertex, anthropic, or gemini"
-        ]
+        ["load CHAT_PROVIDER: CHAT_PROVIDER must be openai, vertex, anthropic, or gemini"]
     );
 }
 
@@ -139,22 +137,6 @@ fn chat_models_stay_within_provider_family() {
     assert_contains(
         &anthropic,
         "CHAT_MODEL must be a claude-* model when CHAT_PROVIDER=anthropic",
-    );
-}
-
-#[test]
-fn deepseek_requires_key_and_rejects_native_search() {
-    let problems = Fixture::new()
-        .set("CHAT_PROVIDER", "deepseek")
-        .set("CHAT_MODEL", "deepseek-v4-flash")
-        .problems();
-    assert_contains(
-        &problems,
-        "DEEPSEEK_API_KEY or DEEPSEEK_API_KEY_FILE is required when CHAT_PROVIDER=deepseek",
-    );
-    assert_contains(
-        &problems,
-        "CHAT_PROVIDER=deepseek requires WEB_SEARCH_MODE=disabled or anthropic_messages",
     );
 }
 

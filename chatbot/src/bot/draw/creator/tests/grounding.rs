@@ -1,14 +1,10 @@
-use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::time::Instant;
 
-use crate::bot::draw::creator::{
-    BriefError, Creator, CreatorError, GroundingError, provider_deadline,
-};
-use crate::bot::draw::tests::support::{BRIEF, fixture, grounding_reply, settings};
-use crate::openaicompat::Provider;
-use crate::openaicompat::tests::support::{Fixture, Reply, deadline, json, policy};
+use crate::bot::draw::creator::{BriefError, GroundingError, provider_deadline};
+use crate::bot::draw::tests::support::{BRIEF, fixture, grounding_reply};
+use crate::openaicompat::tests::support::{Reply, deadline, json};
 
 const LEAKED: &str = "provider body secret detail";
 
@@ -120,23 +116,6 @@ async fn grounded_facts_cannot_close_the_reference_block() {
             .count(),
         1
     );
-}
-
-#[tokio::test]
-async fn creators_need_image_and_search_capable_clients() {
-    let client = |provider| async move {
-        Arc::new(
-            Fixture::new(provider, policy(1, None), Vec::new())
-                .await
-                .client,
-        )
-    };
-    let deepseek = client(Provider::DeepSeekChatCompletions).await;
-    let openai = client(Provider::OpenAiResponses).await;
-    let error = Creator::new(Arc::clone(&deepseek), Arc::clone(&openai), settings()).err();
-    assert_eq!(error, Some(CreatorError::ImageGenerationUnsupported));
-    let error = Creator::new(openai, deepseek, settings()).err();
-    assert_eq!(error, Some(CreatorError::WebSearchUnsupported));
 }
 
 #[test]

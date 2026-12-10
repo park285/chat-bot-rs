@@ -15,7 +15,6 @@ use crate::storage::statedb::from_unix_ms;
 fn provider_and_operation_pairs_follow_the_closed_set() {
     for (provider, operation, want) in [
         (Provider::OpenAi, "generation", true),
-        (Provider::DeepSeek, "grounding", true),
         (Provider::Vertex, "generation", true),
         (Provider::GeminiApi, "generation", true),
         (Provider::Anthropic, "generation", true),

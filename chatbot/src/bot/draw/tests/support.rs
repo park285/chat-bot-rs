@@ -2,7 +2,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::bot::draw::creator::{Creator, ImageSettings};
-use crate::openaicompat::Provider;
 use crate::openaicompat::tests::support::{Fixture, Reply, Server, events, policy, stream};
 use crate::vertexai::ImageThinkingLevel;
 
@@ -22,10 +21,9 @@ pub fn settings() -> ImageSettings {
 }
 
 pub async fn fixture(attempts: u32, replies: Vec<Reply>) -> (Server, Creator) {
-    let Fixture { server, client, .. } =
-        Fixture::new(Provider::OpenAiResponses, policy(attempts, None), replies).await;
+    let Fixture { server, client, .. } = Fixture::new(policy(attempts, None), replies).await;
     let client = Arc::new(client);
-    let creator = Creator::new(Arc::clone(&client), client, settings()).expect("creator");
+    let creator = Creator::new(Arc::clone(&client), client, settings());
     (server, creator)
 }
 

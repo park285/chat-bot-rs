@@ -10,7 +10,6 @@ use serde::Deserialize;
 
 use super::Client;
 use super::breaker::Verdict;
-use super::chat::ChatStream;
 use super::edit::EditStream;
 use super::error::{Error, Malformed};
 use super::exchange::{ERROR_BODY_LIMIT, Events, Rejection, log_refusal, send, transport};
@@ -21,7 +20,7 @@ use super::text::TextStream;
 use crate::ai::attempt::{Abandonment, Probe};
 use crate::ai::exchange::{BodyError, read_limited};
 use crate::ai::{CompletionResult, Failure, ImageGenerationResult, StatusError};
-use crate::platform::analytics::Observation;
+use crate::platform::analytics::{self, Observation};
 
 pub const JSON: &str = "application/json";
 const EVENT_STREAM: &str = "text/event-stream";
@@ -31,7 +30,6 @@ const TOKEN_COUNT_LIMIT: usize = 4 << 10;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Route {
     Responses,
-    Chat,
     Image,
     Edit,
     InputTokens,
@@ -41,7 +39,6 @@ impl Route {
     pub const fn transport(self) -> &'static str {
         match self {
             Self::Responses => "streaming",
-            Self::Chat => "chat completion streaming",
             Self::Image => "image generation streaming",
             Self::Edit => "image edit",
             Self::InputTokens => "input token",
@@ -51,7 +48,6 @@ impl Route {
     const fn path(self) -> &'static str {
         match self {
             Self::Responses | Self::Image => "responses",
-            Self::Chat => "chat/completions",
             Self::Edit => "images/edits",
             Self::InputTokens => "responses/input_tokens",
         }
@@ -59,7 +55,7 @@ impl Route {
 
     const fn accept(self) -> Option<&'static str> {
         match self {
-            Self::Responses | Self::Chat => Some(JSON),
+            Self::Responses => Some(JSON),
             Self::Image | Self::Edit | Self::InputTokens => None,
         }
     }
@@ -130,9 +126,7 @@ impl Client {
             .post(format!("{}/{}", self.base_url, route.path()))
             .header(CONTENT_TYPE, exchange.content_type)
             .body(exchange.body.clone());
-        if let Some(authorization) = &self.authorization {
-            request = request.header(AUTHORIZATION, authorization.clone());
-        }
+        request = request.header(AUTHORIZATION, self.authorization.clone());
         if let Some(accept) = route.accept() {
             request = request.header(ACCEPT, accept);
         }
@@ -150,7 +144,7 @@ impl Client {
         let mut receipt = Receipt::new(exchange.model);
         receipt.additional_cost_unknown = exchange.cost_unknown();
         let observation = Observation::start(
-            self.preset.provider.analytics(),
+            analytics::Provider::OpenAi,
             receipt.model.clone(),
             "",
             exchange.operation,
@@ -215,11 +209,6 @@ impl Client {
             exchange.route.transport(),
             probe,
         );
-        if exchange.route == Route::Chat {
-            let mut stream = ChatStream::new(receipt);
-            chat_events(&mut events, &mut stream).await?;
-            return stream.finish();
-        }
         let mut stream = TextStream::new(receipt);
         let mut order = Order::default();
         drive(&mut events, &mut order, &mut stream).await?;
@@ -288,15 +277,6 @@ fn is_event_stream(response: &Response) -> bool {
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.split(';').next())
         .is_some_and(|value| value.trim().eq_ignore_ascii_case(EVENT_STREAM))
-}
-
-async fn chat_events(events: &mut Events<'_>, stream: &mut ChatStream<'_>) -> Result<(), Error> {
-    while let Some(event) = events.next().await? {
-        if stream.accept(&event.data)? {
-            break;
-        }
-    }
-    Ok(())
 }
 
 async fn drive(

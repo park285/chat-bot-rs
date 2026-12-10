@@ -1,4 +1,5 @@
 mod complete;
+mod composed;
 mod endpoint;
 mod golden;
 mod live;

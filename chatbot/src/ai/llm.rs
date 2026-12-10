@@ -4,26 +4,15 @@ mod tests;
 use std::fmt;
 
 use super::{Message, Role};
-use crate::platform::plaintext;
 
 const APPLICATION_INVARIANTS_LABEL: &str = "[APPLICATION INVARIANTS]";
 const DEVELOPER_INSTRUCTIONS_LABEL: &str = "[DEVELOPER INSTRUCTIONS]";
-const SINGLE_DEVELOPER_MODEL_PREFIX: &str = "grok-";
 const SECTION_SEPARATOR: &str = "\n\n";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InstructionProfile {
     OpenAi,
-    SingleDeveloper,
-    SingleSystem,
-}
-
-pub fn instruction_profile_for_model(model: &str) -> InstructionProfile {
-    if plaintext::lower(model.trim()).starts_with(SINGLE_DEVELOPER_MODEL_PREFIX) {
-        InstructionProfile::SingleDeveloper
-    } else {
-        InstructionProfile::OpenAi
-    }
+    System,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,25 +77,23 @@ pub fn adapt_instruction_messages(
     profile: InstructionProfile,
 ) -> Result<Vec<Message>, SequenceError> {
     let layers = split_layers(messages)?;
+    let role = match profile {
+        InstructionProfile::OpenAi => Role::Developer,
+        InstructionProfile::System => Role::System,
+    };
     let mut adapted = Vec::with_capacity(layers.history.len() + 2);
-    match profile {
-        InstructionProfile::OpenAi => {
-            push_segments(
-                &mut adapted,
-                APPLICATION_INVARIANTS_LABEL,
-                &layers.invariants,
-            );
-            push_segments(
-                &mut adapted,
-                DEVELOPER_INSTRUCTIONS_LABEL,
-                &layers.developers,
-            );
-        }
-        InstructionProfile::SingleDeveloper => {
-            push_flattened(&mut adapted, Role::Developer, &layers);
-        }
-        InstructionProfile::SingleSystem => push_flattened(&mut adapted, Role::System, &layers),
-    }
+    push_segments(
+        &mut adapted,
+        role,
+        APPLICATION_INVARIANTS_LABEL,
+        &layers.invariants,
+    );
+    push_segments(
+        &mut adapted,
+        role,
+        DEVELOPER_INSTRUCTIONS_LABEL,
+        &layers.developers,
+    );
     adapted.extend(layers.history);
     Ok(adapted)
 }
@@ -155,7 +142,7 @@ const fn violation(target: Phase, phase: Phase) -> SequenceViolation {
     }
 }
 
-fn push_segments(adapted: &mut Vec<Message>, label: &str, parts: &[Part<'_>]) {
+fn push_segments(adapted: &mut Vec<Message>, role: Role, label: &str, parts: &[Part<'_>]) {
     let mut labeled = false;
     for segment in parts.split_inclusive(|part| part.cache_breakpoint) {
         let cache_breakpoint = segment.last().is_some_and(|part| part.cache_breakpoint);
@@ -167,35 +154,11 @@ fn push_segments(adapted: &mut Vec<Message>, label: &str, parts: &[Part<'_>]) {
             labeled_instruction(label, &joined)
         };
         adapted.push(Message {
-            role: Role::Developer,
+            role,
             content,
             cache_breakpoint,
         });
     }
-}
-
-fn push_flattened(adapted: &mut Vec<Message>, role: Role, layers: &Layers<'_>) {
-    let sections: Vec<String> = [
-        (APPLICATION_INVARIANTS_LABEL, &layers.invariants),
-        (DEVELOPER_INSTRUCTIONS_LABEL, &layers.developers),
-    ]
-    .into_iter()
-    .filter(|(_, parts)| !parts.is_empty())
-    .map(|(label, parts)| labeled_instruction(label, &join_parts(parts)))
-    .collect();
-    if sections.is_empty() {
-        return;
-    }
-    let cache_breakpoint = layers
-        .invariants
-        .iter()
-        .chain(&layers.developers)
-        .any(|part| part.cache_breakpoint);
-    adapted.push(Message {
-        role,
-        content: sections.join(SECTION_SEPARATOR),
-        cache_breakpoint,
-    });
 }
 
 fn join_parts(parts: &[Part<'_>]) -> String {

@@ -98,7 +98,6 @@ const DYNAMIC_PROMPTS: &[&str] = &["bot.structured.time_context", "chat_summary.
 const GUIDANCE_PROMPTS: &[&str] = &[
     "bot.structured.developer_guidance.context",
     "bot.structured.developer_guidance.constraints",
-    "bot.structured.developer_guidance.desired_output",
 ];
 
 const STRUCTURED_DEVELOPER: &str = "bot.structured.developer";

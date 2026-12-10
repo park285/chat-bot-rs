@@ -16,7 +16,6 @@ use crate::bot::types::ImageDownloadResult;
 use crate::bot::types::{IncomingMessage, JobOutcome, MessageContext};
 use crate::inbox::{Dispatcher, Job, ProcessingTiming};
 use crate::inbox::{Outcome, Processing};
-use crate::openaicompat::Provider;
 use crate::openaicompat::tests::support::{self as provider, Reply, Server};
 use crate::platform::errorchain::Chain;
 use crate::platform::promptguard::CheckError;
@@ -370,14 +369,10 @@ fn generated_image() -> Reply {
 }
 
 async fn drawing() -> (Fixture, Server) {
-    let provider::Fixture { server, client, .. } = provider::Fixture::new(
-        Provider::OpenAiResponses,
-        provider::policy(1, None),
-        vec![generated_image()],
-    )
-    .await;
+    let provider::Fixture { server, client, .. } =
+        provider::Fixture::new(provider::policy(1, None), vec![generated_image()]).await;
     let client = Arc::new(client);
-    let creator = Creator::new(Arc::clone(&client), client, image_settings()).expect("creator");
+    let creator = Creator::new(Arc::clone(&client), client, image_settings());
     let mut options = super::fixture::options();
     options.draw.enabled = true;
     let setup = Setup {

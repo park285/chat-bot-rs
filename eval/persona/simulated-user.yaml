@@ -5,9 +5,9 @@ prompts:
 
 providers:
   - id: file://provider.mjs
-    label: v4.3
+    label: v4.4
     config:
-      variant: v4.3
+      variant: v4.4
 
 defaultTest:
   provider:

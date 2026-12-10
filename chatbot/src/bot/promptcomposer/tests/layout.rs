@@ -5,7 +5,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use serde_json::{Value, json};
 
 use super::{PERSONAS, PROMPTS, SKILL, breakpoints, composer, fixed_clock, session};
-use crate::ai::Message;
+use crate::ai::{Message, system_conversation};
 use crate::bot::persona::{PersonaId, RegistryError};
 use crate::bot::promptcomposer::{ComposeError, Composer, SetupError};
 use crate::prompt::{GenerationProtection, PromptError, Store};
@@ -145,6 +145,29 @@ async fn repository_personas_keep_examples_inside_their_identity() {
 }
 
 #[tokio::test]
+async fn persona_switch_keeps_the_cached_shared_system_blocks() {
+    let composer = repository_composer();
+    let history = Session::default();
+    let system = async |persona| {
+        let messages = composer
+            .compose(persona, &history, REPOSITORY_QUESTION)
+            .await
+            .expect("compose");
+        system_conversation(&messages).expect("conversation").system
+    };
+    let baseline = system(PersonaId::Default).await;
+    let (identity, shared) = baseline.split_last().expect("identity block");
+    assert!(identity.cache_breakpoint);
+    assert!(shared.last().is_some_and(|block| block.cache_breakpoint));
+    for persona in [PersonaId::Sosuke, PersonaId::Miku] {
+        let grafted = system(persona).await;
+        assert_eq!(grafted.len(), baseline.len());
+        assert_eq!(grafted[..shared.len()], *shared);
+        assert_ne!(grafted.last(), Some(identity));
+    }
+}
+
+#[tokio::test]
 async fn blank_skill_adds_nothing() {
     let history = session("summary", &[(Role::User, "question")]);
     let baseline = compose("", &history, "question").await;
@@ -163,12 +186,12 @@ fn setup_error(prompts: &str, personas: &str) -> SetupError {
 #[test]
 fn setup_rejects_missing_and_blank_prompts() {
     let missing = PROMPTS.replace(
-        "      desired_output: \"structured developer desired output\"\n",
+        "      constraints: \"structured developer constraints\"\n",
         "",
     );
     assert!(matches!(
         setup_error(&missing, PERSONAS),
-        SetupError::Prompt(PromptError::MissingKey(key)) if key == "bot.structured.developer_guidance.desired_output"
+        SetupError::Prompt(PromptError::MissingKey(key)) if key == "bot.structured.developer_guidance.constraints"
     ));
     let blank = PROMPTS.replace("\"final output rules\"", "\"  \"");
     assert_eq!(

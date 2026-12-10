@@ -9,7 +9,7 @@ use super::{
     ContextWindow, ContextWindowResolver, ContextWindowSource, ConversationError, Failure,
     InlineImageError, InputImage, Message, Role, StatusError, TokenUsage, TransportError,
     VideoClip, is_claude_family, is_gpt56_family, model_uses_reasoning_budget, provider_failure,
-    provider_status, provider_transport, single_system_conversation,
+    provider_status, provider_transport, system_conversation,
 };
 
 #[derive(Debug)]
@@ -34,9 +34,6 @@ const fn window(tokens: u64, source: ContextWindowSource) -> ContextWindow {
 #[test]
 fn known_model_families_resolve_their_windows() {
     let cases = [
-        ("deepseek-v4-flash-vision-exp", 1_000_000),
-        ("deepseek-v4-pro", 1_000_000),
-        ("DeepSeek-V4-Flash", 1_000_000),
         ("gemini-3.8-flash", 272_000),
         ("gemini-3.1-pro-preview", 272_000),
         (" GEMINI-3.8-FLASH ", 272_000),
@@ -133,8 +130,8 @@ fn reasoning_budget_follows_family_and_name_hints() {
 }
 
 #[test]
-fn single_system_conversation_flattens_layers_and_trims_turns() {
-    let conversation = single_system_conversation(&[
+fn system_conversation_splits_layers_and_trims_turns() {
+    let conversation = system_conversation(&[
         Message::new(Role::System, "invariant").cached(),
         Message::new(Role::Developer, "developer"),
         Message::new(Role::User, "  first  ").cached(),
@@ -143,12 +140,12 @@ fn single_system_conversation_flattens_layers_and_trims_turns() {
         Message::new(Role::User, "question"),
     ])
     .unwrap();
-    let system = conversation.system.unwrap();
-    assert_eq!(system.role, Role::System);
-    assert!(system.cache_breakpoint);
     assert_eq!(
-        system.content,
-        "[APPLICATION INVARIANTS]\ninvariant\n\n[DEVELOPER INSTRUCTIONS]\ndeveloper"
+        conversation.system,
+        [
+            Message::new(Role::System, "[APPLICATION INVARIANTS]\ninvariant").cached(),
+            Message::new(Role::System, "[DEVELOPER INSTRUCTIONS]\ndeveloper"),
+        ]
     );
     let want = vec![
         Message::new(Role::User, "first").cached(),
@@ -159,14 +156,14 @@ fn single_system_conversation_flattens_layers_and_trims_turns() {
 }
 
 #[test]
-fn single_system_conversation_without_instructions_has_no_system() {
-    let conversation = single_system_conversation(&[Message::new(Role::User, "question")]).unwrap();
-    assert_eq!(conversation.system, None);
+fn system_conversation_without_instructions_has_no_system() {
+    let conversation = system_conversation(&[Message::new(Role::User, "question")]).unwrap();
+    assert_eq!(conversation.system, []);
     assert_eq!(conversation.turns.len(), 1);
 }
 
 #[test]
-fn single_system_conversation_rejects_invalid_shapes() {
+fn system_conversation_rejects_invalid_shapes() {
     let user = Message::new(Role::User, "question");
     let cases = [
         (
@@ -187,14 +184,14 @@ fn single_system_conversation_rejects_invalid_shapes() {
         ),
     ];
     for (messages, want) in cases {
-        let error = single_system_conversation(&messages).unwrap_err();
+        let error = system_conversation(&messages).unwrap_err();
         assert_eq!(Chain(&error).to_string(), want);
     }
 }
 
 #[test]
 fn late_instruction_reports_its_sequence_violation() {
-    let error = single_system_conversation(&[
+    let error = system_conversation(&[
         Message::new(Role::User, "question"),
         Message::new(Role::Developer, "late"),
     ])

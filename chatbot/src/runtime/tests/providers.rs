@@ -9,7 +9,6 @@ use super::support::{Fixture, command};
 use crate::config::Config;
 
 const OPENAI_KEY: &str = "openai-readiness-canary";
-const DEEPSEEK_KEY: &str = "deepseek-readiness-canary";
 const PRIVATE_BODY: &str = "readiness-private-body-canary";
 const REDIRECT_SECRET: &str = "redirect-secret-canary";
 const PROFILE: &str = include_str!("../../config/testdata/stack-worker-profile.json");
@@ -52,11 +51,8 @@ impl Responder {
         Self { address, seen }
     }
 
-    fn endpoints(&self) -> (String, String) {
-        (
-            format!("http://{}/openai/v1", self.address),
-            format!("http://{}/deepseek/v1", self.address),
-        )
+    fn endpoint(&self) -> String {
+        format!("http://{}/openai/v1", self.address)
     }
 
     fn seen(&self) -> Vec<(String, String)> {
@@ -97,14 +93,8 @@ fn config(provider: &str, image_provider: &str, draw: bool) -> Config {
     let mut fixture = Fixture::new();
     fixture
         .set("OPENAI_API_KEY", OPENAI_KEY)
-        .set("DEEPSEEK_API_KEY", DEEPSEEK_KEY)
         .set("CHAT_PROVIDER", provider)
         .set("IMAGE_PROVIDER", image_provider);
-    if provider == "deepseek" {
-        fixture
-            .set("WEB_SEARCH_MODE", "disabled")
-            .set("CHAT_MODEL", "deepseek-chat");
-    }
     if provider == "anthropic" {
         fixture
             .set("ANTHROPIC_API_KEY", "anthropic-readiness-canary")
@@ -116,11 +106,8 @@ fn config(provider: &str, image_provider: &str, draw: bool) -> Config {
 }
 
 async fn check(config: &Config, responder: &Responder) -> Result<(), String> {
-    let (openai, deepseek) = responder.endpoints();
-    let endpoints = Endpoints {
-        openai: &openai,
-        deepseek: &deepseek,
-    };
+    let openai = responder.endpoint();
+    let endpoints = Endpoints { openai: &openai };
     let client = providers::client().expect("readiness client");
     providers::check(config, &client, &endpoints, None).await
 }
@@ -132,13 +119,6 @@ fn openai() -> (String, String) {
     )
 }
 
-fn deepseek() -> (String, String) {
-    (
-        "GET /deepseek/v1/models HTTP/1.1".to_owned(),
-        format!("Bearer {DEEPSEEK_KEY}"),
-    )
-}
-
 #[tokio::test]
 async fn readiness_probes_only_the_authenticated_targets_in_use() {
     let cases = [
@@ -147,9 +127,6 @@ async fn readiness_probes_only_the_authenticated_targets_in_use() {
         ("anthropic", "openai", true, vec![openai()]),
         ("openai", "gemini", false, vec![openai()]),
         ("openai", "openai", true, vec![openai()]),
-        ("deepseek", "gemini", false, vec![deepseek()]),
-        ("deepseek", "gemini", true, vec![deepseek()]),
-        ("deepseek", "openai", true, vec![openai(), deepseek()]),
     ];
     for (provider, image_provider, draw, expected) in cases {
         let responder = Responder::start(204).await;
@@ -198,20 +175,14 @@ async fn unreachable_provider_is_not_ready() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let address = listener.local_addr().expect("address");
     drop(listener);
-    let (openai, deepseek) = (
-        format!("http://{address}/v1"),
-        format!("http://{address}/v1"),
-    );
-    let endpoints = Endpoints {
-        openai: &openai,
-        deepseek: &deepseek,
-    };
-    let config = config("deepseek", "gemini", false);
+    let openai = format!("http://{address}/v1");
+    let endpoints = Endpoints { openai: &openai };
+    let config = config("openai", "gemini", false);
     let client = providers::client().expect("readiness client");
     let error = providers::check(&config, &client, &endpoints, None)
         .await
         .expect_err("closed port is not ready");
-    assert_eq!(error, "DeepSeek authenticated readiness probe failed");
+    assert_eq!(error, "OpenAI authenticated readiness probe failed");
 }
 
 fn vertex_fixture(credentials: Option<&str>) -> Fixture {

@@ -200,7 +200,7 @@
           "cachedInputTokens": 0,
           "reasoningOutputTokens": 0
         },
-        "provider": "deepseek",
+        "provider": "gemini_api",
         "operation": "generation"
       },
       {
@@ -223,7 +223,7 @@
           "cachedInputTokens": 0,
           "reasoningOutputTokens": 0
         },
-        "provider": "deepseek",
+        "provider": "gemini_api",
         "operation": "generation"
       },
       {
@@ -246,7 +246,7 @@
           "cachedInputTokens": 0,
           "reasoningOutputTokens": 0
         },
-        "provider": "deepseek",
+        "provider": "gemini_api",
         "operation": "generation"
       },
       {
@@ -269,7 +269,7 @@
           "cachedInputTokens": 0,
           "reasoningOutputTokens": 0
         },
-        "provider": "deepseek",
+        "provider": "gemini_api",
         "operation": "generation"
       },
       {
@@ -1667,7 +1667,7 @@
           "cachedInputTokens": 0,
           "reasoningOutputTokens": 0
         },
-        "provider": "deepseek",
+        "provider": "gemini_api",
         "operation": "generation"
       },
       {
@@ -1690,7 +1690,7 @@
           "cachedInputTokens": 0,
           "reasoningOutputTokens": 0
         },
-        "provider": "deepseek",
+        "provider": "gemini_api",
         "operation": "generation"
       },
       {
@@ -1713,7 +1713,7 @@
           "cachedInputTokens": 0,
           "reasoningOutputTokens": 0
         },
-        "provider": "deepseek",
+        "provider": "gemini_api",
         "operation": "generation"
       },
       {
@@ -1736,7 +1736,7 @@
           "cachedInputTokens": 0,
           "reasoningOutputTokens": 0
         },
-        "provider": "deepseek",
+        "provider": "gemini_api",
         "operation": "generation"
       },
       {

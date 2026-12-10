@@ -184,10 +184,10 @@ fn disabled_draw_skips_image_generation_validation() {
     let mut fixture = Fixture::new();
     fixture
         .disable_worker("draw")
-        .set("CHAT_PROVIDER", "deepseek")
-        .set("DEEPSEEK_API_KEY", "deepseek-test-key")
+        .set("CHAT_PROVIDER", "gemini")
+        .set("GEMINI_API_KEY", "gemini-test-key")
         .unset("OPENAI_API_KEY")
-        .set("CHAT_MODEL", "deepseek-v4-flash")
+        .set("CHAT_MODEL", "gemini-4-neon")
         .set("WEB_SEARCH_MODE", "disabled")
         .set("IMAGE_QUOTA_DAILY", "0")
         .set("IMAGE_GENERATION_SIZE", "not-an-image-size")

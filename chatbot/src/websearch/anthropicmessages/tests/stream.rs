@@ -44,7 +44,7 @@ async fn usage_comes_from_the_final_message_delta() {
             observation.region.as_str(),
             observation.operation.as_str()
         ),
-        ("deepseek-v4-flash", "", "grounding")
+        ("claude-haiku-5-5", "", "grounding")
     );
     assert_eq!(
         observation.usage,

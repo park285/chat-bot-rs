@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-pub use error::{BriefError, CreateError, CreatorError, GroundingError, ProviderFailure};
+pub use error::{BriefError, CreateError, GroundingError, ProviderFailure};
 pub use grounding::Grounded;
 
 use crate::ai::{ImageGenerationRequest, ImageGenerationResult, InputImage};
@@ -58,21 +58,11 @@ pub struct GeneratedImage {
 }
 
 impl Creator {
-    pub fn new(
-        images: Arc<Client>,
-        grounding: Arc<Client>,
-        settings: ImageSettings,
-    ) -> Result<Self, CreatorError> {
-        if !images.supports_image_generation() {
-            return Err(CreatorError::ImageGenerationUnsupported);
-        }
-        if !grounding.supports_native_web_search() {
-            return Err(CreatorError::WebSearchUnsupported);
-        }
-        Ok(Self {
+    pub const fn new(images: Arc<Client>, grounding: Arc<Client>, settings: ImageSettings) -> Self {
+        Self {
             backend: Backend::OpenAi { images, grounding },
             settings,
-        })
+        }
     }
 
     pub const fn gemini(client: Arc<vertexai::Client>, settings: ImageSettings) -> Self {

@@ -2,7 +2,7 @@ pub mod smoke;
 
 use std::sync::Arc;
 
-use crate::openaicompat::{Client, OPENAI_BASE_URL, Provider, Settings};
+use crate::openaicompat::{Client, OPENAI_BASE_URL, Settings};
 
 #[tokio::test]
 #[ignore = "billed OpenAI Responses call; set RUN_OPENAI_LIVE_SMOKE=true"]
@@ -20,7 +20,6 @@ async fn openai_responses_live_smoke() {
     );
     let effort = std::env::var("CHAT_REASONING_EFFORT").unwrap_or_default();
     let settings = Settings {
-        provider: Provider::OpenAiResponses,
         base_url: OPENAI_BASE_URL,
         api_key: &api_key,
         model: &model,

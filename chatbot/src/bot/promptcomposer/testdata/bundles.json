@@ -17,7 +17,7 @@
     },
     {
       "role": "developer",
-      "content": "Answering guidance:\n\nstructured developer context\n\nstructured developer constraints\n\nstructured developer desired output",
+      "content": "Answering guidance:\n\nstructured developer context\n\nstructured developer constraints",
       "cache_breakpoint": true
     },
     {
@@ -64,7 +64,7 @@
     },
     {
       "role": "developer",
-      "content": "Answering guidance:\n\nstructured developer context\n\nstructured developer constraints\n\nstructured developer desired output",
+      "content": "Answering guidance:\n\nstructured developer context\n\nstructured developer constraints",
       "cache_breakpoint": true
     },
     {
@@ -101,7 +101,7 @@
     },
     {
       "role": "developer",
-      "content": "Answering guidance:\n\nstructured developer context\n\nstructured developer constraints\n\nstructured developer desired output",
+      "content": "Answering guidance:\n\nstructured developer context\n\nstructured developer constraints",
       "cache_breakpoint": true
     },
     {

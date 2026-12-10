@@ -3,7 +3,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 
 use super::builder::Builder;
-use crate::bot::draw::{Creator, CreatorError, ImageSettings};
+use crate::bot::draw::{Creator, ImageSettings};
 use crate::bot::promptcomposer::Composer;
 use crate::bot::questionhelp::Help;
 use crate::bot::response::{LabelCatalog, Renderer};
@@ -86,13 +86,11 @@ fn creator(config: &Config, clients: &Clients) -> Result<Option<Arc<Creator>>, S
             else {
                 return Err(StageError::leaf(DRAW_PROVIDER_REQUIRED));
             };
-            match Creator::new(Arc::clone(images), Arc::clone(grounding), settings) {
-                Ok(creator) => Ok(Some(Arc::new(creator))),
-                Err(CreatorError::ImageGenerationUnsupported) => {
-                    Err(StageError::leaf(DRAW_PROVIDER_REQUIRED))
-                }
-                Err(error) => Err(StageError::wrap("build image creator", error)),
-            }
+            Ok(Some(Arc::new(Creator::new(
+                Arc::clone(images),
+                Arc::clone(grounding),
+                settings,
+            ))))
         }
         ImageProvider::Gemini | ImageProvider::Vertex => {
             let Some(client) = &clients.gemini_image else {

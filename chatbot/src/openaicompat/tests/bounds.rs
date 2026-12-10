@@ -1,6 +1,5 @@
 use std::time::{Duration, Instant};
 
-use crate::openaicompat::chat::ChatStream;
 use crate::openaicompat::citations::strip_tracking_params;
 use crate::openaicompat::meter::Receipt;
 use crate::openaicompat::stream::Order;
@@ -61,22 +60,6 @@ fn largest_completed_event_parses_within_budget() {
         .expect("completed");
     let result = stream.finish(order.terminal()).expect("result");
     assert_eq!(result.text, "answer text");
-    assert!(started.elapsed() < BUDGET, "{:?}", started.elapsed());
-}
-
-#[test]
-fn chat_chunks_stay_linear() {
-    let mut receipt = Receipt::new("deepseek-chat");
-    let mut stream = ChatStream::new(&mut receipt);
-    let chunk = br#"{"id":"c1","model":"deepseek-chat","choices":[{"index":0,"delta":{"content":"xxxxxxxxxxxxxxxx"}}]}"#;
-    let started = Instant::now();
-    for _ in 0..60_000 {
-        assert!(!stream.accept(chunk).expect("chunk"));
-    }
-    stream
-        .accept(br#"{"id":"c1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#)
-        .expect("finish");
-    assert_eq!(stream.finish().expect("result").text.len(), 960_000);
     assert!(started.elapsed() < BUDGET, "{:?}", started.elapsed());
 }
 
