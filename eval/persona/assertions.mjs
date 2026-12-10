@@ -300,13 +300,18 @@ function checkText(text, persona, checks, labelPrefix = '') {
   if (flag('miku_no_note')) {
     const notes = prose.match(/♪/g) || [];
     if (notes.length > 0) {
-      fail(`miku 차분한 안내·기술 설명·거절에 ♪ 혼입 (${notes.length}회)`);
+      fail(`miku 사실·검색 안내·기술 설명·거절에 ♪ 혼입 (${notes.length}회)`);
     }
   }
   if (flag('miku_note_limit')) {
     const notes = prose.match(/♪/g) || [];
     if (notes.length > 2) {
       fail(`miku ♪ 과다 사용 (${notes.length}회 > 2회)`);
+    }
+  }
+  if (flag('no_dangling_geodeunyo')) {
+    if (/거든요[.!?♪~\s]*$/.test(prose.trim())) {
+      fail('단순 사실 답변 말미 미완결 -거든요 종결 감지');
     }
   }
   return failures;
