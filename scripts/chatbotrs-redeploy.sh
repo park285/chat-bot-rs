@@ -11,6 +11,8 @@ FRESH_INSTALL=0
 EMOTICONS_DIR=""
 export CHATBOTRS_COMMON_ENV_FILE="${CHATBOTRS_COMMON_ENV_FILE:-/etc/stack-secrets/chatbotrs/common.env}"
 export CHATBOTRS_IMAGE_REF="${CHATBOTRS_IMAGE_REF:-localhost/chat-bot-rs-bot:local}"
+readonly CHATBOTRS_AMBIENT_TAILSCALE_BIND_IP="${TAILSCALE_BIND_IP:-}"
+readonly CHATBOTRS_AMBIENT_IRIS_PEER_IPV4="${IRIS_PEER_IPV4:-}"
 CHATBOTRS_EFFECTIVE_REQUIRED_KEYS=(IRIS_BASE_URL IRIS_BOT_TOKEN IRIS_WEBHOOK_TOKEN)
 
 chatbotrs_release_git() {
@@ -76,14 +78,30 @@ resolve_inventory_addresses() {
 
   canonical_bind="$(read_env_assignment_from_files TAILSCALE_BIND_IP "$CHATBOTRS_COMMON_ENV_FILE" || true)"
   canonical_peer="$(read_env_assignment_from_files IRIS_PEER_IPV4 "$CHATBOTRS_COMMON_ENV_FILE" || true)"
-  if ! TAILSCALE_BIND_IP="$(chatbotrs_select_inventory_ipv4 "${TAILSCALE_BIND_IP:-}" "$canonical_bind")"; then
+  if ! TAILSCALE_BIND_IP="$(chatbotrs_select_inventory_ipv4 "$CHATBOTRS_AMBIENT_TAILSCALE_BIND_IP" "$canonical_bind")"; then
     echo "[chatbotrs-redeploy] TAILSCALE_BIND_IP must equal the common.env inventory" >&2
     exit 1
   fi
-  if ! IRIS_PEER_IPV4="$(chatbotrs_select_inventory_ipv4 "${IRIS_PEER_IPV4:-}" "$canonical_peer")"; then
+  if ! IRIS_PEER_IPV4="$(chatbotrs_select_inventory_ipv4 "$CHATBOTRS_AMBIENT_IRIS_PEER_IPV4" "$canonical_peer")"; then
     echo "[chatbotrs-redeploy] IRIS_PEER_IPV4 must equal the common.env inventory" >&2
     exit 1
   fi
+}
+
+validate_chatbotrs_runtime_inputs() {
+  resolve_inventory_addresses
+  validate_effective_env_keys "$CHATBOTRS_COMMON_ENV_FILE" "$CHATBOTRS_BOT_ENV_FILE" -- "${CHATBOTRS_EFFECTIVE_REQUIRED_KEYS[@]}"
+  require_runtime_infra_endpoints "$CHATBOTRS_BOT_ENV_FILE"
+  require_runtime_secret_files "$CHATBOTRS_COMMON_ENV_FILE" "$CHATBOTRS_BOT_ENV_FILE"
+}
+
+write_staged_chatbotrs_host_files() {
+  if [[ -n "$CURRENT_BOT_IMAGE_ID" ]]; then
+    write_chatbotrs_state "$CURRENT_BOT_IMAGE_ID"
+  else
+    write_chatbotrs_state "$CHATBOTRS_CANDIDATE_IMAGE_ID"
+  fi
+  write_chatbotrs_bot_interpolated_env "${CHATBOTRS_BOT_INTERPOLATED_ENV_FILE}.candidate"
 }
 
 log_step() {
@@ -297,10 +315,10 @@ fi
 
 cd "$ROOT_DIR"
 ensure_runtime_user_env
-resolve_inventory_addresses
-validate_effective_env_keys "$CHATBOTRS_COMMON_ENV_FILE" "$CHATBOTRS_BOT_ENV_FILE" -- "${CHATBOTRS_EFFECTIVE_REQUIRED_KEYS[@]}"
-require_runtime_infra_endpoints "$CHATBOTRS_BOT_ENV_FILE"
-require_runtime_secret_files "$CHATBOTRS_COMMON_ENV_FILE" "$CHATBOTRS_BOT_ENV_FILE"
+inspect_chatbotrs_vault_gate_dropins
+if ! chatbotrs_vault_gate_installed; then
+  validate_chatbotrs_runtime_inputs
+fi
 configure_chatbotrs_build_metadata "$ROOT_DIR"
 CHATBOTRS_TARGET_PLATFORM="$(chatbotrs_host_platform)"
 
@@ -313,7 +331,9 @@ fi
 
 resolve_and_bind_chatbotrs_candidate_image
 verify_candidate_binary_provenance
-render_chatbotrs_bot_interpolated_env
+if ! chatbotrs_vault_gate_installed; then
+  render_chatbotrs_bot_interpolated_env
+fi
 
 initial_install_matches_candidate() {
   [[ -f "$CHATBOTRS_FRESH_INSTALL_FILE" && ! -L "$CHATBOTRS_FRESH_INSTALL_FILE" &&
@@ -381,13 +401,15 @@ else
   install_chatbotrs_quadlet_units
 fi
 keep_previous_chatbotrs_host_files
-if [[ -n "$CURRENT_BOT_IMAGE_ID" ]]; then
-  write_chatbotrs_state "$CURRENT_BOT_IMAGE_ID"
-else
-  write_chatbotrs_state "$CHATBOTRS_CANDIDATE_IMAGE_ID"
-fi
-write_chatbotrs_bot_interpolated_env "${CHATBOTRS_BOT_INTERPOLATED_ENV_FILE}.candidate"
 reload_chatbotrs_quadlet_units
+
+if chatbotrs_vault_gate_installed; then
+  log_step "refreshing Azure Key Vault gated secrets"
+  run_chatbotrs_oneshot iris-vault-gate@chatbotrs-bot.service
+  validate_chatbotrs_runtime_inputs
+  render_chatbotrs_bot_interpolated_env
+fi
+write_staged_chatbotrs_host_files
 
 run_chatbotrs_candidate_preflights
 if (( FRESH_INSTALL == 0 )); then

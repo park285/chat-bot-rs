@@ -151,6 +151,165 @@ fn install_keeps_previous_units_when_dry_run_fails() {
     assert_eq!(read_text(&previous), "previous");
 }
 
+fn chmod_dir(path: &Path, bits: u32) {
+    std::fs::create_dir_all(path).expect("create dir");
+    std::fs::set_permissions(
+        path,
+        <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(bits),
+    )
+    .expect("chmod dir");
+}
+
+fn seed_vault_gate_dropins(target: &Path) {
+    chmod_dir(target, 0o755);
+    for unit in ["chatbotrs-bot", "chatbotrs-bot-preflight"] {
+        let dir = target.join(format!("{unit}.container.d"));
+        let dropin = dir.join("50-iris-vault-gate.conf");
+        write_file(&dropin, &crate::flow::Flow::vault_gate_dropin(unit), 0o644);
+        chmod_dir(&dir, 0o755);
+    }
+}
+
+fn assert_generated_vault_gate_unit(target: &Path, live: &Path, unit: &str) {
+    let dropin = target.join(format!("{unit}.container.d/50-iris-vault-gate.conf"));
+    assert!(exists(&dropin), "missing preserved drop-in for {unit}");
+    assert_eq!(mode(&dropin), 0o644);
+    assert_eq!(
+        read_text(&dropin),
+        crate::flow::Flow::vault_gate_dropin(unit)
+    );
+
+    let generated = read_text(&live.join(format!("{unit}.service")));
+    let gate = format!("iris-vault-gate@{unit}.service");
+    let condition = format!(
+        "ExecCondition=+/bin/sh -c '/usr/bin/systemctl start --no-ask-password {gate} || exit 255'"
+    );
+    for line in [format!("Wants={gate}"), format!("After={gate}"), condition] {
+        assert!(
+            generated.contains(&line),
+            "{unit}.service missing {line:?}:\n{generated}"
+        );
+    }
+}
+
+#[test]
+fn install_preserves_verified_vault_gate_dropins() {
+    assert!(
+        Path::new(QUADLET_GENERATOR).exists(),
+        "Podman Quadlet generator required"
+    );
+    let dir = temp_dir();
+    let root = dir.path().canonicalize().expect("canonical temp dir");
+    let attempt = temp_dir();
+    let target = root.join("etc/containers/systemd/chat-bot-rs");
+    seed_vault_gate_dropins(&target);
+    let stale = target.join("chatbotrs-valkey.container");
+    write_file(&stale, "[Container]\nImage=localhost/removed:1\n", 0o600);
+
+    let outcome = deploy_libs(&format!(
+        "CHATBOTRS_QUADLET_DIR={}\nattempt={}\n{INSTALL_AND_GENERATE}",
+        quote_path(&target),
+        quote_path(attempt.path())
+    ));
+    assert!(outcome.ok(), "install/dry-run failed: {}", outcome.output);
+    assert!(!exists(&stale), "stale unit survived reinstall");
+
+    let live = attempt.path().join("live");
+    for unit in ["chatbotrs-bot", "chatbotrs-bot-preflight"] {
+        assert_generated_vault_gate_unit(&target, &live, unit);
+    }
+}
+
+fn corrupt_vault_gate_fixture(root: &Path, target: &Path, kind: &str) {
+    let bot_dropin = target.join("chatbotrs-bot.container.d/50-iris-vault-gate.conf");
+    let preflight_dropin =
+        target.join("chatbotrs-bot-preflight.container.d/50-iris-vault-gate.conf");
+    match kind {
+        "partial" => std::fs::remove_file(&preflight_dropin).expect("remove preflight dropin"),
+        "drifted" => write_file(&bot_dropin, "[Unit]\nWants=tampered.service\n", 0o644),
+        "symlink" => {
+            let outside = root.join("outside-gate.conf");
+            write_file(
+                &outside,
+                &crate::flow::Flow::vault_gate_dropin("chatbotrs-bot"),
+                0o644,
+            );
+            std::fs::remove_file(&bot_dropin).expect("remove bot dropin");
+            std::os::unix::fs::symlink(&outside, &bot_dropin).expect("symlink dropin");
+        }
+        "world-writable" => {
+            std::fs::set_permissions(
+                &bot_dropin,
+                <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o666),
+            )
+            .expect("chmod 0666");
+        }
+        "unmanaged-dropin" => {
+            let extra = target.join("chatbotrs-bot.container.d/99-custom.conf");
+            write_file(&extra, "[Container]\nEnvironment=CUSTOM=1\n", 0o644);
+        }
+        "unexpected-dir" => chmod_dir(&target.join("unexpected.container.d"), 0o755),
+        _ => panic!("unknown fixture corruption: {kind}"),
+    }
+    chmod_dir(&target.join("chatbotrs-bot.container.d"), 0o755);
+    chmod_dir(&target.join("chatbotrs-bot-preflight.container.d"), 0o755);
+}
+
+#[test]
+fn install_rejects_invalid_or_partial_vault_gate_dropins() {
+    for kind in [
+        "partial",
+        "drifted",
+        "symlink",
+        "world-writable",
+        "unmanaged-dropin",
+        "unexpected-dir",
+    ] {
+        let dir = temp_dir();
+        let root = dir.path().canonicalize().expect("canonical temp dir");
+        let target = root.join("etc/containers/systemd/chat-bot-rs");
+        seed_vault_gate_dropins(&target);
+        let sentinel = target.join("chatbotrs-bot.container");
+        write_file(&sentinel, "previous", 0o644);
+        chmod_dir(&target, 0o755);
+        corrupt_vault_gate_fixture(&root, &target, kind);
+
+        let outcome = deploy_libs(&format!(
+            "CHATBOTRS_QUADLET_DIR={}\nCHATBOTRS_QUADLET_GENERATOR=true\ninstall_chatbotrs_quadlet_units\n",
+            quote_path(&target)
+        ));
+        assert!(
+            !outcome.ok(),
+            "{kind} was accepted unexpectedly:\n{}",
+            outcome.output
+        );
+        assert_eq!(read_text(&sentinel), "previous", "{kind} mutated target");
+    }
+}
+
+#[test]
+fn install_recovers_vault_gate_dropins_from_previous_dir() {
+    let dir = temp_dir();
+    let root = dir.path().canonicalize().expect("canonical temp dir");
+    let target = root.join("etc/containers/systemd/chat-bot-rs");
+    let previous = root.join("etc/containers/.chatbotrs-quadlet.previous");
+    seed_vault_gate_dropins(&previous);
+
+    let outcome = deploy_libs(&format!(
+        "CHATBOTRS_QUADLET_DIR={}\nCHATBOTRS_QUADLET_GENERATOR=true\ninstall_chatbotrs_quadlet_units\n",
+        quote_path(&target)
+    ));
+    assert!(outcome.ok(), "{}", outcome.output);
+    for unit in ["chatbotrs-bot", "chatbotrs-bot-preflight"] {
+        let dropin = target.join(format!("{unit}.container.d/50-iris-vault-gate.conf"));
+        assert!(exists(&dropin), "missing recovered drop-in for {unit}");
+        assert_eq!(
+            read_text(&dropin),
+            crate::flow::Flow::vault_gate_dropin(unit)
+        );
+    }
+}
+
 struct Rendering {
     common: &'static str,
     shell: &'static str,

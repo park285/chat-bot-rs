@@ -107,6 +107,34 @@ impl Flow {
             .join(format!("{unit}.container.d"))
     }
 
+    pub fn vault_gate_dropin(unit: &str) -> String {
+        let gate = format!("iris-vault-gate@{unit}.service");
+        format!(
+            "[Unit]\nWants={gate}\nAfter={gate}\n\n[Service]\nExecCondition=+/bin/sh -c '/usr/bin/systemctl start --no-ask-password {gate} || exit 255'\n"
+        )
+    }
+
+    pub fn vault_gate_dropin_path(&self, unit: &str) -> PathBuf {
+        self.quadlet_dir
+            .join(format!("{unit}.container.d/50-iris-vault-gate.conf"))
+    }
+
+    pub fn write_vault_gate_dropins(&self) {
+        fs::create_dir_all(&self.quadlet_dir).expect("create quadlet dir");
+        fs::set_permissions(
+            &self.quadlet_dir,
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .expect("chmod quadlet dir");
+        for unit in ["chatbotrs-bot", "chatbotrs-bot-preflight"] {
+            let path = self.vault_gate_dropin_path(unit);
+            let dir = path.parent().expect("dropin dir");
+            write_file(&path, &Self::vault_gate_dropin(unit), 0o644);
+            fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+                .expect("chmod gate dropin dir");
+        }
+    }
+
     fn write_mcs_policies(&self) {
         for unit in ["chatbotrs-bot", "chatbotrs-bot-preflight"] {
             let dir = self.mcs_policy_dir(unit);

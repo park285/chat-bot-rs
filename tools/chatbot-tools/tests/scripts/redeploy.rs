@@ -361,3 +361,142 @@ fn missing_state_db_keeps_running_writer() {
     assert_eq!(flow.state(), state_before);
     assert_eq!(read_text(&unit), unit_before);
 }
+
+fn stage_vault_gate_secret_materialization(flow: &Flow) {
+    let secrets = flow.root.join("stack-secrets");
+    let common_path = secrets.join("common.env");
+    let bot_path = secrets.join("bot.env");
+    let updated_common = read_text(&common_path)
+        .replace(
+            "TAILSCALE_BIND_IP=192.0.2.10\n",
+            "TAILSCALE_BIND_IP=192.0.2.99\n",
+        )
+        .replace("IRIS_PEER_IPV4=192.0.2.20\n", "IRIS_PEER_IPV4=192.0.2.88\n")
+        .replace(
+            "IMAGE_QUOTA_DAILY=10\n",
+            "IMAGE_QUOTA_DAILY=42\nCHATBOTRS_CHAT_PROVIDER=gemini\n",
+        );
+    let staged_common = flow.fake_state.join("vault-common.env");
+    let staged_bot = flow.fake_state.join("vault-bot.env");
+    write_file(&staged_common, &updated_common, 0o600);
+    write_file(&staged_bot, &read_text(&bot_path), 0o600);
+    std::fs::remove_file(&common_path).expect("clear tmpfs common.env");
+    std::fs::remove_file(&bot_path).expect("clear tmpfs bot.env");
+
+    let hook = format!(
+        "        if [[ \"$unit\" == iris-vault-gate@chatbotrs-bot.service ]]; then\n          cp -- {} {}\n          cp -- {} {}\n        fi\n",
+        crate::support::quote_path(&staged_common),
+        crate::support::quote_path(&common_path),
+        crate::support::quote_path(&staged_bot),
+        crate::support::quote_path(&bot_path),
+    );
+    flow.fake_bin(
+        "systemctl",
+        &crate::fakes::SYSTEMCTL.replacen(
+            "        if [[ \"$unit\" == chatbotrs-bot-preflight.service ]]; then\n",
+            &format!("{hook}        if [[ \"$unit\" == chatbotrs-bot-preflight.service ]]; then\n"),
+            1,
+        ),
+    );
+}
+
+fn assert_vault_gate_dropins_intact(flow: &Flow) {
+    for unit in ["chatbotrs-bot", "chatbotrs-bot-preflight"] {
+        let dropin = flow.vault_gate_dropin_path(unit);
+        assert!(
+            dropin.exists(),
+            "missing {unit} vault gate drop-in after redeploy"
+        );
+        assert_eq!(read_text(&dropin), Flow::vault_gate_dropin(unit));
+    }
+}
+
+#[test]
+fn preserves_vault_gate_dropins_and_refreshes_secrets_before_preflight() {
+    let flow = Flow::new();
+    flow.must_deploy(&[&image(OLD_IMAGE)]);
+    flow.write_vault_gate_dropins();
+    stage_vault_gate_secret_materialization(&flow);
+
+    let (old, new) = (sha(OLD_IMAGE), sha(NEW_IMAGE));
+    let events = flow.must_deploy(&[&image(NEW_IMAGE)]);
+    assert_order(
+        &events,
+        &[
+            "quadlet -dryrun".to_owned(),
+            "systemctl daemon-reload".to_owned(),
+            format!(
+                "systemctl start iris-vault-gate@chatbotrs-bot.service candidate={old} deployed={old}"
+            ),
+            format!(
+                "systemctl start chatbotrs-bot-preflight.service candidate={new} deployed={old}"
+            ),
+            format!("systemctl mask --now {BOT_SERVICE} deployed={old}"),
+            format!("systemctl unmask {BOT_SERVICE}"),
+            format!("systemctl start {BOT_SERVICE} image={new}"),
+        ],
+    );
+    assert_vault_gate_dropins_intact(&flow);
+
+    let quadlet_state = flow.state();
+    assert!(
+        quadlet_state.contains("TAILSCALE_BIND_IP=192.0.2.99\n"),
+        "{quadlet_state}"
+    );
+    assert!(
+        quadlet_state.contains("IRIS_PEER_IPV4=192.0.2.88\n"),
+        "{quadlet_state}"
+    );
+
+    for file in [
+        flow.fake_state.join("candidate-env-at-preflight"),
+        flow.state_dir().join("bot-interpolated.env"),
+    ] {
+        let rendered = read_text(&file);
+        assert!(rendered.contains("CHAT_PROVIDER=gemini\n"), "{rendered}");
+        assert!(rendered.contains("IMAGE_QUOTA_DAILY=42\n"), "{rendered}");
+    }
+}
+
+#[test]
+fn fresh_install_preserves_preinstalled_vault_gate_dropins_from_empty_tmpfs() {
+    let flow = Flow::new();
+    flow.write_vault_gate_dropins();
+    stage_vault_gate_secret_materialization(&flow);
+
+    let new = sha(NEW_IMAGE);
+    let events = flow.must_deploy(&[&image(NEW_IMAGE)]);
+    assert_order(
+        &events,
+        &[
+            "quadlet -dryrun".to_owned(),
+            format!("systemctl mask {BOT_SERVICE} deployed="),
+            "systemctl daemon-reload".to_owned(),
+            "systemctl start iris-vault-gate@chatbotrs-bot.service candidate= deployed=".to_owned(),
+            format!(
+                "systemctl start chatbotrs-bot-preflight.service candidate={new} deployed={new}"
+            ),
+            STATE_INIT.to_owned(),
+            format!("systemctl start {BOT_SERVICE} image={new}"),
+        ],
+    );
+    assert_vault_gate_dropins_intact(&flow);
+    assert!(flow.exists("bot-active") && flow.state_db_exists());
+}
+
+#[test]
+fn vault_gate_failure_before_preflight_keeps_running_writer() {
+    let flow = Flow::new();
+    flow.must_deploy(&[&image(OLD_IMAGE)]);
+    flow.write_vault_gate_dropins();
+
+    let outcome = flow.deploy(&[
+        &image(NEW_IMAGE),
+        "FAKE_FAIL_UNIT=iris-vault-gate@chatbotrs-bot.service",
+    ]);
+    assert!(!outcome.ok(), "{}", outcome.output);
+    assert!(flow.exists("bot-active") && !flow.exists("bot-masked"));
+    assert_eq!(count(&flow.events(), "systemctl mask"), 0);
+    assert_eq!(flow.state_image(), sha(OLD_IMAGE));
+    assert_vault_gate_dropins_intact(&flow);
+}
