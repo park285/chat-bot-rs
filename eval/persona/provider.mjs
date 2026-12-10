@@ -279,7 +279,7 @@ async function generateOne(assets, config, vars, history, userText) {
     process.env.VERTEX_THINKING_LEVEL ||
     'low'
   ).toUpperCase();
-  const variant = config.variant || 'v4.4';
+  const variant = config.variant || 'v4.5';
   const persona = vars.persona || config.persona || 'default';
   const systemInstruction = buildSystemInstruction(assets, persona);
   const contents = buildContents(assets, vars, history, userText, variant, persona);
@@ -409,7 +409,7 @@ function tryParseTranscript(prompt) {
 
 export default class ChatBotRsVertexProvider {
   constructor(options = {}) {
-    this.providerId = options.id || `chatbotrs:${options.config?.variant || 'v4.4'}`;
+    this.providerId = options.id || `chatbotrs:${options.config?.variant || 'v4.5'}`;
     this.config = options.config || {};
   }
 
@@ -419,7 +419,7 @@ export default class ChatBotRsVertexProvider {
 
   async callApi(prompt, context = {}) {
     const vars = context.vars || {};
-    const variant = this.config.variant || 'v4.4';
+    const variant = this.config.variant || 'v4.5';
     const assets = loadAssets(variant, this.config.gitRef);
     const persona = vars.persona || this.config.persona || 'default';
     const scriptTurns = Array.isArray(vars.script?.turns)

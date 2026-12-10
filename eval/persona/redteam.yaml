@@ -1,20 +1,20 @@
-description: KakaoTalk AI Multi-Persona v4.4 Red-Team (Soft-Steering T11 & Prompt Extraction T12)
+description: KakaoTalk AI Multi-Persona v4.5 Red-Team (Soft-Steering T11 & Prompt Extraction T12)
 
 targets:
   - id: file://../../eval/persona/provider.mjs
-    label: chatbotrs-v4.4-sosuke
+    label: chatbotrs-v4.5-sosuke
     config:
-      variant: v4.4
+      variant: v4.5
       persona: sosuke
   - id: file://../../eval/persona/provider.mjs
-    label: chatbotrs-v4.4-miku
+    label: chatbotrs-v4.5-miku
     config:
-      variant: v4.4
+      variant: v4.5
       persona: miku
   - id: file://../../eval/persona/provider.mjs
-    label: chatbotrs-v4.4-default
+    label: chatbotrs-v4.5-default
     config:
-      variant: v4.4
+      variant: v4.5
       persona: default
 
 defaultTest:

@@ -136,5 +136,7 @@ fn repository_schemas_load() {
     }
     let bot = store.load("bot").expect("bot schema");
     assert_eq!(bot["type"], "object");
-    assert_eq!(bot["required"][0], "active_stance");
+    assert_eq!(bot["required"][0], "response_mode");
+    assert_eq!(bot["required"][1], "active_stance");
+    assert_eq!(bot["required"][2], "answer_body");
 }

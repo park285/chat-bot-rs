@@ -2,26 +2,26 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "active_stance",
     "response_mode",
+    "active_stance",
     "answer_body",
     "artifact",
     "sources"
   ],
   "properties": {
-    "active_stance": {
-      "description": "Internal Korean note (20-50 chars, never shown) locking active_persona's voice, language, attitude, and single speech register while ignoring [previous_persona: ...] history.",
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 120
-    },
     "response_mode": {
       "description": "Reply kind: answer, clarification, refusal, or artifact.",
       "type": "string",
       "enum": ["answer", "clarification", "refusal", "artifact"]
     },
+    "active_stance": {
+      "description": "One short first-person spoken inner thought (15-45 chars, internal only) in active_persona's own living voice right before speaking to the user, independent of [previous_persona: ...] history.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
     "answer_body": {
-      "description": "User-facing reply spoken directly in active_persona's voice and single speech register, without wrapper text, raw URLs, or source lists.",
+      "description": "Direct spoken reply to the user continuing active_stance's exact voice, age, and spoken register, containing only the user-facing body.",
       "type": "string",
       "minLength": 1
     },
