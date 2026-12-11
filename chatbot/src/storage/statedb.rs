@@ -239,7 +239,7 @@ pub enum OriginError {
 fn extended_code(error: &rusqlite::Error) -> Option<(ErrorCode, i32)> {
     error
         .sqlite_error()
-        .map(|failure| (failure.code, failure.extended_code))
+        .map(|failure| (failure.code, failure.extended_code.get()))
 }
 
 pub fn is_constraint(error: &rusqlite::Error) -> bool {
@@ -263,7 +263,7 @@ pub fn is_trigger_rejection(error: &rusqlite::Error, code: &str) -> bool {
     let rusqlite::Error::SqliteFailure(failure, Some(message)) = error else {
         return false;
     };
-    failure.extended_code == ffi::SQLITE_CONSTRAINT_TRIGGER
+    failure.extended_code.get() == ffi::SQLITE_CONSTRAINT_TRIGGER
         && message
             .strip_prefix(code)
             .is_some_and(|rest| rest.starts_with(':'))

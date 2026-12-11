@@ -45,6 +45,7 @@ include-archives = true
 allow-build-scripts = [
     { crate = "aws-lc-rs" },
     { crate = "aws-lc-sys" },
+    { crate = "cpufeatures@0.3.2" },
     { crate = "crc32fast" },
     { crate = "getrandom@0.4.4" },
     { crate = "google-cloud-auth" },

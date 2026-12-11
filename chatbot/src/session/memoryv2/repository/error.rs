@@ -38,7 +38,9 @@ impl ContextError {
 }
 
 fn extended_code(source: &rusqlite::Error) -> Option<i32> {
-    source.sqlite_error().map(|failure| failure.extended_code)
+    source
+        .sqlite_error()
+        .map(|failure| failure.extended_code.get())
 }
 
 impl From<sqlitedb::Error> for ContextError {
