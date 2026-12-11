@@ -50,7 +50,7 @@ regex = "1.13.2"
 regex-automata = "0.4.19"
 regex-syntax = "0.8.12"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
-rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
 ryu = "1.0.23"
 skrifa = { version = "0.50.0", default-features = false, features = ["std"] }
 serde = { version = "1.0.229", features = ["derive"] }
