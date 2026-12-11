@@ -2,11 +2,11 @@
 
 **결과:** 같은 실행 파티션의 두 메시지에 대해 네 불변식이 모두 통과했다. 네 불변식은 영속 수락, 메타데이터, HTTP 응답, 처리권 단일성이다. DB 수락 시각이 역행해도, 먼저 수락한 행이 `processing`이면 후속 행은 처리권을 얻지 못한다.
 
-동기화 커밋: d55af9de00b89e343aff9a322c0984c7a96b6023
+동기화 커밋: 30a18b7232ec7a18eba99340c1a2b4b2b0316153
 
 `seal.sha256`이 모델·설정과 아래 대응표의 구현 파일과 고정 의존성 버전을 봉인한다. 봉인한 파일이 바뀌면 `verify-tools.sh formal`이 실패하므로, 대응을 다시 확인한 뒤 `formal --update-seal`로 갱신한다.
 
-검사 대상은 두 가지다. 하나는 `shared-rs`의 `sqlitedb` 단일 writer와 `chatbot/src/storage/webhook_inbox/queries/`의 inbox SQL이고, 다른 하나는 `iris-client-rs` 저장소의 Rust `iris-client` webhook 처리기다. inbox SQL은 `chatbot/src/storage/webhook_inbox/queries/`에 있고, `claim_inbox.sql`에는 `AND status = 'pending'` 방어 조건이 있다. 검토한 코드는 main `d55af9de0` 트리의 Rust 구현과 고정 의존성 `iris-shared-sqlitedb` 0.2.0, `iris-client-rs` 0.3.1(crates.io, `Cargo.lock`)이다. 실행 파티션은 `README.md`의 Durable webhook admission 절과 `docs/current/runbooks/webhook-inbox.md`가 정의한다.
+검사 대상은 두 가지다. 하나는 `shared-rs`의 `sqlitedb` 단일 writer와 `chatbot/src/storage/webhook_inbox/queries/`의 inbox SQL이고, 다른 하나는 `iris-client-rs` 저장소의 Rust `iris-client` webhook 처리기다. inbox SQL은 `chatbot/src/storage/webhook_inbox/queries/`에 있고, `claim_inbox.sql`에는 `AND status = 'pending'` 방어 조건이 있다. 검토한 코드는 main `30a18b723` 트리의 Rust 구현과 고정 의존성 `iris-shared-sqlitedb` 0.3.0, `iris-client-rs` 0.3.2(crates.io, `Cargo.lock`)이다. `sqlitedb` 0.3.0은 0.2.0과 코드가 같고 `rusqlite`만 0.44로 올렸다. 실행 파티션은 `README.md`의 Durable webhook admission 절과 `docs/current/runbooks/webhook-inbox.md`가 정의한다.
 
 상태 DB는 `chatbot/src/storage/statedb/migrations/0003_rename_scope_chatbotrs.sql`이 한 트랜잭션에서 다시 만든 `iris_webhook_inbox`(`id INTEGER PRIMARY KEY AUTOINCREMENT`, `CHECK (scope = 'chatbotrs')`, `UNIQUE (scope, message_id)`; 기존 `id`와 `sqlite_sequence` 최댓값을 보존한다)와 `0001_baseline.sql`의 `chatbot_webhook_inbox_metadata`를 쓴다. 쓰기는 모두 `chatbot/src/storage/statedb.rs`의 `StateDb::write`를 거쳐 `sqlitedb`의 단일 writer 연결에서 `BEGIN IMMEDIATE` 트랜잭션(`writer.rs`의 `TransactionBehavior::Immediate`)으로 실행된다. writer gate는 한 번에 한 보유자만 들인다. 그래서 수락 트랜잭션이 열려 있는 동안에는 다른 수락, claim, 성공 정산이 실행되지 않는다. 모델은 이를 `HoldingWriter = {}` 가드로 나타낸다. 마이그레이션 러너와 nonce 구현은 이 모델로 검증하지 않았다.
 
