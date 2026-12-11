@@ -1,6 +1,6 @@
 use iris_client::webhook::{Message, decode_message};
 use serde_json::Value;
-use sqlitedb::rusqlite::types::{ToSqlOutput, ValueRef};
+use sqlitedb::rusqlite::types::ValueRef;
 use sqlitedb::rusqlite::{OptionalExtension, params};
 use tokio_util::bytes::Bytes;
 
@@ -42,7 +42,7 @@ pub(super) fn admit(
             SCOPE,
             row.message_id,
             row.ordering_key,
-            ToSqlOutput::Borrowed(ValueRef::Text(&row.payload)),
+            ValueRef::Text(&row.payload),
             now
         ],
         |inserted| inserted.get::<_, i64>(0),

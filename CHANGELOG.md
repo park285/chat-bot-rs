@@ -6,6 +6,8 @@
 
 ## 미출시
 
+- **의존성 갱신과 h3 패닉 노출 제거:** `iris-shared-h3` 0.3.1, `iris-shared-healthprobe` 0.3.1, `iris-shared-sqlitedb` 0.3.0, `iris-client-rs` 0.3.2로 올리고 호환 범위 의존성을 갱신했습니다. 이전 `iris-shared-h3` 0.3.0은 h3 0.0.8을 써서, 인바운드 웹훅·관리 경로에 인증 전 상대가 잘린 DATA 프레임과 FIN을 보내면 요청 태스크가 h3 단언으로 패닉했습니다(hyperium/h3#386). 이제 연결이 `H3_FRAME_ERROR`로 닫힙니다. `sqlitedb`가 재노출하는 `rusqlite` 0.44에 맞춰 `ToSqlOutput` 대신 `ValueRef`를 직접 바인딩하고 `extended_code`(`NonZero<i32>`)를 `get()`으로 읽습니다. 저장 값과 오류 분류는 같습니다. `cpufeatures` 0.3.2가 새로 들인 빌드 스크립트(`rustc --print target-features`로 `OUT_DIR`에 매크로 생성)를 검토해 `deny.toml` 허용 목록에 버전을 고정해 넣었습니다. 형식 모델 세 개의 `seal.sha256`을 갱신했습니다(모델 동작에 닿는 변경 없음). Fallback delta: none.
+
 ## r1.0.43 - 2026-12-11
 
 - **Quadlet 재배포 시 Azure Key Vault 관문 drop-in 보존 및 사전 검사 전 시크릿 갱신:** `scripts/lib/chatbotrs-quadlet.sh`에 정규 `50-iris-vault-gate.conf` 검증·스테이징(`inspect_chatbotrs_vault_gate_dropins`, `stage_chatbotrs_vault_gate_dropins`)을 추가해 `/etc/containers/systemd/chat-bot-rs` 전체 교체 및 `.chatbotrs-quadlet.previous` 복구 시에도 `tools/ops/vault-publish.py`가 설치한 두 유닛(`chatbotrs-bot`·`chatbotrs-bot-preflight`)의 관문 drop-in을 유지하고, 부분 누락·바이트 변조·심볼릭 링크·비정규 권한·비관리 drop-in은 호스트 변경 전에 거부합니다. 관문이 설치된 호스트에서는 `scripts/chatbotrs-redeploy.sh`가 후보 바이너리 출처 검증·`quadlet -dryrun`·`daemon-reload` 통과 직후(기존 writer 정지 전) `iris-vault-gate@chatbotrs-bot.service`를 실행해 `/etc/stack-secrets/chatbotrs/`를 최신 고정 버전으로 동기화한 뒤 입력 검증·`bot-interpolated.env.candidate` 보간·`quadlet.env` 기록 및 `chatbotrs-bot-preflight.service` 사전 검사를 수행합니다. `tools/chatbot-tools/tests/scripts/`에 실제 Podman Quadlet 생성기 기반 보존·거부·복구 및 빈 tmpfs 갱신·실패 시 writer 유지 통합 테스트를 추가했습니다. Fallback delta: none.

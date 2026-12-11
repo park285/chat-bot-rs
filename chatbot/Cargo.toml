@@ -30,7 +30,7 @@ cache = { package = "iris-shared-cache", version = "0.1.0", features = ["tokio"]
 envutil = { package = "iris-shared-envutil", version = "0.2.1" }
 flate2 = "1.1.11"
 google-cloud-auth = { version = "1.19.0", default-features = false, features = ["default-rustls-provider"] }
-healthprobe = { package = "iris-shared-healthprobe", version = "0.3.0" }
+healthprobe = { package = "iris-shared-healthprobe", version = "0.3.1" }
 html5ever = "0.40.1"
 http = "1.6.0"
 http-body-util = "0.1.5"
@@ -38,8 +38,8 @@ httputil = { package = "iris-shared-httputil", version = "0.2.1" }
 hyper = { version = "1.13.0", default-features = false, features = ["http1", "server"] }
 hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
 icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
-iris-client = { package = "iris-client-rs", version = "0.3.1" }
-iris-h3 = { package = "iris-shared-h3", version = "0.3.0" }
+iris-client = { package = "iris-client-rs", version = "0.3.2" }
+iris-h3 = { package = "iris-shared-h3", version = "0.3.1" }
 jpeg-encoder = { version = "0.7.1", default-features = false, features = ["std"] }
 jsonv = { package = "iris-shared-jsonv", version = "0.2.0" }
 kakaoformat = { package = "iris-shared-kakaoformat", version = "0.2.0" }
@@ -55,7 +55,7 @@ ryu = "1.0.23"
 skrifa = { version = "0.50.0", default-features = false, features = ["std"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
-sqlitedb = { package = "iris-shared-sqlitedb", version = "0.2.0" }
+sqlitedb = { package = "iris-shared-sqlitedb", version = "0.3.0" }
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting", "parsing"] }
 tiny-skia = { version = "0.12.0", default-features = false, features = ["png-format", "simd", "std"] }
