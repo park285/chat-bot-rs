@@ -243,3 +243,16 @@ async fn redelivered_reserved_draw_operation_reports_outcome_unknown() {
     assert_eq!(harness.used().await, 1);
     harness.close().await;
 }
+
+#[tokio::test]
+async fn session_read_failure_prevents_paid_reservation_and_releases_all_locks() {
+    let harness = Harness::new(Vec::new()).await;
+    harness.fake().session_error.store(true, Ordering::SeqCst);
+    harness.submit(Base::Previous).await;
+    assert!(locked(&harness.fake().jobs).is_empty());
+    assert!(locked(&harness.fake().images).is_empty());
+    assert_eq!(harness.used().await, 0);
+    assert_eq!(harness.replies(), ["failed"]);
+    assert_eq!(harness.fake().held.load(Ordering::SeqCst), 0);
+    harness.close().await;
+}

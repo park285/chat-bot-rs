@@ -44,7 +44,7 @@ fn admin_request(method: &str, path: &str) -> Result<AdminRequest, String> {
 
 pub async fn request(method: &str, path: &str, body: &str) -> Result<(), String> {
     let (target, request) = admin_request(method, path)?;
-    let config = h3::client_config(Path::new(super::CERT_FILE))
+    let config = h3::client_config(Path::new(super::CA_FILE))
         .map_err(|error| format!("open local client: {error}"))?;
     let payload = Bytes::copy_from_slice(body.as_bytes());
     let exchange = async {

@@ -240,7 +240,7 @@ impl<R: Runtime, A: Analytics, L: Sync> Controller<R, A, L> {
         room: i64,
         scope: &Scope,
     ) -> Result<SelectedMessages, SummaryError> {
-        let after = self.stored_cursor(scope).await;
+        let after = self.stored_cursor(scope).await?;
         let now = unix_ms(SystemTime::now()).div_euclid(1000);
         let page = self
             .sources
@@ -257,14 +257,13 @@ impl<R: Runtime, A: Analytics, L: Sync> Controller<R, A, L> {
         Ok(select_messages(page, filter, now))
     }
 
-    async fn stored_cursor(&self, scope: &Scope) -> i64 {
-        match self.summarizer.cursors.load(scope).await {
-            Ok(cursor) => cursor.filter(|cursor| *cursor > 0).unwrap_or_default(),
-            Err(error) => {
-                tracing::warn!(error = &error as &(dyn std::error::Error + 'static), room = %scope.room_id(), user_id = %log_ref(scope.user_id()), thread_id = %scope.thread_id(), "chat_summary_cursor_load_failed");
-                0
-            }
-        }
+    async fn stored_cursor(&self, scope: &Scope) -> Result<i64, SummaryError> {
+        self.summarizer
+            .cursors
+            .load(scope)
+            .await
+            .map(|cursor| cursor.filter(|cursor| *cursor > 0).unwrap_or_default())
+            .map_err(|error| SummaryError::Cursor(Box::new(error)))
     }
 
     async fn summary_nicknames(

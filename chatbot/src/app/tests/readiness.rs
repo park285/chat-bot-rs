@@ -147,3 +147,46 @@ fn iris_probe_logs_only_on_outage_transitions() {
     assert_eq!(state.record_success(), None);
     assert!(state.record_failure(&failure));
 }
+
+#[tokio::test]
+async fn diagnostic_http1_client_keeps_sdk_ping_but_cannot_report_reply_readiness() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("listen");
+    let address = listener.local_addr().expect("address");
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.expect("accept");
+        let mut data = [0; 1024];
+        let bytes = stream.read(&mut data).await.expect("request");
+        assert!(
+            std::str::from_utf8(&data[..bytes])
+                .expect("http")
+                .starts_with("GET /ready ")
+        );
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await
+            .expect("response");
+    });
+    let client = iris_client::Client::builder()
+        .base_url(format!("http://{address}"))
+        .bot_token("probe-only-test")
+        .transport(iris_client::TransportKind::Http1)
+        .build()
+        .expect("diagnostic client");
+    client.ping().await.expect("diagnostic ping");
+    server.await.expect("server");
+    let readiness = Readiness::new(
+        Checks {
+            valkey: Some(Arc::new(Probe::default())),
+            iris: Some(Arc::new(client.clone())),
+            state: Arc::new(Probe::default()),
+            runtime_failed: Box::new(|| false),
+        },
+        Duration::from_secs(1),
+        Duration::from_secs(1),
+    );
+    assert_eq!(readiness.evaluate().await, ["iris"]);
+    client.close().await;
+}

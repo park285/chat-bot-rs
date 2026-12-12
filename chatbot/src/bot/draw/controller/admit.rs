@@ -19,7 +19,7 @@ use crate::inbox::{Outcome, Processing};
 use crate::platform::observability::Event;
 use crate::platform::promptguard::{CheckError, Enforcement, Source};
 use crate::prompt::ContextTitle;
-use crate::session::context_messages;
+use crate::session::{Session, context_messages};
 
 const CONTEXT_TITLE: ContextTitle = ContextTitle::new("draw session memory");
 const QUEUE_FULL_KEY: &str = "bot.draw.queue_full";
@@ -150,15 +150,37 @@ impl<R: Runtime> Controller<R> {
         } else {
             None
         };
-        let latest = match self.latest_prompt(context, prompt).await {
-            Ok(latest) => latest,
-            Err(error) => {
-                self.runtime.guard_failure(context, &error).await;
-                return None;
-            }
-        };
+        let session = self.session_context(context).await?;
+        let latest = self
+            .guarded_prompt(context, prompt, session.as_ref())
+            .await?;
         drop(locks);
         Some(Snapshot { latest, state })
+    }
+
+    async fn guarded_prompt(
+        &self,
+        context: &MessageContext,
+        prompt: &str,
+        session: Option<&Session>,
+    ) -> Option<String> {
+        match self.latest_prompt(prompt, session).await {
+            Ok(latest) => Some(latest),
+            Err(error) => {
+                self.runtime.guard_failure(context, &error).await;
+                None
+            }
+        }
+    }
+
+    async fn session_context(&self, context: &MessageContext) -> Option<Option<Session>> {
+        match self.runtime.session(&context.active_session_id).await {
+            Ok(session) => Some(session),
+            Err(error) => {
+                self.generation_failed(context, &error).await;
+                None
+            }
+        }
     }
 
     async fn snapshot_locks(&self, context: &MessageContext) -> Option<(R::Guard, R::Guard)> {
@@ -197,17 +219,17 @@ impl<R: Runtime> Controller<R> {
 
     async fn latest_prompt(
         &self,
-        context: &MessageContext,
         prompt: &str,
+        session: Option<&Session>,
     ) -> Result<String, CheckError> {
         let prompt = prompt.trim();
         if prompt.is_empty() {
             return Ok(String::new());
         }
-        let Some(session) = self.runtime.session(&context.active_session_id).await else {
+        let Some(session) = session else {
             return Ok(prompt.to_owned());
         };
-        let messages = context_messages(&session, CONTEXT_TITLE);
+        let messages = context_messages(session, CONTEXT_TITLE);
         let mut lines = Vec::new();
         let mut excluded = 0_usize;
         for message in recent_context(&messages) {

@@ -6,10 +6,12 @@ use tokio::time::Instant;
 
 use super::{BASE_ID, FakeTransport, Phases, accepted, conflict, permanent, retryable, status};
 use crate::bot::irisreply::{
-    ConflictCode, DeliveryError, DeliveryOutcome, ReplyKind, Sender, TextReply,
+    ConflictCode, DeliveryError, DeliveryOutcome, QUESTION_REPLY, ReplyKind, Sender, TextReply,
 };
 use crate::bot::types::{FileReplyCommand, ReplyCommand};
+use crate::platform::digest::log_ref;
 use crate::platform::observability::answermetrics::DeliveryPhase;
+use crate::tests::support::logs::Logs;
 
 fn reply() -> TextReply {
     TextReply::plain(&ReplyCommand {
@@ -94,6 +96,7 @@ async fn pending_admission_polls_until_handoff_and_records_phases() {
 
 #[tokio::test(start_paused = true)]
 async fn retryable_status_failure_repolls_without_resending() {
+    let (logs, _guard) = Logs::capture();
     let transport = FakeTransport::with(
         [Ok(accepted("queued", "req-1"))],
         [
@@ -101,10 +104,15 @@ async fn retryable_status_failure_repolls_without_resending() {
             Ok(status("req-1", "handoff_completed")),
         ],
     );
-    let (result, sender) = send(transport).await;
+    let (result, sender) = QUESTION_REPLY.scope((), send(transport)).await;
     assert_eq!(result.expect("delivered"), DeliveryOutcome::Fresh);
     assert_eq!(sender.transport().sent().len(), 1);
     assert_eq!(sender.transport().polled(), 2);
+    for event in ["iris_reply_admitted", "iris_reply_confirmation_retry"] {
+        assert_eq!(logs.count(event), 1);
+        assert_eq!(logs.field(event, "reply_ref"), log_ref(BASE_ID));
+    }
+    logs.assert_absent(&[BASE_ID, "req-1", "hello"]);
 }
 
 #[tokio::test(start_paused = true)]

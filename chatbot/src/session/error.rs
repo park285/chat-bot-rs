@@ -27,6 +27,8 @@ pub enum SessionError {
     PublicationBlocked,
     #[error("session deletion requires confirmed owner and tombstone")]
     DeletionUnconfirmed,
+    #[error("session has unfinished replies")]
+    RepliesPending,
     #[error("session catalog unavailable")]
     CatalogUnavailable,
     #[error(transparent)]

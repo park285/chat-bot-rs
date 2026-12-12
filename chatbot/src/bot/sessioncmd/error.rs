@@ -7,6 +7,8 @@ use crate::session::{SessionError, SessionIdError};
 
 #[derive(Debug, DeriveError)]
 pub enum Error {
+    #[error("session reset audit")]
+    Audit(#[from] crate::admin::audit::Error),
     #[error("managed session")]
     Session(#[from] SessionError),
     #[error("session reply guard")]

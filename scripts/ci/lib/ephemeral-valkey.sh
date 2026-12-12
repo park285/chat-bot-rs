@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-DEFAULT_VALKEY_TEST_IMAGE="docker.io/valkey/valkey:9.2.1-alpine3.24@sha256:3ad5a213cb1bc2fd4a113c89b6248a88655a6bf1dda69519d04e03cd3e3d2742"
+DEFAULT_VALKEY_TEST_IMAGE="docker.io/valkey/valkey:9.2.2-alpine3.25@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a"
 VALKEY_TEST_CONTAINER=""
 VALKEY_TEST_OWNER_SENTINEL_KEY="ci:ephemeral-valkey:owner-token"
 
@@ -61,7 +61,7 @@ start_ephemeral_valkey() {
   fi
 
   local deadline=$((SECONDS + ready_timeout))
-  until podman exec "${VALKEY_TEST_CONTAINER}" valkey-cli ping 2>/dev/null | grep -qx PONG \
+  until podman exec "${VALKEY_TEST_CONTAINER}" valkey-cli ping 2>/dev/null | grep -x PONG >/dev/null \
     && bash -c 'exec 3<>"/dev/tcp/127.0.0.1/${1}"' _ "${port}" 2>/dev/null; do
     if (( SECONDS >= deadline )); then
       echo "[pre-push] valkey not ready after ${ready_timeout}s" >&2

@@ -229,6 +229,14 @@ pub fn insert_metadata(tx: &Tx<'_>, meta: &SessionMetadata) -> Result<(), Sessio
 
 pub fn reset_session_memory(tx: &Tx<'_>, session_id: &str) -> Result<(), SessionError> {
     let sql = |source| SessionError::sql(&source);
+    let pending: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM question_reply_outbox WHERE active_session_id = ?1 AND state IN ('staged', 'delivered'))",
+        [session_id],
+        |row| row.get(0),
+    ).map_err(sql)?;
+    if pending {
+        return Err(SessionError::RepliesPending);
+    }
     tx.execute(DELETE_SESSION_PARTS, params![session_id])
         .map_err(sql)?;
     tx.execute(RESET_TURN_COUNT, params![session_id, tx.now_ms()])

@@ -9,6 +9,7 @@ use crate::platform::digest::log_ref;
 use crate::platform::observability::Event;
 
 use super::preferences::StatusBoard;
+use crate::bot::service::scope::ReplyAttempt;
 
 const CARD_MIME_TYPE: &str = "image/png";
 
@@ -78,10 +79,9 @@ impl<T: ReplyTransport, G: CardGate> QuestionHelp<'_, T, G> {
     async fn with_cards(&self, meta: &mut MessageContext, cards: &[Card]) -> Outcome {
         let text = self.board.render(meta, false).await;
         let sent = self.send_text(meta, &text, "status").await;
-        if self.outcome(sent, meta, usage_policy(None, "send_usage_message_failed"))
-            != Outcome::Success
-        {
-            return Outcome::Failed;
+        let outcome = self.outcome(sent, meta, usage_policy(None, "send_usage_message_failed"));
+        if outcome != Outcome::Success {
+            return outcome;
         }
         let sent = self.send_cards(meta, cards).await;
         self.outcome(
@@ -97,11 +97,12 @@ impl<T: ReplyTransport, G: CardGate> QuestionHelp<'_, T, G> {
         meta: &MessageContext,
         policy: ReplyPolicy,
     ) -> Outcome {
-        if self.replies.settle(sent, meta, policy) {
-            Outcome::Success
-        } else {
-            Outcome::Failed
-        }
+        let outcome = sent
+            .as_ref()
+            .err()
+            .map_or(Outcome::Success, ReplyError::outcome);
+        self.replies.settle(sent, meta, policy);
+        outcome
     }
 
     async fn allow_cards(&self, gate: &G, meta: &MessageContext) -> bool {
@@ -146,10 +147,19 @@ impl<T: ReplyTransport, G: CardGate> QuestionHelp<'_, T, G> {
                 ..image_reply_command(meta, card.data.into(), CARD_MIME_TYPE.to_owned())
             })
             .collect();
-        self.replies
+        let attempt = ReplyAttempt::start();
+        let result = self
+            .replies
             .sender()
             .send_images(&commands, None)
             .await
-            .map_err(ReplyError::Delivery)
+            .map_err(ReplyError::Delivery);
+        attempt.finish(
+            result
+                .as_ref()
+                .err()
+                .map_or(Outcome::Success, ReplyError::outcome),
+        );
+        result
     }
 }

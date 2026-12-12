@@ -124,7 +124,7 @@ async fn session_reset_fails_closed_when_audit_append_fails() {
         body_text(&response),
         r#"{"status":"error","error":"admin session audit failed"}"#
     );
-    assert_eq!(recorded.lock().expect("recorded").resets.len(), 1);
+    assert_eq!(recorded.lock().expect("recorded").resets.len(), 0);
     assert_eq!(
         logs.field("admin_audit_append_failed", "action"),
         "session_reset"

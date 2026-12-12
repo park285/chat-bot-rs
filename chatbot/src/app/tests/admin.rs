@@ -29,6 +29,7 @@ impl SessionTargets for NoSessions {
     fn reset_session_target(
         &self,
         _target: &Target,
+        _event: crate::admin::audit::Event,
     ) -> impl Future<Output = Result<(), TargetError>> + Send {
         ready(Ok(()))
     }

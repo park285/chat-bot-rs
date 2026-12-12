@@ -33,7 +33,7 @@ fn cards_match_the_approved_static_assets() {
             (
                 "image-tools",
                 "commands-image-tools.png",
-                "b8c3108d445a40233fe2faa559482cc855365059098a02ada9fa02abc4ee02fe"
+                "9cefc8a03e1560ee27f0c4ca765ceb1d1438c2bedd485d77232a096344e6311c"
             ),
         ]
     );

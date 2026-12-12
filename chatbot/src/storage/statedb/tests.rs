@@ -571,3 +571,5 @@ async fn migration_0006_adds_outbox_persona_column_preserving_existing_rows() {
     assert_valid_outbox_persona_persisted(&upgraded).await;
     upgraded.close().await.expect("close upgraded database");
 }
+
+mod draw_migration;

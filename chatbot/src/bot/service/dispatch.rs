@@ -15,7 +15,7 @@ use crate::platform::observability::Event;
 use super::assembly::Service;
 use super::commands::help::{HelpCards, QuestionHelp};
 use super::commands::preferences::{ImageQuota, StatusBoard};
-use super::commands::{convert, emoticon, hangang, persona, stock};
+use super::commands::{emoticon, hangang, persona, stock};
 use super::jobs::{ASK, CommandJob, STOCK};
 use super::ports::Ports;
 use super::queuefull::Notice;
@@ -112,12 +112,6 @@ impl<P: Ports> Service<P> {
             }),
             CoreRoute::Emoticon(command) => Box::pin(async move {
                 emoticon::emoticon(replies, &self.extras.emoticons, meta, command).await;
-            }),
-            CoreRoute::Convert(prompt) => Box::pin(async move {
-                convert::convert(replies, meta, prompt).await;
-            }),
-            CoreRoute::ConvertUsage => Box::pin(async move {
-                convert::convert_tip(replies, meta).await;
             }),
             CoreRoute::Stock(prompt) => Box::pin(self.stock(processing, meta, prompt)),
         }

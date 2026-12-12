@@ -1,3 +1,4 @@
+use crate::admin::audit::{AuditLog, Event};
 use sqlitedb::WriteOptions;
 
 use super::resolve::Mode;
@@ -30,21 +31,28 @@ impl<R: Runtime> Controller<R> {
         Ok(target)
     }
 
-    pub async fn reset_target(&self, context: &MessageContext) -> Result<(), Error> {
+    pub async fn reset_target(
+        &self,
+        context: &MessageContext,
+        audit: Option<(AuditLog, Event)>,
+    ) -> Result<(), Error> {
         let mut target = session_target(context)?;
         let _owner = self.target_lock(&target, LockScope::Session).await?;
         self.resolve(&mut target, Mode::Inspect).await?;
-        if target.active_session_id.is_empty() {
-            return Ok(());
-        }
-        let _ask = self.target_lock(&target, LockScope::Ask).await?;
-        let _draw = self.target_lock(&target, LockScope::Draw).await?;
-        let _image = self.target_lock(&target, LockScope::Image).await?;
-        self.reset_session(&target).await
+        let _locks = if target.active_session_id.is_empty() {
+            None
+        } else {
+            Some((
+                self.target_lock(&target, LockScope::Ask).await?,
+                self.target_lock(&target, LockScope::Draw).await?,
+                self.target_lock(&target, LockScope::Image).await?,
+            ))
+        };
+        self.reset_session(&target, audit).await
     }
 
     pub async fn reset(&self, context: &MessageContext) {
-        match self.reset_target(context).await {
+        match self.reset_target(context, None).await {
             Ok(()) => {
                 let done = "bot.reset.done";
                 self.reply_key(context, done, "send_session_reset_message_failed")
@@ -70,12 +78,22 @@ impl<R: Runtime> Controller<R> {
             .ok_or(Error::TargetBusy(scope))
     }
 
-    async fn reset_session(&self, target: &MessageContext) -> Result<(), Error> {
+    async fn reset_session(
+        &self,
+        target: &MessageContext,
+        audit: Option<(AuditLog, Event)>,
+    ) -> Result<(), Error> {
         let session_id = target.active_session_id.clone();
         self.stores
             .db
             .write(WriteOptions::default(), move |tx| {
-                reset_session_memory(tx, &session_id).map_err(Error::Session)
+                if !session_id.is_empty() {
+                    reset_session_memory(tx, &session_id).map_err(Error::Session)?;
+                }
+                if let Some((audit, event)) = audit {
+                    audit.append_in_transaction(tx, event)?;
+                }
+                Ok(())
             })
             .await
             .map_err(Error::from_write)

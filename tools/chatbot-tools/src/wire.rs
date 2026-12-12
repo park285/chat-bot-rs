@@ -10,6 +10,7 @@ use chatbot::platform::errorchain::Chain;
 use std::process::ExitCode;
 
 const CERT_FILE: &str = "/work/cert.pem";
+const CA_FILE: &str = "/work/ca.pem";
 const KEY_FILE: &str = "/work/key.pem";
 const USAGE: &str =
     "expected iris, provider, bot-stop, state-sql PATH QUERY or http METHOD PATH BODY";

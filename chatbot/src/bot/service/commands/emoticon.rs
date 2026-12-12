@@ -2,9 +2,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::bot::emoticon::{Emoticons, Request, Response, SelectedImage, StoredDelivery};
-use crate::bot::irisreply::{DeliveryError, ReplyTransport};
+use crate::bot::irisreply::ReplyTransport;
 use crate::bot::parse::EmoticonCommand;
 use crate::bot::service::reply::Replies;
+use crate::bot::service::reply::delivery_outcome;
 use crate::bot::service::scope::{Attribution, ReplyAttempt};
 use crate::bot::types::{ImageReplyCommand, MessageContext, PolicyReplier, ReplyPolicy};
 use crate::inbox::Outcome;
@@ -158,25 +159,6 @@ where
             policy("send_emoticon_send_error_failed"),
         )
         .await
-}
-
-fn delivery_outcome(error: &DeliveryError) -> Outcome {
-    match error {
-        DeliveryError::Admission(error) if error.is_not_sent() && error.is_retryable() => {
-            Outcome::Failed
-        }
-        DeliveryError::Conflict(error) if error.is_pre_handoff_conflict() => Outcome::Failed,
-        DeliveryError::Failed { .. } | DeliveryError::NotAccepted { .. } => Outcome::Failed,
-        DeliveryError::Admission(error) | DeliveryError::Conflict(error)
-            if error.is_permanent() =>
-        {
-            Outcome::Permanent
-        }
-        DeliveryError::RoomNotJoined(_)
-        | DeliveryError::MissingClientRequestId
-        | DeliveryError::MixedImageBatch => Outcome::Permanent,
-        _ => Outcome::Unknown,
-    }
 }
 
 async fn record_send(

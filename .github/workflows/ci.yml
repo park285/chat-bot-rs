@@ -23,6 +23,7 @@ jobs:
       formal: ${{ steps.detect.outputs.formal }}
       rust_packages: ${{ steps.detect.outputs.rust_packages }}
       shell: ${{ steps.detect.outputs.shell }}
+      persona: ${{ steps.detect.outputs.persona }}
       sql: ${{ steps.detect.outputs.sql }}
     defaults:
       run:
@@ -40,13 +41,14 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
-          PUSH_BEFORE: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
         run: |
+          [[ "$(git rev-parse HEAD)" == "$HEAD_SHA" ]] || exit 1
           emit_all() {
             {
               echo "formal=true"
               echo "shell=true"
+              echo "persona=true"
               echo "sql=true"
               echo "rust_packages=all"
             } >> "${GITHUB_OUTPUT}"
@@ -55,94 +57,24 @@ jobs:
           if [[ "${EVENT_NAME}" == "workflow_dispatch" || "${EVENT_NAME}" == "push" ]]; then
             emit_all
           fi
-          [[ "$(git rev-parse HEAD)" == "${HEAD_SHA}" ]] || exit 1
           base_ref="${PR_BASE}"
-          if [[ -z "${base_ref}" ]]; then
-            base_ref="${PUSH_BEFORE}"
-          fi
           if [[ -z "${base_ref}" || "${base_ref}" == "0000000000000000000000000000000000000000" ]] || ! git cat-file -e "${base_ref}^{commit}" 2>/dev/null; then
             emit_all
           fi
-          paths="$(mktemp)"
-          trap 'rm -f -- "$paths"' EXIT
-          git diff --no-renames --no-ext-diff --name-only -z "${base_ref}...${HEAD_SHA}" -- >"$paths"
-          mapfile -d '' -t changed <"$paths"
-          if (( ${#changed[@]} == 0 )); then
-            {
-              echo "formal=false"
-              echo "shell=false"
-              echo "sql=false"
-              echo "rust_packages=none"
-            } >> "${GITHUB_OUTPUT}"
-            exit 0
-          fi
-
-          formal=false
-          shell=false
-          sql=false
-          rust_all=false
-          tools_only=false
-
-          for path in "${changed[@]}"; do
-            if [[ "${path}" == *.md || "${path}" == docs/* || "${path}" == .gitignore || "${path}" == .env.example || "${path}" == LICENSE || "${path}" == deploy/quadlet/* ]]; then
-              continue
-            fi
-            if [[ "${path}" == .github/workflows/ci.yml ]]; then
-              emit_all
-            fi
-            case "${path}" in
-              verification/* | scripts/ci/verify-tools.sh | scripts/ci/lean-axiom-audit.lean)
-                formal=true
-                ;;
-              scripts/ci/pre-push-gate.sh)
-                formal=true
-                shell=true
-                ;;
-              scripts/* | deploy/*)
-                shell=true
-                if [[ "${path}" == scripts/ci/rust-gate.sh || "${path}" == scripts/ci/cargo-clippy-gate.py || "${path}" == scripts/ci/lib/* ]]; then
-                  rust_all=true
-                fi
-                ;;
-              tools/chatbot-tools/*)
-                sql=true
-                tools_only=true
-                ;;
-              chatbot/*)
-                formal=true
-                sql=true
-                rust_all=true
-                ;;
-              Cargo.toml | Cargo.lock)
-                formal=true
-                sql=true
-                rust_all=true
-                ;;
-              *)
-                rust_all=true
-                ;;
-            esac
+          declare -A checks=()
+          source scripts/ci/changed-checks.sh
+          merge_base="$(git merge-base "$base_ref" "$HEAD_SHA")"
+          select_chatbot_checks "$merge_base" "$HEAD_SHA"
+          for check in formal shell persona sql rust_packages; do
+            echo "$check=${checks[$check]}" >> "$GITHUB_OUTPUT"
           done
-
-          if [[ "${rust_all}" == true ]]; then
-            rust_out="all"
-          elif [[ "${tools_only}" == true ]]; then
-            rust_out="chatbot-tools"
-          else
-            rust_out="none"
-          fi
-
-          {
-            echo "formal=${formal}"
-            echo "shell=${shell}"
-            echo "sql=${sql}"
-            echo "rust_packages=${rust_out}"
-          } >> "${GITHUB_OUTPUT}"
 
   lint:
     name: lint
     outputs:
       formal_result: ${{ steps.formal.outcome }}
+      shell_result: ${{ steps.shell.outcome }}
+      persona_result: ${{ steps.persona.outcome }}
     needs: [changes]
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -165,11 +97,24 @@ jobs:
         run: bash scripts/ci/verify-tools.sh formal --require tla/DrawQuota --require tla/WebhookInbox --require tla/WebhookInboxRecovery --require tla/EmoticonReceipt
 
       - name: Shell syntax
+        id: shell
         if: ${{ needs.changes.outputs.shell == 'true' }}
-        run: find scripts deploy -type f -name '*.sh' -print0 | xargs -0 -r -n 1 bash -n
+        run: |
+          git ls-files -z -- '*.sh' | xargs -0 -r -n 1 bash -n
+
+      - name: Persona JavaScript syntax and offline loading
+        id: persona
+        if: ${{ needs.changes.outputs.persona == 'true' }}
+        run: |
+          git ls-files -z -- '*.mjs' | xargs -0 -r -n 1 node --check
+          node --input-type=module -e 'import "./eval/persona/provider.mjs"; import "./eval/persona/vertex-judge.mjs";'
+          printf '%s\n' '{"providers":[{"label":"local","config":{}}],"prompts":["local"],"tests":[{"vars":{}}]}' |
+            node eval/persona/plan.mjs ab false '' json
 
   rust:
     name: rust
+    outputs:
+      sql_result: ${{ steps.sql.outcome }}
     needs: [changes]
     if: ${{ needs.changes.outputs.rust_packages != 'none' }}
     runs-on: ubuntu-latest
@@ -189,11 +134,12 @@ jobs:
           RUST_PACKAGES: ${{ needs.changes.outputs.rust_packages }}
         run: |
           rustup toolchain install
-          if [[ "${RUST_PACKAGES}" == "all" ]]; then
+          if [[ "${RUST_PACKAGES}" != "chatbot-tools" ]]; then
             test "$(podman info --format '{{.Host.Security.Rootless}}')" = true
           fi
 
       - name: SQL contract check
+        id: sql
         if: ${{ needs.changes.outputs.sql == 'true' }}
         run: cargo run -q -p chatbot-tools --locked -- check-sql
 
@@ -215,16 +161,30 @@ jobs:
           LINT_RESULT: ${{ needs.lint.result }}
           FORMAL_REQUIRED: ${{ needs.changes.outputs.formal }}
           FORMAL_RESULT: ${{ needs.lint.outputs.formal_result }}
-          RUST_PACKAGES: ${{ needs.changes.outputs.rust_packages }}
+          SHELL_REQUIRED: ${{ needs.changes.outputs.shell }}
+          SHELL_RESULT: ${{ needs.lint.outputs.shell_result }}
+          PERSONA_REQUIRED: ${{ needs.changes.outputs.persona }}
+          PERSONA_RESULT: ${{ needs.lint.outputs.persona_result }}
+          SQL_REQUIRED: ${{ needs.changes.outputs.sql }}
+          SQL_RESULT: ${{ needs.rust.outputs.sql_result }}
           RUST_RESULT: ${{ needs.rust.result }}
+          RUST_PACKAGES: ${{ needs.changes.outputs.rust_packages }}
         run: |
           test "${CHANGES_RESULT}" = "success"
           test "${LINT_RESULT}" = "success"
-          case "${FORMAL_REQUIRED}/${FORMAL_RESULT}" in
-            true/success | false/skipped) ;;
-            *) echo "unexpected formal result: ${FORMAL_REQUIRED}/${FORMAL_RESULT}" >&2; exit 1 ;;
+          for check in FORMAL SHELL PERSONA; do
+            required="${check}_REQUIRED"
+            result="${check}_RESULT"
+            case "${!required}/${!result}" in
+              true/success | false/skipped) ;;
+              *) echo "unexpected $check result: ${!required}/${!result}" >&2; exit 1 ;;
+            esac
+          done
+          case "$SQL_REQUIRED/$SQL_RESULT/$RUST_PACKAGES" in
+            true/success/all | true/success/chatbot-tools | false/skipped/all | false/skipped/chatbot-tools | false//none) ;;
+            *) echo "unexpected SQL result: $SQL_REQUIRED/$SQL_RESULT/$RUST_PACKAGES" >&2; exit 1 ;;
           esac
-          case "${RUST_PACKAGES}/${RUST_RESULT}" in
+          case "$RUST_PACKAGES/$RUST_RESULT" in
             none/skipped | all/success | chatbot-tools/success) ;;
-            *) echo "unexpected Rust result: ${RUST_PACKAGES}/${RUST_RESULT}" >&2; exit 1 ;;
+            *) echo "unexpected Rust result: $RUST_PACKAGES/$RUST_RESULT" >&2; exit 1 ;;
           esac

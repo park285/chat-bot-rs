@@ -84,6 +84,7 @@ pub struct Fake {
     pub reject: AtomicBool,
     pub hang_finalize: AtomicBool,
     pub session: Mutex<Option<Session>>,
+    pub session_error: AtomicBool,
     pub upload: Mutex<Option<Upload>>,
 }
 
@@ -147,6 +148,7 @@ impl Locker for Fake {
 
 impl Runtime for Fake {
     type LoadError = std::io::Error;
+    type SessionError = std::io::Error;
 
     fn resolve_session(
         &self,
@@ -167,8 +169,15 @@ impl Runtime for Fake {
         ready(())
     }
 
-    fn session(&self, _session_id: &str) -> impl Future<Output = Option<Session>> + Send {
-        ready(locked(&self.session).clone())
+    fn session(
+        &self,
+        _session_id: &str,
+    ) -> impl Future<Output = Result<Option<Session>, Self::SessionError>> + Send {
+        ready(if self.session_error.load(Ordering::SeqCst) {
+            Err(std::io::Error::other("session read failed"))
+        } else {
+            Ok(locked(&self.session).clone())
+        })
     }
 
     fn load_image(

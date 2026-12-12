@@ -1,3 +1,5 @@
+mod trace;
+
 use std::collections::{BTreeMap, HashSet};
 use std::future::{Future, ready};
 use std::sync::{Arc, Mutex};

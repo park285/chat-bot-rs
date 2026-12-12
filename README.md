@@ -2,19 +2,37 @@
 
 ## 공통 라이브러리 경계
 
-봇은 Rust 작업 공간(`chatbot/`의 `chat-bot`, `tools/chatbot-tools`)입니다. 환경 읽기는 `envutil`, SQLite 상태 DB는 `sqlitedb`, H3는 `iris-h3`, probe는 `healthprobe`, worker 계약은 `workercontract`, 카카오 평문 서식은 `kakaoformat`를 쓰며 모두 `shared-rs`의 고정 git revision입니다. Iris 클라이언트는 `iris-client-rs` 저장소의 Rust `iris-client` crate를 고정 revision으로 씁니다. LLM 공급자, logging, prompt guard는 `chatbot/src`의 모듈(`ai`, `vertexai`, `claude`, `openaicompat`, `platform::logging`, `platform::promptguard`)이 소유합니다. `Cargo.toml`과 `Cargo.lock`이 의존성의 정본이며 `path` 재정의나 구경로 alias는 없습니다.
+Rust 작업공간은 `chatbot/`의 `chat-bot`과 `tools/chatbot-tools/`로 나뉩니다. 각 패키지의 `Cargo.toml`에서 crates.io의 `iris-client-rs`와 `iris-shared-*` 의존성을 선언하고, 작업공간의 `Cargo.lock`으로 실제 빌드 버전을 고정합니다. 봇은 SDK를 `iris-client`로 참조합니다.
+
+공통 크레이트는 환경 읽기(`envutil`), SQLite 상태 DB(`sqlitedb`), H3(`iris-h3`), 상태 확인(`healthprobe`), 작업자 계약(`workercontract`), 카카오 평문 서식(`kakaoformat`), 로깅(`logging`)을 맡습니다. 모델 연동과 입력 검사는 `chatbot/src/`의 `ai`, `vertexai`, `claude`, `openaicompat`, `platform::promptguard`가 맡습니다.
+
+## 페르소나 평가
+
+`eval/persona/run-eval.sh`는 Promptfoo 0.127.0을 사용합니다. `ab`와 `quality`는 기준 태그 `r1.0.37`과 현재 작업 트리를 비교합니다. `p0`는 현재 버전의 P0 사례만 실행합니다. `simulated`는 `JUDGE_MODEL`로 사용자 발화도 생성합니다. 별도 지정이 없으면 `CHAT_MODEL`을 사용합니다. 다섯 대화를 모두 마치면 사용자 발화 26회, 답변 26회, 채점 5회를 요청합니다.
+
+먼저 `plan`으로 한 번씩 끝까지 실행할 때의 답변·모의 사용자·채점 호출 수를 확인합니다. 로컬 npm 캐시에 있는 Promptfoo의 `js-yaml`을 오프라인으로 실행하므로 인증이나 모델 호출이 없습니다. `--case`는 정확한 `metadata.case_id` 하나를 선택합니다. `--current`는 기준 버전을 제외하므로 A/B 비교에는 사용하지 않습니다.
+
+```bash
+bash eval/persona/run-eval.sh plan ab
+bash eval/persona/run-eval.sh plan ab --current --case T02
+bash eval/persona/run-eval.sh plan p0
+```
+
+실제 실행은 사용량 승인을 받은 뒤 `plan`만 빼고 실행합니다. 예를 들어 `PERSONA_MAX_CALLS=6 bash eval/persona/run-eval.sh ab --current --case T02`는 답변 5회와 채점 1회를 합쳐 최대 6회만 허용합니다. 제한은 실행별로 모든 로컬 평가 공급자가 공유하며 실패한 요청도 예약을 소비합니다. 추가 Promptfoo 인수가 없으면 예산 초과를 실행 전에 거부합니다. 추가 인수가 있으면 선택 범위가 달라질 수 있어 실행 중 상한만 적용합니다. `plan`은 추가 Promptfoo 인수를 받지 않습니다. 상한은 토큰이나 금액을 제한하지 않으며 별도로 지정하지 않으면 기존 실행 범위를 유지합니다. 선택 실행은 기본적으로 `<모드>-selected-results.json`에 저장합니다.
+
+네 모드는 응답 캐시를 재사용하지 않습니다. 잘리거나 차단된 생성은 재요청하지 않습니다. 실패한 대화의 토큰 합계에는 공급자가 사용량을 반환한 호출만 포함합니다. 캐시된 입력은 전체 입력에 포함되므로 합계에 더하지 않습니다. `redteam`은 별도 외부 생성 경로여서 `plan`과 호출 상한을 지원하지 않습니다. 로컬 구문 검사는 `bash -n eval/persona/run-eval.sh`와 각 `.mjs` 파일의 `node --check`로 수행합니다.
 
 ## 메시지 서식 변환
 
 오픈채팅의 새 Markdown 답변은 Iris `SendRichText`(`type:"richtext"`)로 전송합니다. 카카오 일반채팅은 RichText 서식을 표시하지 않으므로 일반채팅과 방 유형을 확인하지 못한 방의 답변은 `plaintext` 렌더러로 변환해 일반 텍스트로 전송합니다. 방 유형은 room type이 `O`로 시작하거나 room link가 있으면 오픈채팅으로 판정합니다. 굵게·기울임·취소선·스포일러는 Iris가 일반 본문과 UTF-16 범위로 변환합니다. 표는 카카오 네이티브 서식이 아니며 Iris의 일반 텍스트 변환 대상입니다. 답변 수식은 기존 순서대로 먼저 변환하고 나머지 Markdown·코드 원문은 유지합니다. 멘션 답변의 선두 `@닉네임`은 Markdown 구두점만 이스케이프하여 변환 후에도 원래 닉네임과 일치하게 합니다. 스레드·client request ID와 전송 결과 확인은 유지합니다.
 
-`!변환`도 수식만 먼저 변환한 뒤 같은 전송 경로를 사용합니다. RichText 전송 전에 Markdown 제목·강조·취소선·코드에 장식 문자나 보이지 않는 문자를 삽입하던 전처리기는 제거했습니다. 일반채팅의 평문 표현은 의존성으로 고정한 `shared-rs`의 `kakaoformat::render`가 담당합니다. 수식의 지수·집합·행렬처럼 의미를 전달하는 수학 표기는 유지합니다.
+RichText 전송 전에 Markdown 제목·강조·취소선·코드에 장식 문자나 보이지 않는 문자를 삽입하던 전처리기는 제거했습니다. 일반채팅의 평문 표현은 의존성으로 고정한 `shared-rs`의 `kakaoformat::render`가 담당합니다. 수식의 지수·집합·행렬처럼 의미를 전달하는 수학 표기는 유지합니다.
 
 기존 `markdown` 카드 전송과 `PLAINTEXT_RENDER_ENABLED` 설정은 복구하지 않습니다. 실패 시 평문이나 구형 Markdown으로 다시 보내는 fallback도 없습니다. 평문 전송은 오픈채팅이 아닌 방의 새 답변과, 아래 저장 형식에 따라 `rich_text=false`로 저장된 기존 답변의 재생에만 씁니다.
 
 현행 writer는 rich-text 열을 포함한 완료 스키마에서만 기동합니다(구 릴리스에서는 `0048_reply_rich_text.sql`에서 도입). `question_reply_outbox`와 `mention_digest_claims`의 `rich_text`는 기존 행에서 `false`이며, 새 답변 staging·새 digest 준비 때 오픈채팅이면 `true`, 그 밖의 방이면 `false`를 기록합니다. 재시작·중복 staging은 저장된 Markdown 본문·형식·ID를 재사용합니다. `rich_text=false` 평문 본문은 전송할 때 `kakaoformat::render`로 만들며 평문 전송은 일반채팅의 현행 경로로 유지합니다.
 
-`!변환`도 durable inbox의 원본 webhook을 다시 처리하므로 전처리기 교체 전후에 같은 `clientRequestId`의 본문이 달라질 수 있습니다. 이번 전처리기 퇴역과 평문 렌더러(`kakaoformat`)의 새 버전 적용·롤백은 [렌더러 전환 절차](docs/current/runbooks/webhook-inbox.md#markdown-renderer-retirement)에 따라 기존 inbox·답변 outbox·멘션 claim을 이전 버전으로 처리한 뒤 진행합니다.
+이번 전처리기 퇴역과 평문 렌더러(`kakaoformat`)의 새 버전 적용·롤백은 [렌더러 전환 절차](docs/current/runbooks/webhook-inbox.md#markdown-renderer-retirement)에 따라 기존 inbox·답변 outbox·멘션 claim을 이전 버전으로 처리한 뒤 진행합니다.
 
 `0048`을 적용하면 구형 binary의 정확한 열 수 검사가 실패하므로 새 RichText 요청 생성 전에도 구형 binary로 재시작·롤백하지 않습니다. writer를 정지한 뒤 migration과 새 binary 교체를 같은 배포 창에서 수행하고 실패 시 검증된 새 revision으로 forward-fix합니다. 새 요청 저장 이후에는 같은 ID의 타입 변경 위험도 있습니다. 운영 DB에는 2026-10-28 v8.1.0 배포에서 `0048`을 적용했으므로 당시 파일은 구 릴리스에 고정됐습니다. 현행 설치에는 아래 단일 baseline을 사용합니다. SDK는 `iris-client`(`iris-client-rs`)의 RichText 전송, 서버는 기동 epoch 인증·RichText 지원 Iris와 카카오톡 26.9.1 대응 bridge가 필요합니다.
 
@@ -170,8 +188,8 @@ CHATBOTRS_LOAD_DOTENV=true cargo run --locked -p chat-bot --bin chat-bot
 * **Toss 주식 카드:** `TOSSINVEST_ENABLED=true`일 때 `TOSSINVEST_CLIENT_ID`와 `TOSSINVEST_CLIENT_SECRET` 또는 각각의 `*_FILE`을 모두 설정합니다. 운영 파일은 `/run/chatbotrs/secrets`의 read-only mount를 사용하고, 현재 실행 호스트의 공인 egress IPv4를 Toss WTS 허용 목록에 먼저 등록해야 합니다. 로컬 `toss.env`는 추적하지 않으며 `Client Id` 같은 표시명이 아니라 위 canonical 환경 변수 이름을 사용합니다.
 * **스킬 확장:** `SKILLS_DIR`(기본값 `configs/skills`) 아래의 검증된 `SKILL.md`를 시작 시 로드해 모든 `!질문`에 선택 적용합니다. 사용자용 스킬 선택 명령은 없으며, 자산 형식과 실행 경계는 [`docs/current/SKILLS.md`](docs/current/SKILLS.md)를 참조하십시오.
 * **운영 환경 설정:** 운영 secret의 위치와 권한은 별도 배포 절차와 host manifest가 소유합니다. Quadlet unit은 bot 전용 `bot.env`와 helper가 `common.env`에서 렌더링한 `bot-interpolated.env`만 bot에 넘기고, 공통 설정 전체를 bot에 전달하지 않습니다. H3·health·metrics, logging·HTTP·session·guard, image quota, 공급자별 API 키 참조 등 필요한 runtime 설정만 선택 전달하며 `common.env`의 다른 비밀번호와 legacy Gemini key는 제외합니다. 재배포 helper는 `CHATBOTRS_CHAT_PROVIDER`·`CHATBOTRS_CHAT_MODEL`을 한 쌍으로 받아 `CHAT_PROVIDER`·`CHAT_MODEL`을 설정하며 소스 기본값은 `vertex`·`gemini-4-neon`입니다. `VERTEX_SERVICE_TIER`도 `common.env`에서 받아 전달하며 기본값은 `standard`입니다. **현재 hololive-seoul 운영값(2026-11-27 적용)은 `vertex`·`gemini-4-neon`이며**, `VERTEX_SERVICE_TIER=standard`, `VERTEX_THINKING_LEVEL=low`, `GOOGLE_CLOUD_LOCATION=global`과 `/run/chatbotrs/vertex/adc.json` service account로 Vertex를 호출합니다. 새 GCP 프로젝트는 Vertex AI 서비스 에이전트(`gcp-sa-aiplatform`, `roles/aiplatform.serviceAgent`)가 없으면 YouTube 영상 입력만 `500 INTERNAL`로 실패하므로 먼저 `gcloud beta services identity create --service=aiplatform.googleapis.com`으로 만듭니다. Gemini API 설정(`GEMINI_*`)은 되돌림용으로 남아 있습니다. 실제 적용값은 정적 파일의 기본값이 아니라 실행 컨테이너 환경으로 확인합니다. `WEB_SEARCH_MODE`의 기본값은 `native`입니다. `GOOGLE_CLOUD_LOCATION=global`은 고정합니다. 기존 `CHAT_*` env 값은 이 구성을 덮어쓰지 않습니다. 인증서와 ADC는 container에 read-only로 mount하며 Gemini API 대화 인증에는 ADC를 사용하지 않습니다. `.runlogs/*`는 진단용 보조 출력이므로 설정 소유자로 사용하지 마십시오.
-* **Iris client 설정:** `iris-client`는 `IRIS_*` env를 읽지 않으므로 bot config가 `IRIS_BASE_URL`·`IRIS_BOT_TOKEN`·`IRIS_TRANSPORT`·`IRIS_H3_CA_FILE`·`IRIS_H3_SERVER_NAME`·`IRIS_HTTP_TIMEOUT_SECONDS`·`IRIS_WEBHOOK_TOKEN`을 읽어 클라이언트 옵션으로 넘깁니다. `IRIS_TRANSPORT`는 `h3`(기본)와 `http1`만 허용하고 그 밖의 값은 기동 검증에서 거절합니다. `http1`은 loopback `GET /health`·`/ready` 진단 전용이고 h3는 `https` base URL과 Iris CA 파일이 필수입니다. H3 dial guard는 기동 시 base URL host를 해석하지 못하면 기동을 거절합니다. readiness의 Iris 확인은 `/ready`를 한 번만 호출하고 다음 readiness 갱신에서 다시 확인합니다. 갱신 주기 확인은 성공에서 실패로 바뀔 때 실패 원인을 `iris_ready_probe_failed`로 한 번 남기고, 회복하면 실패한 확인 횟수를 담은 `iris_ready_probe_recovered`를 남깁니다(관리 채팅의 수동 상태 조회는 매 실패를 남깁니다). inbound listener는 HTTP/3 하나이며 webhook은 handler의 HMAC 검증이 보호합니다.
-* **Iris 기동 epoch 인증:** Rust `iris-client`는 보호 호출 전 같은 H3/TLS 대상의 공개 `GET /auth/epoch`를 조회·검증·캐시합니다. bootstrap이 실패하면 보호 요청을 보내지 않고 구형 인증으로 대체하지 않습니다. `401`과 검증된 `AUTH_EPOCH_MISMATCH`가 함께 온 경우만 원래 deadline·본문·`ClientRequestID`를 유지해 논리 호출당 최대 한 번 epoch를 갱신하고 재서명합니다. 일반 401·5xx·전송 오류는 이 인증 복구 경로로 재시도하지 않으며 앱의 기존 재시도·결과 불명·webhook v3·inbox 계약은 그대로입니다. 새 Iris와 소비자를 같은 배포 창에서 교체하고 롤백도 인증 호환 조합으로 수행해야 합니다. SDK는 `Cargo.toml`의 고정 git revision과 `Cargo.lock`으로만 빌드하며, 원격에 게시되지 않은 revision으로는 운영 빌드·배포하지 않습니다.
+* **Iris client 설정:** `iris-client`는 `IRIS_*` env를 읽지 않으므로 bot config가 `IRIS_BASE_URL`·`IRIS_BOT_TOKEN`·`IRIS_TRANSPORT`·`IRIS_H3_CA_FILE`·`IRIS_H3_SERVER_NAME`·`IRIS_HTTP_TIMEOUT_SECONDS`·`IRIS_WEBHOOK_TOKEN`을 읽어 클라이언트 옵션으로 넘깁니다. `IRIS_TRANSPORT`는 `h3`(기본)와 `http1`만 허용하고 그 밖의 값은 기동 검증에서 거절합니다. `http1`은 loopback `GET /health`·`/ready` 진단 전용이고 h3는 `https` base URL과 Iris CA 파일이 필수입니다. H3 dial guard는 기동 시 base URL host를 해석하지 못하면 기동을 거절합니다. readiness는 `http1` 진단 클라이언트를 발송 가능 상태로 표시하지 않습니다. H3의 Iris 확인은 `/ready`를 한 번만 호출하고 다음 readiness 갱신에서 다시 확인합니다. 갱신 주기 확인은 성공에서 실패로 바뀔 때 실패 원인을 `iris_ready_probe_failed`로 한 번 남기고, 회복하면 실패한 확인 횟수를 담은 `iris_ready_probe_recovered`를 남깁니다(관리 채팅의 수동 상태 조회는 매 실패를 남깁니다). inbound listener는 HTTP/3 하나이며 webhook은 handler의 HMAC 검증이 보호합니다.
+* **Iris 기동 epoch 인증:** Rust `iris-client`는 보호 호출 전 같은 H3/TLS 대상의 공개 `GET /auth/epoch`를 조회·검증·캐시합니다. bootstrap이 실패하면 보호 요청을 보내지 않고 구형 인증으로 대체하지 않습니다. `401`과 검증된 `AUTH_EPOCH_MISMATCH`가 함께 온 경우만 원래 deadline·본문·`ClientRequestID`를 유지해 논리 호출당 최대 한 번 epoch를 갱신하고 재서명합니다. 일반 401·5xx·전송 오류는 이 인증 복구 경로로 재시도하지 않으며 앱의 기존 재시도·결과 불명·webhook v3·inbox 계약은 그대로입니다. 새 Iris와 소비자를 같은 배포 창에서 교체하고 롤백도 인증 호환 조합으로 수행해야 합니다. 운영 빌드와 배포에는 crates.io에 게시되고 `Cargo.lock`에 고정된 SDK를 사용합니다.
 * **Secret 입력:** 같은 키의 평문 값과 `<KEY>_FILE`을 함께 설정하면 어느 쪽도 고르지 않고 기동을 거절합니다.
 * **로그 식별자:** `platform::logging`은 `room`·`thread_id`·`session_thread_id`를 privacy 키로 받아 값을 가립니다. `user_id`는 상관관계를 위해 원문 대신 `platform::digest::log_ref` 해시(SHA-256 앞 8바이트 hex)로 남깁니다.
 * **로그 값 경계:** aggregate 원문 대신 같은 키 아래 최소 scalar/group·개수를 투영합니다. 미지원 객체·LogValuer 해소 실패·8단계 초과 group은 공통 sink에서 고정 사유로 차단합니다. PrivacyKeys와 error 정제를 유지하며, 무표식 문자열 비밀의 완전 탐지는 보장하지 않습니다.
@@ -256,14 +274,11 @@ mute 중 해당 명령은 다운로드·모델 호출·안내 전송·outbox 변
 bash scripts/ci/rust-gate.sh
 ```
 
-GitHub Actions의 `ci`는 pull request, `main` push, 수동 실행에서 주석 금지 스캔(`verify-tools.sh scan`), 형식 검증(`verify-tools.sh formal`), shell 구문 검사, SQL 계약 검사(`chatbot-tools check-sql`), Rust 게이트(`rust-gate.sh`)를 비밀 값 없이 돌리고, `fast-gate`가 그 결과를 모아 `main` 필수 검사가 됩니다. `security`는 `main` push, 매주, 수동 실행에서 `cargo audit`·`cargo deny`를 실행합니다. 로컬 `scripts/ci/pre-push-gate.sh`는 기본 푸시에서 주석 금지 스캔과 `cargo fmt --check`만 빠르게 수행하고, 전체 로컬 검증(형식 검증·SQL 계약·Rust 게이트·`cargo audit`/`cargo deny`)은 `FULL_PRE_PUSH=true bash scripts/ci/pre-push-gate.sh`로 실행합니다. Rust 게이트는 자체 일회용 Valkey를 띄우므로 전체 pre-push는 상속된 `TEST_VALKEY_ADDR`를 거절합니다.
+GitHub Actions의 `ci`는 주석 금지 스캔을 실행하고, PR에서는 변경 경로에 따라 형식 검증, 셸·평가 JavaScript 구문 검사, SQL 계약 검사와 Rust 게이트를 선택합니다. `main` push와 수동 실행에서는 전체 범위를 검사합니다. 비밀 값 없이 실행하며 `fast-gate`가 선택된 작업의 성공을 확인합니다. `security`는 `main` push, 매주, 수동 실행에서 `cargo audit`·`cargo deny`를 실행합니다. 로컬 `scripts/ci/pre-push-gate.sh`는 기본 푸시에서 주석 금지 스캔을 실행하고 Rust 입력이 바뀌거나 범위를 확정할 수 없으면 `cargo fmt --check`도 실행합니다. `configs/skills/`와 시험 데이터의 Markdown도 제품 입력으로 분류합니다. 전체 로컬 검증(형식 검증·SQL 계약·Rust 게이트·`cargo audit`/`cargo deny`)은 `FULL_PRE_PUSH=true bash scripts/ci/pre-push-gate.sh`로 실행합니다. Rust 게이트는 자체 일회용 Valkey를 띄우므로 전체 pre-push는 상속된 `TEST_VALKEY_ADDR`를 거절합니다.
 
 ```bash
 # 운영 이미지가 담는 두 바이너리 빌드
 cargo build --locked --release -p chat-bot --bin chat-bot --bin healthcheck
-
-# 전체 테스트
-cargo test --workspace --locked
 
 # 격리형 수동 E2E 실행 계약
 bash scripts/ci/manual-smokes.sh --help

@@ -19,6 +19,7 @@ use crate::bot::persona::PersonaId;
 use crate::bot::service::offload::Offload;
 use crate::bot::types::{MessageContext, resolve_stored_model};
 use crate::bot::usage::{Answer, Content, StoredReply, Tokens};
+use crate::platform::digest::log_ref;
 use crate::platform::observability::answermetrics::DeliveryPhase;
 use crate::platform::promptguard::{Enforcement, Source};
 
@@ -72,6 +73,7 @@ pub enum Plan {
 }
 
 impl<R: Runtime, M: Memory> Controller<R, M> {
+    #[tracing::instrument(skip_all, fields(question_ref = %log_ref(ask.context.canonical_message_id.trim())))]
     pub async fn ask(&self, ask: Ask<'_>) {
         let inquiry = ask.inquiry(CommandKind::Ask);
         if self.admit(&inquiry).await {
@@ -79,6 +81,7 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
         }
     }
 
+    #[tracing::instrument(skip_all, fields(question_ref = %log_ref(ask.context.canonical_message_id.trim())))]
     pub async fn ask_image<P>(&self, ask: Ask<'_>, prepare: P)
     where
         P: Future<Output = ImagePreparation> + Send,

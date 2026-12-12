@@ -717,3 +717,43 @@ async fn append_persists_assistant_persona_while_legacy_turns_stay_readable() {
     assert_eq!(snapshot.recent[3].persona.as_deref(), Some("miku"));
     fixture.close().await;
 }
+
+#[tokio::test]
+async fn a_counted_exchange_cannot_reappear_after_reset_and_restart() {
+    use crate::session::{MetadataRepo, TurnApplication, reset_session_memory};
+    let fixture = Fixture::open().await;
+    let original = exchange("message:before-reset", "old question", "old answer");
+    assert_eq!(fixture.append(original.clone()).await, Ok(true));
+    MetadataRepo::new(Arc::clone(&fixture.state.db))
+        .increment_turn_count_once(
+            TurnApplication {
+                session_id: SID,
+                canonical_message_id: &original.idempotency_key,
+                preview: "old question",
+            },
+            WriteOptions::default(),
+        )
+        .await
+        .expect("count");
+    fixture
+        .state
+        .db
+        .write(WriteOptions::default(), |tx| reset_session_memory(tx, SID))
+        .await
+        .expect("reset");
+    fixture.state.db.close().await.expect("close");
+    let reopened = Arc::new(fixture.state.reopen().await);
+    let repo = Repository::new(Arc::clone(&reopened), 0);
+    assert_eq!(repo.append_exchange(original, None).await, Ok(false));
+    assert_eq!(repo.load(SID).await.expect("load").recent.len(), 0);
+    assert_eq!(
+        repo.append_exchange(
+            exchange("message:after-reset", "new question", "new answer"),
+            None
+        )
+        .await,
+        Ok(true)
+    );
+    assert_eq!(repo.load(SID).await.expect("load").recent.len(), 2);
+    reopened.close().await.expect("close reopened");
+}

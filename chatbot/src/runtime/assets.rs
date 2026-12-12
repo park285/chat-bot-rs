@@ -63,7 +63,6 @@ const MESSAGE_KEYS: &[&str] = &[
     "bot.admin.errors.unavailable",
     "bot.notify.progress",
     "bot.notify.progress_extended",
-    "bot.convert.usage",
     "bot.session.list_empty",
     "bot.session.list_header",
     "bot.session.list_footer",

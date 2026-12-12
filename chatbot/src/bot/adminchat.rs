@@ -179,20 +179,6 @@ impl<R: Runtime> Controller<R> {
             thread_id: ThreadId::parse(lookup(command, "threadId", 1)),
             user_id,
         };
-        self.runtime
-            .reset_session_target(&target)
-            .await
-            .map_err(Failure::SessionReset)?;
-        self.record_reset(principal, &target).await;
-        Ok(format!(
-            "세션 리셋 완료: room={} thread={} user={}",
-            target.room_id,
-            target.thread_id_str(),
-            target.user_id
-        ))
-    }
-
-    async fn record_reset(&self, principal: &Principal, target: &Target) {
         let event = audit::Event {
             action: "session_reset".to_owned(),
             admin_user_id: principal.user_id.clone(),
@@ -200,13 +186,16 @@ impl<R: Runtime> Controller<R> {
             thread_id: target.thread_id_str().to_owned(),
             user_id: target.user_id.as_str().to_owned(),
         };
-        if let Err(error) = self.runtime.append_audit(event).await {
-            tracing::warn!(
-                error = &error as &(dyn std::error::Error + 'static),
-                action = "session_reset",
-                "admin_audit_append_failed"
-            );
-        }
+        self.runtime
+            .reset_session_target(&target, event)
+            .await
+            .map_err(Failure::SessionReset)?;
+        Ok(format!(
+            "세션 리셋 완료: room={} thread={} user={}",
+            target.room_id,
+            target.thread_id_str(),
+            target.user_id
+        ))
     }
 }
 

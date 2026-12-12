@@ -89,6 +89,7 @@ impl<P: Ports> Handle<P> {
 
 impl<P: Ports> draw::Runtime for Handle<P> {
     type LoadError = LoadError;
+    type SessionError = crate::session::StoreError;
 
     async fn resolve_session(&self, context: &MessageContext) -> Option<MessageContext> {
         self.resolve_active_session(context).await
@@ -100,8 +101,8 @@ impl<P: Ports> draw::Runtime for Handle<P> {
             .await;
     }
 
-    async fn session(&self, session_id: &str) -> Option<Session> {
-        self.load_session(session_id).await
+    async fn session(&self, session_id: &str) -> Result<Option<Session>, Self::SessionError> {
+        self.load_session(session_id).await.map(Some)
     }
 
     async fn load_image(

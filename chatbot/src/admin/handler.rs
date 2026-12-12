@@ -250,9 +250,27 @@ impl<B: Backend> Handler<B> {
         else {
             return error(StatusCode::BAD_REQUEST, INVALID_TARGET);
         };
-        match self.backend.reset_session_target(&target).await {
+        let event = audit::Event {
+            action: "session_reset".to_owned(),
+            admin_user_id: principal.user_id.clone(),
+            room_id: target.room_id.as_str().to_owned(),
+            thread_id: target.thread_id_str().to_owned(),
+            user_id: target.user_id.as_str().to_owned(),
+        };
+        match self.backend.reset_session_target(&target, event).await {
             Ok(()) => {}
             Err(TargetError::Busy) => return error(StatusCode::CONFLICT, "session target busy"),
+            Err(TargetError::Audit(failure)) => {
+                tracing::warn!(
+                    action = "session_reset",
+                    error = &*failure as &(dyn std::error::Error + 'static),
+                    "admin_audit_append_failed"
+                );
+                return error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "admin session audit failed",
+                );
+            }
             Err(failure) => {
                 tracing::warn!(
                     error = &failure as &(dyn std::error::Error + 'static),
@@ -263,24 +281,6 @@ impl<B: Backend> Handler<B> {
                     "admin session reset failed",
                 );
             }
-        }
-        let event = audit::Event {
-            action: "session_reset".to_owned(),
-            admin_user_id: principal.user_id.clone(),
-            room_id: target.room_id.as_str().to_owned(),
-            thread_id: target.thread_id_str().to_owned(),
-            user_id: target.user_id.as_str().to_owned(),
-        };
-        if let Err(failure) = self.backend.append_audit(event).await {
-            tracing::warn!(
-                action = "session_reset",
-                error = &failure as &(dyn std::error::Error + 'static),
-                "admin_audit_append_failed"
-            );
-            return error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "admin session audit failed",
-            );
         }
         json(StatusCode::OK, &ResetDone::new(&target))
     }

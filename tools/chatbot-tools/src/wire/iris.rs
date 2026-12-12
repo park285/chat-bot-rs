@@ -74,6 +74,12 @@ async fn handle(request: Request<RequestBody>) -> Response<Bytes> {
 }
 
 async fn reply(body: RequestBody) -> Response<Bytes> {
+    if std::path::Path::new("/work/iris-reject-replies").exists() {
+        return fixture::error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Iris fixture admission unavailable",
+        );
+    }
     let Ok(collected) = Limited::new(body, BODY_LIMIT).collect().await else {
         return fixture::error(StatusCode::BAD_REQUEST, "invalid Iris reply");
     };

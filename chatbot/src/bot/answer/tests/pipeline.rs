@@ -11,6 +11,7 @@ use crate::bot::answer::{Ask, ImagePreparation, Staging};
 use crate::bot::irisreply::DeliveryOutcome;
 use crate::bot::types::MessageContext;
 use crate::bot::usage::{Answer, Content, ReplyState, StoredReply, Tokens};
+use crate::tests::support::logs::Logs;
 
 pub fn ask<'a>(context: &'a MessageContext, prompt: &'a str) -> Ask<'a> {
     Ask {
@@ -134,12 +135,20 @@ async fn staged_persona_snapshot_survives_persona_switch_and_missing_preference(
 
 #[tokio::test]
 async fn delivered_stage_skips_network_and_completes_session() {
+    let (logs, _guard) = Logs::capture();
     let harness = Build::default().harness();
     let context = context();
     with_stored(&harness, staged_answer(&context, ReplyState::Delivered));
     harness.controller.ask(ask(&context, "prompt")).await;
     assert_eq!(harness.controller.runtime().events(), ["load", "clear"]);
     assert_eq!(locked(&harness.memory.state).appended.len(), 1);
+    let events = logs.lines("answer_pipeline_stage");
+    let stages: Vec<_> = events.iter().map(|line| line.field("stage")).collect();
+    assert!(stages.contains(&"reply_resumed"));
+    assert!(stages.contains(&"session_applied"));
+    assert!(stages.contains(&"reply_finalized"));
+    assert!(!stages.contains(&"reply_sent"));
+    assert!(!stages.contains(&"iris_confirmed"));
 }
 
 #[tokio::test]
