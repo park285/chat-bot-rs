@@ -44,15 +44,18 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
         run: |
           emit_all() {
-            echo "formal=true" >> "${GITHUB_OUTPUT}"
-            echo "shell=true" >> "${GITHUB_OUTPUT}"
-            echo "sql=true" >> "${GITHUB_OUTPUT}"
-            echo "rust_packages=all" >> "${GITHUB_OUTPUT}"
+            {
+              echo "formal=true"
+              echo "shell=true"
+              echo "sql=true"
+              echo "rust_packages=all"
+            } >> "${GITHUB_OUTPUT}"
             exit 0
           }
           if [[ "${EVENT_NAME}" == "workflow_dispatch" || "${EVENT_NAME}" == "push" ]]; then
             emit_all
           fi
+          [[ "$(git rev-parse HEAD)" == "${HEAD_SHA}" ]] || exit 1
           base_ref="${PR_BASE}"
           if [[ -z "${base_ref}" ]]; then
             base_ref="${PUSH_BEFORE}"
@@ -60,12 +63,17 @@ jobs:
           if [[ -z "${base_ref}" || "${base_ref}" == "0000000000000000000000000000000000000000" ]] || ! git cat-file -e "${base_ref}^{commit}" 2>/dev/null; then
             emit_all
           fi
-          mapfile -t changed < <(git diff --name-only "${base_ref}...${HEAD_SHA}")
+          paths="$(mktemp)"
+          trap 'rm -f -- "$paths"' EXIT
+          git diff --no-renames --no-ext-diff --name-only -z "${base_ref}...${HEAD_SHA}" -- >"$paths"
+          mapfile -d '' -t changed <"$paths"
           if (( ${#changed[@]} == 0 )); then
-            echo "formal=false" >> "${GITHUB_OUTPUT}"
-            echo "shell=false" >> "${GITHUB_OUTPUT}"
-            echo "sql=false" >> "${GITHUB_OUTPUT}"
-            echo "rust_packages=none" >> "${GITHUB_OUTPUT}"
+            {
+              echo "formal=false"
+              echo "shell=false"
+              echo "sql=false"
+              echo "rust_packages=none"
+            } >> "${GITHUB_OUTPUT}"
             exit 0
           fi
 
@@ -85,6 +93,10 @@ jobs:
             case "${path}" in
               verification/* | scripts/ci/verify-tools.sh | scripts/ci/lean-axiom-audit.lean)
                 formal=true
+                ;;
+              scripts/ci/pre-push-gate.sh)
+                formal=true
+                shell=true
                 ;;
               scripts/* | deploy/*)
                 shell=true
@@ -120,13 +132,17 @@ jobs:
             rust_out="none"
           fi
 
-          echo "formal=${formal}" >> "${GITHUB_OUTPUT}"
-          echo "shell=${shell}" >> "${GITHUB_OUTPUT}"
-          echo "sql=${sql}" >> "${GITHUB_OUTPUT}"
-          echo "rust_packages=${rust_out}" >> "${GITHUB_OUTPUT}"
+          {
+            echo "formal=${formal}"
+            echo "shell=${shell}"
+            echo "sql=${sql}"
+            echo "rust_packages=${rust_out}"
+          } >> "${GITHUB_OUTPUT}"
 
   lint:
     name: lint
+    outputs:
+      formal_result: ${{ steps.formal.outcome }}
     needs: [changes]
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -144,8 +160,9 @@ jobs:
         run: bash scripts/ci/verify-tools.sh scan
 
       - name: Formal verification
+        id: formal
         if: ${{ needs.changes.outputs.formal == 'true' }}
-        run: bash scripts/ci/verify-tools.sh formal
+        run: bash scripts/ci/verify-tools.sh formal --require tla/DrawQuota --require tla/WebhookInbox --require tla/WebhookInboxRecovery --require tla/EmoticonReceipt
 
       - name: Shell syntax
         if: ${{ needs.changes.outputs.shell == 'true' }}
@@ -196,8 +213,18 @@ jobs:
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
           LINT_RESULT: ${{ needs.lint.result }}
+          FORMAL_REQUIRED: ${{ needs.changes.outputs.formal }}
+          FORMAL_RESULT: ${{ needs.lint.outputs.formal_result }}
+          RUST_PACKAGES: ${{ needs.changes.outputs.rust_packages }}
           RUST_RESULT: ${{ needs.rust.result }}
         run: |
           test "${CHANGES_RESULT}" = "success"
           test "${LINT_RESULT}" = "success"
-          test "${RUST_RESULT}" = "success" -o "${RUST_RESULT}" = "skipped"
+          case "${FORMAL_REQUIRED}/${FORMAL_RESULT}" in
+            true/success | false/skipped) ;;
+            *) echo "unexpected formal result: ${FORMAL_REQUIRED}/${FORMAL_RESULT}" >&2; exit 1 ;;
+          esac
+          case "${RUST_PACKAGES}/${RUST_RESULT}" in
+            none/skipped | all/success | chatbot-tools/success) ;;
+            *) echo "unexpected Rust result: ${RUST_PACKAGES}/${RUST_RESULT}" >&2; exit 1 ;;
+          esac

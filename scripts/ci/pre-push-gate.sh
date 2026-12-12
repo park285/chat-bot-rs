@@ -14,7 +14,8 @@ fi
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
 
 if [[ "${FULL_PRE_PUSH:-false}" != "true" && -n "${BASE_SHA:-}" && -n "${HEAD_SHA:-}" ]]; then
-  if git diff --quiet --no-ext-diff "${BASE_SHA}" "${HEAD_SHA}" -- . \
+  [[ "$(git rev-parse HEAD)" == "$HEAD_SHA" ]] || exit 1
+  if git diff --quiet --no-renames --no-ext-diff "${BASE_SHA}" "${HEAD_SHA}" -- . \
     ':(exclude)VERSION' ':(exclude)*.md'; then
     echo "[pre-push] documentation/version-only change; skipping gate"
     exit 0
@@ -40,7 +41,7 @@ if [[ -n "${TEST_VALKEY_ADDR:-}" ]]; then
 fi
 
 echo "[pre-push] formal verification (TLC, Lean)"
-bash scripts/ci/verify-tools.sh formal
+bash scripts/ci/verify-tools.sh formal --require tla/DrawQuota --require tla/WebhookInbox --require tla/WebhookInboxRecovery --require tla/EmoticonReceipt
 echo "[pre-push] SQL contract check"
 cargo run -q -p chatbot-tools --locked -- check-sql
 bash scripts/ci/rust-gate.sh

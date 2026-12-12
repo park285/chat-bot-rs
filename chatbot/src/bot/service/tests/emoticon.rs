@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use super::fixture::{Fixture, ROOM, Setup, message};
 use super::{Transport, bodies, meta, replies, sent};
 use crate::bot::emoticon::tests::support::{sample_pack, sync_fixture_pack};
-use crate::bot::emoticon::{Emoticons, Settings};
+use crate::bot::emoticon::{Emoticons, Settings, StoredDelivery};
 use crate::bot::parse::EmoticonCommand;
 use crate::bot::service::commands::emoticon::emoticon;
 use crate::bot::types::IncomingMessage;
@@ -165,7 +165,7 @@ async fn a_threaded_command_reaches_the_handler_and_answers_at_the_root() {
 }
 
 async fn selected_reply(state: &TempState) -> crate::bot::types::ImageReplyCommand {
-    use crate::bot::emoticon::{Store, StoredDelivery};
+    use crate::bot::emoticon::Store;
     let store = Store::new(Arc::clone(&state.db), Settings::default(), None).with_picker(|_| 0);
     let selection = store.prepare("packcon", "썰스").await.expect("prepare");
     let image = store
@@ -184,7 +184,7 @@ async fn selected_reply(state: &TempState) -> crate::bot::types::ImageReplyComma
 
 #[tokio::test]
 async fn competing_image_selections_keep_the_first_persisted_bytes_and_identity() {
-    use crate::bot::emoticon::{Store, StoredDelivery};
+    use crate::bot::emoticon::Store;
     let state = TempState::open().await;
     sync_fixture_pack(&state.db, &sample_pack()).await;
     let first = selected_reply(&state).await;
@@ -225,10 +225,7 @@ async fn selected_image_and_request_id_survive_restart_and_pack_removal() {
         .await
         .expect("read")
         .expect("persisted image");
-    assert_eq!(
-        restored,
-        crate::bot::emoticon::StoredDelivery::Prepared(first.clone())
-    );
+    assert_eq!(restored, StoredDelivery::Prepared(first.clone()));
     let replies = replies(Transport::default());
     assert!(
         emoticon(
@@ -246,7 +243,7 @@ async fn selected_image_and_request_id_survive_restart_and_pack_removal() {
 
 #[tokio::test]
 async fn terminal_emoticon_deliveries_never_resend_and_release_the_image_bytes() {
-    use crate::bot::emoticon::{RateLimiter, Store, StoredDelivery};
+    use crate::bot::emoticon::{RateLimiter, Store};
     use crate::bot::service::scope::Attribution;
     use crate::inbox::Outcome;
     for (state_name, stored, expected) in [
@@ -308,4 +305,62 @@ async fn stored_image_bytes(db: &crate::storage::statedb::StateDb) -> i64 {
     })
     .await
     .expect("bytes")
+}
+
+#[tokio::test]
+async fn late_settlements_preserve_the_first_terminal_receipt() {
+    let outcomes = [
+        ("prepared", None),
+        ("handoff_completed", Some(StoredDelivery::Delivered)),
+        ("outcome_unknown", Some(StoredDelivery::Unknown)),
+        ("failed", Some(StoredDelivery::Failed)),
+    ];
+    for (first, initial) in &outcomes {
+        for (late, updated) in &outcomes {
+            check_settlements(first, late, initial.as_ref().or(updated.as_ref())).await;
+        }
+    }
+}
+
+async fn check_settlements(
+    first: &'static str,
+    late: &'static str,
+    terminal: Option<&StoredDelivery>,
+) {
+    let (state, emoticons) = seeded().await;
+    let prepared = selected_reply(&state).await;
+    let store = emoticons.store();
+    store
+        .settle_delivery(&meta(), first)
+        .await
+        .expect("first settlement");
+    let observed = store
+        .settle_delivery(&meta(), late)
+        .await
+        .expect("late settlement");
+    let bytes = terminal.map_or_else(
+        || i64::try_from(prepared.image_data.len()).expect("image length"),
+        |_| 0,
+    );
+    let expected = terminal
+        .cloned()
+        .unwrap_or(StoredDelivery::Prepared(prepared));
+    assert_eq!(observed, expected, "{first} then {late}");
+    assert_stored_receipt(&state, &emoticons, expected, bytes).await;
+    state.close().await;
+}
+
+async fn assert_stored_receipt(
+    state: &TempState,
+    emoticons: &Emoticons,
+    expected: StoredDelivery,
+    bytes: i64,
+) {
+    let stored = emoticons
+        .store()
+        .load_delivery(&meta())
+        .await
+        .expect("reload");
+    assert_eq!(stored, Some(expected));
+    assert_eq!(stored_image_bytes(&state.db).await, bytes);
 }
