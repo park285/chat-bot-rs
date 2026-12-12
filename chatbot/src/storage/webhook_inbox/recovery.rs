@@ -11,7 +11,7 @@ use super::queries::{
     APPLY_INBOX_RECOVERY, CLASSIFY_INBOX, SELECT_EXPIRED_INBOX, SELECT_STALE_CLAIM,
     SELECT_STALE_INBOX,
 };
-use super::settle::OUTCOME_UNKNOWN;
+use super::settle::{OUTCOME_UNKNOWN, PERMANENT_FAILURE};
 use super::store::{ClaimRef, fenced, json_list, sql_count, update_metadata};
 use super::{BoxError, Error, Repository, SCOPE};
 use crate::storage::statedb::{Tx, unix_ms};
@@ -20,12 +20,13 @@ const STALE_REASON: &str = "inbox age exceeded";
 
 type Candidate = (i64, String);
 
-const METADATA_GROUPS: [(&str, bool); 5] = [
+const METADATA_GROUPS: [(&str, bool); 6] = [
     ("processing lease expired", true),
     ("processing lease expired; max attempts exhausted", false),
     (OUTCOME_UNKNOWN, false),
     ("", false),
     (STALE_REASON, false),
+    (PERMANENT_FAILURE, false),
 ];
 
 pub trait RecoveryReconciler: Send + Sync {
@@ -223,6 +224,7 @@ impl Decision {
         match (self.status.as_str(), self.reason.as_str()) {
             ("pending", _) => 0,
             (_, OUTCOME_UNKNOWN) => 2,
+            (_, PERMANENT_FAILURE) => 5,
             ("manual_review", _) => 1,
             (_, STALE_REASON) => 4,
             _ => 3,
@@ -304,7 +306,7 @@ fn apply(tx: &Tx<'_>, decisions: &[Decision]) -> Result<(), Error> {
 }
 
 fn record(tx: &Tx<'_>, decisions: &[Decision]) -> Result<RecoveryResult, Error> {
-    let mut groups: [Vec<i64>; 5] = Default::default();
+    let mut groups: [Vec<i64>; 6] = Default::default();
     for decision in decisions {
         groups[decision.group()].push(decision.id);
     }
@@ -313,7 +315,7 @@ fn record(tx: &Tx<'_>, decisions: &[Decision]) -> Result<RecoveryResult, Error> 
     }
     Ok(RecoveryResult {
         retried: groups[0].len(),
-        dead: groups[1].len() + groups[2].len(),
+        dead: groups[1].len() + groups[2].len() + groups[5].len(),
         unknown: groups[2].len(),
         completed: groups[3].len(),
         stale: groups[4].len(),

@@ -117,6 +117,13 @@ impl TransportError {
         self.class.conflict
     }
 
+    pub fn is_not_sent(&self) -> bool {
+        match &self.cause {
+            TransportCause::Client(error) => error.is_not_sent(),
+            TransportCause::Message(_) => false,
+        }
+    }
+
     pub fn is_pre_handoff_conflict(&self) -> bool {
         self.class.conflict == Some(ConflictCode::PreHandoffFailed)
     }

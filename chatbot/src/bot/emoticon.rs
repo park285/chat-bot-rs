@@ -26,7 +26,7 @@ pub use reply::{
     sanitize_query,
 };
 pub use respond::{Emoticons, Request, Response, TextReply, Warmup};
-pub use store::{SelectedImage, Selection, Settings, Store};
+pub use store::{SelectedImage, Selection, Settings, Store, StoredDelivery};
 
 pub const PACK_PACKCON: &str = "packcon";
 pub const DEFAULT_STAT_CHECK_INTERVAL: Duration = Duration::from_secs(2);

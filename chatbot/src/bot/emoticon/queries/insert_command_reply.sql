@@ -1,0 +1,1 @@
+INSERT INTO emoticon_command_replies (canonical_message_id, room_id, user_id, pack_name, pack_revision, item_key, content_sha256, client_request_id, content_type, data, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) ON CONFLICT (canonical_message_id) DO NOTHING;
