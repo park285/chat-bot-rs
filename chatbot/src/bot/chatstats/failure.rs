@@ -45,6 +45,7 @@ impl Error for StatsError {}
 pub enum SummaryError {
     InvalidRoomId,
     Load(BoxError),
+    Cursor(BoxError),
     GuardUnavailable,
     Prompt(&'static str, PromptError),
     Protection(ProtectionError),
@@ -65,6 +66,7 @@ impl fmt::Display for SummaryError {
                 "load chat summary messages: load latest chat summary messages: {}",
                 Chain(source.as_ref())
             ),
+            Self::Cursor(source) => write!(formatter, "load chat summary cursor: {}", Chain(source.as_ref())),
             Self::GuardUnavailable => formatter.write_str(
                 "generate chat summary answer: filter chat summary messages: check chat summary field: prompt guard unavailable",
             ),

@@ -29,8 +29,16 @@ impl SessionTargets for Stored {
         self.fake.load_session_target(target).await
     }
 
-    async fn reset_session_target(&self, target: &Target) -> Result<(), TargetError> {
-        self.fake.reset_session_target(target).await
+    async fn reset_session_target(
+        &self,
+        target: &Target,
+        event: audit::Event,
+    ) -> Result<(), TargetError> {
+        self.audit
+            .append_audit(event.clone())
+            .await
+            .map_err(|error| TargetError::Audit(Box::new(error)))?;
+        self.fake.reset_session_target(target, event).await
     }
 }
 

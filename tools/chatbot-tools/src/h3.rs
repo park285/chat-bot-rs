@@ -70,7 +70,7 @@ pub fn client_config(ca_file: &Path) -> Result<ClientConfig, String> {
     let pem = read_bounded_file(ca_file, MAX_CA_BYTES)
         .map_err(|error| format!("read ca: {error}", error = Chain(&error)))?;
     let roots = iris_h3::parse_trust_anchors(&pem)
-        .map_err(|_| "ca file has no PEM certificates".to_owned())?;
+        .map_err(|error| format!("parse ca certificates: {}", Chain(&error)))?;
     if roots.is_empty() {
         return Err("ca file has no PEM certificates".to_owned());
     }

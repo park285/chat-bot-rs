@@ -1,6 +1,7 @@
 mod controller;
 mod creator;
 mod state;
+pub(crate) use state::migration;
 
 #[cfg(test)]
 mod tests;

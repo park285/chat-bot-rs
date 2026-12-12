@@ -32,6 +32,7 @@ impl Target {
 #[derive(Debug)]
 pub enum TargetError {
     Busy,
+    Audit(ProbeError),
     Failed(ProbeError),
 }
 
@@ -40,6 +41,7 @@ impl fmt::Display for TargetError {
         formatter.write_str(match self {
             Self::Busy => "session target busy",
             Self::Failed(_) => "session target unavailable",
+            Self::Audit(_) => "session reset audit unavailable",
         })
     }
 }
@@ -48,7 +50,7 @@ impl std::error::Error for TargetError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Busy => None,
-            Self::Failed(source) => Some(&**source),
+            Self::Failed(source) | Self::Audit(source) => Some(&**source),
         }
     }
 }
@@ -62,6 +64,7 @@ pub trait SessionTargets: Send + Sync {
     fn reset_session_target(
         &self,
         target: &Target,
+        event: audit::Event,
     ) -> impl Future<Output = Result<(), TargetError>> + Send;
 }
 

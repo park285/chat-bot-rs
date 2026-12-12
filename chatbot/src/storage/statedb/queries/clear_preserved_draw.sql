@@ -1,0 +1,1 @@
+DELETE FROM chatbot_draw_context_0004;

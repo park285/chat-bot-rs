@@ -30,7 +30,7 @@ fn session_reply(session_id: &str) -> Reply {
     }
 }
 
-async fn stage(fixture: &Fixture, session_id: &str) {
+pub(super) async fn stage(fixture: &Fixture, session_id: &str) {
     let replies = &fixture.controller.stores.replies;
     replies
         .stage_reply(session_reply(session_id), WriteOptions::default())

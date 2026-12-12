@@ -14,6 +14,8 @@ use crate::messages::{Catalog, Param};
 use crate::platform::observability::{Event, Metrics};
 
 use super::mention::mention_reply_command;
+use super::scope::ReplyAttempt;
+use crate::inbox::Outcome;
 
 const DEFAULT_FAILURE_LOG: &str = "send_reply_failed";
 
@@ -41,12 +43,39 @@ pub enum ReplyError {
 }
 
 impl ReplyError {
+    pub fn outcome(&self) -> Outcome {
+        match self {
+            Self::Delivery(error) => delivery_outcome(error),
+            Self::Unconfirmed(_) => Outcome::Unknown,
+            Self::TooLarge(_) => Outcome::Permanent,
+        }
+    }
+
     pub const fn is_permanent(&self) -> bool {
         match self {
             Self::Delivery(error) => error.is_permanent(),
             Self::Unconfirmed(_) => false,
             Self::TooLarge(_) => true,
         }
+    }
+}
+
+pub fn delivery_outcome(error: &DeliveryError) -> Outcome {
+    match error {
+        DeliveryError::Admission(error) if error.is_not_sent() && error.is_retryable() => {
+            Outcome::Failed
+        }
+        DeliveryError::Conflict(error) if error.is_pre_handoff_conflict() => Outcome::Failed,
+        DeliveryError::Failed { .. } | DeliveryError::NotAccepted { .. } => Outcome::Failed,
+        DeliveryError::Admission(error) | DeliveryError::Conflict(error)
+            if error.is_permanent() =>
+        {
+            Outcome::Permanent
+        }
+        DeliveryError::RoomNotJoined(_)
+        | DeliveryError::MissingClientRequestId
+        | DeliveryError::MixedImageBatch => Outcome::Permanent,
+        _ => Outcome::Unknown,
     }
 }
 
@@ -136,11 +165,19 @@ impl<T: ReplyTransport> Replies<T> {
     }
 
     pub async fn send_command(&self, command: &ReplyCommand) -> Result<(), ReplyError> {
-        confirmed(
+        let attempt = ReplyAttempt::start();
+        let result = confirmed(
             self.sender
                 .send_text(&TextReply::plain(command), None)
                 .await,
-        )
+        );
+        attempt.finish(
+            result
+                .as_ref()
+                .err()
+                .map_or(Outcome::Success, ReplyError::outcome),
+        );
+        result
     }
 
     pub async fn send_markdown(
@@ -161,8 +198,18 @@ impl<T: ReplyTransport> Replies<T> {
             open_chat,
             plaintext: !open_chat,
         };
-        let reply = TextReply::render_markdown(&command).map_err(ReplyError::TooLarge)?;
-        confirmed(self.sender.send_text(&reply, None).await)
+        let attempt = ReplyAttempt::start();
+        let result = match TextReply::render_markdown(&command) {
+            Ok(reply) => confirmed(self.sender.send_text(&reply, None).await),
+            Err(error) => Err(ReplyError::TooLarge(error)),
+        };
+        attempt.finish(
+            result
+                .as_ref()
+                .err()
+                .map_or(Outcome::Success, ReplyError::outcome),
+        );
+        result
     }
 
     pub async fn send_markdown_with_policy(

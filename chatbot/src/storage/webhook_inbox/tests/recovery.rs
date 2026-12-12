@@ -194,3 +194,76 @@ async fn stale_sweep_completes_only_old_pending_rows() {
     assert_eq!(fixture.row("live").await.status, "processing");
     fixture.close().await;
 }
+
+#[tokio::test]
+async fn emoticon_receipts_preserve_prepared_delivered_unknown_and_permanent_results() {
+    let fixture = Fixture::open().await;
+    admit_emoticon_receipts(&fixture).await;
+    assert_eq!(fixture.claim(10).await.items.len(), 4);
+    for id in ["selected", "sent", "uncertain", "rejected"] {
+        expire(&fixture, id).await;
+    }
+    let result = recover(&fixture, 5, 10).await;
+    assert_eq!(
+        result,
+        RecoveryResult {
+            retried: 1,
+            completed: 1,
+            dead: 2,
+            unknown: 1,
+            stale: 0
+        }
+    );
+    assert_eq!(fixture.row("selected").await.status, "pending");
+    assert_eq!(fixture.row("sent").await.status, "completed");
+    assert_eq!(
+        fixture.row("uncertain").await,
+        Row::terminal(
+            "manual_review",
+            Some("outcome_unknown"),
+            1,
+            "outcome_unknown"
+        )
+    );
+    assert_eq!(
+        fixture.row("rejected").await,
+        Row::terminal("manual_review", Some("permanent"), 1, "permanent")
+    );
+    fixture.close().await;
+}
+
+async fn admit_emoticon_receipts(fixture: &Fixture) {
+    for (id, state) in [
+        ("selected", "prepared"),
+        ("sent", "handoff_completed"),
+        ("uncertain", "outcome_unknown"),
+        ("rejected", "failed"),
+    ] {
+        fixture.admit_in(id, id).await;
+        fixture.exec("INSERT INTO emoticon_command_replies (canonical_message_id, room_id, user_id, pack_name, pack_revision, item_key, content_sha256, client_request_id, content_type, data, state, created_at) VALUES (?1, 'room', 'user', 'packcon', 1, 'key', zeroblob(32), 'client-request', 'image/png', iif(?2 = 'prepared', x'01', x''), ?2, 0)", vec![message_id(id), Value::Text(state.into())]).await;
+    }
+}
+
+#[tokio::test]
+async fn deleting_an_inbox_row_only_releases_its_own_emoticon_receipt() {
+    let fixture = Fixture::open().await;
+    admit_emoticon_receipts(&fixture).await;
+    let remaining = "SELECT count(*) FROM emoticon_command_replies";
+    assert_eq!(fixture.count(remaining).await, 4);
+    fixture
+        .exec(
+            "DELETE FROM iris_webhook_inbox WHERE scope = 'chatbotrs' AND message_id = ?1",
+            vec![message_id("sent")],
+        )
+        .await;
+    assert_eq!(fixture.count(remaining).await, 3);
+    assert_eq!(
+        fixture
+            .count(
+                "SELECT count(*) FROM emoticon_command_replies WHERE state = 'handoff_completed'"
+            )
+            .await,
+        0
+    );
+    fixture.close().await;
+}

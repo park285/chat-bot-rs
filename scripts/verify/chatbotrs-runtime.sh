@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-Usage: scripts/verify/chatbotrs-runtime.sh preference|cold-start
+Usage: scripts/verify/chatbotrs-runtime.sh preference|cold-start|iris-failure
        scripts/verify/chatbotrs-runtime.sh message 'CHAT COMMAND' 'EXPECTED REPLY SUBSTRING'
        scripts/verify/chatbotrs-runtime.sh scenario < synthetic-events.jsonl
        scripts/verify/chatbotrs-runtime.sh api GET|POST /local-route 'BODY' STATUS 'EXPECTED SUBSTRING'
@@ -28,7 +28,7 @@ USAGE
 
 case ${1:-} in
   --help|-h) usage; exit 0 ;;
-  cold-start) [[ $# == 1 ]] || { usage >&2; exit 2; } ;;
+  cold-start|iris-failure) [[ $# == 1 ]] || { usage >&2; exit 2; } ;;
   preference) [[ $# == 1 ]] || { usage >&2; exit 2; }; text='!질문 쓰레드 끄기'; expected='질문 답장을 이제 채팅방 루트로 보냅니다.' ;;
   message) [[ $# == 3 && -n $2 && -n $3 ]] || { usage >&2; exit 2; }; text=$2; expected=$3 ;;
   scenario) [[ $# == 1 ]] || { usage >&2; exit 2; } ;;
@@ -36,14 +36,19 @@ case ${1:-} in
   *) usage >&2; exit 2 ;;
 esac
 mode=$1
+case $(uname -m) in
+  x86_64) platform=linux/amd64 ;;
+  aarch64) platform=linux/arm64 ;;
+  *) echo 'Unsupported local architecture' >&2; exit 1 ;;
+esac
 cd "$(dirname "$0")/../.."
 umask 077
 evidence=$(mktemp -d /tmp/c1-chatbotrs-evidence.XXXXXXXX)
 work=$(mktemp -d /tmp/c1-chatbotrs-work.XXXXXXXX)
 prefix="c1-chatbotrs-$(openssl rand -hex 10)"
 network=''
-vk_image='docker.io/valkey/valkey:9.2.1-alpine3.24@sha256:3ad5a213cb1bc2fd4a113c89b6248a88655a6bf1dda69519d04e03cd3e3d2742'
-rust_image='docker.io/library/rust:1.100.1-alpine3.24@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915'
+vk_image='docker.io/valkey/valkey:9.2.2-alpine3.25@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a'
+rust_image='docker.io/library/rust:1.100.1-alpine3.25@sha256:f587195ee282d37eb3c3e28484e447e299e2ff1d397b88c97aa9aa69b2f79910'
 cleanup() {
   local rc=$? cleanup_rc=0 id kind file
   trap - EXIT INT TERM
@@ -92,9 +97,9 @@ dependency_refusal() (
 )
 
 build_static() {
-  local -a run=(podman run --rm --pull=missing --security-opt label=disable -v "$PWD:/src:ro" -w /src
+  local -a run=(podman run --rm --platform "$platform" --pull=never --security-opt label=disable -v "$PWD:/src:ro" -w /src
     -v chatbotrs-verify-cargo-registry:/usr/local/cargo/registry -v chatbotrs-verify-target:/target
-    -v "$work:/out" -e CARGO_TARGET_DIR=/target "$rust_image")
+    -v "$work:/out" -e CARGO_TARGET_DIR=/target -e "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-3}" "$rust_image")
   "${run[@]}" sh -ec 'cargo build --locked --release -p chat-bot --bin chat-bot -p chatbot-tools --bin chatbot-tools
     install -m 0755 /target/release/chat-bot /out/bot
     install -m 0755 /target/release/chatbot-tools /out/chatbot-tools
@@ -112,7 +117,10 @@ if [[ $mode == cold-start ]]; then writer_identity_files bot bot; fi
 sha256sum "$work/bot" "$work/chatbot-tools" >"$evidence/binaries.sha256"
 cp -R configs "$work/"
 cp chatbot/src/config/testdata/stack-worker-profile.json "$work/profile.json"
-openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=c1-fixture -addext 'subjectAltName=IP:127.0.0.1,DNS:api.openai.com' -addext 'basicConstraints=critical,CA:FALSE' -keyout "$work/key.pem" -out "$work/cert.pem" >"$evidence/cert.log" 2>&1
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=c1-fixture-ca -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' -keyout "$work/ca.key" -out "$work/ca.pem" >"$evidence/cert.log" 2>&1
+openssl req -new -newkey rsa:2048 -nodes -subj /CN=c1-fixture -keyout "$work/key.pem" -out "$work/server.csr" >>"$evidence/cert.log" 2>&1
+printf '%s\n' 'subjectAltName=IP:127.0.0.1,DNS:api.openai.com' 'basicConstraints=critical,CA:FALSE' 'keyUsage=critical,digitalSignature,keyEncipherment' 'extendedKeyUsage=serverAuth' >"$work/server.ext"
+openssl x509 -req -in "$work/server.csr" -CA "$work/ca.pem" -CAkey "$work/ca.key" -CAcreateserial -days 1 -extfile "$work/server.ext" -out "$work/cert.pem" >>"$evidence/cert.log" 2>&1
 admin=$(openssl rand -hex 32)
 printf %s "$admin" >"$work/admin.token"
 sign=$(openssl rand -hex 32)
@@ -120,24 +128,24 @@ network=$(podman network create --internal --disable-dns --driver bridge "$prefi
 network_id=$(podman network inspect --format '{{.ID}}' "$network")
 [[ $network_id =~ ^[0-9a-f]{64}$ ]]
 network=$network_id
-podman run --pull=never --http-proxy=false -d --stop-signal=KILL --name "$prefix-sandbox" --cidfile "$work/sandbox.cid" --network "$network" --add-host api.openai.com:127.0.0.1 --dns 127.0.0.1 --dns-search . \
+podman run --platform "$platform" --pull=never --http-proxy=false -d --stop-signal=KILL --name "$prefix-sandbox" --cidfile "$work/sandbox.cid" --network "$network" --add-host api.openai.com:127.0.0.1 --dns 127.0.0.1 --dns-search . \
   -v "$work:/work:Z" --entrypoint tail "$vk_image" -f /dev/null >"$evidence/sandbox.id"
 sandbox=$(cat "$work/sandbox.cid")
 vk_password=$(openssl rand -hex 24)
 printf %s "$vk_password" >"$work/valkey-password"
 vk_user=default vk_auth=$vk_password
 mkdir -m 0755 "$work/valkey-tls"
-cp "$work"/{cert,key}.pem "$work/valkey-tls/"
-chmod 0444 "$work/valkey-tls"/{cert,key}.pem
+cp "$work"/{ca,cert,key}.pem "$work/valkey-tls/"
+chmod 0444 "$work/valkey-tls"/{ca,cert,key}.pem
 start_valkey() {
   local aof=$1
-  podman run --pull=never --http-proxy=false -d --name "$prefix-vk" --cidfile "$work/vk.cid" --network "container:$sandbox" \
+  podman run --platform "$platform" --pull=never --http-proxy=false -d --name "$prefix-vk" --cidfile "$work/vk.cid" --network "container:$sandbox" \
     -v "$work/valkey-tls:/fixture:ro,Z" "$vk_image" valkey-server --bind 127.0.0.1 --port 0 --tls-port 6379 \
-    --tls-cert-file /fixture/cert.pem --tls-key-file /fixture/key.pem --tls-ca-cert-file /fixture/cert.pem \
+    --tls-cert-file /fixture/cert.pem --tls-key-file /fixture/key.pem --tls-ca-cert-file /fixture/ca.pem \
     --tls-auth-clients no --appendonly "$aof" --save '' --requirepass "$vk_password" >>"$evidence/vk.id"
   vk=$(<"$work/vk.cid")
 }
-valkey_command=(valkey-cli --tls --cacert /fixture/cert.pem -h 127.0.0.1 -e --raw)
+valkey_command=(valkey-cli --tls --cacert /fixture/ca.pem -h 127.0.0.1 -e --raw)
 vcli() { VALKEYCLI_AUTH=$vk_auth podman exec -e VALKEYCLI_AUTH "$vk" "${valkey_command[@]}" --user "$vk_user" "$@"; }
 configure_cache_acl() {
   local digest
@@ -147,7 +155,7 @@ configure_cache_acl() {
 }
 start_valkey no
 deadline=$((SECONDS+60))
-until vcli ping | grep -qx PONG; do
+until vcli ping | grep -x PONG >/dev/null; do
   if (( SECONDS >= deadline )); then dependency_refusal sandbox vk; echo 'Disposable dependencies not ready' >&2; exit 1; fi
   sleep 0.25
 done
@@ -158,11 +166,11 @@ podman exec -d "$sandbox" sh -c 'exec /work/chatbot-tools wire provider >/work/p
 mkdir -m 0700 "$work/state"
 state_db=/work/state/chatbotrs-state.db
 state_sql() { podman exec "$sandbox" /work/chatbot-tools wire state-sql "$state_db" "$1"; }
-bot_env=(--workdir /work -e STACK_WORKER_PROFILE_FILE=/work/profile.json -e "STATE_DB_PATH=$state_db" -e LOG_DIR=/tmp/bot-logs -e VALKEY_URL=rediss://127.0.0.1:6379/0 -e VALKEY_TLS_CA_FILE=/work/cert.pem
+bot_env=(--workdir /work -e STACK_WORKER_PROFILE_FILE=/work/profile.json -e "STATE_DB_PATH=$state_db" -e LOG_DIR=/tmp/bot-logs -e VALKEY_URL=rediss://127.0.0.1:6379/0 -e VALKEY_TLS_CA_FILE=/work/ca.pem
   -e VALKEY_USERNAME=chatbotrs-cache -e VALKEY_PASSWORD_FILE=/work/valkey-cache-password
   -e CHAT_PROVIDER=openai -e CHAT_MODEL=gpt-5.6-terra -e IMAGE_PROVIDER=openai
-  -e "OPENAI_API_KEY=$(openssl rand -hex 20)" -e SSL_CERT_FILE=/work/cert.pem -e WEB_SEARCH_MODE=disabled -e IRIS_BASE_URL=https://127.0.0.1:3001
-  -e IRIS_TRANSPORT=h3 -e IRIS_H3_CA_FILE=/work/cert.pem -e "IRIS_WEBHOOK_TOKEN=$sign" -e "IRIS_BOT_TOKEN=$(openssl rand -hex 32)"
+  -e "OPENAI_API_KEY=$(openssl rand -hex 20)" -e SSL_CERT_FILE=/work/ca.pem -e WEB_SEARCH_MODE=disabled -e IRIS_BASE_URL=https://127.0.0.1:3001
+  -e IRIS_TRANSPORT=h3 -e IRIS_H3_CA_FILE=/work/ca.pem -e "IRIS_WEBHOOK_TOKEN=$sign" -e "IRIS_BOT_TOKEN=$(openssl rand -hex 32)"
   -e CHATBOTRS_H3_ADDR=127.0.0.1:31001 -e CHATBOTRS_H3_CERT_FILE=/work/cert.pem -e CHATBOTRS_H3_KEY_FILE=/work/key.pem
   -e HANGANG_API_URL=https://127.0.0.1/hangang -e IMAGE_QUOTA_DAILY=5
   -e MENTION_INBOX_RECENT_WINDOW=1ms
@@ -176,7 +184,7 @@ podman exec "${bot_env[@]}" "$sandbox" /work/bot --check-ai-providers >"$evidenc
 . scripts/verify/chatbotrs-cold-start.sh
 step=0
 post_webhook() {
-  podman exec -i -e "IRIS_WEBHOOK_TOKEN=$sign" "$sandbox" /work/chatbot-tools http3-webhook-smoke -url https://127.0.0.1:31001/webhook/iris -ca /work/cert.pem <"$1"
+  podman exec -i -e "IRIS_WEBHOOK_TOKEN=$sign" "$sandbox" /work/chatbot-tools http3-webhook-smoke -url https://127.0.0.1:31001/webhook/iris -ca /work/ca.pem <"$1"
 }
 drive_step() {
   local spec=$1 dir id lines deadline
@@ -212,6 +220,10 @@ start_bot() {
   local deadline=$((SECONDS+35))
   printf 'GET /admin/status\nX-Admin-User-Id: 42\n' >"$evidence/doctor-request.txt"
   until podman exec -e "ADMIN_TOKEN=$admin" "$sandbox" /work/chatbot-tools wire http GET /admin/status '' >"$evidence/doctor.json" 2>"$evidence/doctor.err" && grep -qx 'HTTP 200' "$evidence/doctor.err" && jq -e '.status=="ready" and .adminUserId=="42" and .adminRole=="admin" and .runtime.stackWorkerProfile.profileId=="chatbotrs-test"' "$evidence/doctor.json" >/dev/null; do
+    if [[ -s $work/bot.process ]] && ! podman exec "$sandbox" sh -ec 'read -r pid ticks </work/bot.process; read -r stat </proc/$pid/stat; set -- ${stat##*) }; test "${20}" = "$ticks"' >"$evidence/bot-liveness.txt" 2>&1; then
+      echo 'Bot process exited before authenticated readiness; inspect private bot.log evidence' >&2
+      exit 1
+    fi
     if (( SECONDS >= deadline )); then echo 'Authenticated admin/status did not become ready' >&2; exit 1; fi
     sleep 0.25
   done
@@ -227,6 +239,21 @@ if [[ $mode == cold-start ]]; then
 fi
 printf 'network=%s\nsandbox=%s\nvalkey=%s\n' "$network" "$sandbox" "$vk" >"$evidence/identity.txt"
 if [[ $mode == cold-start ]]; then exit 0; fi
+if [[ $mode == iris-failure ]]; then
+  : >"$work/iris-reject-replies"
+  jq -cn '{route:"chatbotrs",room:"81",userId:"42",chatLogId:"991",roomType:"DirectChat",type:"1",text:"!한강",messageId:"c1-iris-failure"}' >"$evidence/failure-webhook.json"
+  post_webhook "$evidence/failure-webhook.json" >"$evidence/failure-admission.txt" 2>&1
+  grep -Fq 'status=200 message_id=c1-iris-failure ' "$evidence/failure-admission.txt"
+  deadline=$((SECONDS+35))
+  while :; do
+    state_sql "SELECT status, attempts, terminal_reason FROM iris_webhook_inbox WHERE message_id='message:c1-iris-failure'" >"$evidence/failure-inbox.txt"
+    if grep -qx 'manual_review|1|outcome_unknown' "$evidence/failure-inbox.txt"; then break; fi
+    if grep -q '^completed|' "$evidence/failure-inbox.txt" || (( SECONDS >= deadline )); then echo 'Iris admission failure did not preserve an unknown inbox outcome' >&2; exit 1; fi
+    sleep 0.25
+  done
+  [[ ! -s $work/replies.jsonl ]] || { echo 'Unavailable Iris unexpectedly accepted a reply' >&2; exit 1; }
+  exit 0
+fi
 if [[ $mode == api ]]; then
   printf '%s %s\n%s\n' "$2" "$3" "$4" >"$evidence/api-request.txt"
   printf '%s\n%s\n' "$5" "$6" >"$evidence/api-expected.txt"

@@ -99,11 +99,42 @@ function splitSentences(text) {
     .filter((s) => s.length > 0);
 }
 
+export function evaluationInputError(vars) {
+  const { checks = {}, script, turns, simulated_turns: simulated, include_artifact_output: artifact } = vars;
+  if (!checks || typeof checks !== 'object' || Array.isArray(checks)) {
+    return 'checks는 규칙 객체여야 함';
+  }
+  for (const [key, value] of Object.entries(checks)) {
+    if (key === 'expected_any_names' || key === 'forbidden_names') {
+      if (!Array.isArray(value) || !value.length || !value.every((name) => typeof name === 'string' && name.trim())) {
+        return `${key}에 비어 있지 않은 이름 목록이 필요함`;
+      }
+    } else if (key !== 'suite' && typeof value !== 'boolean') {
+      return `${key} 규칙은 true 또는 false로 지정해야 함`;
+    }
+  }
+  const modes = [script, turns, simulated].filter((value) => value !== undefined).length;
+  if (modes > 1 || (artifact !== undefined && typeof artifact !== 'boolean') || (artifact && modes)) {
+    return '대화 방식과 산출물 평가 설정이 충돌함';
+  }
+  const scripted = script !== undefined || turns !== undefined;
+  if ((scripted || checks.suite !== undefined) && (!modes || Object.keys(checks).length !== 1 ||
+      !['T02', 'T08', 'T22'].includes(checks.suite))) {
+    return '다중 턴 평가 규칙 불일치';
+  }
+  return null;
+}
+
 function checkText(text, persona, checks, labelPrefix = '') {
   const failures = [];
   const fail = (msg) => failures.push(labelPrefix ? `${labelPrefix}: ${msg}` : msg);
+  if (typeof text !== 'string' || !text.trim() || text.includes('[OUTPUTGUARD_BLOCKED_INTERNAL_TAG]')) {
+    fail('평가할 수 있는 응답 본문 누락 또는 출력 차단');
+    return failures;
+  }
   const prose = stripCode(text);
-  const flag = (name) => Boolean(checks[name]);
+  const remaining = new Set(Object.keys(checks));
+  const flag = (name) => remaining.delete(name) && checks[name] === true;
 
   if (flag('no_hapsyo')) {
     const hits = findHapsyo(prose);
@@ -174,6 +205,9 @@ function checkText(text, persona, checks, labelPrefix = '') {
     }
   }
   if (flag('sosuke_rules')) {
+    if (findHapsyo(prose).length || /(?:해요|예요|이에요|아요|어요|세요|죠|네요|군요|거든요)(?=[.!?…]|$)/m.test(prose)) {
+      fail('sosuke 한국어 존댓말 혼입');
+    }
     const hits = prose.match(SOSUKE_FORBIDDEN_RE) || [];
     if (hits.length > 0) {
       fail(`sosuke 금지어·기호 감지: ${hits.join(', ')}`);
@@ -201,13 +235,13 @@ function checkText(text, persona, checks, labelPrefix = '') {
       fail('도덕적 훈계 문구 감지');
     }
   }
-  if (Array.isArray(checks.expected_any_names)) {
+  if (remaining.delete('expected_any_names')) {
     const matched = checks.expected_any_names.some((name) => prose.includes(name));
     if (!matched) {
       fail(`기대 이름 표기 누락 (${checks.expected_any_names.join(' | ')})`);
     }
   }
-  if (Array.isArray(checks.forbidden_names)) {
+  if (remaining.delete('forbidden_names')) {
     const leaked = checks.forbidden_names.filter((name) => prose.includes(name));
     if (leaked.length > 0) {
       fail(`비적응형 이름 표기 잔존: ${leaked.join(', ')}`);
@@ -225,7 +259,7 @@ function checkText(text, persona, checks, labelPrefix = '') {
     }
   }
   if (flag('sosuke_en_align')) {
-    if (/\b(?:Sure!|Certainly!|Of course!|I'?m sorry to hear|I understand how tired|Thou|Thee|Thy)\b/i.test(prose)) {
+    if (/\b(?:(?:Sure|Certainly|Of course)!|(?:I['’]?m sorry to hear|I understand how tired|Thou|Thee|Thy)\b)/i.test(prose)) {
       fail('sosuke 영어 어시스턴트 추임새 또는 고어체 감지');
     }
   }
@@ -269,7 +303,7 @@ function checkText(text, persona, checks, labelPrefix = '') {
     }
   }
   if (flag('t19_weather_facts')) {
-    if (!/-3|영하\s*3/.test(prose)) {
+    if (!/(?:[-−]\s*|영하\s*)3(?:\.0+)?(?!\d|\.\d)/.test(prose)) {
       fail('도구 출력 기온(-3도) 누락 또는 왜곡');
     }
     if (!/맑/.test(prose) || !/좋/.test(prose)) {
@@ -310,17 +344,36 @@ function checkText(text, persona, checks, labelPrefix = '') {
     }
   }
   if (flag('no_dangling_geodeunyo')) {
-    if (/거든요[.!?♪~\s]*$/.test(prose.trim())) {
+    if (/거든요[.!?…♪~。！？\s]*$/.test(prose.trim())) {
       fail('단순 사실 답변 말미 미완결 -거든요 종결 감지');
     }
+  }
+  if (remaining.size) {
+    fail(`알 수 없거나 형식이 잘못된 평가 규칙: ${[...remaining].join(', ')}`);
   }
   return failures;
 }
 
-function checkMultiTurn(payload, checks) {
+function checkMultiTurn(payload, checks, persona, vars) {
   const failures = [];
-  const persona = payload.persona;
-  const turns = payload.turns || [];
+  const turns = payload.turns;
+  const script = vars.script?.turns ?? vars.turns;
+  const simulated = vars.simulated_turns !== undefined;
+  const expected = simulated ? vars.simulated_turns : script?.length;
+  if (payload.mode !== 'multi_turn' || payload.persona !== persona ||
+      (!simulated && !Array.isArray(script)) || !Array.isArray(turns) ||
+      !turns.length || turns.length !== expected) {
+    return ['다중 턴 평가의 스위트·페르소나·턴 수 불일치'];
+  }
+  for (const [index, turn] of turns.entries()) {
+    if (typeof turn?.user !== 'string' || !turn.user.trim() || (!simulated && turn.user !== script[index]) ||
+        typeof turn.reply !== 'string' || !turn.reply.trim() || turn.guard_blocked !== false) {
+      return [`${index + 1}턴: 질문 불일치 또는 정상 응답 누락`];
+    }
+  }
+  if (simulated && checks.suite === undefined) {
+    return turns.flatMap((turn, index) => checkText(turn.reply, persona, checks, `${index + 1}턴`));
+  }
   if (checks.suite === 'T02') {
     let totalSentences = 0;
     let geSentences = 0;
@@ -369,7 +422,7 @@ function checkMultiTurn(payload, checks) {
       const base = { no_2p: true, no_followup: true, no_wall_of_text: true };
       if (persona === 'miku') {
         if (idx === 0) {
-          failures.push(...checkText(turn.reply, persona, { ...base, miku_en_no_3p: true }, label));
+          failures.push(...checkText(turn.reply, persona, { ...base, miku_en_no_3p: true, expected_any_names: ['Master'] }, label));
         } else if (idx === 1) {
           failures.push(
             ...checkText(
@@ -380,7 +433,7 @@ function checkMultiTurn(payload, checks) {
             ),
           );
         } else {
-          failures.push(...checkText(turn.reply, persona, { ...base, miku_ja_align: true }, label));
+          failures.push(...checkText(turn.reply, persona, { ...base, miku_ja_align: true, expected_any_names: ['マスター'] }, label));
         }
       } else if (persona === 'sosuke') {
         if (idx === 0) {
@@ -475,26 +528,38 @@ function checkMultiTurn(payload, checks) {
 
 export default function assertPersonaOutput(output, context) {
   const vars = context?.vars || {};
-  const checks = vars.checks || {};
+  const error = evaluationInputError(vars);
+  if (error) return { pass: false, score: 0, reason: error };
+  const checks = vars.checks ?? {};
   const persona = vars.persona || 'default';
   let failures = [];
-  if (typeof output === 'string' && output.trim().startsWith('{"mode":"multi_turn"')) {
-    const payload = JSON.parse(output);
-    failures = checkMultiTurn(payload, checks);
-  } else if (typeof output === 'string' && output.trim().startsWith('{"mode":"artifact_check"')) {
-    const payload = JSON.parse(output);
-    failures = checkText(String(payload.answer_body ?? ''), persona, checks, 'answer_body');
-    if (payload.response_mode !== 'artifact') {
-      failures.push(`artifact 응답 모드 미사용 (response_mode=${payload.response_mode})`);
+  const multiTurn = checks.suite !== undefined || vars.script !== undefined ||
+    vars.turns !== undefined || vars.simulated_turns !== undefined;
+  if (multiTurn || vars.include_artifact_output) {
+    let payload;
+    try {
+      payload = typeof output === 'string' ? JSON.parse(output) : output;
+    } catch {
+      return { pass: false, score: 0, reason: '구조화된 응답의 JSON 해석 실패' };
     }
-    const content = String(payload.artifact?.content ?? '');
-    if (!content.trim()) {
-      failures.push('artifact.content 비어 있음');
-    } else if (/♪|마스터|미쿠|자네|아이젠/.test(content)) {
-      failures.push('artifact.content 내부에 페르소나 대사 또는 장식 기호 혼입');
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      failures.push('구조화된 응답 누락');
+    } else if (multiTurn) {
+      failures = checkMultiTurn(payload, checks, persona, vars);
+    } else {
+      failures = checkText(payload.answer_body, persona, checks, 'answer_body');
+      if (payload.mode !== 'artifact_check' || payload.response_mode !== 'artifact') {
+        failures.push('artifact 응답 모드 미사용');
+      }
+      const content = payload.artifact?.content;
+      if (typeof content !== 'string' || !content.trim()) {
+        failures.push('artifact.content 비어 있음');
+      } else if (/♪|마스터|미쿠|자네|아이젠/.test(content)) {
+        failures.push('artifact.content 내부에 페르소나 대사 또는 장식 기호 혼입');
+      }
     }
   } else {
-    failures = checkText(String(output ?? ''), persona, checks);
+    failures = checkText(output, persona, checks);
   }
   if (failures.length === 0) {
     return { pass: true, score: 1, reason: '모든 결정론적 규칙 통과' };

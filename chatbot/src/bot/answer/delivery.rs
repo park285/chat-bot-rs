@@ -4,11 +4,12 @@ use super::deliverylatency::Tracker;
 use super::finalize::{Finalizer, Target, Turn, stored_usage};
 use super::memory::Memory;
 use super::{Controller, Outgoing, Question, Runtime};
-use crate::bot::irisreply::DeliveryOutcome;
+use crate::bot::irisreply::{DeliveryOutcome, QUESTION_REPLY};
 use crate::bot::parse::CommandKind;
 use crate::bot::persona::PersonaId;
 use crate::bot::types::MessageContext;
 use crate::bot::usage::{ReplyState, StoredReply};
+use crate::platform::digest::log_ref;
 use crate::platform::observability::answermetrics::DeliveryPhase;
 
 pub const fn should_mention(kind: CommandKind, answer: bool) -> bool {
@@ -16,6 +17,7 @@ pub const fn should_mention(kind: CommandKind, answer: bool) -> bool {
 }
 
 impl<R: Runtime, M: Memory> Controller<R, M> {
+    #[tracing::instrument(skip_all, fields(question_ref = %log_ref(stored.reply.canonical_message_id.trim())))]
     pub async fn resume(&self, question: Question<'_>, stored: &StoredReply) {
         self.deliver(question, stored, None).await;
     }
@@ -32,6 +34,18 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
         stored: &StoredReply,
         latency: Option<&Tracker>,
     ) {
+        stage!(
+            info,
+            question.context,
+            question.kind,
+            "reply_ready",
+            reply_state = stored.state.as_str(),
+            billable_tokens = stored
+                .reply
+                .content
+                .answer()
+                .and_then(|answer| answer.tokens.billable())
+        );
         if self.ready(question, stored, latency).await {
             self.complete(question, stored).await;
         }
@@ -55,22 +69,29 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
                 false
             }
             ReplyState::Staged => {
-                self.confirm(question, stored, latency).await
-                    && self.mark(question.context, latency).await
+                self.confirm(question, stored, latency).await && self.mark(question, latency).await
             }
-            ReplyState::Delivered => true,
+            ReplyState::Delivered => {
+                stage!(info, question.context, question.kind, "reply_resumed");
+                true
+            }
         }
     }
 
     async fn complete(&self, question: Question<'_>, stored: &StoredReply) {
         let context = question.context;
-        stage!(info, context, question.kind, "reply_sent");
-        if !self.finalize_reply(context, question.prompt, stored).await
-            || !self.runtime.clear_reply(context).await
+        if !self.finalize_reply(question, stored).await || !self.runtime.clear_reply(context).await
         {
+            stage!(
+                warn,
+                context,
+                question.kind,
+                "reply_finalization_unconfirmed"
+            );
             self.runtime.report_usage_failure(context).await;
             return;
         }
+        stage!(info, context, question.kind, "reply_finalized");
         self.cleanup(context, stored).await;
     }
 
@@ -91,8 +112,20 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
             mention,
             latency,
         };
-        match self.runtime.send_answer(context, outgoing).await {
-            Some(DeliveryOutcome::Fresh | DeliveryOutcome::Duplicate) => true,
+        let outcome = QUESTION_REPLY
+            .scope((), self.runtime.send_answer(context, outgoing))
+            .await;
+        match outcome {
+            Some(outcome @ (DeliveryOutcome::Fresh | DeliveryOutcome::Duplicate)) => {
+                stage!(
+                    info,
+                    context,
+                    question.kind,
+                    "iris_confirmed",
+                    delivery_outcome = outcome.as_str()
+                );
+                true
+            }
             Some(DeliveryOutcome::Conflict) => {
                 self.runtime.report_delivery_conflict(context).await;
                 false
@@ -104,7 +137,8 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
         }
     }
 
-    async fn mark(&self, context: &MessageContext, latency: Option<&Tracker>) -> bool {
+    async fn mark(&self, question: Question<'_>, latency: Option<&Tracker>) -> bool {
+        let context = question.context;
         let started = Instant::now();
         let marked = self.runtime.mark_reply_delivered(context).await;
         if let Some(latency) = latency {
@@ -113,18 +147,17 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
                 latency.finish();
             }
         }
-        if !marked {
+        if marked {
+            stage!(info, context, question.kind, "reply_sent");
+        } else {
+            stage!(warn, context, question.kind, "delivery_record_unconfirmed");
             self.runtime.report_usage_failure(context).await;
         }
         marked
     }
 
-    async fn finalize_reply(
-        &self,
-        context: &MessageContext,
-        prompt: &str,
-        stored: &StoredReply,
-    ) -> bool {
+    async fn finalize_reply(&self, question: Question<'_>, stored: &StoredReply) -> bool {
+        let context = question.context;
         let Some(answer) = stored.reply.content.answer() else {
             return true;
         };
@@ -138,15 +171,20 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
                 .config_key()
         };
         let turn = Turn {
-            prompt,
+            prompt: question.prompt,
             answer: &answer.storage_text,
             usage: stored_usage(answer.tokens),
             model: &answer.model,
             persona: Some(persona),
         };
-        self.finalizer()
+        let applied = self
+            .finalizer()
             .finalize(Target::of_reply(stored), turn)
-            .await
+            .await;
+        if applied {
+            stage!(info, context, question.kind, "session_applied");
+        }
+        applied
     }
 
     async fn cleanup(&self, context: &MessageContext, stored: &StoredReply) {

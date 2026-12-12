@@ -95,7 +95,11 @@ fn target_context(target: &Target) -> MessageContext {
 
 fn target_error(error: sessioncmd::Error) -> TargetError {
     match error {
-        sessioncmd::Error::TargetBusy(_) => TargetError::Busy,
+        sessioncmd::Error::TargetBusy(_)
+        | sessioncmd::Error::Session(crate::session::SessionError::RepliesPending) => {
+            TargetError::Busy
+        }
+        sessioncmd::Error::Audit(error) => TargetError::Audit(Box::new(error)),
         other => TargetError::Failed(Box::new(other)),
     }
 }
@@ -117,9 +121,13 @@ impl<P: Ports> SessionTargets for Handle<P> {
             .map_err(|error| TargetError::Failed(Box::new(error)))
     }
 
-    async fn reset_session_target(&self, target: &Target) -> Result<(), TargetError> {
+    async fn reset_session_target(
+        &self,
+        target: &Target,
+        event: audit::Event,
+    ) -> Result<(), TargetError> {
         self.targets
-            .reset_target(&target_context(target))
+            .reset_target(&target_context(target), Some((self.audit.clone(), event)))
             .await
             .map_err(target_error)
     }
@@ -177,16 +185,10 @@ impl<P: Ports> Handle<P> {
         false
     }
 
-    pub async fn load_session(&self, session_id: &str) -> Option<Session> {
-        match self.memory.load(session_id).await {
-            Ok(session) => Some(session),
-            Err(error) => {
-                tracing::warn!(
-                    error = &error as &(dyn std::error::Error + 'static),
-                    "session_load_failed"
-                );
-                None
-            }
-        }
+    pub async fn load_session(
+        &self,
+        session_id: &str,
+    ) -> Result<Session, crate::session::StoreError> {
+        self.memory.load(session_id).await
     }
 }

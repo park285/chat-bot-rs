@@ -2,7 +2,6 @@ use std::future::{Future, ready};
 
 use crate::bot::irisreply::client_request_id;
 use crate::bot::persona::PersonaId;
-use crate::bot::service::commands::convert::{convert, convert_tip};
 use crate::bot::service::commands::hangang::{HangangReport, hangang};
 use crate::bot::service::commands::help::help_client_request_id;
 use crate::bot::service::commands::persona::{choice_list, display_name};
@@ -12,24 +11,7 @@ use crate::inbox::Outcome;
 use crate::integrations::tossinvest::Market;
 use crate::tests::support::logs::Logs;
 
-use super::{Transport, bodies, counter, meta, replies, sent};
-
-#[tokio::test]
-async fn convert_sends_markdown_and_usage_counts_as_usage_reply() {
-    let replies = replies(Transport::default());
-    assert!(convert(&replies, &meta(), "$x^2$").await);
-    assert!(convert_tip(&replies, &meta()).await);
-    let sent = sent(&replies);
-    assert_eq!(sent.len(), 2);
-    assert_eq!(
-        Some(sent[0].request_id.as_str()),
-        client_request_id(&meta(), "markdown", 0).as_deref()
-    );
-    assert_eq!(
-        counter(replies.metrics(), "chat_bot_bot_usage_replies_total"),
-        1
-    );
-}
+use super::{Transport, bodies, meta, replies};
 
 struct Report(Result<&'static str, &'static str>);
 
@@ -109,4 +91,140 @@ fn persona_names_and_help_identities_are_stable() {
         Some(help_client_request_id(&meta(), "status").as_str()),
         client_request_id(&meta(), "question-help-status", 0).as_deref()
     );
+}
+
+pub(super) fn not_sent() -> crate::bot::irisreply::TransportError {
+    use iris_client::{Error, ErrorKind};
+    crate::bot::irisreply::TransportError::from(Error::from_kind(ErrorKind::NotSent {
+        message: "connect refused".into(),
+        cause: Some(Box::new(Error::from_kind(ErrorKind::Retryable))),
+    }))
+}
+
+async fn hangang_pipeline(error: crate::bot::irisreply::TransportError) -> Outcome {
+    use crate::bot::service::scope::Attribution;
+    use crate::inbox::Processing;
+    let fixture = super::fixture::Fixture::start(super::fixture::Setup::default()).await;
+    fixture
+        .iris
+        .0
+        .transport
+        .script()
+        .responses
+        .extend(std::iter::repeat_n(Err(error), 7));
+    let processing = Processing::default();
+    Box::pin(
+        Attribution::Message(processing.clone()).scope(
+            fixture
+                .service
+                .handle_incoming(&processing, super::fixture::message("hangang", "!한강")),
+        ),
+    )
+    .await;
+    let outcome = processing.settled().await;
+    assert_eq!(fixture.requests().len(), 0);
+    fixture.close().await;
+    outcome
+}
+
+async fn hangang_job(
+    error: crate::bot::irisreply::TransportError,
+) -> crate::bot::service::command::Settlement {
+    use crate::bot::service::command::CommandStage;
+    use crate::bot::service::scope::Attribution;
+    let transport = Transport::default();
+    transport
+        .script()
+        .responses
+        .extend(std::iter::repeat_n(Err(error), 7));
+    let replies = replies(transport);
+    let stage = CommandStage::default();
+    Attribution::Job(stage.clone())
+        .scope(hangang(&replies, Some(&Report(Ok("수온 15도"))), &meta()))
+        .await;
+    stage.settle(crate::bot::types::JobOutcome::Success)
+}
+
+#[tokio::test]
+async fn hangang_delivery_failures_reach_the_processing_and_async_job_outcomes() {
+    use crate::bot::irisreply::{FailureClass, TransportError};
+    use crate::bot::service::command::Settlement;
+    for (error, expected) in [
+        (not_sent(), Outcome::Failed),
+        (
+            TransportError::new(
+                FailureClass {
+                    permanent: true,
+                    ..FailureClass::default()
+                },
+                "rejected",
+            ),
+            Outcome::Permanent,
+        ),
+        (
+            TransportError::new(FailureClass::default(), "response lost"),
+            Outcome::Unknown,
+        ),
+    ] {
+        assert_eq!(hangang_pipeline(error.clone()).await, expected);
+        assert_eq!(hangang_job(error).await, Settlement::Settled(expected));
+    }
+}
+
+#[test]
+fn accepted_status_failure_and_nonretryable_closed_admission_remain_unknown() {
+    use crate::bot::irisreply::{DeliveryError, ReplyKind, TransportError};
+    use crate::bot::service::reply::delivery_outcome;
+    assert_eq!(
+        delivery_outcome(&DeliveryError::StatusTimeout(ReplyKind::Message)),
+        Outcome::Unknown
+    );
+    assert_eq!(
+        delivery_outcome(&DeliveryError::Status(not_sent())),
+        Outcome::Unknown
+    );
+    let closed = iris_client::Error::from_kind(iris_client::ErrorKind::Closed { cause: None });
+    let closed_not_sent = iris_client::Error::from_kind(iris_client::ErrorKind::NotSent {
+        message: "closed".into(),
+        cause: Some(Box::new(closed)),
+    });
+    assert_eq!(
+        delivery_outcome(&DeliveryError::Admission(TransportError::from(
+            closed_not_sent
+        ))),
+        Outcome::Unknown
+    );
+}
+
+#[tokio::test]
+async fn duplicate_hangang_delivery_completes_and_an_interrupted_send_is_unknown() {
+    use crate::bot::service::scope::Attribution;
+    use crate::bot::types::PolicyReplier;
+    use crate::inbox::Processing;
+    let transport = Transport::default();
+    let mut accepted = iris_client::ReplyAcceptedResponse::default();
+    accepted.success = true;
+    accepted.delivery = "handoff_completed".into();
+    accepted.duplicate = Some(true);
+    transport.script().responses.push_back(Ok(accepted));
+    let replies = replies(transport);
+    let processing = Processing::default();
+    Attribution::Message(processing.clone())
+        .scope(hangang(&replies, Some(&Report(Ok("수온 15도"))), &meta()))
+        .await;
+    assert_eq!(processing.settled().await, Outcome::Success);
+    let replies = super::replies(Transport::hanging());
+    let processing = Processing::default();
+    let target = meta();
+    let send = Attribution::Message(processing.clone()).scope(replies.send_reply_with_policy(
+        &target,
+        "수온",
+        crate::bot::types::ReplyPolicy::new("send_failed"),
+    ));
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(1), send)
+            .await
+            .is_err()
+    );
+    assert_eq!(processing.settled().await, Outcome::Unknown);
 }

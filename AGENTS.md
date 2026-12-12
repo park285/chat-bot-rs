@@ -1,9 +1,20 @@
 # ChatBotRs
 
-- Read ../AGENTS.md in iris-stack. [README](README.md) owns architecture/admission; [memory boundary](docs/current/LONG_TERM_MEMORY_RETIREMENT.md) owns retirement/session scope. Read relevant sections before changing them. Claude additions stay in an untracked CLAUDE.md that imports `@AGENTS.md`; Claude Code reads a CLAUDE.md in place of AGENTS.md files, so without the import this file stops loading.
-- Webhooks require HMAC v3/canonical X-Iris-Message-Id and committed durable inbox before 200, else 503; preserve restart durability/room-thread ordering. Managed workers/finalizers drain within budgets before shared-client close; each async command/draw/summary has one finalizer. Keep /ready/runtime and chat_bot_worker_* signals.
-- Admission → Valkey context → guards → generation → durable reply staging → Iris. Thread images always use the Iris graft path. One writer: the SQLite state file lock (`STATE_DB_PATH` plus `.lock`); HA needs memoryv2/session redesign. PostgreSQL is retired; the SQLite state DB is the only durable store. Long-term memory stays retired; SQLite user_preferences owns thread reply and persona settings only.
-- No comments or doc comments (stack ban; machine directives only, enforced by `bash scripts/ci/verify-tools.sh scan`). Rust edition 2024 with the workspace clippy policy (`all` deny, `pedantic`/`nursery` warn, any warning fails); no `#[allow]`/`#[expect]`, no facades/wrappers.
-- `scripts/ci/rust-gate.sh` (fmt, clippy gate, workspace tests) and the full `scripts/ci/pre-push-gate.sh` (scan, formal, `chatbot-tools check-sql`, Rust gate, `cargo audit`/`cargo deny`) are the gates; review the diff for docs. Only `deploy/docker/Dockerfile` builds the deployed binaries (cargo-auditable plus the embedded `Cargo.lock` digest); the redeploy helper verifies both with `scripts/lib/chatbotrs-binary-provenance.py` before any host change.
-- Valkey tests execute against the disposable server `scripts/ci/rust-gate.sh` starts through scripts/ci/lib/ephemeral-valkey.sh; the pre-push gate rejects an inherited TEST_VALKEY_ADDR. ci.yml runs the secret-free Rust gate (`rust` job, aggregated by the required `fast-gate` check) on pull requests, pushes to main and manual dispatch; security.yml runs `pre-push-gate.sh --audit` on pushes to main, weekly and on manual dispatch.
-- Runtime/config/deploys use chatbotrs-ops; verify disposable local backing services first. Production secrets use stack-platform-ops and chatbotrs-ops runtime-configuration; local .env is dev-only. Preserve master/manifest/read-only mirror authority; bot-chatbotrs never consumes kimi.env.
+In iris-stack, read `../AGENTS.md` once from this root (`../../../AGENTS.md` in `.worktrees/<group>/<repo>`).
+
+## Verify
+
+- `chatbot/`, `configs/skills/` or root Cargo files → `RUST_GATE_PACKAGES=all bash scripts/ci/rust-gate.sh`. `chatbot-tools` depends on `chat-bot`. Use disposable Valkey from the gate. Never pass shared `TEST_VALKEY_ADDR`.
+- Tools/deploy scripts only → select `chatbot-tools`. SQL → `cargo run -q -p chatbot-tools --locked -- check-sql`. Keep PR [fast-gate](.github/workflows/ci.yml). Full local checks → `FULL_PRE_PUSH=true bash scripts/ci/pre-push-gate.sh`.
+- [Persona](eval/persona/run-eval.sh) → check Bash/JS syntax and grade synthetic replies offline. Use `plan` only if supported. Live calls need approval.
+- Fail warnings. No `#[allow]`, `#[expect]`, facades, wrappers or comments except machine directives. Keep Claude additions in untracked `CLAUDE.md` importing `@AGENTS.md`.
+
+## Code Review Rules
+
+- Require HMAC v3 and canonical `X-Iris-Message-Id`. Commit inbox admission before 200. Return 503 on persistence failure. Preserve restart durability and room/thread order.
+- [SQLite](README.md#sqlite-정본과-valkey-캐시) owns durable state and [session context](docs/current/LONG_TERM_MEMORY_RETIREMENT.md). Valkey suppresses duplicate notices. Keep one writer via `<STATE_DB_PATH>.lock`. HA needs session redesign. No long-term memory. Only thread replies and personas belong in `user_preferences`.
+- Preserve admission → context → guards → generation → durable staging → Iris. Thread images use Iris grafts. Drain workers and one finalizer per async command, draw or summary before closing clients. Keep `/ready/runtime` and `chat_bot_worker_*`.
+
+## Operations
+
+Use `chatbotrs-ops` for runtime/config/deploy and `stack-platform-ops` for secrets. Test disposable services first. Preserve master/manifest/read-only mirror authority. Local `.env` is dev-only. Never consume `kimi.env`. Deploy only [verified Dockerfile binaries](docs/RELEASE_VERSIONING.md#릴리즈-절차).

@@ -1,15 +1,18 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use tokio_util::bytes::Bytes;
-
-use crate::bot::emoticon::{Emoticons, Request, Response, SelectedImage};
-use crate::bot::irisreply::{ReplyTransport, image_reply_command};
+use crate::bot::emoticon::{Emoticons, Request, Response, SelectedImage, StoredDelivery};
+use crate::bot::irisreply::ReplyTransport;
 use crate::bot::parse::EmoticonCommand;
 use crate::bot::service::reply::Replies;
-use crate::bot::types::{MessageContext, PolicyReplier, ReplyPolicy};
+use crate::bot::service::reply::delivery_outcome;
+use crate::bot::service::scope::{Attribution, ReplyAttempt};
+use crate::bot::types::{ImageReplyCommand, MessageContext, PolicyReplier, ReplyPolicy};
+use crate::inbox::Outcome;
 use crate::platform::digest::log_ref;
 
+const SEND_UNKNOWN: &str =
+    "이모티콘 전송 결과를 확인하지 못했습니다. 중복 전송을 피하기 위해 다시 보내지 않습니다.";
 const SEND_FAILED: &str = "이모티콘을 전송하지 못했습니다. 잠시 후 다시 시도해주세요.";
 
 pub fn root_context(meta: &MessageContext) -> MessageContext {
@@ -36,6 +39,18 @@ where
     T: ReplyTransport + Send + Sync,
 {
     let meta = root_context(meta);
+    match emoticons.store().load_delivery(&meta).await {
+        Ok(Some(delivery)) => return deliver(replies, emoticons, &meta, delivery).await,
+        Ok(None) => {}
+        Err(error) => {
+            tracing::error!(
+                error = &error as &(dyn std::error::Error + 'static),
+                "load_emoticon_delivery_failed"
+            );
+            Attribution::report(Outcome::Unknown);
+            return false;
+        }
+    }
     let request = Request {
         pack: command.pack,
         query: command.query().to_owned(),
@@ -50,27 +65,119 @@ where
                 .send_reply_with_policy(&meta, &reply.text, policy(reply.failure_log))
                 .await
         }
-        Response::Image(image) => send_image(replies, &meta, &image).await,
+        Response::Image(image) => send_image(replies, emoticons, &meta, &image).await,
     }
 }
 
-async fn send_image<T>(replies: &Replies<T>, meta: &MessageContext, image: &SelectedImage) -> bool
+async fn send_image<T>(
+    replies: &Replies<T>,
+    emoticons: &Emoticons,
+    meta: &MessageContext,
+    image: &SelectedImage,
+) -> bool
 where
     T: ReplyTransport + Send + Sync,
 {
-    let data = Bytes::from_owner(Arc::clone(&image.data));
-    let command = image_reply_command(meta, data, image.content_type.to_owned());
-    let Err(error) = replies.sender().send_image(&command, None).await else {
+    match emoticons.store().prepare_delivery(meta, image).await {
+        Ok(delivery) => deliver(replies, emoticons, meta, delivery).await,
+        Err(error) => {
+            tracing::error!(
+                error = &error as &(dyn std::error::Error + 'static),
+                "prepare_emoticon_delivery_failed"
+            );
+            Attribution::report(Outcome::Unknown);
+            false
+        }
+    }
+}
+
+async fn deliver<T: ReplyTransport + Send + Sync>(
+    replies: &Replies<T>,
+    emoticons: &Emoticons,
+    meta: &MessageContext,
+    delivery: StoredDelivery,
+) -> bool {
+    let outcome = match delivery {
+        StoredDelivery::Prepared(command) => {
+            return send_prepared(replies, emoticons, meta, &command).await;
+        }
+        StoredDelivery::Delivered => Outcome::Success,
+        StoredDelivery::Unknown => Outcome::Unknown,
+        StoredDelivery::Failed => Outcome::Permanent,
+    };
+    Attribution::report(outcome);
+    outcome == Outcome::Success
+}
+
+async fn send_prepared<T>(
+    replies: &Replies<T>,
+    emoticons: &Emoticons,
+    meta: &MessageContext,
+    command: &ImageReplyCommand,
+) -> bool
+where
+    T: ReplyTransport + Send + Sync,
+{
+    let attempt = ReplyAttempt::start();
+    let result = replies.sender().send_image(command, None).await;
+    let outcome = result
+        .as_ref()
+        .err()
+        .map_or(Outcome::Success, delivery_outcome);
+    let outcome = match record_send(emoticons, meta, outcome).await {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            tracing::error!(
+                error = &error as &(dyn std::error::Error + 'static),
+                "settle_emoticon_delivery_failed"
+            );
+            attempt.finish(Outcome::Unknown);
+            return false;
+        }
+    };
+    attempt.finish(outcome);
+    if outcome == Outcome::Success {
         return true;
+    }
+    let Err(error) = result else {
+        return false;
     };
     tracing::error!(
-        pack = %image.pack,
         room = %meta.room_id,
         user_id = %log_ref(&meta.user_id),
         error = &error as &(dyn std::error::Error + 'static),
         "send_emoticon_image_failed"
     );
     replies
-        .send_reply_with_policy(meta, SEND_FAILED, policy("send_emoticon_send_error_failed"))
+        .send_reply_with_policy(
+            meta,
+            if outcome == Outcome::Unknown {
+                SEND_UNKNOWN
+            } else {
+                SEND_FAILED
+            },
+            policy("send_emoticon_send_error_failed"),
+        )
         .await
+}
+
+async fn record_send(
+    emoticons: &Emoticons,
+    meta: &MessageContext,
+    outcome: Outcome,
+) -> Result<Outcome, crate::bot::emoticon::Error> {
+    let state = match outcome {
+        Outcome::Success => "handoff_completed",
+        Outcome::Permanent => "failed",
+        Outcome::Unknown => "outcome_unknown",
+        _ => "prepared",
+    };
+    Ok(
+        match emoticons.store().settle_delivery(meta, state).await? {
+            StoredDelivery::Prepared(_) => outcome,
+            StoredDelivery::Delivered => Outcome::Success,
+            StoredDelivery::Unknown => Outcome::Unknown,
+            StoredDelivery::Failed => Outcome::Permanent,
+        },
+    )
 }

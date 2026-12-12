@@ -8,6 +8,8 @@ use sqlitedb::rusqlite::{self, ErrorCode, OptionalExtension, Params, Row, Transa
 use sqlitedb::{Attached, Db, DbPath, Migration, Options, Owner, Role, WriteError, WriteOptions};
 use tokio_util::task::TaskTracker;
 
+mod draw_migration;
+
 #[cfg(test)]
 mod tests;
 
@@ -18,7 +20,7 @@ const JOURNAL_SIZE_LIMIT: i64 = 64 << 20;
 const CHECKPOINT_INTERVAL: Duration = Duration::from_mins(5);
 const WRITER_STATEMENT_CACHE_CAPACITY: usize = 256;
 
-const MIGRATIONS: [(&str, &str); 6] = [
+const MIGRATIONS: [(&str, &str); 7] = [
     (
         "0001_baseline.sql",
         include_str!("statedb/migrations/0001_baseline.sql"),
@@ -42,6 +44,10 @@ const MIGRATIONS: [(&str, &str); 6] = [
     (
         "0006_question_reply_outbox_persona.sql",
         include_str!("statedb/migrations/0006_question_reply_outbox_persona.sql"),
+    ),
+    (
+        "0007_emoticon_command_replies.sql",
+        include_str!("statedb/migrations/0007_emoticon_command_replies.sql"),
     ),
 ];
 
@@ -74,13 +80,20 @@ impl StateDb<Owner> {
     pub async fn open(path: PathBuf) -> Result<Self, sqlitedb::Error> {
         let path = DbPath::try_from(path)?;
         let db = Db::open(path, options()).await?;
-        if let Err(error) = db.migrate(&migrations()).await {
-            return Err(match db.close().await {
+        let state = Self::tracking(db);
+        let migrated = async {
+            draw_migration::prepare(&state).await?;
+            state.db.migrate(&migrations()).await?;
+            draw_migration::restore(&state).await
+        }
+        .await;
+        if let Err(error) = migrated {
+            return Err(match state.close().await {
                 Ok(()) => error,
                 Err(closing) => sqlitedb::Error::Joined(vec![error, closing]),
             });
         }
-        Ok(Self::tracking(db))
+        Ok(state)
     }
 }
 

@@ -65,3 +65,26 @@ impl Attribution {
         }
     }
 }
+
+pub struct ReplyAttempt(Option<Attribution>);
+
+impl ReplyAttempt {
+    pub fn start() -> Self {
+        Attribution::reply_stage_started();
+        Self(CURRENT.try_with(Clone::clone).ok())
+    }
+
+    pub fn finish(mut self, outcome: Outcome) {
+        if let Some(attribution) = self.0.take() {
+            attribution.record(outcome);
+        }
+    }
+}
+
+impl Drop for ReplyAttempt {
+    fn drop(&mut self) {
+        if let Some(attribution) = self.0.take() {
+            attribution.record(Outcome::Unknown);
+        }
+    }
+}

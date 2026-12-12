@@ -13,8 +13,6 @@ const fn core_label(route: CoreRoute<'_>) -> &'static str {
         CoreRoute::PersonaSet(_) => "core.persona_set",
         CoreRoute::Hangang => "core.hangang",
         CoreRoute::Emoticon(_) => "core.emoticon",
-        CoreRoute::Convert(_) => "core.convert",
-        CoreRoute::ConvertUsage => "core.convert_usage",
         CoreRoute::Stock(_) => "core.stock",
     }
 }
@@ -71,8 +69,6 @@ fn command_dispatch_routes_every_command_family_and_ignores_plain_chat() {
         ("!질문 페르소나", Some("core.persona_status"), ""),
         ("!질문 페르소나 미쿠", Some("core.persona_set"), "미쿠"),
         ("!한강", Some("core.hangang"), ""),
-        ("!변환 # 제목", Some("core.convert"), "# 제목"),
-        ("!변환", Some("core.convert_usage"), ""),
         ("!주식 삼성전자", Some("core.stock"), "삼성전자"),
         ("!그림 고양이", Some("draw.create"), "고양이"),
         ("!그림", Some("draw.usage"), ""),

@@ -1,5 +1,6 @@
 mod error;
 mod keys;
+pub mod migration;
 mod record;
 mod store;
 

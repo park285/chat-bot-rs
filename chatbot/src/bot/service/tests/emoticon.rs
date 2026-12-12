@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use super::fixture::{Fixture, ROOM, Setup, message};
 use super::{Transport, bodies, meta, replies, sent};
 use crate::bot::emoticon::tests::support::{sample_pack, sync_fixture_pack};
-use crate::bot::emoticon::{Emoticons, Settings};
+use crate::bot::emoticon::{Emoticons, Settings, StoredDelivery};
 use crate::bot::parse::EmoticonCommand;
 use crate::bot::service::commands::emoticon::emoticon;
 use crate::bot::types::IncomingMessage;
@@ -50,7 +50,10 @@ async fn images_and_texts_are_always_sent_to_the_room_root() {
     let listed = emoticon(
         &replies,
         &emoticons,
-        &threaded(),
+        &MessageContext {
+            canonical_message_id: "list-message".into(),
+            ..threaded()
+        },
         EmoticonCommand::packcon("목록"),
     )
     .await;
@@ -159,4 +162,205 @@ async fn a_threaded_command_reaches_the_handler_and_answers_at_the_root() {
         .collect();
     assert_eq!(delivered, vec![("image", ROOM.to_owned(), String::new())]);
     fixture.close().await;
+}
+
+async fn selected_reply(state: &TempState) -> crate::bot::types::ImageReplyCommand {
+    use crate::bot::emoticon::Store;
+    let store = Store::new(Arc::clone(&state.db), Settings::default(), None).with_picker(|_| 0);
+    let selection = store.prepare("packcon", "썰스").await.expect("prepare");
+    let image = store
+        .select(&selection, &meta().room_id)
+        .await
+        .expect("select");
+    let StoredDelivery::Prepared(first) = store
+        .prepare_delivery(&meta(), &image)
+        .await
+        .expect("persist before sending")
+    else {
+        panic!("prepared selection");
+    };
+    first
+}
+
+#[tokio::test]
+async fn competing_image_selections_keep_the_first_persisted_bytes_and_identity() {
+    use crate::bot::emoticon::Store;
+    let state = TempState::open().await;
+    sync_fixture_pack(&state.db, &sample_pack()).await;
+    let first = selected_reply(&state).await;
+    let store =
+        Store::new(Arc::clone(&state.db), Settings::default(), None).with_picker(|len| len - 1);
+    let selection = store.prepare("packcon", "썰스").await.expect("prepare");
+    let different = store
+        .select(&selection, &meta().room_id)
+        .await
+        .expect("other image");
+    assert_ne!(first.image_data.as_ref(), different.data.as_ref());
+    let raced = store
+        .prepare_delivery(&meta(), &different)
+        .await
+        .expect("first selection wins");
+    assert_eq!(raced, StoredDelivery::Prepared(first));
+    state.close().await;
+}
+
+#[tokio::test]
+async fn selected_image_and_request_id_survive_restart_and_pack_removal() {
+    use crate::bot::emoticon::{RateLimiter, Store, delete_pack};
+    let state = TempState::open().await;
+    sync_fixture_pack(&state.db, &sample_pack()).await;
+    let first = selected_reply(&state).await;
+    state.db.close().await.expect("stop");
+    let reopened = Arc::new(state.reopen().await);
+    delete_pack(&reopened, "packcon")
+        .await
+        .expect("remove pack");
+    let emoticons = Arc::new(Emoticons::new(
+        Store::new(Arc::clone(&reopened), Settings::default(), None),
+        RateLimiter::default(),
+    ));
+    let restored = emoticons
+        .store()
+        .load_delivery(&meta())
+        .await
+        .expect("read")
+        .expect("persisted image");
+    assert_eq!(restored, StoredDelivery::Prepared(first.clone()));
+    let replies = replies(Transport::default());
+    assert!(
+        emoticon(
+            &replies,
+            &emoticons,
+            &meta(),
+            EmoticonCommand::packcon("썰스")
+        )
+        .await
+    );
+    assert_eq!(sent(&replies)[0].request_id, first.client_request_id);
+    assert_eq!(sent(&replies)[0].kind, "image");
+    reopened.close().await.expect("close");
+}
+
+#[tokio::test]
+async fn terminal_emoticon_deliveries_never_resend_and_release_the_image_bytes() {
+    use crate::bot::emoticon::{RateLimiter, Store};
+    use crate::bot::service::scope::Attribution;
+    use crate::inbox::Outcome;
+    for (state_name, stored, expected) in [
+        (
+            "handoff_completed",
+            StoredDelivery::Delivered,
+            Outcome::Success,
+        ),
+        ("outcome_unknown", StoredDelivery::Unknown, Outcome::Unknown),
+        ("failed", StoredDelivery::Failed, Outcome::Permanent),
+    ] {
+        let (state, emoticons) = seeded().await;
+        selected_reply(&state).await;
+        emoticons
+            .store()
+            .settle_delivery(&meta(), state_name)
+            .await
+            .expect("settle");
+        state.db.close().await.expect("stop");
+        let reopened = Arc::new(state.reopen().await);
+        let emoticons = Arc::new(Emoticons::new(
+            Store::new(Arc::clone(&reopened), Settings::default(), None),
+            RateLimiter::default(),
+        ));
+        assert_eq!(
+            emoticons
+                .store()
+                .load_delivery(&meta())
+                .await
+                .expect("load"),
+            Some(stored)
+        );
+        let replies = replies(Transport::default());
+        let processing = Processing::default();
+        Attribution::Message(processing.clone())
+            .scope(emoticon(
+                &replies,
+                &emoticons,
+                &meta(),
+                EmoticonCommand::packcon("썰스"),
+            ))
+            .await;
+        assert_eq!(processing.settled().await, expected);
+        assert_eq!(sent(&replies).len(), 0);
+        assert_eq!(stored_image_bytes(&reopened).await, 0);
+        reopened.close().await.expect("close");
+    }
+}
+
+async fn stored_image_bytes(db: &crate::storage::statedb::StateDb) -> i64 {
+    db.read(|connection| {
+        connection
+            .query_row(
+                "SELECT length(data) FROM emoticon_command_replies",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|source| crate::bot::emoticon::Error::Storage(source.to_string()))
+    })
+    .await
+    .expect("bytes")
+}
+
+#[tokio::test]
+async fn late_settlements_preserve_the_first_terminal_receipt() {
+    let outcomes = [
+        ("prepared", None),
+        ("handoff_completed", Some(StoredDelivery::Delivered)),
+        ("outcome_unknown", Some(StoredDelivery::Unknown)),
+        ("failed", Some(StoredDelivery::Failed)),
+    ];
+    for (first, initial) in &outcomes {
+        for (late, updated) in &outcomes {
+            check_settlements(first, late, initial.as_ref().or(updated.as_ref())).await;
+        }
+    }
+}
+
+async fn check_settlements(
+    first: &'static str,
+    late: &'static str,
+    terminal: Option<&StoredDelivery>,
+) {
+    let (state, emoticons) = seeded().await;
+    let prepared = selected_reply(&state).await;
+    let store = emoticons.store();
+    store
+        .settle_delivery(&meta(), first)
+        .await
+        .expect("first settlement");
+    let observed = store
+        .settle_delivery(&meta(), late)
+        .await
+        .expect("late settlement");
+    let bytes = terminal.map_or_else(
+        || i64::try_from(prepared.image_data.len()).expect("image length"),
+        |_| 0,
+    );
+    let expected = terminal
+        .cloned()
+        .unwrap_or(StoredDelivery::Prepared(prepared));
+    assert_eq!(observed, expected, "{first} then {late}");
+    assert_stored_receipt(&state, &emoticons, expected, bytes).await;
+    state.close().await;
+}
+
+async fn assert_stored_receipt(
+    state: &TempState,
+    emoticons: &Emoticons,
+    expected: StoredDelivery,
+    bytes: i64,
+) {
+    let stored = emoticons
+        .store()
+        .load_delivery(&meta())
+        .await
+        .expect("reload");
+    assert_eq!(stored, Some(expected));
+    assert_eq!(stored_image_bytes(&state.db).await, bytes);
 }

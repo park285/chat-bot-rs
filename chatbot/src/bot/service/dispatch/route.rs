@@ -15,8 +15,6 @@ pub enum CoreRoute<'a> {
     PersonaSet(&'a str),
     Hangang,
     Emoticon(EmoticonCommand<'a>),
-    Convert(&'a str),
-    ConvertUsage,
     Stock(&'a str),
 }
 
@@ -102,8 +100,6 @@ impl<'a> Route<'a> {
             Command::PersonaSet(prompt) => CoreRoute::PersonaSet(prompt),
             Command::Hangang => CoreRoute::Hangang,
             Command::Emoticon(command) => CoreRoute::Emoticon(command),
-            Command::Convert(prompt) => CoreRoute::Convert(prompt),
-            Command::ConvertTip => CoreRoute::ConvertUsage,
             Command::Stock(prompt) => CoreRoute::Stock(prompt),
             Command::StockTip => CoreRoute::Stock(""),
             other => return Err(other),

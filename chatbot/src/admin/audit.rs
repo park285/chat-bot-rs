@@ -96,25 +96,43 @@ impl AuditLog {
     }
 
     async fn append_at(&self, event: Event, now: SystemTime) -> Result<(), Error> {
+        let row = self.row(event, now)?;
+        self.db
+            .write(WriteOptions::default(), move |tx| append(tx, &row))
+            .await
+            .map_err(Error::from_write)
+    }
+
+    fn row(&self, event: Event, now: SystemTime) -> Result<AppendRow, Error> {
         let stamp = utc(now).ok_or(Error::ClockOutOfRange)?;
-        let entry = Entry {
-            action: event.action.trim().to_owned(),
-            admin_user_id: event.admin_user_id.trim().to_owned(),
-            room_id: event.room_id.trim().to_owned(),
-            thread_id: event.thread_id.trim().to_owned(),
-            user_id: event.user_id.trim().to_owned(),
+        let mut entry = Entry {
+            action: event.action,
+            admin_user_id: event.admin_user_id,
+            room_id: event.room_id,
+            thread_id: event.thread_id,
+            user_id: event.user_id,
             created_at: format!("{}Z", date_time(stamp)),
         };
+        for field in [
+            &mut entry.action,
+            &mut entry.admin_user_id,
+            &mut entry.room_id,
+            &mut entry.thread_id,
+            &mut entry.user_id,
+        ] {
+            *field = field.trim().to_owned();
+        }
         let row = AppendRow {
             created_utc: format!("{}.000000000Z", date_time(stamp)),
             payload: serde_json::to_vec(&entry).map_err(Error::Encode)?,
             max_entries: self.max_entries,
             cutoff: self.cutoff(now, None),
         };
-        self.db
-            .write(WriteOptions::default(), move |tx| append(tx, &row))
-            .await
-            .map_err(Error::from_write)
+        Ok(row)
+    }
+
+    pub fn append_in_transaction(&self, tx: &Tx<'_>, event: Event) -> Result<(), Error> {
+        append(tx, &self.row(event, tx.now())?)
     }
 
     pub async fn list(&self, options: ListOptions) -> Result<ListPage, Error> {

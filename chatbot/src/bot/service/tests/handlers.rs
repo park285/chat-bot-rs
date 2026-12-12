@@ -1,7 +1,7 @@
 use crate::bot::service::staged::Outgoing;
 use std::future::{Future, ready};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 use iris_client::webhook::decode_message;
@@ -13,7 +13,6 @@ use crate::bot::longtext::{EventReader, PREVIEW_UNITS, Resolver};
 use crate::bot::media::FetchError;
 use crate::bot::question::{self, Dashboard, Layout, StatusSnapshot};
 use crate::bot::questionhelp::Help;
-use crate::bot::service::command::ReplyLedger;
 use crate::bot::service::command::{CommandStage, Settlement};
 use crate::bot::service::commands::help::{CardGate, HelpCards, QuestionHelp};
 use crate::bot::service::commands::longtext::{CommandShape, LongText, Restored};
@@ -472,29 +471,17 @@ impl EventReader for Unreachable {
     }
 }
 
-struct NoReply;
-
-impl ReplyLedger for NoReply {
-    type Error = std::convert::Infallible;
-
-    fn has_reply(
-        &self,
-        _meta: &MessageContext,
-    ) -> impl Future<Output = Result<bool, std::convert::Infallible>> + Send {
-        ready(Ok(false))
-    }
-}
-
 #[tokio::test]
 async fn long_text_that_cannot_be_restored_is_answered_once_and_not_retried() {
     let state = TempState::open().await;
     let preferences = preferences(&state);
     let replies = replies(Transport::default());
     let resolver = Resolver::new(Unreachable).expect("resolver");
+    let ledger = usage::Repository::new(Arc::clone(&state.db));
     let restore = LongText {
         replies: &replies,
         resolver: &resolver,
-        ledger: &NoReply,
+        ledger: &ledger,
         preferences: &preferences,
     };
     let shape = CommandShape {
@@ -548,4 +535,114 @@ async fn stock_command_turned_away_by_the_queue_is_announced() {
         fixture.bodies(),
         [super::catalog().get("bot.errors.queue_full", &[])]
     );
+}
+
+struct Recovering {
+    available: Arc<AtomicBool>,
+    calls: Arc<AtomicUsize>,
+    event: RoomEventRecord,
+}
+
+impl EventReader for Recovering {
+    fn room_events(
+        &self,
+        _: &RoomEventsQuery,
+    ) -> impl Future<Output = Result<Vec<RoomEventRecord>, FetchError>> + Send {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        ready(if self.available.load(Ordering::SeqCst) {
+            Ok(vec![self.event.clone()])
+        } else {
+            Err("temporarily unavailable".into())
+        })
+    }
+}
+
+fn recovering_source() -> (IncomingMessage, Recovering) {
+    let message = IncomingMessage {
+        room_id: "505".into(),
+        user_id: "12345".into(),
+        message_type: "1".into(),
+        chat_log_id: "log-100".into(),
+        source_log_id: Some(100),
+        raw_source_log_id: Some(50),
+        source_generation_id: Some(3),
+        text: format!("!질문 {}", "가".repeat(PREVIEW_UNITS)),
+        ..IncomingMessage::default()
+    };
+    let mut event = RoomEventRecord::default();
+    event.id = 100;
+    event.chat_id = 505;
+    event.user_id = 12345;
+    event.event_type = "1".into();
+    event.payload = serde_json::json!({"sourceLogId":100,"rawSourceLogId":50,"sourceGenerationId":3,"chatLogId":"log-100","text":message.text,"type":"1","attachment":""}).to_string();
+    (
+        message,
+        Recovering {
+            available: Arc::new(AtomicBool::new(false)),
+            calls: Arc::new(AtomicUsize::new(0)),
+            event,
+        },
+    )
+}
+
+fn notice_retry_receipts(replies: &super::Replies<Transport>) {
+    let sent = sent(replies);
+    assert_eq!(sent.len(), 8);
+    assert!(sent.iter().all(|attempt| attempt.request_id == sent[0].request_id && attempt.body == sent[0].body));
+    assert_eq!(
+        Some(sent[0].request_id.as_str()),
+        client_request_id(&meta(), "long-text-error", 0).as_deref()
+    );
+}
+
+#[tokio::test]
+async fn failed_long_text_notice_retries_only_the_stored_notice_after_the_resolver_recovers() {
+    let state = TempState::open().await;
+    let preferences = preferences(&state);
+    let transport = Transport::default();
+    transport
+        .script()
+        .responses
+        .extend((0..7).map(|_| Err(super::commands::not_sent())));
+    let replies = replies(transport);
+    let (message, source) = recovering_source();
+    let available = Arc::clone(&source.available);
+    let calls = Arc::clone(&source.calls);
+    let resolver = Resolver::new(source).expect("resolver");
+    let ledger = usage::Repository::new(Arc::clone(&state.db));
+    let restore = LongText {
+        replies: &replies,
+        resolver: &resolver,
+        ledger: &ledger,
+        preferences: &preferences,
+    };
+    let shape = CommandShape {
+        question: true,
+        thread_preference: false,
+    };
+    assert_eq!(
+        restore.restore(&message, &mut meta(), shape).await,
+        Restored::Failed(Outcome::Failed)
+    );
+    available.store(true, Ordering::SeqCst);
+    assert_eq!(
+        resolver.resolve(&message).await.expect("source recovered"),
+        message.text
+    );
+    let queried = calls.load(Ordering::SeqCst);
+    for _ in 0..2 {
+        assert_eq!(
+            restore.restore(&message, &mut meta(), shape).await,
+            Restored::Failed(Outcome::Permanent)
+        );
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), queried);
+    notice_retry_receipts(&replies);
+    let stored = ledger
+        .load_reply(&meta().canonical_message_id)
+        .await
+        .expect("lookup")
+        .expect("notice");
+    assert_eq!(stored.state, usage::ReplyState::Finalized);
+    state.close().await;
 }

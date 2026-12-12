@@ -293,7 +293,7 @@ async fn session_outbox_errors_send_their_notice_and_report_the_delivery() {
         assert_eq!(reported_error(&delivered, &error).await, Outcome::Permanent);
         assert_eq!(super::bodies(&delivered), [messages.get(key, &[])]);
         let failed = super::replies(super::Transport::failing([true]));
-        assert_eq!(reported_error(&failed, &error).await, Outcome::Failed);
+        assert_eq!(reported_error(&failed, &error).await, Outcome::Permanent);
     }
 }
 

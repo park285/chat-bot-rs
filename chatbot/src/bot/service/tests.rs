@@ -40,6 +40,7 @@ struct Sent {
 #[derive(Default)]
 struct Script {
     failures: VecDeque<bool>,
+    responses: VecDeque<Result<ReplyAcceptedResponse, TransportError>>,
     sent: Vec<Sent>,
     hang: bool,
 }
@@ -112,17 +113,19 @@ impl ReplyTransport for Transport {
         });
         let failed = script.failures.pop_front().unwrap_or(false);
         let hang = script.hang;
-        let result = if failed {
-            Err(rejection())
-        } else {
-            let mut accepted = ReplyAcceptedResponse::default();
-            accepted.success = true;
-            accepted.delivery = "handoff_completed".to_owned();
-            accepted.request_id = meta.client_request_id.clone().unwrap_or_default();
-            accepted.room = room.to_owned();
-            accepted.kind = kind.to_owned();
-            Ok(accepted)
-        };
+        let result = script.responses.pop_front().unwrap_or_else(|| {
+            if failed {
+                Err(rejection())
+            } else {
+                let mut accepted = ReplyAcceptedResponse::default();
+                accepted.success = true;
+                accepted.delivery = "handoff_completed".to_owned();
+                accepted.request_id = meta.client_request_id.clone().unwrap_or_default();
+                accepted.room = room.to_owned();
+                accepted.kind = kind.to_owned();
+                Ok(accepted)
+            }
+        });
         async move {
             if hang {
                 pending::<()>().await;

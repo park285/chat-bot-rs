@@ -44,8 +44,6 @@ pub enum Command<'a> {
     ChatSummary,
     ChatVolume,
     ChatStats(&'a str),
-    Convert(&'a str),
-    ConvertTip,
     SessionList,
     SessionLoad(&'a str),
     SessionNew,
@@ -75,7 +73,6 @@ impl<'a> Command<'a> {
             "!질문" => Some(question::parse(rest)),
             "!도움" => help(rest),
             "!리셋" => when_blank(rest, Self::Reset),
-            "!변환" => Some(prompt_or(rest, Self::Convert, Self::ConvertTip)),
             "!한강" => Some(Self::Hangang),
             "!팩콘" => Some(Self::Emoticon(EmoticonCommand::packcon(rest))),
             "!주식" => Some(prompt_or(rest, Self::Stock, Self::StockTip)),
@@ -98,7 +95,6 @@ impl<'a> Command<'a> {
             | Self::DesignatedSearch(prompt)
             | Self::Stock(prompt)
             | Self::ChatStats(prompt)
-            | Self::Convert(prompt)
             | Self::SessionLoad(prompt)
             | Self::SessionDelete(prompt)
             | Self::SessionPin(prompt)

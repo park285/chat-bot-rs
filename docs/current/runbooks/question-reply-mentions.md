@@ -46,14 +46,38 @@ LLM 생성 성공 로그와 저장된 답변이 있어도 사용자에게 전달
   `delivery_outcome`, `http_status`, `iris_error_code`를 남긴다. HTTP 오류 본문과
   닉네임·질문·답변 본문은 기록하지 않는다. `http_status=0`은 HTTP 상태를 얻지
   못했다는 뜻이며, 성공을 뜻하지 않는다.
-- `generation_succeeded`와 `reply_sent`를 구별한다. 후자가 없으면 봇 로그와
-  outbox/inbox 상태, Iris admission 기록을 읽기 전용으로 대조한다.
+- `generation_succeeded`와 `reply_sent`를 구별한다. 전송 이후에는 outbox와 세션 상태도 확인한다.
 
 수정은 새 질문의 잘못된 멘션을 방지한다. 기존 `dead` 요청을 자동으로 되살리거나
 저장된 본문을 고치지 않는다. 운영 반영 전에 구 버전의 진행 중 작업이 없는지
 확인한다. 저장된 답변의 재전송은 본문과 멘션을 포함한 기존 요청의 의미가
 바뀔 수 있으므로 개별 admission 결과와 `ClientRequestID`를 확인한 뒤 별도로
 승인받아야 한다. 기존 `outcome_unknown`·중복 방지·재시도 계약을 그대로 지킨다.
+
+## 질문 한 건의 처리 단계 확인
+
+텍스트·이미지 질문과 저장된 답장 복구에는 같은 `question_ref`가 붙는다. 정규 메시지 ID를
+기존 `log_ref`로 요약한 값이다. 지표 라벨에 넣지 않는다. 같은 질문을 재처리해도 이 값은 같으므로
+시각과 단계를 함께 읽는다. 질문 전체와 분할된 각 전송은 각각 `question_ref`와 `reply_ref`로 구분한다.
+
+| 로그 메시지 또는 `answer_pipeline_stage`의 `stage` | 확인할 내용 |
+|---|---|
+| `llm_attempt` | `operation`·`attempt`·`hedge`·`outcome`으로 공급자 시도를 구분한다. 같은 질문에서 여러 번 나올 수 있다. |
+| `generation_succeeded` | 답변이 생성됐다. 이 시점에는 저장과 발송이 남았다. |
+| `reply_ready` | 저장된 답장 상태인 `reply_state`를 읽었다. 답변의 `billable_tokens`는 원장에 쓰는 값이며 로그마다 합산하면 중복된다. |
+| `iris_reply_admitted` | Iris가 전송 하나를 접수했다. 분할한 답장에는 여러 건이 생길 수 있다. |
+| `iris_reply_confirmation_retry` | 이미 접수한 요청의 상태를 다시 확인한다. 이 단계에서는 전송을 새로 요청하지 않는다. |
+| `iris_confirmed` | 모든 전송을 확인했다. `delivery_outcome`으로 신규 전송과 이미 접수된 답장의 중복 응답을 구분한다. |
+| `delivery_record_unconfirmed` | 전송 확인 후 DB 반영을 확인하지 못했다. 원장과 outbox를 함께 확인한다. |
+| `reply_sent` | 전달 완료와 해당되는 사용량 확정을 같은 트랜잭션으로 기록했다. |
+| `reply_resumed` | 이미 `delivered`인 답장의 후속 처리를 재개했다. 이 단계에서는 전송하지 않는다. |
+| `session_applied` | 답변의 세션 기록과 턴 수 반영을 확인했다. 안내문은 이 단계를 거치지 않는다. |
+| `reply_finalized` | outbox의 최종 반영을 확인했다. 이후 별도 정리에 실패하면 `session_idempotency_cleanup_failed`가 남는다. |
+
+`reply_finalization_unconfirmed`가 남으면 `session_append_failed`·`session_metadata_incr_failed`와
+`session_applied`를 대조해 어느 단계까지 진행됐는지 확인한다. 기록 누락이나 중단이 있을 수 있으므로
+최종 상태는 `question_reply_outbox`와 `ai_usage_ledger`, Iris 접수·상태 기록에서 확인한다.
+공급자 시도 횟수는 사용자 차감 횟수로 해석할 수 없다.
 
 ## 회귀 검증
 

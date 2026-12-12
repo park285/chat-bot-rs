@@ -80,16 +80,12 @@ const UTILITIES: &[Case] = &[
     ("!채팅 @홍길동", Some(Command::ChatStats("@홍길동"))),
     ("!채팅", Some(Command::ChatStats(""))),
     ("!채팅통계 @홍길동", None),
-    ("!변환", Some(Command::ConvertTip)),
-    ("!변환   ", Some(Command::ConvertTip)),
-    (
-        "!변환 # 제목\n**굵게**",
-        Some(Command::Convert("# 제목\n**굵게**")),
-    ),
     ("!변환하기", None),
 ];
 
 const REJECTED: &[&str] = &[
+    "!변환",
+    "!변환 # 제목",
     "!관리자상태",
     "!어드민 상태",
     "!커스텀 show",
@@ -256,8 +252,6 @@ fn command_kinds_keep_their_logged_names() {
         ("!요약", "chat_summary"),
         ("!채팅량", "chat_volume"),
         ("!채팅", "chat_stats"),
-        ("!변환 a", "convert"),
-        ("!변환", "convert_tip"),
         ("!세션", "session_list"),
         ("!세션 1", "session_load"),
         ("!세션 새로", "session_new"),

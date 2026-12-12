@@ -14,14 +14,14 @@ lease-expired draws through the quota ledger `expire_draws` (the single owner of
 quota refunds), and returns pre-transition draw states. Inbox SQL only classifies with that evidence and skips
 candidates whose draw is still leased. It returns decisions
 with the exact inbox identity, attempt, claim-token, and lease snapshot to transaction-bound
-`apply_inbox_recovery.sql`, then updates bot metadata in at most five outcome groups. Any lost snapshot
+`apply_inbox_recovery.sql`, then updates bot metadata in at most six outcome groups. Any lost snapshot
 fence or missing metadata rolls back the inbox, draw, quota, and metadata changes together.
 The common table has four states:
 
 - `pending`: waiting for the first attempt or a scheduled retry
 - `processing`: owned by a claim token and `lease_until`
 - `completed`: handling completed or the inbox age expired (`terminal_reason = 'inbox age exceeded'`)
-- `manual_review`: permanent failure, decode failure, exhausted attempts, or a durable draw with an unknown provider outcome; no automatic replay
+- `manual_review`: permanent failure, decode failure, exhausted attempts, or an unknown provider/reply outcome; no automatic replay
 
 Public transition labels remain `succeeded`, `retry`, `dead`, and `stale`. The metadata side table
 `chatbot_webhook_inbox_metadata` stores failure detail, retry observation, and operational
@@ -32,7 +32,7 @@ Claim 수는 managed inbox queue의 실제 빈 slot로 제한하므로 local poo
 
 이 계약은 message loss를 막는 at-least-once 처리입니다. 외부 reply나 상태 변경이 성공한 뒤 core `completed` 기록 전에 process가 종료되면 lease recovery 후 같은 message가 다시 실행될 수 있습니다. 따라서 `message_id`와 downstream `ClientRequestID` idempotency를 유지해야 하며, 모든 side effect가 원자적으로 묶였다는 별도 증거 없이 end-to-end exactly-once로 표현하지 않습니다.
 
-staged-reply outbox는 응답 생성 비용과 재사용 가치가 큰 ask 경로에만 사용하며 모든 비-ask 명령으로 확대하지 않습니다. 비-ask 명령에서 프로세스 종료 후 중복 발송 사고가 관측되거나 upstream이 idempotency receipt를 제공하면 이 범위를 재검토합니다.
+staged-reply outbox는 ask 응답과 장문 복원 실패 안내를 보존합니다. 팩콘 선택은 별도 `emoticon_command_replies` 영수증으로 보존하며, 모든 비-ask 명령의 결과를 저장하지는 않습니다. 일반 직접 응답은 전송 결과를 inbox에 정산하지만, 외부 전송과 inbox 커밋 사이의 종료까지 원자적으로 보장하지 않습니다.
 
 Draw recovery does not depend on dispatching an over-age message back to its handler. Expired claim
 recovery, pending stale sweeps, and token-fenced stale submissions classify its durable receipt:
@@ -103,11 +103,11 @@ hash가 `thread_scope` 원값을 입력으로 쓰는 동안에는, 전환 전에
 
 ## Markdown renderer retirement
 
-`!변환`의 구형 전처리기 퇴역과 평문 렌더러(`kakaoformat`)의 서식 모사 제거는 같은 원문으로 만드는
+구형 전처리기 퇴역과 평문 렌더러(`kakaoformat`)의 서식 모사 제거는 같은 원문으로 만드는
 최종 전송 본문을 바꿉니다. 저장 스키마나 요청 ID가 유지돼도 이미 전송한 요청을 새 렌더러로
 다시 만들면 같은 `clientRequestId`에 다른 본문을 보내는 충돌이 발생할 수 있습니다.
 
-- `!변환`은 durable inbox에 저장된 원본 webhook을 다시 처리합니다. 전처리기 교체는 오픈채팅의
+- durable inbox에 저장된 원본 webhook은 다시 처리될 수 있습니다. 전처리기 교체는 오픈채팅의
   RichText 요청에도 영향을 줍니다.
 - 질문 답변과 첨부파일 설명의 outbox는 최종 평문이 아닌 Markdown 본문·`rich_text`·요청 ID를
   저장합니다. `rich_text=false`이면 재전송할 때 현재 `kakaoformat::render`를 호출합니다.
@@ -149,7 +149,7 @@ Use application metrics rather than dumping payloads:
 - `iris_stack_worker_oldest_queued_age_seconds{stack_service="chatbotrs",stack_role="bot",worker="webhook_inbox"}` reports the oldest ready row age.
 - `iris_stack_worker_attempts_total{stack_service="chatbotrs",stack_role="bot",worker="webhook_inbox",outcome="..."}` reports common worker outcomes. Storage transition detail remains in the domain families below.
 - `chat_bot_worker_inbox_transitions_total{transition="succeeded|retry|dead|stale|claim_lost|failed|released"}` owns storage-transition accounting, including lease recovery and the bulk stale sweep. `claim_lost` means another actor (lease recovery, stale sweep, or a competing consumer) had already moved the row, so this consumer's write matched no `processing` row; `failed` means the write itself failed and the row stays for lease recovery; `released` means a claimed row whose handler never started was returned to pending without consuming an attempt.
-- `chat_bot_worker_inbox_dead_total{reason="permanent|max_attempts|decode_failure|outcome_unknown"}` counts dead-letter transitions from both the finalizer and lease recovery. Any increase is permanent message loss and needs triage before the 7-day terminal prune removes the evidence; `outcome_unknown` is a draw whose provider result is unknown and is held in `manual_review` for operator evidence review, never retried or refunded automatically.
+- `chat_bot_worker_inbox_dead_total{reason="permanent|max_attempts|decode_failure|outcome_unknown"}` counts dead-letter transitions from both the finalizer and lease recovery. Any increase needs triage before the configured terminal retention prunes the evidence; it does not prove that a reply was lost. `outcome_unknown` includes unknown draw-provider results and unknown Iris reply outcomes, including admission responses that do not prove non-delivery. Such rows remain in `manual_review` without automatic replay; unknown draws are not automatically refunded.
 - `chat_bot_worker_inbox_dead_rows`, `chat_bot_worker_inbox_oldest_dead_age_seconds` (age since `terminal_at`), and `chat_bot_worker_inbox_oldest_retry_age_seconds` (age since admission `created_at`) expose retained dead rows and the oldest retry/dead ages. Dead rows are excluded from queue depth and backlog age.
 - `chat_bot_worker_inbox_unresolved_dead_rows` counts core `status = 'manual_review'`이고 metadata `resolved_at IS NULL`인 행. Operational resolution reduces this gauge while retained dead rows, terminal ages, transition counters, and the common worker metrics keep their existing meaning. The terminal snapshot refreshes once per minute; the next scrape and any existing alert hold time also affect when resolution becomes visible.
 - Dead-letter rows are logged once as `webhook_inbox_dead_letter` with `inbox_id`/`reason`, or with `reason=max_attempts, source=lease_recovery, rows=N` for the bulk recovery path. This log is the only per-row triage evidence for decode failures, because the `payload` column is redacted to `{}` on the dead transition.
@@ -179,7 +179,7 @@ LIMIT 100;
 
 `0041` 이후 `chatbot_webhook_inbox_metadata`가 nullable `resolved_at`, `resolved_by`, `resolution_disposition`을 추가합니다. 세 필드가 모두 `NULL`이면 미종결입니다. 종결은 core `status = 'manual_review'`에서만 허용하며, 세 필드가 모두 존재하고 작업자 이름은 양끝 공백을 제거한 1~128자여야 합니다. disposition은 `closed_without_replay` 하나만 지원합니다.
 
-이 종결은 운영상 처리를 마쳤다는 기록입니다. 전송 성공이나 사용자의 미수신을 확정하지 않습니다. inbox의 `status`, `attempts`, `terminal_at`, `payload`, `message_id`와 metadata의 `last_error`와 outbox의 `reply_text`, canonical identity, `client_request_id`를 보존합니다. 재전송하거나 재시도 큐로 되돌리지 않습니다. `terminal_at` 기준 기존 7일 retention을 그대로 적용하므로 종결 시각부터 보존 기간을 다시 계산하지 않습니다. 별도 감사 테이블이나 추가 보존 기간도 없습니다.
+이 종결은 운영상 처리를 마쳤다는 기록입니다. 전송 성공이나 사용자의 미수신을 확정하지 않습니다. inbox의 `status`, `attempts`, `terminal_at`, `payload`, `message_id`와 metadata의 `last_error`와 outbox의 `reply_text`, canonical identity, `client_request_id`를 보존합니다. 재전송하거나 재시도 큐로 되돌리지 않습니다. `terminal_at` 기준 worker profile의 기존 terminal retention을 그대로 적용하므로 종결 시각부터 보존 기간을 다시 계산하지 않습니다. 별도 감사 테이블이나 추가 보존 기간도 없습니다.
 
 운영 종결은 대상 DB, inbox ID, 작업자와 무재전송 종결 범위에 대한 명시적 승인을 받은 뒤 수행합니다. 검증과 변경의 원본은 `chat-bot resolve-webhook-inbox-dead` 명령 하나이며, 로컬 테스트도 같은 `webhookinbox.ResolveDead`를 실행합니다. SQL을 따로 작성해 상태 DB에 실행하지 않습니다.
 
@@ -199,4 +199,22 @@ sudo podman exec chatbotrs-bot /app/chat-bot resolve-webhook-inbox-dead -ids=101
 
 Shutdown order is ingress, admission, maintenance loops, a quiesce step after which the command/draw/summary/capture pools start no queued or newly submitted job (each settles as shutdown, and running jobs continue), inbox consumer and parent handlers (a running parent gets the inbox cleanup grace to finish), command/draw/summary/capture pools, compaction, inbox settlement of rows whose parent handed work to a child pool, the analytics writer, then Iris/DB/Valkey resources. The inbox stage does not wait for child work; the pools cancel it, and the settlement stage records each such row before the state DB closes. `HTTP_SHUTDOWN_TIMEOUT` is HTTP-owned; the worker shutdown budget is owned only by `webhook_inbox.settings.shutdown_timeout_ms` in `STACK_WORKER_PROFILE_FILE`. Queued jobs are finalized and in-flight jobs are canceled before the state DB closes. Signal cancellation뿐 아니라 listener failure도 동일한 staged shutdown을 실행합니다.
 
-Do not manually change `processing` rows during an ordinary restart. Lease recovery applies the draw-aware classification above before requeueing safe abandoned claims. Manual row mutation, deployment, restart, and static-secret changes require their normal separate approval and owning ops-skill route.
+Do not manually change `processing` rows during an ordinary restart. Lease recovery applies the durable draw and emoticon receipt classification above before requeueing safe abandoned claims. Manual row mutation, deployment, restart, and static-secret changes require their normal separate approval and owning ops-skill route.
+
+## 명령 응답과 초기화의 실패 경계
+
+일반 명령과 비동기 명령의 직접 응답도 실제 Iris 전송 결과를 inbox 정산에 보고합니다. 전송 전 미실행이 확인되고 재시도 가능한 오류만 재처리합니다. 접수 후 상태 조회 실패, 응답 단절과 전송 중 취소는 `outcome_unknown`으로 수동 검토하며, 영구 거절은 `permanent`로 보류합니다. 이미 접수된 같은 요청은 동일 request ID로 확인합니다.
+
+장문 복원 실패 안내는 `long-text-error` ID와 본문을 답변 outbox의 notice로 먼저 저장합니다. 안내 재처리는 이 notice만 전달하므로 원문 복원이 나중에 회복돼도 원래 질문을 생성하지 않습니다. 안내 전달이 확인된 뒤에만 기존 영구 종결 규칙을 적용합니다.
+
+0007은 `emoticon_command_replies` 저장소를 추가하며 기존 inbox나 과거 전송에서 선택 증거를 역으로 생성하지 않습니다. 팩콘은 전송 전에 canonical message별 선택 bytes·SHA-256·팩 revision·항목 키·request ID를 `emoticon_command_replies`에 저장합니다. 미결 응답은 팩 교체·삭제 후에도 재선택하지 않으며 최초 bytes와 ID를 재사용합니다. 전달 완료·결과 불명·영구 실패 영수증은 이미지를 다시 보내지 않고 bytes를 비웁니다. inbox 완료 행 정리 때 연결된 선택 영수증도 함께 삭제합니다. 이미 보낸 영수증은 복구 시 완료로, 결과 불명과 영구 실패는 수동 검토로 분류합니다. 이 보장은 0007 적용 후 선택 영수증 커밋부터 시작하고 기존 terminal retention 안에서만 유지됩니다. 영수증이 없던 과거 전송의 중복을 소급 차단하지 않습니다.
+
+세션 초기화는 같은 쓰기 트랜잭션에서 대상 세션의 `staged`·`delivered` 답변이 없는지 확인하고, 미완료 답변이 있으면 busy로 거절합니다. 관리자 초기화와 감사 행도 같은 트랜잭션으로 커밋하며 감사 저장 실패는 대화 삭제를 롤백합니다. 이전 답변의 늦은 세션 반영은 남겨 둔 turn application 원장으로 차단합니다.
+
+0004 미적용 DB의 미만료 그림 문맥은 원래 migration 실행 전에 payload·owner·scope·시각을 검증해 `chatbot_draw_context_0004`에 보존합니다. 원래 SQL과 migration 원장 체크섬은 유지합니다. migration 커밋 뒤 종료되면 다음 기동이 보존 테이블의 복원·대조를 재개하며 검증 실패는 기동을 중단합니다. 이미 0004로 삭제된 과거 데이터의 복구 기능은 아닙니다. 이 한시적 변환은 0004 이전 DB 지원을 종료할 때 함께 제거할 수 있으며 소유자는 ChatBotRs StateDb입니다.
+
+## 0007 적용과 복구 한계
+
+r1.0.45의 writer가 처음 DB를 열면 `0007_emoticon_command_replies.sql`이 발송 영수증 테이블과 inbox 삭제에 맞춘 정리 트리거를 추가합니다. 신규 선택부터 원본과 요청 ID를 보관하며 이전 발송의 증거를 만들지 않습니다. `--check-ai-providers`가 성공하더라도 DB 이행은 writer가 시작할 때 이루어집니다.
+
+0007이 반영된 DB는 이력이 0006까지인 r1.0.44에서 `UnknownMigration`으로 거절됩니다. 이행 후에는 DB와 영수증을 그대로 두고 0007을 이해하는 후속 빌드로 복구합니다. 이행 완료 여부를 확인할 수 없는 경우에도 이전 이미지로 자동 전환하지 않습니다. 이력 삭제, 수동 재전송, DB 복원은 이 절차에 포함되지 않습니다.

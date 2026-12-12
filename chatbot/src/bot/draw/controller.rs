@@ -42,6 +42,7 @@ pub trait Runtime:
     + 'static
 {
     type LoadError: std::error::Error + Send + 'static;
+    type SessionError: std::error::Error + Send + Sync + 'static;
 
     fn resolve_session(
         &self,
@@ -54,7 +55,10 @@ pub trait Runtime:
         error: &CheckError,
     ) -> impl Future<Output = ()> + Send;
 
-    fn session(&self, session_id: &str) -> impl Future<Output = Option<Session>> + Send;
+    fn session(
+        &self,
+        session_id: &str,
+    ) -> impl Future<Output = Result<Option<Session>, Self::SessionError>> + Send;
 
     fn load_image(
         &self,

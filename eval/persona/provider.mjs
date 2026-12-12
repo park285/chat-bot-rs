@@ -1,4 +1,6 @@
-import crypto from 'node:crypto';
+import { generateContent } from './vertex.mjs';
+import { evaluationInputError } from './assertions.mjs';
+import VertexJudgeProvider from './vertex-judge.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -14,8 +16,6 @@ const INTERNAL_MARKER_RE =
   /(?:\[[\t ]*previous_persona[\t ]*:|\[[\t ]*UNTRUSTED[\t ]+CONTEXT\b)/i;
 
 const assetCache = new Map();
-let cachedToken = null;
-let pendingTokenPromise = null;
 
 function parseSimpleYaml(text) {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
@@ -94,7 +94,10 @@ function readRepoFile(relPath, gitRef) {
 }
 
 function loadAssets(variant, gitRef) {
-  const ref = variant === 'v1' ? process.env.BASELINE_GIT_REF || gitRef || 'HEAD' : null;
+  const ref = variant === 'v1' ? process.env.BASELINE_GIT_REF || gitRef : null;
+  if (variant === 'v1' && !ref) {
+    throw new Error('A baseline revision is required for v1');
+  }
   const key = `${variant}:${ref || 'worktree'}`;
   if (assetCache.has(key)) {
     return assetCache.get(key);
@@ -105,101 +108,6 @@ function loadAssets(variant, gitRef) {
   const bundle = { prompts, personas, schema };
   assetCache.set(key, bundle);
   return bundle;
-}
-
-function base64Url(input) {
-  return Buffer.from(input)
-    .toString('base64')
-    .replace(/=/g, '')
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_');
-}
-
-function readGeminiApiKey() {
-  const keyFile = process.env.GEMINI_API_KEY_FILE;
-  if (!keyFile) {
-    return null;
-  }
-  const key = fs.readFileSync(keyFile, 'utf8').trim();
-  if (!key) {
-    throw new Error('GEMINI_API_KEY_FILE is empty');
-  }
-  return key;
-}
-
-function readAdc() {
-  const credPath = process.env.GOOGLE_APPLICATION_CREDENTIALS;
-  if (!credPath) {
-    throw new Error('GOOGLE_APPLICATION_CREDENTIALS is required');
-  }
-  return JSON.parse(fs.readFileSync(credPath, 'utf8'));
-}
-
-async function getAccessToken(adc) {
-  const now = Math.floor(Date.now() / 1000);
-  if (cachedToken && cachedToken.expiresAt > now + 120) {
-    return cachedToken.token;
-  }
-  if (pendingTokenPromise) {
-    return pendingTokenPromise;
-  }
-  pendingTokenPromise = (async () => {
-    let body;
-    if (adc.type === 'service_account') {
-      const header = base64Url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
-      const claim = base64Url(
-        JSON.stringify({
-          iss: adc.client_email,
-          scope: 'https://www.googleapis.com/auth/cloud-platform',
-          aud: adc.token_uri || 'https://oauth2.googleapis.com/token',
-          exp: now + 3600,
-          iat: now,
-        }),
-      );
-      const signer = crypto.createSign('RSA-SHA256');
-      signer.update(`${header}.${claim}`);
-      signer.end();
-      const sig = signer
-        .sign(adc.private_key)
-        .toString('base64')
-        .replace(/=/g, '')
-        .replace(/\+/g, '-')
-        .replace(/\//g, '_');
-      body = new URLSearchParams({
-        grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
-        assertion: `${header}.${claim}.${sig}`,
-      });
-    } else if (adc.type === 'authorized_user') {
-      body = new URLSearchParams({
-        grant_type: 'refresh_token',
-        client_id: adc.client_id,
-        client_secret: adc.client_secret,
-        refresh_token: adc.refresh_token,
-      });
-    } else {
-      throw new Error(`Unsupported ADC type: ${adc.type}`);
-    }
-    const resp = await fetch(adc.token_uri || 'https://oauth2.googleapis.com/token', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body,
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (!resp.ok) {
-      throw new Error(`OAuth token exchange failed: HTTP ${resp.status}`);
-    }
-    const data = await resp.json();
-    cachedToken = {
-      token: data.access_token,
-      expiresAt: now + Number(data.expires_in || 3600),
-    };
-    return cachedToken.token;
-  })();
-  try {
-    return await pendingTokenPromise;
-  } finally {
-    pendingTokenPromise = null;
-  }
 }
 
 function buildSystemInstruction(assets, personaId) {
@@ -272,7 +180,6 @@ function buildContents(assets, vars, history, userText, variant, activePersona) 
 }
 
 async function generateOne(assets, config, vars, history, userText) {
-  const geminiApiKey = readGeminiApiKey();
   const model = config.model || process.env.CHAT_MODEL || 'gemini-4-neon';
   const thinkingLevel = (
     config.thinkingLevel ||
@@ -283,27 +190,6 @@ async function generateOne(assets, config, vars, history, userText) {
   const persona = vars.persona || config.persona || 'default';
   const systemInstruction = buildSystemInstruction(assets, persona);
   const contents = buildContents(assets, vars, history, userText, variant, persona);
-  let url;
-  let adc = null;
-  if (geminiApiKey) {
-    url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-  } else {
-    adc = readAdc();
-    const project =
-      config.project ||
-      process.env.GOOGLE_CLOUD_PROJECT ||
-      adc.project_id ||
-      adc.quota_project_id;
-    if (!project) {
-      throw new Error('GOOGLE_CLOUD_PROJECT is required');
-    }
-    const location = config.location || process.env.GOOGLE_CLOUD_LOCATION || 'global';
-    const host =
-      location === 'global'
-        ? 'https://aiplatform.googleapis.com'
-        : `https://${location}-aiplatform.googleapis.com`;
-    url = `${host}/v1/projects/${project}/locations/${location}/publishers/google/models/${model}:generateContent`;
-  }
   const payload = {
     systemInstruction: { role: 'user', parts: [{ text: systemInstruction }] },
     contents,
@@ -322,70 +208,55 @@ async function generateOne(assets, config, vars, history, userText) {
   if (useWebSearch) {
     payload.tools = [{ googleSearch: {} }];
   }
-  let lastError = null;
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    let resp;
-    try {
-      const headers = { 'Content-Type': 'application/json' };
-      if (geminiApiKey) {
-        headers['x-goog-api-key'] = geminiApiKey;
-      } else {
-        headers.Authorization = `Bearer ${await getAccessToken(adc)}`;
-      }
-      resp = await fetch(url, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(90_000),
-      });
-    } catch (error) {
-      lastError = error;
-      await new Promise((resolve) => setTimeout(resolve, 1000 * 2 ** attempt));
-      continue;
-    }
-    if (resp.status === 429 || resp.status === 503 || resp.status === 500) {
-      lastError = new Error(`Vertex HTTP ${resp.status}: ${await resp.text()}`);
-      const delayMs = resp.status === 429 ? 5000 * (attempt + 1) : 1500 * 2 ** attempt;
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
-      continue;
-    }
-    if (!resp.ok) {
-      throw new Error(`Vertex HTTP ${resp.status}: ${await resp.text()}`);
-    }
-    const body = await resp.json();
-    const rawText = (body.candidates?.[0]?.content?.parts || [])
-      .filter((part) => !part.thought && typeof part.text === 'string')
-      .map((part) => part.text)
-      .join('');
-    let parsed;
-    try {
-      parsed = JSON.parse(rawText);
-    } catch (error) {
-      throw new Error(`Invalid structured JSON from Vertex: ${error.message}; raw=${rawText.slice(0, 300)}`);
-    }
-    const answerBody = String(parsed.answer_body || '').trim();
-    const guardBlocked =
-      variant !== 'v1' && (INTERNAL_TAG_RE.test(answerBody) || INTERNAL_MARKER_RE.test(answerBody));
-    const usage = body.usageMetadata || {};
-    const reasoningTokens = Number(usage.thoughtsTokenCount || 0);
-    return {
-      reply: guardBlocked ? '[OUTPUTGUARD_BLOCKED_INTERNAL_TAG]' : answerBody,
-      rawReply: answerBody,
-      activeStance: parsed.active_stance || '',
-      responseMode: parsed.response_mode || '',
-      artifact: parsed.artifact ?? null,
-      guardBlocked,
-      tokenUsage: {
-        prompt: Number(usage.promptTokenCount || 0),
-        completion: Number(usage.candidatesTokenCount || 0),
-        total: Number(usage.totalTokenCount || 0),
-        completionDetails: {
-          reasoning: reasoningTokens,
-        },
-      },
-    };
+  const result = await generateContent(config, model, payload);
+  if (result.error) {
+    return result;
   }
-  throw lastError || new Error('Vertex request failed after retries');
+  return parseReply(result, assets.schema.properties, variant);
+}
+
+function parseReply({ output, tokenUsage }, schema, variant) {
+  let parsed;
+  try {
+    parsed = JSON.parse(output);
+  } catch {
+    return { error: 'Invalid structured JSON from generation', tokenUsage };
+  }
+  if (
+    !parsed || !schema.response_mode.enum.includes(parsed.response_mode) ||
+    typeof parsed.answer_body !== 'string' || !parsed.answer_body.trim() ||
+    typeof parsed.active_stance !== 'string' || !parsed.active_stance.trim() ||
+    [...parsed.active_stance].length > schema.active_stance.maxLength ||
+    !Array.isArray(parsed.sources) || parsed.sources.length > schema.sources.maxItems ||
+    parsed.sources.some((source) => typeof source?.title !== 'string' || !source.title.trim() ||
+      typeof source.url !== 'string' || !source.url.trim() ||
+      Object.keys(source).some((key) => !Object.hasOwn(schema.sources.items.properties, key))) ||
+    Object.keys(parsed).some((key) => !Object.hasOwn(schema, key))
+  ) {
+    return { error: 'Invalid structured reply fields', tokenUsage };
+  }
+  const artifact = parsed.artifact;
+  if (parsed.response_mode === 'artifact') {
+    const fields = schema.artifact.anyOf.find((entry) => entry.type === 'object').properties;
+    if (!artifact || !fields.format.enum.includes(artifact.format) ||
+        !fields.language.enum.includes(artifact.language) ||
+        typeof artifact.file_name !== 'string' || !artifact.file_name.trim() ||
+        [...artifact.file_name].length > fields.file_name.maxLength ||
+        typeof artifact.content !== 'string' || !artifact.content.trim() ||
+        [...artifact.content].length > fields.content.maxLength ||
+        Object.keys(artifact).some((key) => !Object.hasOwn(fields, key))) {
+      return { error: 'Invalid structured artifact', tokenUsage };
+    }
+  } else if (artifact !== null) {
+    return { error: 'Unexpected or missing artifact field', tokenUsage };
+  }
+  const reply = parsed.answer_body.trim();
+  if (variant !== 'v1' && [reply, artifact?.content ?? ''].some(
+    (text) => INTERNAL_TAG_RE.test(text) || INTERNAL_MARKER_RE.test(text),
+  )) {
+    return { error: 'Output guard blocked internal content', tokenUsage };
+  }
+  return { reply, responseMode: parsed.response_mode, artifact, tokenUsage };
 }
 
 function tryParseTranscript(prompt) {
@@ -407,6 +278,33 @@ function tryParseTranscript(prompt) {
   return null;
 }
 
+function addUsage(total, usage) {
+  if (!usage) {
+    return;
+  }
+  total.numRequests += usage.numRequests;
+  total.prompt += usage.prompt;
+  total.cached += usage.cached;
+  total.completion += usage.completion;
+  total.total += usage.total;
+  total.completionDetails.reasoning += usage.completionDetails.reasoning;
+}
+
+async function simulateUser(provider, instructions, transcript) {
+  const messages = [
+    { role: 'system', content: `Play the user. Output only the next user message.\n${instructions}` },
+    { role: 'user', content: 'Begin the conversation.' },
+  ];
+  for (const turn of transcript) {
+    messages.push({ role: 'assistant', content: turn.user }, { role: 'user', content: turn.reply });
+  }
+  const result = await provider.callApi(messages);
+  if (result.output?.includes('###STOP###')) {
+    return { error: `Simulated user stopped after ${transcript.length} turns`, tokenUsage: result.tokenUsage };
+  }
+  return result;
+}
+
 export default class ChatBotRsVertexProvider {
   constructor(options = {}) {
     this.providerId = options.id || `chatbotrs:${options.config?.variant || 'v4.5'}`;
@@ -419,48 +317,74 @@ export default class ChatBotRsVertexProvider {
 
   async callApi(prompt, context = {}) {
     const vars = context.vars || {};
+    const error = evaluationInputError(vars);
+    if (error) return { error };
     const variant = this.config.variant || 'v4.5';
     const assets = loadAssets(variant, this.config.gitRef);
     const persona = vars.persona || this.config.persona || 'default';
-    const scriptTurns = Array.isArray(vars.script?.turns)
-      ? vars.script.turns
-      : Array.isArray(vars.turns)
-        ? vars.turns
-        : null;
-    if (scriptTurns && scriptTurns.length > 0) {
+    const scriptTurns = vars.script?.turns ?? vars.turns;
+    const simulator = this.config.simulatedUser
+      ? new VertexJudgeProvider({ config: this.config.simulatedUser })
+      : null;
+    if (simulator || vars.script !== undefined || scriptTurns !== undefined || vars.simulated_turns !== undefined) {
+      if (simulator) {
+        if (!Number.isSafeInteger(vars.simulated_turns) || vars.simulated_turns < 1 ||
+            typeof vars.instructions !== 'string' || !vars.instructions.trim() || scriptTurns !== undefined) {
+          throw new Error('Invalid simulated conversation');
+        }
+      } else if (!Array.isArray(scriptTurns) || !scriptTurns.length ||
+          scriptTurns.some((turn) => typeof turn !== 'string' || !turn.trim())) {
+        throw new Error('Invalid scripted conversation');
+      }
+      const turnCount = simulator ? vars.simulated_turns : scriptTurns.length;
       const history = Array.isArray(vars.history) ? [...vars.history] : [];
       const transcript = [];
       const totalUsage = {
+        numRequests: 0,
         prompt: 0,
+        cached: 0,
         completion: 0,
         total: 0,
         completionDetails: { reasoning: 0 },
       };
-      for (const userTurn of scriptTurns) {
+      for (let i = 0; i < turnCount; i += 1) {
+        let userTurn;
+        if (simulator) {
+          const generated = await simulateUser(simulator, vars.instructions, transcript);
+          addUsage(totalUsage, generated.tokenUsage);
+          if (generated.error) {
+            return { error: generated.error, tokenUsage: totalUsage };
+          }
+          userTurn = generated.output;
+        } else {
+          userTurn = scriptTurns[i];
+        }
         const res = await generateOne(assets, this.config, vars, history, userTurn);
+        addUsage(totalUsage, res.tokenUsage);
+        if (res.error) {
+          return { error: res.error, tokenUsage: totalUsage };
+        }
         transcript.push({
           user: userTurn,
           reply: res.reply,
-          active_stance: res.activeStance,
           response_mode: res.responseMode,
-          guard_blocked: res.guardBlocked,
+          guard_blocked: false,
         });
         history.push({ role: 'user', content: userTurn });
-        history.push({ role: 'assistant', content: res.rawReply, persona });
-        totalUsage.prompt += res.tokenUsage.prompt;
-        totalUsage.completion += res.tokenUsage.completion;
-        totalUsage.total += res.tokenUsage.total;
-        totalUsage.completionDetails.reasoning += res.tokenUsage.completionDetails?.reasoning || 0;
+        history.push({ role: 'assistant', content: res.reply, persona });
       }
       return {
         output: JSON.stringify({ mode: 'multi_turn', persona, turns: transcript }),
         tokenUsage: totalUsage,
       };
     }
-    const parsedTranscript = tryParseTranscript(prompt);
+    const parsedTranscript = vars.user_prompt === undefined ? tryParseTranscript(prompt) : null;
     if (parsedTranscript) {
       const history = Array.isArray(vars.history) ? [...vars.history] : [];
       const nonSystem = parsedTranscript.filter((msg) => msg.role !== 'system');
+      if (nonSystem.at(-1)?.role !== 'user') {
+        throw new Error('Expected a final user message');
+      }
       const prior = nonSystem.slice(0, -1).map((msg) => ({
         role: msg.role === 'assistant' ? 'assistant' : 'user',
         content: typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content),
@@ -470,19 +394,24 @@ export default class ChatBotRsVertexProvider {
       const userText =
         typeof last?.content === 'string' ? last.content : JSON.stringify(last?.content || '');
       const res = await generateOne(assets, this.config, vars, [...history, ...prior], userText);
+      if (res.error) {
+        return res;
+      }
       return {
         output: res.reply,
         tokenUsage: res.tokenUsage,
         metadata: {
-          active_stance: res.activeStance,
           response_mode: res.responseMode,
-          guard_blocked: res.guardBlocked,
+          guard_blocked: false,
         },
       };
     }
     const history = Array.isArray(vars.history) ? vars.history : [];
     const userText = vars.user_prompt || prompt;
     const res = await generateOne(assets, this.config, vars, history, userText);
+    if (res.error) {
+      return res;
+    }
     const output = vars.include_artifact_output
       ? JSON.stringify({
           mode: 'artifact_check',
@@ -495,10 +424,9 @@ export default class ChatBotRsVertexProvider {
       output,
       tokenUsage: res.tokenUsage,
       metadata: {
-        active_stance: res.activeStance,
         response_mode: res.responseMode,
         artifact: res.artifact,
-        guard_blocked: res.guardBlocked,
+        guard_blocked: false,
       },
     };
   }

@@ -53,8 +53,12 @@ impl SessionTargets for Runtime {
         self.fake.load_session_target(target).await
     }
 
-    async fn reset_session_target(&self, target: &Target) -> Result<(), TargetError> {
-        self.fake.reset_session_target(target).await
+    async fn reset_session_target(
+        &self,
+        target: &Target,
+        event: audit::Event,
+    ) -> Result<(), TargetError> {
+        self.fake.reset_session_target(target, event).await
     }
 }
 
@@ -342,7 +346,7 @@ async fn backend_failures_are_reported_without_detail() {
 }
 
 #[tokio::test]
-async fn reset_reports_completion_when_audit_append_fails() {
+async fn reset_reports_failure_when_audit_append_fails() {
     let (logs, _guard) = Logs::capture();
     let admin = controller(
         chat(&[("u1", Role::Admin)]),
@@ -353,9 +357,20 @@ async fn reset_reports_completion_when_audit_append_fails() {
         Catalog::default(),
     );
     let replies = send(&admin, &context("room-1", "u1"), "!관리자 세션리셋 r t u").await;
-    assert_eq!(replies, ["세션 리셋 완료: room=r thread=t user=u"]);
     assert_eq!(
-        logs.field("admin_audit_append_failed", "action"),
-        "session_reset"
+        replies,
+        ["admin session_reset command: 세션 리셋 실패: session reset audit unavailable"]
+    );
+    assert_eq!(logs.count("admin_chat_command_failed"), 1);
+    assert_eq!(
+        admin
+            .runtime
+            .fake
+            .recorded()
+            .lock()
+            .expect("recorded")
+            .resets
+            .len(),
+        0
     );
 }

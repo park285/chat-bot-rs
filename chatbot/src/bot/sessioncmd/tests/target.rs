@@ -60,7 +60,7 @@ async fn busy_target_keeps_memory_and_reports_failure() {
     fixture.refuse(LockScope::Draw);
     let error = fixture
         .controller
-        .reset_target(&context(""))
+        .reset_target(&context(""), None)
         .await
         .expect_err("busy");
     assert!(
@@ -93,8 +93,102 @@ async fn targets_need_a_room_and_a_user() {
     assert!(matches!(room, Err(Error::TargetRoomRequired)));
     message = context("");
     message.user_id = String::new();
-    let user = fixture.controller.reset_target(&message).await;
+    let user = fixture.controller.reset_target(&message, None).await;
     assert!(matches!(user, Err(Error::TargetUserRequired)));
     assert_eq!(fixture.locks(), []);
+    fixture.state.close().await;
+}
+
+#[tokio::test]
+async fn reset_preserves_memory_until_a_delivered_reply_is_finalized() {
+    use crate::bot::usage::ReplyState;
+    use sqlitedb::WriteOptions;
+    let fixture = Fixture::open(LIMITS).await;
+    let session = seed_selected_with_memory(&fixture).await;
+    super::delete::stage(&fixture, &session).await;
+    let id = format!("message:{session}");
+    let replies = &fixture.controller.stores.replies;
+    replies
+        .mark_reply_delivered(&id, WriteOptions::default())
+        .await
+        .expect("delivered");
+    let result = fixture.controller.reset_target(&context(""), None).await;
+    assert!(matches!(
+        result,
+        Err(Error::Session(crate::session::SessionError::RepliesPending))
+    ));
+    assert_eq!(fixture.scalar::<i64>(PARTS, &session).await, 1);
+    assert_eq!(fixture.scalar::<i64>(TURNS, &session).await, 3);
+    assert_eq!(
+        replies
+            .load_reply(&id)
+            .await
+            .expect("load")
+            .expect("reply")
+            .state,
+        ReplyState::Delivered
+    );
+    replies
+        .clear_reply(&id, WriteOptions::default())
+        .await
+        .expect("finalize");
+    fixture
+        .controller
+        .reset_target(&context(""), None)
+        .await
+        .expect("reset");
+    assert_eq!(fixture.scalar::<i64>(PARTS, &session).await, 0);
+    assert_eq!(fixture.scalar::<i64>(TURNS, &session).await, 0);
+    fixture.state.close().await;
+}
+
+#[tokio::test]
+async fn audited_reset_rolls_back_memory_when_the_audit_insert_fails() {
+    use crate::admin::audit::{AuditLog, Event, ListOptions};
+    use std::sync::Arc;
+    use std::time::Duration;
+    let fixture = Fixture::open(LIMITS).await;
+    let session = seed_selected_with_memory(&fixture).await;
+    let audit = AuditLog::new(Arc::clone(&fixture.state.db), 100, Duration::from_hours(24));
+    fixture.exec("CREATE TRIGGER fail_reset_audit BEFORE INSERT ON chatbot_admin_audit BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END", vec![]).await;
+    let event = Event {
+        action: "session_reset".into(),
+        admin_user_id: "admin".into(),
+        room_id: super::ROOM.into(),
+        user_id: super::USER.into(),
+        ..Event::default()
+    };
+    let reset = fixture
+        .controller
+        .reset_target(&context(""), Some((audit.clone(), event.clone())))
+        .await;
+    assert!(matches!(reset, Err(Error::Audit(_))));
+    assert_eq!(fixture.scalar::<i64>(PARTS, &session).await, 1);
+    assert_eq!(fixture.scalar::<i64>(TURNS, &session).await, 3);
+    assert_eq!(
+        audit
+            .list(ListOptions::default())
+            .await
+            .expect("audit")
+            .items
+            .len(),
+        0
+    );
+    fixture.exec("DROP TRIGGER fail_reset_audit", vec![]).await;
+    fixture
+        .controller
+        .reset_target(&context(""), Some((audit.clone(), event)))
+        .await
+        .expect("reset");
+    assert_eq!(fixture.scalar::<i64>(PARTS, &session).await, 0);
+    assert_eq!(
+        audit
+            .list(ListOptions::default())
+            .await
+            .expect("audit")
+            .items
+            .len(),
+        1
+    );
     fixture.state.close().await;
 }

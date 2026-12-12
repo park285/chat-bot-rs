@@ -26,7 +26,14 @@ pub trait Dependency: Send + Sync {
 
 impl Dependency for iris_client::Client {
     fn ping(&self) -> DependencyFuture<'_, Result<(), ProbeError>> {
-        Box::pin(async move { Self::ping(self).await.map_err(ProbeError::from) })
+        Box::pin(async move {
+            if self.base_url().starts_with("http:") {
+                return Err(ProbeError::from(iris_client::Error::from_kind(
+                    iris_client::ErrorKind::Http1ProbeOnly,
+                )));
+            }
+            Self::ping(self).await.map_err(ProbeError::from)
+        })
     }
 
     fn close(&self) -> DependencyFuture<'_, ()> {

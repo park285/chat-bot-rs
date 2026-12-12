@@ -148,8 +148,9 @@ impl<T: SessionTargets> SessionTargets for Console<T> {
     fn reset_session_target(
         &self,
         target: &Target,
+        event: audit::Event,
     ) -> impl Future<Output = Result<(), TargetError>> + Send {
-        self.sessions.reset_session_target(target)
+        self.sessions.reset_session_target(target, event)
     }
 }
 

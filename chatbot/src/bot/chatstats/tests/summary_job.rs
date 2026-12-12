@@ -679,3 +679,36 @@ async fn huge_speaker_names_are_bounded_once_per_message() {
     assert_eq!(prompt.matches(&speaker).count(), 1000);
     assert!(controller.runtime.texts()[1].starts_with("✅ 채팅 1000건의 요약 완료"));
 }
+
+#[tokio::test]
+async fn unreadable_cursor_stops_before_message_fetch_generation_and_cursor_write() {
+    let state = TempState::open().await;
+    let mut parts = Parts::new(state.db.clone());
+    parts.analytics.recent = Recent::Fixed(recent(3, "이전 대화"));
+    let generator = Arc::clone(&parts.generator);
+    let controller = parts.build();
+    state
+        .exec(
+            "ALTER TABLE chat_summary_cursors RENAME TO unavailable_summary_cursors",
+            vec![],
+        )
+        .await
+        .expect("inject read failure");
+    let (_, released) = run(&controller, &meta("1", "7")).await;
+    assert_eq!(released, 1);
+    assert_eq!(generator.calls(), 0);
+    assert!(locked(&controller.sources.analytics.recent_requests).is_empty());
+    assert_eq!(controller.runtime.texts(), [PROGRESS]);
+    assert_eq!(controller.runtime.failures().len(), 1);
+    assert!(controller.runtime.failures()[0].starts_with("load chat summary cursor:"));
+    assert_eq!(controller.runtime.paid_active.load(Ordering::SeqCst), 0);
+    state
+        .exec(
+            "ALTER TABLE unavailable_summary_cursors RENAME TO chat_summary_cursors",
+            vec![],
+        )
+        .await
+        .expect("restore table");
+    assert_eq!(stored(&state, &Scope::new("1", "7", "")).await, None);
+    state.close().await;
+}

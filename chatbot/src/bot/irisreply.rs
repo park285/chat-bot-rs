@@ -22,6 +22,10 @@ pub use reply::{MAX_MARKDOWN_BYTES, MarkdownTooLarge, TextReply};
 pub use sender::Sender;
 pub use transport::{ConflictCode, FailureClass, ReplyTransport, TransportError};
 
+tokio::task_local! {
+    pub(super) static QUESTION_REPLY: ();
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DeliveryOutcome {
     Fresh,

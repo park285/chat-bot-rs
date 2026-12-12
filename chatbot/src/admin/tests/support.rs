@@ -122,10 +122,18 @@ impl SessionTargets for Fake {
     fn reset_session_target(
         &self,
         target: &Target,
+        event: audit::Event,
     ) -> impl Future<Output = Result<(), TargetError>> + Send {
-        self.record().resets.push(target.clone());
         ready(match self.session_fault {
-            SessionFault::None => Ok(()),
+            SessionFault::None if self.append_fails => {
+                Err(TargetError::Audit(Box::new(audit::Error::ClockOutOfRange)))
+            }
+            SessionFault::None => {
+                let mut recorded = self.record();
+                recorded.resets.push(target.clone());
+                recorded.appended.push(event);
+                Ok(())
+            }
             SessionFault::Busy => Err(TargetError::Busy),
             SessionFault::Failed => Err(TargetError::Failed(Box::new(BackendDetail))),
         })

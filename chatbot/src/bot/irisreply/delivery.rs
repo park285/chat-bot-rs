@@ -10,8 +10,9 @@ use tokio::time::{Instant, MissedTickBehavior};
 use super::failure::{DeliveryError, ReplyKind};
 use super::policy::{PollPolicy, RetryPolicy};
 use super::transport::{ReplyTransport, TransportError};
-use super::{DeliveryOutcome, FailureClass};
+use super::{DeliveryOutcome, FailureClass, QUESTION_REPLY};
 use crate::bot::answer::deliverylatency::Tracker;
+use crate::platform::digest::log_ref;
 use crate::platform::observability::answermetrics::DeliveryPhase;
 
 struct PhaseTimer<'a> {
@@ -84,7 +85,16 @@ impl<T: ReplyTransport> Delivery<'_, T> {
         cached: &mut Option<ReplyAcceptedResponse>,
     ) -> Result<DeliveryOutcome, DeliveryError> {
         let accepted = match cached.take() {
-            Some(accepted) => accepted,
+            Some(accepted) => {
+                if QUESTION_REPLY.try_get().is_ok() {
+                    tracing::info!(
+                        reply_ref = %log_ref(base),
+                        kind = self.kind.as_str(),
+                        "iris_reply_confirmation_retry"
+                    );
+                }
+                accepted
+            }
             None => self.admit(base).await.map_err(|error| {
                 if error.conflict().is_some() {
                     DeliveryError::Conflict(error)
@@ -115,6 +125,16 @@ impl<T: ReplyTransport> Delivery<'_, T> {
             },
         )
         .await
+        .inspect(|accepted| {
+            if accepted.success && QUESTION_REPLY.try_get().is_ok() {
+                tracing::info!(
+                    reply_ref = %log_ref(base),
+                    kind = self.kind.as_str(),
+                    duplicate = accepted.duplicate,
+                    "iris_reply_admitted"
+                );
+            }
+        })
         .map_err(|failure| match failure {
             ReissueFailure::Rejected { error, .. } | ReissueFailure::Exhausted { error } => error,
             ReissueFailure::Underivable { conflict, .. } => conflict,

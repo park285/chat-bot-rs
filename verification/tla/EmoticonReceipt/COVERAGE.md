@@ -1,0 +1,55 @@
+# 팩콘 이미지 선택과 전송 영수증
+
+팩콘 명령 하나를 두 실행이 처리하거나 영수증 저장 직후 프로세스가 끝나더라도 같은 메시지의 이미지와 요청 ID가 바뀌면 안 된다. 늦은 응답이 이미 정산한 영수증을 뒤집으면 복구 시 다른 결과로 분류될 수 있다.
+
+동기화 커밋: 711c15870344e9ca108b28d5aaf459d13bed7fa1
+
+## 구현 대응
+
+경로는 `chatbot/src/` 기준이다. `bot/emoticon/store/delivery.rs`의 DB 트랜잭션이 끝나는 지점과 `bot/service/commands/emoticon.rs`의 외부 호출을 분리한다.
+
+| 전이 | 구현과 관찰 |
+|---|---|
+| `Read` | `emoticon`에서 `Store::load_delivery`가 기존 영수증을 읽는다. 없으면 이미지를 고르고, 준비된 영수증은 저장된 명령으로 복원한다. 종결 상태면 전송 없이 결과만 보고한다. |
+| `Prepare` | `prepare_delivery`는 `bot/irisreply/identity.rs`에서 이미지 요청 ID를 만든다. `insert_command_reply.sql`의 충돌 무시와 `read_command_reply.sql` 재조회를 같은 쓰기 트랜잭션으로 실행한다. 두 실행이 모두 빈 행을 읽었어도 먼저 저장된 선택을 사용한다. |
+| `PrepareFailure` | 준비 트랜잭션이 반영되지 않은 오류에서 발신하지 않는다. 반영됐지만 응답을 받지 못한 경우는 `Prepare` 뒤 `Abandon`으로 표현한다. |
+| `Dispatch` | `send_prepared`가 저장된 이미지와 요청 ID를 `send_image`에 전달한다. 영수증을 읽은 뒤 발신하기 전에 다른 실행이 정산할 수 있다. |
+| `Settle` | `record_send`와 `settle_command_reply.sql`은 `prepared`인 행만 바꾼다. 재시도 가능하면 본문을 유지하고, `handoff_completed`·`outcome_unknown`·`failed`면 본문을 비운다. 재조회 결과가 최종 판정을 정한다. |
+| `Abandon`, `Restart` | 발신 전후 중단이나 정산 미반영은 저장된 행을 그대로 둔다. 재시작은 모든 실행의 작업 상태를 잃고 영수증부터 다시 읽는다. |
+
+## 검증 결과
+
+같은 메시지 하나와 서로 다른 이미지 두 개를 둔다. 이미지와 요청 ID는 각각 독립된 필드로 추적한다. 각 실행은 재시작 전까지 한 번 시도한다. 두 설정 모두 남은 상태 0개, 종료 0이었다.
+
+| 설정 | 실행 수 | 재시작 상한 | 생성 / 고유 / 깊이 |
+|---|---:|---:|---:|
+| `EmoticonReceipt.cfg` | 2 | 1 | 1,087 / 322 / 8 |
+| `ThreeHandlers.cfg` | 3 | 2 | 19,145 / 3,712 / 11 |
+
+다음 변형은 TLC에서 각각 지정한 불변식 위반과 종료 12를 확인했다.
+
+| 불변식 | 관찰 기준 | 검출한 변형 |
+|---|---|---|
+| `FirstSelectionPinned` | 최초 저장된 요청 ID는 재시작과 경쟁 이후에도 유지된다. | `ReplaceWinner`, `LoseOnRestart` |
+| `DispatchUsesSelection` | 보낼 때 이미지와 요청 ID 모두 최초 저장된 선택과 맞는다. | `UseLocalChoice`, `IgnoreWriteError`, `NewRequestOnReplay` |
+| `TerminalReadStops` | 종결 영수증을 읽은 실행은 전송 허가를 받지 않는다. | `ReplayFinal` |
+| `TerminalStable` | 최초 종결 상태는 뒤늦은 정산에 의해 바뀌지 않는다. | `OverwriteFinal` |
+| `RetryHasBytes` | 준비 상태에는 최초 이미지가 남는다. | `ClearRetry` |
+| `TerminalReleasesBytes` | 종결 상태에는 이미지 본문이 남지 않는다. | `KeepBytes` |
+
+`OverwriteFinal`의 최단 반례는 7단계다. 첫 실행이 조회·준비·발신하고 두 번째 실행이 같은 준비 영수증을 읽는다. 첫 실행이 성공으로 정산한 뒤 두 번째 실행이 발신하고 결과 불명으로 정산한다. 실제 SQL의 `WHERE state = 'prepared'`는 두 번째 갱신을 막는다. 실제 SQLite 시험 `late_settlements_preserve_the_first_terminal_receipt`는 첫 정산과 늦은 정산의 16개 조합에서 반환값, 재조회 상태와 남은 이미지 크기를 비교한다. `competing_image_selections_keep_the_first_persisted_bytes_and_identity`와 `selected_image_and_request_id_survive_restart_and_pack_removal`은 다른 선택과 재시작을 검사한다.
+
+`ClearRetry`와 `KeepBytes`는 상태와 본문 길이가 어긋나도록 만든 변형이다. 실제 마이그레이션 `0007_emoticon_command_replies.sql`에도 준비 상태에서는 1~10,485,760바이트, 종결 상태에서는 0바이트를 요구하는 제약이 있다. 두 변형은 이 제약이 사라진 경우까지 포함한 검출력 시험이다.
+
+## 경계와 재현
+
+이 모델은 영수증이 삭제되기 전의 한 메시지를 다룬다. 같은 식별자에 방과 사용자가 일치하고, 서로 다른 두 이미지의 요청 ID가 다르며, 저장된 해시와 바이트가 유효하다고 가정한다. 해시 충돌, 물리적 손상, 외부 서비스의 중복 억제, 네트워크 전달 성공, 재시도 횟수와 최종 완료는 제외한다. 이미 준비 영수증을 읽은 다른 실행의 발신까지 막는다고 주장하지 않는다. 영수증을 근거로 한 수신함의 재처리·수동 검토는 [WebhookInboxRecovery](../WebhookInboxRecovery/COVERAGE.md)에서 검증한다. 메시지 정리 시 해당 영수증만 삭제하는 동작은 `deleting_an_inbox_row_only_releases_its_own_emoticon_receipt`가 검사한다.
+
+```sh
+TLC_WORKERS=2 bash scripts/ci/verify-tools.sh formal --require tla/EmoticonReceipt
+cargo test --locked -p chat-bot --lib -- bot::service::tests::emoticon storage::webhook_inbox::tests::recovery storage::webhook_inbox::tests::settle
+```
+
+## r1.0.45 구현 대조
+
+팩콘이 일반 명령과 같은 발송 판정 함수를 사용합니다. 준비된 영수증을 읽은 다음에도 인계 전 실패만 재시도하며, 인계 여부가 불분명하면 기존 영수증을 유지합니다. `bot/service/reply.rs`의 `delivery_outcome`과 `bot/irisreply/transport.rs`의 인계 전 충돌 판정을 검증 대상에 포함했습니다.

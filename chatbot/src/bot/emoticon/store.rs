@@ -1,3 +1,6 @@
+mod delivery;
+pub use delivery::StoredDelivery;
+
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -82,6 +85,7 @@ impl Selection {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SelectedImage {
+    pub revision: i64,
     pub pack: String,
     pub command: String,
     pub category: String,
@@ -250,6 +254,7 @@ impl Store {
             Err(error) => return Err(error),
         };
         Ok(SelectedImage {
+            revision: pack.revision,
             pack: pack.name.clone(),
             command: catalog.command.clone(),
             category: catalog.categories[item.category].name.clone(),
