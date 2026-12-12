@@ -2,7 +2,9 @@
 
 **결과:** 같은 사용자의 메시지 2개, 메시지마다 겹칠 수 있는 처리 시도 2개, 날짜 2개, 한도 1과 2에서 다섯 불변식이 모두 통과했다. 사용량 행은 과금 뒤 환불되지 않은 draw 수와 항상 같고, 한 메시지의 공급자 호출은 한 번만 일어나며, 이미지를 보냈을 수 있는 draw는 환불되지 않는다.
 
-동기화 커밋: 30a18b7232ec7a18eba99340c1a2b4b2b0316153
+동기화 커밋: d848caa3add95194127f15221285ed98114e9e6b
+
+`statedb.rs`에 등록한 0007은 팩콘 영수증을 추가한다. inbox 행을 지울 때 해당 영수증도 지우며, 수락·처리권 부여·draw 과금의 SQL과 트랜잭션 경계는 유지된다.
 
 검사 대상은 `chatbot/src/bot/quota`(`draws.rs`, `ledger.rs`, `retention.rs`, `reconciler.rs`)의 draw 원장과 사용량 SQL, 이를 부르는 `chatbot/src/bot/draw/controller`(`admit.rs`, `job.rs`, `settle.rs`), 작업 실행과 정산 순서를 정하는 `chatbot/src/bot/service/lane.rs`(거절 정산을 누가 맡는지는 `lane/admission.rs`의 `Refusal::holds_reservation`이 정한다)와 `chatbot/src/bot/types/job.rs`의 `ChildJob`, 그리고 만료·정리 로직인 `chatbot/src/bot/quota/retention.rs`(정리 대상 목록은 `chatbot/src/bot/question/targets.rs`)다. 쓰기는 모두 `chatbot/src/storage/statedb.rs`의 `StateDb::write`가 `shared-rs` `sqlitedb`의 단일 writer 트랜잭션으로 실행하므로, 아래 동작 하나는 트랜잭션 하나다. 공급자에 보내지 않은 오류의 판정은 `chatbot/src/bot/draw/creator/error.rs`의 `ProviderFailure::never_sent`(Gemini/Vertex는 `chatbot/src/vertexai/image.rs`의 `ImageError::never_sent`)다. 검토한 코드는 main `30a18b723` 트리의 Rust 구현과 고정 의존성 `iris-shared-sqlitedb` 0.3.0, `iris-client-rs` 0.3.2(crates.io, `Cargo.lock`)이다. `sqlitedb` 0.3.0은 0.2.0과 코드가 같고 `rusqlite`만 0.44로 올렸다. Go에서 옮긴 SQL 파일은 `chatbot/src/bot/quota/queries/`에 있고, 내용이 바뀐 파일은 처리권이 살아 있는 `provider_started` → `released` 전이를 더한 `transition_draw.sql`과, 정리 대상 scope를 `'chatbotrs'`로 바꾼 `prune_draw_operations.sql`이다.
 

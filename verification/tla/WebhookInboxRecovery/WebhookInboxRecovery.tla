@@ -9,14 +9,14 @@ Tokens == 1..4
 MaxAttempts == 2
 Terminal == {"completed", "manual_review"}
 Statuses == {"pending", "processing", "completed", "manual_review"}
-EvidenceValues == {"none", "live", "started", "done"}
+EvidenceValues == {"none", "live", "started", "done", "permanent"}
 Outcomes == {"", "success", "failed", "permanent", "unknown", "unattempted", "stale"}
 Phases == {"free", "run", "settle", "done"}
 NoExec == [msg |-> "none", phase |-> "free", outcome |-> "", att |-> 0]
 
-VARIABLES st, tok, att, live, ev, nextTok, exec, held
+VARIABLES st, tok, att, live, ev, nextTok, exec, held, wrongRecovery
 
-vars == <<st, tok, att, live, ev, nextTok, exec, held>>
+vars == <<st, tok, att, live, ev, nextTok, exec, held, wrongRecovery>>
 rowVars == <<st, tok, att, live>>
 
 Init ==
@@ -27,6 +27,7 @@ Init ==
     /\ ev = [m \in Msgs |-> "none"]
     /\ nextTok = 1
     /\ exec = [t \in Tokens |-> NoExec]
+    /\ wrongRecovery = FALSE
     /\ held = [t \in Tokens |-> FALSE]
 
 PartitionHead(m) == \A n \in Msgs : Order[n] < Order[m] => st[n] \in Terminal
@@ -44,31 +45,32 @@ Claim(m) ==
     /\ exec' = [exec EXCEPT ![nextTok] = [msg |-> m, phase |-> "run", outcome |-> "", att |-> att[m] + 1]]
     /\ nextTok' = nextTok + 1
     /\ held' = [held EXCEPT ![nextTok] = TRUE]
-    /\ UNCHANGED ev
+    /\ UNCHANGED <<ev, wrongRecovery>>
 
-DrawProgress(m) ==
-    /\ \E next \in CASE ev[m] = "none" -> {"live"}
+EvidenceProgress(m) ==
+    /\ \E next \in CASE ev[m] = "none" -> {"live", "started", "done", "permanent"}
                     [] ev[m] = "live" -> {"none", "started", "done"}
                     [] OTHER -> {} :
           ev' = [ev EXCEPT ![m] = next]
-    /\ UNCHANGED <<rowVars, nextTok, exec, held>>
+    /\ UNCHANGED <<rowVars, nextTok, exec, held, wrongRecovery>>
 
 HandlerOutcomes(m) ==
     CASE ev[m] = "none" -> {"success", "failed", "permanent", "unknown"}
       [] ev[m] = "done" -> {"success", "unknown"}
+      [] ev[m] = "permanent" -> {"permanent", "unknown"}
       [] OTHER -> {"unknown"}
 
 HandlerDone(t) ==
     /\ exec[t].phase = "run"
     /\ \E o \in HandlerOutcomes(exec[t].msg) :
           exec' = [exec EXCEPT ![t].phase = "settle", ![t].outcome = o]
-    /\ UNCHANGED <<rowVars, ev, nextTok, held>>
+    /\ UNCHANGED <<rowVars, ev, nextTok, held, wrongRecovery>>
 
 NotRun(t) ==
     /\ exec[t].phase = "run"
     /\ \E o \in {"unattempted", "stale"} :
           exec' = [exec EXCEPT ![t].phase = "settle", ![t].outcome = o]
-    /\ UNCHANGED <<rowVars, ev, nextTok, held>>
+    /\ UNCHANGED <<rowVars, ev, nextTok, held, wrongRecovery>>
 
 ToPending(m, attempts) ==
     /\ st' = [st EXCEPT ![m] = "pending"]
@@ -83,31 +85,38 @@ ToTerminal(m, status) ==
     /\ UNCHANGED att
 
 EvidenceVerdict(m, stale) ==
-    CASE ev[m] = "started" -> "manual_review"
+    CASE ev[m] = "permanent" -> IF Mutation = "FailedAsDone" THEN "completed" ELSE "manual_review"
+      [] ev[m] = "started" -> IF Mutation = "ReplayUnknown" THEN "pending" ELSE "manual_review"
       [] ev[m] = "done" \/ stale -> "completed"
-      [] att[m] >= MaxAttempts -> "manual_review"
+      [] att[m] >= MaxAttempts /\ Mutation # "RetryExhausted" -> "manual_review"
       [] OTHER -> "pending"
 
 Reconcile(m, stale) ==
     LET verdict == EvidenceVerdict(m, stale) IN
     /\ ev[m] # "live"
     /\ IF verdict = "pending" THEN ToPending(m, att[m]) ELSE ToTerminal(m, verdict)
+    /\ wrongRecovery' = \/ (ev[m] \in {"started", "permanent"} /\ st'[m] # "manual_review")
+                        \/ (ev[m] = "done" /\ st'[m] # "completed")
+                        \/ (ev[m] = "none" /\ stale /\ st'[m] # "completed")
+                        \/ (ev[m] = "none" /\ ~stale /\ att[m] >= MaxAttempts /\ st'[m] # "manual_review")
+                        \/ (ev[m] = "none" /\ ~stale /\ att[m] < MaxAttempts /\ st'[m] # "pending")
 
 Settle(t) ==
     LET m == exec[t].msg
         o == exec[t].outcome
         owned == st[m] = "processing" /\ tok[m] = t
+        allowed(skip) == owned \/ (Mutation = skip /\ st[m] = "processing")
         dead == o \in {"permanent", "unknown"} \/ (o = "failed" /\ exec[t].att >= MaxAttempts)
     IN
     /\ exec[t].phase = "settle"
     /\ exec' = [exec EXCEPT ![t].phase = "done"]
     /\ held' = [held EXCEPT ![t] = FALSE]
-    /\ CASE o = "success" /\ owned /\ live[m] -> ToTerminal(m, "completed")
-          [] dead /\ owned -> ToTerminal(m, "manual_review")
-          [] o = "failed" /\ ~dead /\ (owned \/ (Mutation = "ReleaseWithoutToken" /\ st[m] = "processing")) -> ToPending(m, att[m])
-          [] o = "unattempted" /\ owned -> ToPending(m, IF att[m] > 0 THEN att[m] - 1 ELSE 0)
+    /\ CASE o = "success" /\ live[m] /\ allowed("CompleteWithoutToken") -> ToTerminal(m, "completed") /\ UNCHANGED wrongRecovery
+          [] dead /\ allowed("ReviewWithoutToken") -> ToTerminal(m, "manual_review") /\ UNCHANGED wrongRecovery
+          [] o = "failed" /\ ~dead /\ allowed("ReleaseWithoutToken") -> ToPending(m, att[m]) /\ UNCHANGED wrongRecovery
+          [] o = "unattempted" /\ owned -> ToPending(m, IF att[m] > 0 THEN att[m] - 1 ELSE 0) /\ UNCHANGED wrongRecovery
           [] o = "stale" /\ owned /\ live[m] /\ ev[m] # "live" -> Reconcile(m, TRUE)
-          [] OTHER -> UNCHANGED rowVars
+          [] OTHER -> UNCHANGED <<rowVars, wrongRecovery>>
     /\ UNCHANGED <<ev, nextTok>>
 
 LeaseExpires(m) ==
@@ -115,7 +124,7 @@ LeaseExpires(m) ==
     /\ live[m]
     /\ live' = [live EXCEPT ![m] = FALSE]
     /\ held' = [held EXCEPT ![tok[m]] = FALSE]
-    /\ UNCHANGED <<st, tok, att, ev, nextTok, exec>>
+    /\ UNCHANGED <<st, tok, att, ev, nextTok, exec, wrongRecovery>>
 
 RecoverExpired(m) ==
     /\ st[m] = "processing"
@@ -131,7 +140,7 @@ SweepStalePending(m) ==
     /\ UNCHANGED <<ev, nextTok, exec, held>>
 
 Next ==
-    \/ \E m \in Msgs : Claim(m) \/ DrawProgress(m) \/ LeaseExpires(m) \/ RecoverExpired(m) \/ SweepStalePending(m)
+    \/ \E m \in Msgs : Claim(m) \/ EvidenceProgress(m) \/ LeaseExpires(m) \/ RecoverExpired(m) \/ SweepStalePending(m)
     \/ \E t \in Tokens : HandlerDone(t) \/ NotRun(t) \/ Settle(t)
 
 Spec == Init /\ [][Next]_vars
@@ -149,6 +158,11 @@ TypeOK ==
           /\ exec[t].outcome \in Outcomes
           /\ exec[t].att \in 0..4
     /\ held \in [Tokens -> BOOLEAN]
+    /\ wrongRecovery \in BOOLEAN
+
+RecoveryRespectsEvidence == ~wrongRecovery
+
+AttemptsBounded == \A m \in Msgs : att[m] <= MaxAttempts
 
 ClaimFollowsPartitionOrder ==
     \A m \in Msgs : st[m] = "processing" => PartitionHead(m)
