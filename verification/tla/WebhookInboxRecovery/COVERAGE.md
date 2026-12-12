@@ -2,11 +2,11 @@
 
 **결과:** 같은 실행 파티션의 메시지 2개(A가 먼저 수락), claim 4번, 최대 시도 2에서 다섯 불변식이 모두 통과했다. lease 만료와 복구, 재시도, 미실행 반납, 큐 대기 만료, 수동 검토, draw와 팩콘 증거 분류가 섞여도 파티션 순서가 지켜진다. lease가 살아 있는 claim의 행은 이전 claim의 늦은 정산이나 복구가 바꾸지 못한다.
 
-동기화 커밋: d848caa3add95194127f15221285ed98114e9e6b
+동기화 커밋: 711c15870344e9ca108b28d5aaf459d13bed7fa1
 
 `seal.sha256`이 모델·설정과 아래 대응표의 구현 파일과 고정 의존성 버전을 봉인한다. 봉인한 파일이 바뀌면 `verify-tools.sh formal`이 실패하므로, 대응을 다시 확인한 뒤 `formal --update-seal`로 갱신한다.
 
-검사 대상은 `chatbot/src/storage/webhook_inbox/queries/`의 inbox SQL과 `chatbot/src/storage/webhook_inbox`·`chatbot/src/inbox`의 정산·복구 경로다. `claim_inbox.sql`에는 `AND status = 'pending'` 방어 조건이 있다. 검토한 코드는 위 동기화 커밋의 Rust 구현과 고정 의존성 `iris-shared-sqlitedb` 0.3.0, `iris-client-rs` 0.3.2(crates.io, `Cargo.lock`)이다. `sqlitedb` 0.3.0은 0.2.0과 코드가 같고 `rusqlite`만 0.44로 올렸다. 수락과 HTTP 응답은 `../WebhookInbox/`가, draw 원장 내부(과금, 공급자 호출 1회)는 `../DrawQuota/`가 검사한다. 이 모델은 draw 원장과 팩콘 영수증의 상태를 증거 값으로만 쓴다. 같은 메시지가 두 명령을 실행하지 않는다고 가정한다.
+검사 대상은 `chatbot/src/storage/webhook_inbox/queries/`의 inbox SQL과 `chatbot/src/storage/webhook_inbox`·`chatbot/src/inbox`의 정산·복구 경로다. `claim_inbox.sql`에는 `AND status = 'pending'` 방어 조건이 있다. 검토한 코드는 위 동기화 커밋의 Rust 구현과 고정 의존성 `iris-shared-sqlitedb` 0.3.0, `iris-client-rs` 0.3.3(crates.io, `Cargo.lock`)이다. `sqlitedb` 0.3.0은 0.2.0과 코드가 같고 `rusqlite`만 0.44로 올렸다. 수락과 HTTP 응답은 `../WebhookInbox/`가, draw 원장 내부(과금, 공급자 호출 1회)는 `../DrawQuota/`가 검사한다. 이 모델은 draw 원장과 팩콘 영수증의 상태를 증거 값으로만 쓴다. 같은 메시지가 두 명령을 실행하지 않는다고 가정한다.
 
 ## 실행
 
@@ -81,3 +81,7 @@ SQL의 기준 경로는 `chatbot/src/storage/webhook_inbox/queries/`, Rust 파�
 `classify_inbox.sql`은 기존 draw 증거 외에 `emoticon_command_replies`를 같은 복구 트랜잭션에서 읽습니다. 팩콘의 `prepared`는 기존 `none`처럼 재처리 후보이고, `handoff_completed`는 `done`, `outcome_unknown`은 `started`처럼 분류합니다. 팩콘 `failed`는 `permanent`로 분리해 시도 수나 대기 만료에 관계없이 수동 검토로 보내는지 검사합니다. draw의 `failed`는 기존대로 `done`입니다. 실제 분류와 사유는 `storage/webhook_inbox/tests/recovery.rs::emoticon_receipts_preserve_prepared_delivered_unknown_and_permanent_results`가 검증합니다. 선택한 이미지와 요청 ID의 보존은 [EmoticonReceipt](../EmoticonReceipt/COVERAGE.md)와 `bot/service/tests/emoticon.rs`에서 따로 검사합니다.
 
 복구 후보 선택, 살아 있는 lease 제외, 토큰·lease·시도 수 펜싱과 단일 writer 트랜잭션 경계는 그대로입니다. 명령 전송 실패의 `Failed`·`Permanent`·`Unknown` 보고와 중단된 발송의 `Unknown` 보고는 기존 `HandlerDone` 결과 집합에 포함됩니다.
+
+## r1.0.45 구현 대조
+
+보류 중인 이미지 작업의 세션 조회 실패는 예약 전에 끝납니다. 발송의 실패·영구 거절·결과 불명은 기존 `HandlerDone` 결과에 대응합니다. 세션 초기화·감사 기록과 0004 이전 이미지의 복원은 이 모델의 증명 범위 밖입니다. `bot/service/reply.rs`의 `delivery_outcome`과 `bot/irisreply/transport.rs`의 인계 전 충돌 판정을 검증 대상에 포함했습니다.

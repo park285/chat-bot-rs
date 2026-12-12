@@ -2,7 +2,7 @@
 
 팩콘 명령 하나를 두 실행이 처리하거나 영수증 저장 직후 프로세스가 끝나더라도 같은 메시지의 이미지와 요청 ID가 바뀌면 안 된다. 늦은 응답이 이미 정산한 영수증을 뒤집으면 복구 시 다른 결과로 분류될 수 있다.
 
-동기화 커밋: d848caa3add95194127f15221285ed98114e9e6b
+동기화 커밋: 711c15870344e9ca108b28d5aaf459d13bed7fa1
 
 ## 구현 대응
 
@@ -49,3 +49,7 @@
 TLC_WORKERS=2 bash scripts/ci/verify-tools.sh formal --require tla/EmoticonReceipt
 cargo test --locked -p chat-bot --lib -- bot::service::tests::emoticon storage::webhook_inbox::tests::recovery storage::webhook_inbox::tests::settle
 ```
+
+## r1.0.45 구현 대조
+
+팩콘이 일반 명령과 같은 발송 판정 함수를 사용합니다. 준비된 영수증을 읽은 다음에도 인계 전 실패만 재시도하며, 인계 여부가 불분명하면 기존 영수증을 유지합니다. `bot/service/reply.rs`의 `delivery_outcome`과 `bot/irisreply/transport.rs`의 인계 전 충돌 판정을 검증 대상에 포함했습니다.
