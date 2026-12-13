@@ -196,15 +196,15 @@ impl<P: Ports> Service<P> {
     }
 
     async fn ask(&self, processing: &Processing, meta: &MessageContext, prompt: &str) {
-        let Some(meta) = self.handle.resolve_question_session(meta).await else {
-            return;
-        };
         let timeout = self.handle.options.ask_lock_timeout();
         let Some(lock) = self
             .handle
-            .acquire_lock(&meta, LockScope::Ask, timeout)
+            .acquire_lock(meta, LockScope::Ask, timeout)
             .await
         else {
+            return;
+        };
+        let Some(meta) = self.handle.resolve_question_session(meta).await else {
             return;
         };
         let prompt = prompt.to_owned();

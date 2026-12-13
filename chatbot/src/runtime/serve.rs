@@ -152,6 +152,7 @@ async fn launch<D: crate::inbox::Dispatcher + 'static>(
         reconciler,
         workers,
         admin,
+        session_locker,
         drains,
     } = core;
     let prepared = match Prepared::build(&foundation, workers) {
@@ -178,6 +179,7 @@ async fn launch<D: crate::inbox::Dispatcher + 'static>(
         sampler: Some(Sampler::new(Arc::new(foundation.valkey.clone()))),
         mention_prune: Some(prepared.mention_prune),
         admission: prepared.admission,
+        session_locker,
         drains,
     };
     match App::start(parts, Settings::from(&*foundation.config)).await {

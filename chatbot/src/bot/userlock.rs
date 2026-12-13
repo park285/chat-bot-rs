@@ -114,6 +114,14 @@ impl InMemoryLocker {
         }))
     }
 
+    pub fn is_locked(&self, key: &str) -> bool {
+        let now = Instant::now();
+        self.table()
+            .locks
+            .get(key)
+            .is_some_and(|held| held.live(now))
+    }
+
     #[cfg(test)]
     fn held_entries(&self) -> usize {
         self.table().locks.len()

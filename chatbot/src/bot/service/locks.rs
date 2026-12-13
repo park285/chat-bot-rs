@@ -118,4 +118,8 @@ impl<T> Locking<T> {
             locker: self.locker.clone(),
         }
     }
+
+    pub fn locker(&self) -> InMemoryLocker {
+        self.locker.clone()
+    }
 }

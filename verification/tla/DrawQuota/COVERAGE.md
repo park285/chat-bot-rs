@@ -79,3 +79,7 @@ TLC_WORKERS=2 bash scripts/ci/verify-tools.sh tlc verification/tla/DrawQuota/Dra
 ## r1.0.45 구현 대조
 
 세션 문맥을 읽지 못하면 그림 예약 전에 중단합니다. 예약 뒤의 원장·정산·환불 전이에는 변화가 없습니다. 준비 실패에서 예약과 작업이 없고 잠금이 해제되는지는 `session_read_failure_prevents_paid_reservation_and_releases_all_locks`에서 확인합니다.
+
+## r1.0.46 구현 대조
+
+`chatbot/src/bot/draw/controller/admit.rs`에서 `resolve_session`을 `LockScope::Draw`와 `snapshot_locks`(`LockScope::Ask`·`LockScope::Image`) 확보 뒤로 옮겼으며, 세션 해석과 준비는 여전히 `reserve` 이전에 끝납니다. 예약 뒤의 `draw_operations` 원장·사용량·정산·환불 전이와 SQL은 변경되지 않았습니다.

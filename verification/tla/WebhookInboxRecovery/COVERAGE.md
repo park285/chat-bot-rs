@@ -85,3 +85,7 @@ SQL의 기준 경로는 `chatbot/src/storage/webhook_inbox/queries/`, Rust 파�
 ## r1.0.45 구현 대조
 
 보류 중인 이미지 작업의 세션 조회 실패는 예약 전에 끝납니다. 발송의 실패·영구 거절·결과 불명은 기존 `HandlerDone` 결과에 대응합니다. 세션 초기화·감사 기록과 0004 이전 이미지의 복원은 이 모델의 증명 범위 밖입니다. `bot/service/reply.rs`의 `delivery_outcome`과 `bot/irisreply/transport.rs`의 인계 전 충돌 판정을 검증 대상에 포함했습니다.
+
+## r1.0.46 구현 대조
+
+`chatbot/src/bot/draw/controller/admit.rs`의 락·세션 해석 순서 변경은 모두 `reserve` 이전에 실행되며, 중복 예약의 `Reservation::OutcomeUnknown` 보고·정산 펜싱·복구 판정 SQL과 트랜잭션 경계에는 영향이 없습니다.

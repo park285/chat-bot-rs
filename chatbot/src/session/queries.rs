@@ -1,4 +1,5 @@
 pub const BIND_THREAD_STATE: &str = include_str!("queries/bind_thread_state.sql");
+pub const COUNT_OWNED_SESSIONS: &str = include_str!("queries/count_owned_sessions.sql");
 pub const COUNT_PINNED: &str = include_str!("queries/count_pinned.sql");
 pub const DELETE_EXPIRED_CONTEXT: &str = include_str!("queries/delete_expired_context.sql");
 pub const DELETE_IMPLICIT_THREAD_BINDING: &str =
@@ -17,7 +18,12 @@ pub const GET_METADATA_BY_SESSION_IDS: &str =
 pub const INCREMENT_TURN_COUNT: &str = include_str!("queries/increment_turn_count.sql");
 pub const INSERT_THREAD_BINDING: &str = include_str!("queries/insert_thread_binding.sql");
 pub const INSERT_TURN_APPLICATION: &str = include_str!("queries/insert_turn_application.sql");
+pub const LIST_EVICTABLE_OWNER_SESSIONS: &str =
+    include_str!("queries/list_evictable_owner_sessions.sql");
+pub const LIST_OVERFLOW_SESSIONS: &str = include_str!("queries/list_overflow_sessions.sql");
 pub const LIST_SESSIONS: &str = include_str!("queries/list_sessions.sql");
+pub const LIST_STALE_UNINDEXED_SESSIONS: &str =
+    include_str!("queries/list_stale_unindexed_sessions.sql");
 pub const NEXT_SEQ: &str = include_str!("queries/next_seq.sql");
 pub const PROMOTE_THREAD_BINDING: &str = include_str!("queries/promote_thread_binding.sql");
 pub const PRUNE_CATALOG_ACTIVE: &str = include_str!("queries/prune_catalog_active.sql");

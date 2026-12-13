@@ -79,6 +79,7 @@ fn core(
     registrations.push(workers::compaction(&memory));
     Core {
         admin: foundation.admin(service.handle.clone()),
+        session_locker: Some(service.handle.locker.clone()),
         reconciler: Arc::new(InboxDrawReconciler),
         workers: registrations,
         drains: drains(service.clone(), memory),

@@ -21,8 +21,10 @@ use crate::storage::statedb::StateDb;
 
 pub use error::Error;
 pub use runtime::Runtime;
+pub use transaction::{PrunePolicy, prune_sessions};
 
 pub const COMMAND_LOCK_TIMEOUT: Duration = Duration::from_secs(30);
+pub const MAX_COUNT_KEY: &str = "bot.session.errors.max_count";
 
 pub struct Stores {
     pub db: Arc<StateDb>,

@@ -59,6 +59,16 @@ async fn root_messages_use_the_room_selection() {
     let fixture = Fixture::open(LIMITS).await;
     let selected = fixture.seed(1, "origin-thread", "").await;
     select(&fixture, &selected).await;
+    let soon = crate::storage::statedb::unix_ms(std::time::SystemTime::now()) + 1_000;
+    fixture
+        .exec(
+            "UPDATE session_catalog_active SET expires_at = ?1 WHERE session_id = ?2",
+            vec![
+                sqlitedb::rusqlite::types::Value::Integer(soon),
+                crate::tests::support::text(&selected),
+            ],
+        )
+        .await;
     let mut message = context("");
     fixture
         .controller
@@ -70,6 +80,13 @@ async fn root_messages_use_the_room_selection() {
         message.session_origin_thread_id.as_deref(),
         Some("origin-thread")
     );
+    let refreshed: i64 = fixture
+        .scalar(
+            "SELECT expires_at FROM session_catalog_active WHERE session_id = ?1",
+            &selected,
+        )
+        .await;
+    assert!(refreshed > soon);
     fixture.state.close().await;
 }
 

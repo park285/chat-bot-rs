@@ -270,7 +270,7 @@ fn loads_room_scoped_access_and_redacts_secrets() {
     assert!(!debug.contains(ADMIN_TOKEN));
 }
 
-const OPTIONAL_KEYS: [&str; 12] = [
+const OPTIONAL_KEYS: [&str; 15] = [
     "LOG_LEVEL",
     "LOG_DIR",
     "LOG_FILE",
@@ -278,6 +278,9 @@ const OPTIONAL_KEYS: [&str; 12] = [
     "AI_STREAM_TIMEOUT",
     "IRIS_HTTP_TIMEOUT_SECONDS",
     "SESSION_TTL",
+    "SESSION_MAX_COUNT",
+    "SESSION_MAX_PINNED",
+    "SESSION_MAX_LIST_SIZE",
     "GUARD_CACHE_SIZE",
     "GUARD_CACHE_TTL",
     "GUARD_RULEPACKS_DIR",
@@ -361,6 +364,15 @@ fn feature_defaults_apply_when_unset() {
             config.mention_inbox.recent_window
         ),
         (true, Duration::from_mins(10))
+    );
+    assert_eq!(
+        (
+            config.session.ttl,
+            config.session.max_count,
+            config.session.max_pinned,
+            config.session.max_list_size,
+        ),
+        (Duration::from_hours(24), 20, 10, 20)
     );
     assert_eq!(
         config.state_db_path.to_str(),

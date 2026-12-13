@@ -4,8 +4,9 @@ use std::time::Duration;
 use sqlitedb::WriteOptions;
 
 use super::transaction::{self, NewSession};
-use super::{COMMAND_LOCK_TIMEOUT, Controller, Error, Runtime, owner, with_session};
+use super::{COMMAND_LOCK_TIMEOUT, Controller, Error, MAX_COUNT_KEY, Runtime, owner, with_session};
 use crate::bot::types::{LockScope, MessageContext};
+use crate::platform::digest::log_ref;
 use crate::session::{SessionError, SessionId, SessionMetadata, ThreadBinding};
 
 pub(super) const UNAVAILABLE: &str = "bot.session.errors.unavailable";
@@ -188,6 +189,9 @@ impl<R: Runtime> Controller<R> {
         let Some(_session) = self.session_lock(context).await else {
             return;
         };
+        let Some(_work) = self.work_locks(context).await else {
+            return;
+        };
         let thread_id = context.thread_id.trim().to_owned();
         match self.create_session(context, thread_id).await {
             Ok(seq) => {
@@ -195,12 +199,36 @@ impl<R: Runtime> Controller<R> {
                 self.reply(context, &message, "send_session_new_done_message_failed")
                     .await;
             }
-            Err(error) => {
-                tracing::warn!(room = %context.room_id, error = &error as &(dyn std::error::Error + 'static), "session_new_failed");
-                let failure_log = "send_session_new_create_error_message_failed";
-                self.reply_key(context, UNAVAILABLE, failure_log).await;
-            }
+            Err(error) => self.reply_create_failure(context, &error).await,
         }
+    }
+
+    async fn work_locks(&self, context: &MessageContext) -> Option<[R::Guard; 3]> {
+        let ask = self
+            .runtime
+            .acquire_lock(context, LockScope::Ask, COMMAND_LOCK_TIMEOUT)
+            .await?;
+        let draw = self
+            .runtime
+            .acquire_lock(context, LockScope::Draw, COMMAND_LOCK_TIMEOUT)
+            .await?;
+        let image = self
+            .runtime
+            .acquire_lock(context, LockScope::Image, COMMAND_LOCK_TIMEOUT)
+            .await?;
+        Some([ask, draw, image])
+    }
+
+    async fn reply_create_failure(&self, context: &MessageContext, error: &Error) {
+        if let Error::MaxCount(max) = error {
+            tracing::warn!(room = %context.room_id, max, "session_new_max_count_reached");
+            let message = self.messages.get(MAX_COUNT_KEY, &[("Max", max)]);
+            let failure_log = "send_session_new_max_count_message_failed";
+            return self.reply(context, &message, failure_log).await;
+        }
+        tracing::warn!(room = %context.room_id, error = error as &(dyn std::error::Error + 'static), "session_new_failed");
+        let failure_log = "send_session_new_create_error_message_failed";
+        self.reply_key(context, UNAVAILABLE, failure_log).await;
     }
 
     pub(super) async fn create_session(
@@ -218,16 +246,25 @@ impl<R: Runtime> Controller<R> {
             max_count: self.limits.max_count,
         };
         let catalog = Arc::clone(&self.stores.catalog);
-        let (seq, new) = self
+        let (created, new) = self
             .stores
             .db
             .write(WriteOptions::default(), move |tx| {
-                transaction::create(tx, &catalog, &new).map(|seq| (seq, new))
+                transaction::create(tx, &catalog, &new).map(|created| (created, new))
             })
             .await
             .map_err(Error::from_write)?;
+        if created.pruned > 0 {
+            tracing::info!(
+                room = %context.room_id,
+                user_id = %log_ref(&context.user_id),
+                pruned = created.pruned,
+                max_count = self.limits.max_count,
+                "session_auto_pruned"
+            );
+        }
         context.active_session_id = new.session_id;
         context.session_origin_thread_id = MessageContext::trimmed_non_empty(&new.thread_id);
-        Ok(seq)
+        Ok(created.seq)
     }
 }

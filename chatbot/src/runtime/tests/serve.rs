@@ -70,6 +70,7 @@ impl Assembly for Recording {
             reconciler: Arc::new(NoDraws),
             workers,
             admin: None,
+            session_locker: None,
             drains: vec![Drain::new("bot", move |_deadline| {
                 drained.store(true, Ordering::SeqCst);
                 std::future::ready(Ok(()))

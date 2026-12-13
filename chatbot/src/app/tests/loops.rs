@@ -204,6 +204,16 @@ async fn state_expiry_gives_up_on_a_domain_stuck_behind_the_writer() {
     state.close().await;
 }
 
+const fn test_session() -> crate::config::Session {
+    crate::config::Session {
+        ttl: Duration::from_hours(24),
+        max_count: 20,
+        max_pinned: 10,
+        max_list_size: 20,
+        append_timeout: Duration::from_secs(3),
+    }
+}
+
 #[tokio::test]
 async fn state_expiry_removes_expired_nonces_on_its_first_pass() {
     let state = TempState::open().await;
@@ -215,14 +225,15 @@ async fn state_expiry_removes_expired_nonces_on_its_first_pass() {
         .await
         .expect("insert expired nonce");
     let audit = AuditLog::new(Arc::clone(&state.db), 500, Duration::from_hours(720));
-    let names: Vec<&str> = expiry_domains(audit.clone())
+    let session = test_session();
+    let names: Vec<&str> = expiry_domains(audit.clone(), session, None)
         .iter()
         .map(|domain| domain.name)
         .collect();
     assert_eq!(
         names,
         [
-            "nonce", "catalog", "context", "draw", "observed", "abuse", "audit"
+            "nonce", "catalog", "context", "session", "draw", "observed", "abuse", "audit"
         ]
     );
     state
@@ -235,7 +246,7 @@ async fn state_expiry_removes_expired_nonces_on_its_first_pass() {
     let cancel = CancellationToken::new();
     let task = tokio::spawn(run_expiry(
         Arc::clone(&state.db),
-        expiry_domains(audit),
+        expiry_domains(audit, session, None),
         Duration::from_hours(1),
         cancel.clone(),
     ));
@@ -249,5 +260,59 @@ async fn state_expiry_removes_expired_nonces_on_its_first_pass() {
     task.await.expect("expiry loop");
     assert_eq!(count(&state.db, NONCE_ROWS).await, 0);
     assert_eq!(count(&state.db, OBSERVED_ROWS).await, 0);
+    state.close().await;
+}
+
+const SESSION_ROWS: &str = "SELECT COUNT(*) FROM session_metadata";
+
+async fn seed_stale_session(state: &TempState, room: &str, user: &str, seq: i64) {
+    let session_id = crate::session::SessionId::generate()
+        .expect("session id")
+        .into_inner();
+    state
+        .exec(
+            "INSERT INTO session_metadata(session_id, room_id, user_id, thread_id, seq, preview, turn_count, pinned, created_at, updated_at) VALUES (?1, ?2, ?3, '', ?4, '', 0, 0, 1000, 1000)",
+            vec![
+                text(&session_id),
+                text(room),
+                text(user),
+                sqlitedb::rusqlite::types::Value::Integer(seq),
+            ],
+        )
+        .await
+        .expect("seed stale session");
+}
+
+#[tokio::test]
+async fn state_expiry_session_domain_prunes_stale_rows_and_skips_locked_owner() {
+    use crate::bot::service::userlock::owner_lock_key;
+    use crate::bot::types::LockScope;
+    use crate::bot::userlock::InMemoryLocker;
+
+    let state = TempState::open().await;
+    seed_stale_session(&state, "room-1", "busy-user", 1).await;
+    seed_stale_session(&state, "room-1", "idle-user", 1).await;
+    let locker = InMemoryLocker::new();
+    let key = owner_lock_key("room-1", "busy-user", LockScope::Ask).expect("lock key");
+    let guard = locker
+        .acquire(&key, Duration::ZERO)
+        .expect("lock")
+        .expect("held");
+    let audit = AuditLog::new(Arc::clone(&state.db), 500, Duration::from_hours(720));
+    let cancel = CancellationToken::new();
+    let task = tokio::spawn(run_expiry(
+        Arc::clone(&state.db),
+        expiry_domains(audit, test_session(), Some(locker)),
+        Duration::from_hours(1),
+        cancel.clone(),
+    ));
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while tokio::time::Instant::now() < deadline && count(&state.db, SESSION_ROWS).await > 1 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    cancel.cancel();
+    task.await.expect("expiry loop");
+    assert_eq!(count(&state.db, SESSION_ROWS).await, 1);
+    drop(guard);
     state.close().await;
 }

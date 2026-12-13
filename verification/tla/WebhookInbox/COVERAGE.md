@@ -90,3 +90,7 @@ HTTP 상태는 서버의 `WriteHeader` 호출이지, 발신자가 응답을 읽�
 ## r1.0.45 구현 대조
 
 명령 해석에서 변환을 제거해도 이미지 분류와 파티션 결정은 유지됩니다. SDK 0.3.3의 변경은 송신과 미디어 범위에 한정되어 webhook 접수와 중복 응답의 경계에는 영향이 없습니다. 기동 시 0004 이전 이미지 문맥의 보존과 복원은 접수 전에 끝나며 `storage/statedb/tests/draw_migration.rs`에서 검증합니다.
+
+## r1.0.46 구현 대조
+
+`chatbot/src/app/assemble.rs`의 변경은 `Parts`·`Maintenance`를 통해 `session_locker`와 `settings.session`을 `start_loops`의 `loops::expiry_domains`로 전달하는 경로뿐이며, `start_inbox`·`ordering_partition_key`·`with_admission_recorder`·`webhook_handler` 및 `iris_webhook_inbox` SQL·트랜잭션 경계는 변경되지 않았습니다. `state_expiry`의 `session` 도메인도 기존과 동일하게 `StateDb::write` 단일 writer 경계를 따르며 `iris_webhook_inbox`를 읽거나 쓰지 않습니다.

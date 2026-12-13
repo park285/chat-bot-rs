@@ -119,6 +119,12 @@ impl<R: Runtime> Controller<R> {
             .replies
             .check_session_reply_allowed(&session_id)
             .await?;
+        if mode == Mode::Publish {
+            self.stores
+                .catalog
+                .set_active_session(owner(context), &session_id, None)
+                .await?;
+        }
         adopt(context, metadata);
         Ok(())
     }

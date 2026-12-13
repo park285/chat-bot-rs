@@ -1,6 +1,7 @@
 mod commands;
 mod delete;
 mod list;
+mod prune;
 mod resolve;
 mod target;
 
@@ -37,6 +38,7 @@ bot:
       invalid_number: "invalid_number"
       load_failed: "load_failed"
       pinned_limit: "pinned_limit {Max}"
+      max_count: "max_count {Max}"
       list_failed: "list_failed"
   errors:
     session_reset_failed: "reset_failed"

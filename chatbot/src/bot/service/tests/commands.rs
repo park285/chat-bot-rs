@@ -228,3 +228,84 @@ async fn duplicate_hangang_delivery_completes_and_an_interrupted_send_is_unknown
     );
     assert_eq!(processing.settled().await, Outcome::Unknown);
 }
+
+async fn send_incoming(fixture: &super::fixture::Fixture, id: &str, text: &str) {
+    use crate::bot::service::scope::Attribution;
+    use crate::inbox::Processing;
+    let processing = Processing::default();
+    Box::pin(
+        Attribution::Message(processing.clone()).scope(
+            fixture
+                .service
+                .handle_incoming(&processing, super::fixture::message(id, text)),
+        ),
+    )
+    .await;
+    assert_eq!(processing.settled().await, Outcome::Success);
+    fixture.until(super::fixture::Fixture::idle).await;
+}
+
+#[tokio::test]
+async fn ask_auto_prunes_unpinned_sessions_and_reports_max_count_when_all_are_pinned() {
+    let mut setup = super::fixture::Setup::default();
+    setup.options.sessions.max_count = 1;
+    let fixture = super::fixture::Fixture::start(setup).await;
+    send_incoming(&fixture, "101", "!질문 첫 번째 질문").await;
+    send_incoming(&fixture, "102", "!질문 두 번째 질문").await;
+    send_incoming(&fixture, "103", "!세션 핀 2").await;
+    let replies_before = fixture.bodies().len();
+    send_incoming(&fixture, "104", "!질문 세 번째 질문").await;
+    assert_eq!(fixture.requests().len(), 2);
+    let expected = super::catalog().get("bot.session.errors.max_count", &[("Max", &1_usize)]);
+    assert_eq!(fixture.bodies()[replies_before..], [expected]);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn concurrent_ask_while_ask_lock_held_does_not_prune_or_switch_active_session() {
+    use super::fixture::{ROOM, USER};
+    use crate::bot::service::userlock::owner_lock_key;
+    use crate::bot::types::{LockScope, MessageContext};
+
+    let mut setup = super::fixture::Setup::default();
+    setup.options.sessions.max_count = 1;
+    let fixture = super::fixture::Fixture::start(setup).await;
+    send_incoming(&fixture, "201", "!질문 첫 번째 질문").await;
+    let probe = MessageContext {
+        room_id: ROOM.to_owned(),
+        user_id: USER.to_owned(),
+        ..MessageContext::default()
+    };
+    let before = fixture
+        .service
+        .handle
+        .sessions
+        .snapshot_target(&probe)
+        .await
+        .expect("snapshot before")
+        .active_session_id;
+    assert_ne!(before, "");
+    let key = owner_lock_key(ROOM, USER, LockScope::Ask).expect("lock key");
+    let guard = fixture
+        .service
+        .handle
+        .locker
+        .acquire(&key, std::time::Duration::ZERO)
+        .expect("lock")
+        .expect("held");
+    let replies_before = fixture.bodies().len();
+    send_incoming(&fixture, "202", "!질문 두 번째 질문").await;
+    let after = fixture
+        .service
+        .handle
+        .sessions
+        .snapshot_target(&probe)
+        .await
+        .expect("snapshot after")
+        .active_session_id;
+    assert_eq!(after, before);
+    let busy = super::catalog().get("bot.errors.already_processing", &[]);
+    assert_eq!(fixture.bodies()[replies_before..], [busy]);
+    drop(guard);
+    fixture.close().await;
+}

@@ -23,6 +23,7 @@ use super::serve::Servers;
 use super::{App, CleanupFailure, Parts, Settings, StartError, StartFailure};
 use crate::admin::audit::AuditLog;
 use crate::bot::parse::ordering_partition_key;
+use crate::bot::userlock::InMemoryLocker;
 use crate::inbox::{self, Dispatcher, Inbox};
 use crate::platform::analytics::{self, PRUNE_INTERVAL, Recorder};
 use crate::platform::observability::Metrics;
@@ -53,9 +54,21 @@ struct Maintenance {
     audit: AuditLog,
     sampler: Option<Sampler>,
     mention_prune: Option<MentionPrune>,
+    session_locker: Option<InMemoryLocker>,
 }
 
 impl Maintenance {
+    fn from_parts<D>(parts: &Parts<D>) -> Self {
+        Self {
+            checker: Arc::clone(&parts.checker),
+            analytics: Arc::clone(&parts.analytics),
+            audit: parts.audit.clone(),
+            sampler: None,
+            mention_prune: None,
+            session_locker: parts.session_locker.clone(),
+        }
+    }
+
     fn shared(&self, core: &Core) -> Shared {
         Shared {
             readiness: Arc::clone(&core.readiness),
@@ -172,13 +185,11 @@ fn assemble<D>(
     inbox: Inbox,
     runtime: CancellationToken,
 ) -> Result<App, Abandoned> {
+    let mut maintenance = Maintenance::from_parts(&parts);
     let Parts {
         db,
-        analytics,
         writer,
         registry,
-        checker,
-        audit,
         iris,
         valkey,
         metrics,
@@ -188,6 +199,8 @@ fn assemble<D>(
         drains,
         ..
     } = parts;
+    maintenance.sampler = sampler;
+    maintenance.mention_prune = mention_prune;
     let prepared = ingress::webhook_handler(inbox.clone(), Arc::clone(&db), &settings, &metrics)
         .map_err(StartFailure::WebhookHandler)
         .and_then(|handler| Ok((Arc::new(handler), Arc::new(seal(registry, &inbox)?))));
@@ -207,13 +220,6 @@ fn assemble<D>(
         clients,
         budgets: budgets(&settings),
         runtime,
-    };
-    let maintenance = Maintenance {
-        checker,
-        analytics,
-        audit,
-        sampler,
-        mention_prune,
     };
     let extensions = Extensions {
         admin: admin.map(|admin| admin.mount(maintenance.shared(&core))),
@@ -315,6 +321,7 @@ fn start_loops(core: &Core, settings: &Settings, maintenance: Maintenance) -> Lo
         audit,
         sampler,
         mention_prune,
+        session_locker,
     } = maintenance;
     let runtime = &core.runtime;
     let profile = BackgroundLoop::start(runtime, "worker_profile_checker", |cancel| async move {
@@ -324,7 +331,7 @@ fn start_loops(core: &Core, settings: &Settings, maintenance: Maintenance) -> Lo
         }
     });
     let db = Arc::clone(&core.db);
-    let domains = loops::expiry_domains(audit);
+    let domains = loops::expiry_domains(audit, settings.session, session_locker);
     let expiry = BackgroundLoop::start(runtime, "state_expiry", |cancel| {
         loops::run_expiry(db, domains, EXPIRY_INTERVAL, cancel)
     });
