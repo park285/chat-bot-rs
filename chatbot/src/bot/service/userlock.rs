@@ -16,14 +16,29 @@ pub const USER_LOCK_SLACK: Duration = Duration::from_secs(15);
 const ALREADY_PROCESSING_KEY: &str = "bot.errors.already_processing";
 const GENERATION_FAILED_KEY: &str = "bot.errors.generation_failed";
 
-pub fn user_lock_key(meta: &MessageContext, scope: LockScope) -> Option<String> {
-    let user_id = meta.user_id.trim();
+pub fn owner_lock_key(room_id: &str, user_id: &str, scope: LockScope) -> Option<String> {
+    let user_id = user_id.trim();
     if user_id.is_empty() {
         return None;
     }
     let user_id = escape_lock_key_part(user_id);
-    let room_id = normalize_lock_key_part(&meta.room_id, "room-root");
+    let room_id = normalize_lock_key_part(room_id, "room-root");
     Some(format!("bot:lock:{scope}:{room_id}:{user_id}"))
+}
+
+pub fn user_lock_key(meta: &MessageContext, scope: LockScope) -> Option<String> {
+    owner_lock_key(&meta.room_id, &meta.user_id, scope)
+}
+
+pub fn owner_has_active_lock(locker: &InMemoryLocker, room_id: &str, user_id: &str) -> bool {
+    [
+        LockScope::Session,
+        LockScope::Ask,
+        LockScope::Draw,
+        LockScope::Image,
+    ]
+    .into_iter()
+    .any(|scope| owner_lock_key(room_id, user_id, scope).is_some_and(|key| locker.is_locked(&key)))
 }
 
 const fn lease_ttl(scope: LockScope, ttl: Duration) -> Duration {

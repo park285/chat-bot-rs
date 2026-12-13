@@ -79,6 +79,7 @@ const MESSAGE_KEYS: &[&str] = &[
     "bot.session.errors.list_failed",
     "bot.session.errors.load_failed",
     "bot.session.errors.pinned_limit",
+    "bot.session.errors.max_count",
     "bot.session.errors.delete_retry_required",
     "bot.session.errors.deleted_active",
 ];

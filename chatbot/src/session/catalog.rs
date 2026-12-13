@@ -9,9 +9,11 @@ use super::id::SessionId;
 use super::memoryv2::memtypes::{Timestamp, exact_f64};
 use super::memoryv2::{CatalogTouch, touch_session_catalog};
 use super::queries::{
-    DELETE_EXPIRED_CONTEXT, DELETE_METADATA, DELETE_SESSION_ACTIVE, DELETE_SESSION_INDEX,
-    DELETE_SESSION_OWNER, DELETE_SESSION_PARTS, EXPIRE_PINS, GET_ACTIVE_SESSION, LIST_SESSIONS,
-    PRUNE_CATALOG_ACTIVE, PRUNE_CATALOG_INDEX, REFRESH_PINNED_CONTEXT_EXPIRY, SET_PINNED,
+    COUNT_OWNED_SESSIONS, DELETE_EXPIRED_CONTEXT, DELETE_METADATA, DELETE_SESSION_ACTIVE,
+    DELETE_SESSION_INDEX, DELETE_SESSION_OWNER, DELETE_SESSION_PARTS, EXPIRE_PINS,
+    GET_ACTIVE_SESSION, LIST_EVICTABLE_OWNER_SESSIONS, LIST_OVERFLOW_SESSIONS, LIST_SESSIONS,
+    LIST_STALE_UNINDEXED_SESSIONS, PRUNE_CATALOG_ACTIVE, PRUNE_CATALOG_INDEX,
+    REFRESH_PINNED_CONTEXT_EXPIRY, SET_PINNED,
 };
 use super::thread_binding::{ThreadBinding, bind_explicit_thread};
 use super::{SessionOwner, write};
@@ -21,6 +23,13 @@ use crate::storage::statedb::{StateDb, Tx, unix_ms};
 pub struct SessionRef {
     pub session_id: String,
     pub last_activity: Timestamp,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrunableSession {
+    pub room_id: String,
+    pub user_id: String,
+    pub session_id: String,
 }
 
 pub struct Catalog {
@@ -238,7 +247,7 @@ fn delete_session(tx: &Tx<'_>, key: &[String; 3]) -> Result<(), SessionError> {
     Ok(())
 }
 
-pub fn owned_sessions(
+fn owned_sessions(
     connection: &Connection,
     owner: SessionOwner<'_>,
     limit: usize,
@@ -255,6 +264,83 @@ pub fn owned_sessions(
             params![owner.room_id.trim(), owner.user_id.trim(), limit, now],
             session_ref,
         )
+        .map_err(sql)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(sql)
+}
+
+pub fn count_owned_sessions(
+    connection: &Connection,
+    owner: SessionOwner<'_>,
+    now_ms: i64,
+) -> Result<usize, SessionError> {
+    let count: i64 = connection
+        .query_row(
+            COUNT_OWNED_SESSIONS,
+            params![owner.room_id.trim(), owner.user_id.trim(), now_ms],
+            |row| row.get(0),
+        )
+        .map_err(|source| SessionError::sql(&source))?;
+    Ok(usize::try_from(count).unwrap_or_default())
+}
+
+pub fn evictable_owner_sessions(
+    connection: &Connection,
+    owner: SessionOwner<'_>,
+    now_ms: i64,
+    limit: usize,
+) -> Result<Vec<String>, SessionError> {
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let sql = |source| SessionError::sql(&source);
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let mut statement = connection
+        .prepare(LIST_EVICTABLE_OWNER_SESSIONS)
+        .map_err(sql)?;
+    let rows = statement
+        .query_map(
+            params![owner.room_id.trim(), owner.user_id.trim(), now_ms, limit],
+            |row| row.get(0),
+        )
+        .map_err(sql)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(sql)
+}
+
+pub fn overflow_sessions(
+    connection: &Connection,
+    max_count: usize,
+    now_ms: i64,
+    limit: usize,
+) -> Result<Vec<PrunableSession>, SessionError> {
+    if max_count == 0 || limit == 0 {
+        return Ok(Vec::new());
+    }
+    let sql = |source| SessionError::sql(&source);
+    let max_count = i64::try_from(max_count).unwrap_or(i64::MAX);
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let mut statement = connection.prepare(LIST_OVERFLOW_SESSIONS).map_err(sql)?;
+    let rows = statement
+        .query_map(params![max_count, now_ms, limit], prunable_session)
+        .map_err(sql)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(sql)
+}
+
+pub fn stale_unindexed_sessions(
+    connection: &Connection,
+    cutoff_ms: i64,
+    now_ms: i64,
+    limit: usize,
+) -> Result<Vec<PrunableSession>, SessionError> {
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let sql = |source| SessionError::sql(&source);
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let mut statement = connection
+        .prepare(LIST_STALE_UNINDEXED_SESSIONS)
+        .map_err(sql)?;
+    let rows = statement
+        .query_map(params![cutoff_ms, now_ms, limit], prunable_session)
         .map_err(sql)?;
     rows.collect::<Result<Vec<_>, _>>().map_err(sql)
 }
@@ -304,6 +390,14 @@ fn session_ref(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRef> {
         session_id: row.get(0)?,
         last_activity: Timestamp::from_unix_seconds(activity)
             .ok_or(rusqlite::Error::IntegralValueOutOfRange(1, activity))?,
+    })
+}
+
+fn prunable_session(row: &rusqlite::Row<'_>) -> rusqlite::Result<PrunableSession> {
+    Ok(PrunableSession {
+        room_id: row.get(0)?,
+        user_id: row.get(1)?,
+        session_id: row.get(2)?,
     })
 }
 

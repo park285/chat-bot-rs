@@ -208,19 +208,66 @@ async fn new_session_is_created_and_activated() {
 }
 
 #[tokio::test]
-async fn new_session_respects_the_maximum_count() {
+async fn new_session_prunes_oldest_unpinned_session_at_the_maximum_count() {
     let limits = Limits {
         max_count: 2,
         ..LIMITS
     };
     let fixture = Fixture::open(limits).await;
-    fixture.seed(1, "", "").await;
-    fixture.seed(2, "", "").await;
+    let oldest = fixture.seed(1, "", "").await;
+    let kept = fixture.seed(2, "", "").await;
     let mut message = context("");
     fixture.controller.create(&mut message).await;
-    assert_eq!(fixture.replies(), ["session_unavailable"]);
+    assert_eq!(fixture.replies(), ["new 3"]);
+    assert!(SessionId::is_valid(&message.active_session_id));
+    assert_eq!(fixture.metadata_rows().await, 2);
+    let tombstone: String = fixture
+        .scalar(
+            "SELECT state FROM session_deletion_tombstones WHERE session_id = ?1",
+            &oldest,
+        )
+        .await;
+    assert_eq!(tombstone, "deleted");
+    let kept_exists: bool = fixture
+        .scalar(
+            "SELECT EXISTS (SELECT 1 FROM session_metadata WHERE session_id = ?1)",
+            &kept,
+        )
+        .await;
+    assert!(kept_exists);
+    fixture.state.close().await;
+}
+
+#[tokio::test]
+async fn new_session_rejects_when_all_sessions_are_pinned_at_the_maximum_count() {
+    let limits = Limits {
+        max_count: 2,
+        ..LIMITS
+    };
+    let fixture = Fixture::open(limits).await;
+    let first = fixture.seed(1, "", "").await;
+    let second = fixture.seed(2, "", "").await;
+    fixture.controller.pin(&context(""), "1").await;
+    fixture.controller.pin(&context(""), "2").await;
+    let mut message = context("");
+    fixture.controller.create(&mut message).await;
+    assert_eq!(fixture.replies(), ["pinned 1", "pinned 2", "max_count 2"]);
     assert_eq!(message.active_session_id, "");
     assert_eq!(fixture.metadata_rows().await, 2);
+    let first_exists: bool = fixture
+        .scalar(
+            "SELECT EXISTS (SELECT 1 FROM session_metadata WHERE session_id = ?1)",
+            &first,
+        )
+        .await;
+    assert!(first_exists);
+    let second_exists: bool = fixture
+        .scalar(
+            "SELECT EXISTS (SELECT 1 FROM session_metadata WHERE session_id = ?1)",
+            &second,
+        )
+        .await;
+    assert!(second_exists);
     fixture.state.close().await;
 }
 
@@ -238,4 +285,28 @@ async fn failed_publication_leaves_no_session_behind() {
     assert_eq!(fixture.replies(), ["session_unavailable", "new 1"]);
     assert_eq!(fixture.metadata_rows().await, 1);
     fixture.state.close().await;
+}
+
+#[tokio::test]
+async fn new_session_stays_unchanged_when_active_work_lock_is_busy() {
+    for scope in [LockScope::Ask, LockScope::Draw, LockScope::Image] {
+        let limits = Limits {
+            max_count: 1,
+            ..LIMITS
+        };
+        let fixture = Fixture::open(limits).await;
+        let existing = fixture.seed(1, "t1", "").await;
+        fixture.refuse(scope);
+        let mut message = context("t2");
+        fixture.controller.create(&mut message).await;
+        assert!(fixture.replies().is_empty(), "{scope:?}");
+        assert_eq!(message.active_session_id, "", "{scope:?}");
+        assert_eq!(
+            fixture.active().await.as_deref(),
+            Some(existing.as_str()),
+            "{scope:?}"
+        );
+        assert_eq!(fixture.metadata_rows().await, 1, "{scope:?}");
+        fixture.state.close().await;
+    }
 }

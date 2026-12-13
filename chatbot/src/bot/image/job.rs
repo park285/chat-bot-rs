@@ -73,10 +73,10 @@ impl<R: Runtime, F: ChunkFetcher + Send + Sync + 'static> Controller<R, F> {
             self.parts.metrics.count(Event::BotIgnored);
             return;
         }
-        let Some(context) = self.runtime.resolve_session(incoming.context).await else {
+        let Some(locks) = self.locks(incoming.context).await else {
             return;
         };
-        let Some(locks) = self.locks(&context).await else {
+        let Some(context) = self.runtime.resolve_session(incoming.context).await else {
             return;
         };
         let question = Question {

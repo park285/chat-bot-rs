@@ -26,6 +26,7 @@ use tokio_util::sync::CancellationToken;
 use workercontract::{ProfileFileChecker, RegistryBuilder};
 
 use crate::admin::audit::AuditLog;
+use crate::bot::userlock::InMemoryLocker;
 use crate::inbox::{Dispatcher, Inbox};
 use crate::platform::analytics;
 use crate::platform::observability::Metrics;
@@ -55,6 +56,7 @@ pub struct Parts<D> {
     pub sampler: Option<Sampler>,
     pub mention_prune: Option<MentionPrune>,
     pub admission: Option<Arc<dyn AdmissionRecorder>>,
+    pub session_locker: Option<InMemoryLocker>,
     pub drains: Vec<Drain>,
 }
 

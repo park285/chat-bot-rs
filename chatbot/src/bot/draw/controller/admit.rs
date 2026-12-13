@@ -34,6 +34,7 @@ const QUOTA_UNAVAILABLE: Notice = Notice::new(
 );
 
 struct Snapshot {
+    context: MessageContext,
     latest: String,
     state: Option<ImageState>,
 }
@@ -65,17 +66,17 @@ impl<R: Runtime> Controller<R> {
     ) {
         let Command { prompt, base } = command;
         let prompt = prompt.as_str();
-        let Some(context) = self.admit(context, prompt).await else {
+        if !self.admit(context, prompt).await {
             return;
-        };
+        }
         let Some(lock) = self
             .runtime
-            .acquire_lock(&context, LockScope::Draw, Duration::ZERO)
+            .acquire_lock(context, LockScope::Draw, Duration::ZERO)
             .await
         else {
             return;
         };
-        let Some(request) = self.prepare(&context, prompt, base).await else {
+        let Some((context, request)) = self.prepare(context, prompt, base).await else {
             return;
         };
         let operation = match self.reserve(&context).await {
@@ -102,10 +103,10 @@ impl<R: Runtime> Controller<R> {
         }
     }
 
-    async fn admit(&self, context: &MessageContext, prompt: &str) -> Option<MessageContext> {
+    async fn admit(&self, context: &MessageContext, prompt: &str) -> bool {
         if context.user_id.trim().is_empty() {
             self.parts.metrics.count(Event::BotIgnored);
-            return None;
+            return false;
         }
         let checked = self
             .parts
@@ -118,24 +119,32 @@ impl<R: Runtime> Controller<R> {
             .await;
         if let Err(error) = checked {
             self.runtime.guard_failure(context, &error).await;
-            return None;
+            return false;
         }
-        self.runtime.resolve_session(context).await
+        true
     }
 
-    async fn prepare(&self, context: &MessageContext, prompt: &str, base: Base) -> Option<Request> {
-        let snapshot = self.snapshot(context, prompt, &base).await?;
-        match (base, snapshot.state) {
-            (Base::Previous, None) => Some(Request::Generate {
-                prompt: snapshot.latest,
-            }),
+    async fn prepare(
+        &self,
+        context: &MessageContext,
+        prompt: &str,
+        base: Base,
+    ) -> Option<(MessageContext, Request)> {
+        let Snapshot {
+            context,
+            latest,
+            state,
+        } = self.snapshot(context, prompt, &base).await?;
+        let request = match (base, state) {
+            (Base::Previous, None) => Request::Generate { prompt: latest },
             (Base::Previous | Base::Reference(_), Some(state)) => {
-                self.continued(context, snapshot.latest, state).await
+                self.continued(&context, latest, state).await?
             }
             (Base::Upload(source), _) | (Base::Reference(source), None) => {
-                self.uploaded(context, snapshot.latest, &source).await
+                self.uploaded(&context, latest, &source).await?
             }
-        }
+        };
+        Some((context, request))
     }
 
     async fn snapshot(
@@ -145,17 +154,40 @@ impl<R: Runtime> Controller<R> {
         base: &Base,
     ) -> Option<Snapshot> {
         let locks = self.snapshot_locks(context).await?;
-        let state = if base.reuses_state() {
-            self.previous_state(context).await?
-        } else {
-            None
-        };
+        let context = self.runtime.resolve_session(context).await?;
+        let (latest, state) = self.read_snapshot(&context, prompt, base).await?;
+        drop(locks);
+        Some(Snapshot {
+            context,
+            latest,
+            state,
+        })
+    }
+
+    async fn read_snapshot(
+        &self,
+        context: &MessageContext,
+        prompt: &str,
+        base: &Base,
+    ) -> Option<(String, Option<ImageState>)> {
+        let state = self.reused_state(context, base).await?;
         let session = self.session_context(context).await?;
         let latest = self
             .guarded_prompt(context, prompt, session.as_ref())
             .await?;
-        drop(locks);
-        Some(Snapshot { latest, state })
+        Some((latest, state))
+    }
+
+    async fn reused_state(
+        &self,
+        context: &MessageContext,
+        base: &Base,
+    ) -> Option<Option<ImageState>> {
+        if base.reuses_state() {
+            self.previous_state(context).await
+        } else {
+            Some(None)
+        }
     }
 
     async fn guarded_prompt(

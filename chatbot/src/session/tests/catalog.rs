@@ -375,3 +375,87 @@ fn turn_messages_skip_blank_content_and_label_the_summary() {
         Vec::new()
     );
 }
+
+async fn plan(fixture: &Fixture, sql: &str, args: Vec<Value>) -> Vec<String> {
+    let query = format!("EXPLAIN QUERY PLAN {sql}");
+    fixture
+        .state
+        .db
+        .read(move |connection| {
+            let mut statement = connection
+                .prepare(&query)
+                .map_err(|source| SessionError::sql(&source))?;
+            let rows = statement
+                .query_map(sqlitedb::rusqlite::params_from_iter(args), |row| {
+                    row.get::<_, String>(3)
+                })
+                .map_err(|source| SessionError::sql(&source))?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|source| SessionError::sql(&source))
+        })
+        .await
+        .expect("query plan")
+}
+
+fn assert_prune_plan(label: &str, details: &[String]) {
+    assert!(
+        details
+            .iter()
+            .any(|detail| detail.contains("idx_question_reply_outbox_active_session")),
+        "{label}: {details:?}"
+    );
+    assert!(
+        details
+            .iter()
+            .any(|detail| detail.contains("draw_operations_expired")),
+        "{label}: {details:?}"
+    );
+    assert!(
+        !details
+            .iter()
+            .any(|detail| detail.contains("SCAN question_reply_outbox")),
+        "{label}: {details:?}"
+    );
+    assert!(
+        !details.iter().any(|detail| {
+            detail.contains("SCAN draw_operations") && !detail.contains("draw_operations_expired")
+        }),
+        "{label}: {details:?}"
+    );
+}
+
+#[tokio::test]
+async fn prune_queries_search_the_outbox_active_session_index() {
+    let fixture = Fixture::open().await;
+    let queries = [
+        (
+            "evictable",
+            super::super::queries::LIST_EVICTABLE_OWNER_SESSIONS,
+            vec![
+                text(ROOM),
+                text(USER),
+                Value::Integer(1_000),
+                Value::Integer(5),
+            ],
+        ),
+        (
+            "overflow",
+            super::super::queries::LIST_OVERFLOW_SESSIONS,
+            vec![Value::Integer(20), Value::Integer(1_000), Value::Integer(5)],
+        ),
+        (
+            "stale_unindexed",
+            super::super::queries::LIST_STALE_UNINDEXED_SESSIONS,
+            vec![
+                Value::Integer(500),
+                Value::Integer(1_000),
+                Value::Integer(5),
+            ],
+        ),
+    ];
+    for (label, sql, args) in queries {
+        let details = plan(&fixture, sql, args).await;
+        assert_prune_plan(label, &details);
+    }
+    fixture.close().await;
+}

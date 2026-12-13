@@ -13,6 +13,7 @@ use crate::admin::{Authorizer, RuntimeSummary, SessionTargets};
 use crate::app::{Admin, Drain};
 use crate::bot::mentioninbox::{RepositoryMetrics, StateRepository};
 use crate::bot::question::{Rotation, state_targets};
+use crate::bot::userlock::InMemoryLocker;
 use crate::config::Config;
 use crate::inbox::Dispatcher;
 use crate::platform::analytics::{self, Recorder};
@@ -37,6 +38,7 @@ pub struct Core<D> {
     pub reconciler: Arc<dyn RecoveryReconciler>,
     pub workers: Vec<Registration>,
     pub admin: Option<Admin>,
+    pub session_locker: Option<InMemoryLocker>,
     pub drains: Vec<Drain>,
 }
 

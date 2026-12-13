@@ -238,6 +238,13 @@ pub fn settings(identity: &Identity) -> Settings {
         },
         webhook_token: config::Secret::new(WEBHOOK_TOKEN.to_owned()),
         inbox: inbox(),
+        session: config::Session {
+            ttl: Duration::from_hours(24),
+            max_count: 20,
+            max_pinned: 10,
+            max_list_size: 20,
+            append_timeout: Duration::from_secs(3),
+        },
         worker_shutdown: Duration::from_secs(30),
     }
 }
@@ -313,6 +320,7 @@ pub fn parts(
         sampler: None,
         mention_prune: None,
         admission: None,
+        session_locker: None,
         drains: Vec::new(),
     }
 }

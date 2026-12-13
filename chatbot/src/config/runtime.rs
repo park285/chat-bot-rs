@@ -623,7 +623,7 @@ impl Session {
     pub(super) fn read(reader: &mut Reader<'_>) -> Self {
         Self {
             ttl: reader.duration("SESSION_TTL", Duration::from_hours(24)),
-            max_count: reader.count("SESSION_MAX_COUNT", 50),
+            max_count: reader.count("SESSION_MAX_COUNT", 20),
             max_pinned: reader.count("SESSION_MAX_PINNED", 10),
             max_list_size: reader.count("SESSION_MAX_LIST_SIZE", 20),
             append_timeout: reader.duration("SESSION_APPEND_TIMEOUT", Duration::from_secs(3)),

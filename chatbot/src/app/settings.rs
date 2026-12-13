@@ -11,6 +11,7 @@ pub struct Settings {
     pub h3: config::H3Server,
     pub webhook_token: Secret,
     pub inbox: config::Inbox,
+    pub session: config::Session,
     pub worker_shutdown: Duration,
 }
 
@@ -42,6 +43,7 @@ impl From<&Config> for Settings {
             h3: config.h3.clone(),
             webhook_token: config.iris.webhook_token.clone(),
             inbox: config.workers.inbox,
+            session: config.session,
             worker_shutdown: config.workers.shutdown_timeout,
         }
     }

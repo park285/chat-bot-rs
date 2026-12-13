@@ -14,6 +14,7 @@ use crate::bot::question;
 use crate::bot::quota::Enforcer;
 use crate::bot::sessioncmd;
 use crate::bot::usage;
+use crate::bot::userlock::InMemoryLocker;
 use crate::config::SUMMARY;
 use crate::messages::Catalog;
 use crate::platform::observability::Metrics;
@@ -48,6 +49,7 @@ pub struct Stores {
 
 pub struct Shared<P: Ports> {
     pub replies: Arc<Replies<P::Iris>>,
+    pub locker: InMemoryLocker,
     pub basic: Basic<P::Iris>,
     pub paid: super::paidwork::Limiter,
     pub questions: question::Replies,
@@ -162,6 +164,7 @@ impl<P: Ports> Handle<P> {
             session_controllers(stores.sessions, &messages, options.sessions, &locking);
         let pools = Pools::start(lanes, options.command.cleanup_timeout)?;
         Ok(Self(Arc::new(Shared {
+            locker: locking.locker(),
             basic: locking.basic(),
             paid: super::paidwork::Limiter::default(),
             questions: stores.questions,

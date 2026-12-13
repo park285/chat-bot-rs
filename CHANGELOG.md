@@ -6,6 +6,11 @@
 
 ## 미출시
 
+## r1.0.46 - 2026-12-13
+
+- **세션 상한 기본값 축소 및 자동 정리(생성 시·주기적 prune):** 사용자당 세션 상한 기본값(`SESSION_MAX_COUNT`)을 `50`에서 `20`으로 낮추고, 새 세션 생성(`!질문`, `!그림`, `!세션 새로`) 시 상한에 도달하면 고정(pin)·미정산 답장(`question_reply_outbox`)·진행 중 그림 작업(`draw_operations`)·삭제 진행 중(`session_deletion_tombstones`) 세션을 제외한 오래된 만료 세션부터 같은 SQLite 쓰기 트랜잭션 안에서 자동 정리합니다. `state_expiry` 주기 루프에도 `session` 도메인을 추가해 상한 초과 세션과 `SESSION_TTL`이 지난 미인덱스 `session_metadata`를 1분 간격으로 정리하되, `InMemoryLocker`에 활성 작업 락(`Session`·`Ask`·`Draw`·`Image`)이 잡힌 소유자와 비정규 레거시 행은 건너뜁니다.
+- **세션 상한 도달 전용 오류 안내 및 작업 락 순서 정렬:** 모든 세션이 고정·미정산·진행 중 상태로 보호되어 자동 정리로 공간을 확보하지 못하면 `bot.session.errors.max_count` 안내 메시지를 반환하도록 분리했습니다. `!질문`, 이미지 `!질문`, `!그림`, `!세션 새로`가 세션을 생성·전환·정리하기 전에 작업 락을 먼저 확보하도록 순서를 맞추고, 루트 세션 채택(`resolve_root`) 시 활성 포인터 만료 시각을 갱신하며, `session_sequence_counters` 부재 시에도 시퀀스가 역행하지 않도록 채번을 정리보다 먼저 실행합니다. 형식 모델 세 개(`DrawQuota`, `WebhookInbox`, `WebhookInboxRecovery`)의 `seal.sha256`과 `COVERAGE.md`를 동기화했습니다(모델 동작 변경 없음). Fallback delta: none.
+
 ## r1.0.45 - 2026-12-12
 
 - iris-client-rs 0.3.3과 iris-shared-workercontract 0.2.1을 사용합니다. 공유 설정 해석 오류와 종료 후 새 요청을 차단하고 Tokio 1.54.2와 aws-lc-rs 1.20.0을 반영했습니다.
@@ -20,7 +25,3 @@
 ## r1.0.44 - 2026-12-11
 
 - **의존성 갱신과 h3 패닉 노출 제거:** `iris-shared-h3` 0.3.1, `iris-shared-healthprobe` 0.3.1, `iris-shared-sqlitedb` 0.3.0, `iris-client-rs` 0.3.2로 올리고 호환 범위 의존성을 갱신했습니다. 이전 `iris-shared-h3` 0.3.0은 h3 0.0.8을 써서, 인바운드 웹훅·관리 경로에 인증 전 상대가 잘린 DATA 프레임과 FIN을 보내면 요청 태스크가 h3 단언으로 패닉했습니다(hyperium/h3#386). 이제 연결이 `H3_FRAME_ERROR`로 닫힙니다. `sqlitedb`가 재노출하는 `rusqlite` 0.44에 맞춰 `ToSqlOutput` 대신 `ValueRef`를 직접 바인딩하고 `extended_code`(`NonZero<i32>`)를 `get()`으로 읽습니다. 저장 값과 오류 분류는 같습니다. `rusqlite` 0.44(`libsqlite3-sys` 0.41)로 번들 SQLite가 3.54.1에서 3.55.0으로 바뀝니다. `cpufeatures` 0.3.2가 새로 들인 빌드 스크립트(`rustc --print target-features`로 `OUT_DIR`에 매크로 생성)를 검토해 `deny.toml` 허용 목록에 버전을 고정해 넣었습니다. 형식 모델 세 개의 `seal.sha256`을 갱신했습니다(모델 동작에 닿는 변경 없음). Fallback delta: none.
-
-## r1.0.43 - 2026-12-11
-
-- **Quadlet 재배포 시 Azure Key Vault 관문 drop-in 보존 및 사전 검사 전 시크릿 갱신:** `scripts/lib/chatbotrs-quadlet.sh`에 정규 `50-iris-vault-gate.conf` 검증·스테이징(`inspect_chatbotrs_vault_gate_dropins`, `stage_chatbotrs_vault_gate_dropins`)을 추가해 `/etc/containers/systemd/chat-bot-rs` 전체 교체 및 `.chatbotrs-quadlet.previous` 복구 시에도 `tools/ops/vault-publish.py`가 설치한 두 유닛(`chatbotrs-bot`·`chatbotrs-bot-preflight`)의 관문 drop-in을 유지하고, 부분 누락·바이트 변조·심볼릭 링크·비정규 권한·비관리 drop-in은 호스트 변경 전에 거부합니다. 관문이 설치된 호스트에서는 `scripts/chatbotrs-redeploy.sh`가 후보 바이너리 출처 검증·`quadlet -dryrun`·`daemon-reload` 통과 직후(기존 writer 정지 전) `iris-vault-gate@chatbotrs-bot.service`를 실행해 `/etc/stack-secrets/chatbotrs/`를 최신 고정 버전으로 동기화한 뒤 입력 검증·`bot-interpolated.env.candidate` 보간·`quadlet.env` 기록 및 `chatbotrs-bot-preflight.service` 사전 검사를 수행합니다. `tools/chatbot-tools/tests/scripts/`에 실제 Podman Quadlet 생성기 기반 보존·거부·복구 및 빈 tmpfs 갱신·실패 시 writer 유지 통합 테스트를 추가했습니다. Fallback delta: none.

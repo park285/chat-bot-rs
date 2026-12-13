@@ -16,7 +16,10 @@ use tokio::time::Instant;
 
 use crate::storage::statedb::{StateDb, Tx};
 
-pub use catalog::{Catalog, SessionRef, delete_owned_session, owned_sessions, prune_expired};
+pub use catalog::{
+    Catalog, PrunableSession, SessionRef, count_owned_sessions, delete_owned_session,
+    evictable_owner_sessions, overflow_sessions, prune_expired, stale_unindexed_sessions,
+};
 pub use error::SessionError;
 pub use id::{SessionId, SessionIdError};
 pub use metadata::{

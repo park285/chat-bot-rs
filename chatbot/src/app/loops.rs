@@ -9,7 +9,10 @@ use tokio_util::sync::CancellationToken;
 use crate::admin::audit::AuditLog;
 use crate::bot::image::observed;
 use crate::bot::mentioninbox::{PruneSettings, StateRepository};
-use crate::bot::{abuse, draw};
+use crate::bot::service::userlock::owner_has_active_lock;
+use crate::bot::userlock::InMemoryLocker;
+use crate::bot::{abuse, draw, sessioncmd};
+use crate::config;
 use crate::session::{self, memoryv2};
 use crate::storage::statedb::{StateDb, Tx};
 use crate::storage::webhook_inbox::prune_nonce;
@@ -41,11 +44,26 @@ fn domain<E: std::error::Error + Send + Sync + 'static>(
     }
 }
 
-pub(super) fn expiry_domains(audit: AuditLog) -> Vec<Domain> {
+pub(super) fn expiry_domains(
+    audit: AuditLog,
+    session: config::Session,
+    session_locker: Option<InMemoryLocker>,
+) -> Vec<Domain> {
+    let policy = sessioncmd::PrunePolicy {
+        max_count: usize::try_from(session.max_count).unwrap_or(usize::MAX),
+        stale_ttl: session.ttl,
+    };
     vec![
         domain("nonce", prune_nonce),
         domain("catalog", session::prune_expired),
         domain("context", memoryv2::prune_expired),
+        domain("session", move |tx: &Tx<'_>, limit: usize| {
+            sessioncmd::prune_sessions(tx, policy, limit, |room_id, user_id| {
+                session_locker
+                    .as_ref()
+                    .is_some_and(|locker| owner_has_active_lock(locker, room_id, user_id))
+            })
+        }),
         domain("draw", draw::prune_expired),
         domain("observed", observed::prune_expired),
         domain("abuse", abuse::prune_expired),
