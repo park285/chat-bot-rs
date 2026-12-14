@@ -4,9 +4,11 @@
 
 동기화 커밋: 711c15870344e9ca108b28d5aaf459d13bed7fa1
 
+`iris-shared-sqlitedb` 0.3.1은 읽기·쓰기 연결의 임시 데이터를 메모리에 둔다. 단일 writer의 트랜잭션과 커밋 결과 분류는 그대로다.
+
 `statedb.rs`에 등록한 0007은 팩콘 영수증을 추가한다. inbox 행을 지울 때 해당 영수증도 지우며, 수락·처리권 부여·draw 과금의 SQL과 트랜잭션 경계는 유지된다.
 
-검사 대상은 `chatbot/src/bot/quota`(`draws.rs`, `ledger.rs`, `retention.rs`, `reconciler.rs`)의 draw 원장과 사용량 SQL, 이를 부르는 `chatbot/src/bot/draw/controller`(`admit.rs`, `job.rs`, `settle.rs`), 작업 실행과 정산 순서를 정하는 `chatbot/src/bot/service/lane.rs`(거절 정산을 누가 맡는지는 `lane/admission.rs`의 `Refusal::holds_reservation`이 정한다)와 `chatbot/src/bot/types/job.rs`의 `ChildJob`, 그리고 만료·정리 로직인 `chatbot/src/bot/quota/retention.rs`(정리 대상 목록은 `chatbot/src/bot/question/targets.rs`)다. 쓰기는 모두 `chatbot/src/storage/statedb.rs`의 `StateDb::write`가 `shared-rs` `sqlitedb`의 단일 writer 트랜잭션으로 실행하므로, 아래 동작 하나는 트랜잭션 하나다. 공급자에 보내지 않은 오류의 판정은 `chatbot/src/bot/draw/creator/error.rs`의 `ProviderFailure::never_sent`(Gemini/Vertex는 `chatbot/src/vertexai/image.rs`의 `ImageError::never_sent`)다. 검토한 코드는 `711c15870` 트리의 Rust 구현과 고정 의존성 `iris-shared-sqlitedb` 0.3.0, `iris-client-rs` 0.3.3(crates.io, `Cargo.lock`)이다. `sqlitedb` 0.3.0은 0.2.0과 코드가 같고 `rusqlite`만 0.44로 올렸다. Go에서 옮긴 SQL 파일은 `chatbot/src/bot/quota/queries/`에 있고, 내용이 바뀐 파일은 처리권이 살아 있는 `provider_started` → `released` 전이를 더한 `transition_draw.sql`과, 정리 대상 scope를 `'chatbotrs'`로 바꾼 `prune_draw_operations.sql`이다.
+검사 대상은 `chatbot/src/bot/quota`(`draws.rs`, `ledger.rs`, `retention.rs`, `reconciler.rs`)의 draw 원장과 사용량 SQL, 이를 부르는 `chatbot/src/bot/draw/controller`(`admit.rs`, `job.rs`, `settle.rs`), 작업 실행과 정산 순서를 정하는 `chatbot/src/bot/service/lane.rs`(거절 정산을 누가 맡는지는 `lane/admission.rs`의 `Refusal::holds_reservation`이 정한다)와 `chatbot/src/bot/types/job.rs`의 `ChildJob`, 그리고 만료·정리 로직인 `chatbot/src/bot/quota/retention.rs`(정리 대상 목록은 `chatbot/src/bot/question/targets.rs`)다. 쓰기는 모두 `chatbot/src/storage/statedb.rs`의 `StateDb::write`가 `shared-rs` `sqlitedb`의 단일 writer 트랜잭션으로 실행하므로, 아래 동작 하나는 트랜잭션 하나다. 공급자에 보내지 않은 오류의 판정은 `chatbot/src/bot/draw/creator/error.rs`의 `ProviderFailure::never_sent`(Gemini/Vertex는 `chatbot/src/vertexai/image.rs`의 `ImageError::never_sent`)다. Go에서 옮긴 SQL 파일은 `chatbot/src/bot/quota/queries/`에 있고, 내용이 바뀐 파일은 처리권이 살아 있는 `provider_started` → `released` 전이를 더한 `transition_draw.sql`과, 정리 대상 scope를 `'chatbotrs'`로 바꾼 `prune_draw_operations.sql`이다.
 
 ## 실행
 

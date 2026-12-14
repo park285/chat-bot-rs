@@ -4,11 +4,13 @@
 
 동기화 커밋: 711c15870344e9ca108b28d5aaf459d13bed7fa1
 
+`iris-shared-sqlitedb` 0.3.1은 읽기·쓰기 연결의 임시 데이터를 메모리에 둔다. 단일 writer의 트랜잭션과 커밋 결과 분류는 그대로다. `iris-client-rs` 0.3.4는 본문 수신 전에 서명과 콘텐츠 유형을 확인하고 본문 해시가 일치하면 nonce를 기록한다. 중복 검사와 수락 기한은 각각 `ReplayStore`와 `Shared::admit`에서 설정한다. SDK는 별도 타이머 없이 저장소의 결과를 기다린다. 종료 시 수락 취소와 커밋 결과 불명에 대한 503 응답은 유지한다.
+
 `statedb.rs`에 등록한 0007은 팩콘 영수증을 추가한다. inbox 행을 지울 때 해당 영수증도 지우며, 수락·처리권 부여·draw 과금의 SQL과 트랜잭션 경계는 유지된다.
 
 `seal.sha256`이 모델·설정과 아래 대응표의 구현 파일과 고정 의존성 버전을 봉인한다. 봉인한 파일이 바뀌면 `verify-tools.sh formal`이 실패하므로, 대응을 다시 확인한 뒤 `formal --update-seal`로 갱신한다.
 
-검사 대상은 두 가지다. 하나는 `shared-rs`의 `sqlitedb` 단일 writer와 `chatbot/src/storage/webhook_inbox/queries/`의 inbox SQL이고, 다른 하나는 `iris-client-rs` 저장소의 Rust `iris-client` webhook 처리기다. inbox SQL은 `chatbot/src/storage/webhook_inbox/queries/`에 있고, `claim_inbox.sql`에는 `AND status = 'pending'` 방어 조건이 있다. 검토한 코드는 `711c15870` 트리의 Rust 구현과 고정 의존성 `iris-shared-sqlitedb` 0.3.0, `iris-client-rs` 0.3.3(crates.io, `Cargo.lock`)이다. `sqlitedb` 0.3.0은 0.2.0과 코드가 같고 `rusqlite`만 0.44로 올렸다. 실행 파티션은 `README.md`의 Durable webhook admission 절과 `docs/current/runbooks/webhook-inbox.md`가 정의한다.
+검사 대상은 두 가지다. 하나는 `shared-rs`의 `sqlitedb` 단일 writer와 `chatbot/src/storage/webhook_inbox/queries/`의 inbox SQL이고, 다른 하나는 `iris-client-rs` 저장소의 Rust `iris-client` webhook 처리기다. inbox SQL은 `chatbot/src/storage/webhook_inbox/queries/`에 있고, `claim_inbox.sql`에는 `AND status = 'pending'` 방어 조건이 있다. 실행 파티션은 `README.md`의 Durable webhook admission 절과 `docs/current/runbooks/webhook-inbox.md`가 정의한다.
 
 상태 DB는 `chatbot/src/storage/statedb/migrations/0003_rename_scope_chatbotrs.sql`이 한 트랜잭션에서 다시 만든 `iris_webhook_inbox`(`id INTEGER PRIMARY KEY AUTOINCREMENT`, `CHECK (scope = 'chatbotrs')`, `UNIQUE (scope, message_id)`; 기존 `id`와 `sqlite_sequence` 최댓값을 보존한다)와 `0001_baseline.sql`의 `chatbot_webhook_inbox_metadata`를 쓴다. 쓰기는 모두 `chatbot/src/storage/statedb.rs`의 `StateDb::write`를 거쳐 `sqlitedb`의 단일 writer 연결에서 `BEGIN IMMEDIATE` 트랜잭션(`writer.rs`의 `TransactionBehavior::Immediate`)으로 실행된다. writer gate는 한 번에 한 보유자만 들인다. 그래서 수락 트랜잭션이 열려 있는 동안에는 다른 수락, claim, 성공 정산이 실행되지 않는다. 모델은 이를 `HoldingWriter = {}` 가드로 나타낸다. 마이그레이션 러너와 nonce 구현은 이 모델로 검증하지 않았다.
 
@@ -46,7 +48,7 @@ HTTP 상태는 서버의 `WriteHeader` 호출이지, 발신자가 응답을 읽�
 | `Commit` | `sqlitedb` `writer.rs`의 `transaction.commit()`이 WAL에 확정되는 순간 inbox와 메타데이터가 함께 보이고 writer가 풀린다(`connect.rs`의 `journal_mode = wal`, `synchronous = full`). 식별자 유일성은 `uq_iris_webhook_inbox_identity UNIQUE (scope, message_id)`가 보장한다. 마감을 넘긴 쓰기는 커밋하지 않고 되돌리며(`WriteError::Expired`), 모델에서는 `Rollback`의 실패 분기다. |
 | `CommitResult` | 같은 COMMIT 호출이 돌려준 결과로, 서버 확정과 분리했다. 커밋 오류는 `WriteError::CommitUnknown`이고 `Repository::admit`이 `AdmissionResult::OutcomeUnknown`으로 바꾸며, `chatbot/src/inbox/admission.rs:Shared::admit`의 오류가 되어 503이 된다. 확정된 행에 실패 결과가 돌아오는 경우도 모델이 허용한다. |
 | `Rollback` | 미확정 트랜잭션의 rollback 완료다(`writer.rs`가 닫는 쪽 오류에 rollback한다). 새 행의 준비 값은 사라진다. 커밋 직전 busy wait 설정을 되돌리지 못하면 `writer.rs`가 커밋하지 않고 rollback한 뒤 `WriteError::RolledBack`을 돌려주고, `Repository::admit`이 이를 `AdmissionResult::Failed`(503)로 바꾼다. 이 경우도 이 분기의 실패 결과다. 중복 경로는 `store.rs:admit`이 비공개 sentinel `AdmitAbort::Duplicate`로 트랜잭션을 되돌리고, `Repository::admit`이 이를 `Admitted::Duplicate`로, `Shared::admit`이 `Admission::AlreadyAdmitted`로 돌려준다. |
-| `WriteHeader` | `iris-client` `webhook/handler.rs`의 `admission_status`다. `Admission::Accepted`와 `Admission::AlreadyAdmitted`는 200, 오류·시간 초과·종료는 모두 503이다. `close()` 뒤의 요청은 `authorize_body`가 서명과 JSON content-type을 확인한 뒤 `lifecycle.enter()`가 거절해 nonce 기록과 수락 없이 503으로 끝내므로 이 모델의 동작에 닿지 않는다. 수락 slot은 nonce 확인 전에 잡아 `admit`까지 유지한다. 정확한 수락 결과는 `inbox/admission.rs`가 지표로 따로 남긴다. `acknowledged`와 `wrongResponse`는 결과를 관찰하는 이력일 뿐 제품의 저장 필드가 아니다. |
+| `WriteHeader` | `iris-client` `webhook/handler.rs`의 `admission_status`다. `Admission::Accepted`와 `Admission::AlreadyAdmitted`는 200, 오류·시간 초과·종료는 모두 503이다. `close()` 뒤의 요청은 `authorize`가 서명과 JSON 콘텐츠 유형을 확인하고 `authorize_body`가 본문 해시를 대조한 뒤 `lifecycle.enter()`가 거절해 nonce 기록과 수락 없이 503으로 끝내므로 이 모델의 동작에 닿지 않는다. 수락 slot은 nonce 확인 전에 잡아 `admit`까지 유지한다. 정확한 수락 결과는 `inbox/admission.rs`가 지표로 따로 남긴다. `acknowledged`와 `wrongResponse`는 결과를 관찰하는 이력일 뿐 제품의 저장 필드가 아니다. |
 | `Redelivery` | 같은 canonical ID의 유효한 새 요청이 admission 경계에 도착한다. 발신자가 200을 못 읽었거나 503을 받았어도 다시 도착할 수 있다. nonce 재사용은 수락 전에 `handler.rs`의 `check_nonce`가 거절하므로 새 서명이어야 한다. |
 | `ProcessLoss` / `StartProcess` | 각각 프로세스 소실과 새 프로세스 기동이다. 소실 자체가 DB를 지우지는 않는다. 소실 순간 진행 중이던 COMMIT은 WAL 복구에서 확정되거나 버려진다. 모델은 이를 기동 전의 `Commit` 또는 `Rollback`으로 나타낸다. 기동할 때 이전 HTTP 결과는 쓰지 않는다. claim 토큰은 claim마다 새로 만든 16바이트 난수(`webhook_inbox.rs:claim_token`)라 기존 `processing`의 토큰은 새 프로세스의 소유가 아니다. |
 | `ClaimBatch` | `chatbot/src/inbox/consume.rs`의 poll → `webhook_inbox.rs:Repository::claim` → `store.rs:claim`이 writer 트랜잭션 하나에서 `claim_candidates.sql`과 후보별 `claim_inbox.sql`, 메타데이터 확인을 실행해 `processing`을 확정한다. 후보는 같은 `(scope, ordering_key)`의 `pending`·`processing` 중 `min(id)`인 선두가 `pending`이고 `available_at <= now`일 때만 허용된다. 만료된 lease는 자동으로 회수하지 않는다. 여러 키의 적격 선두 사이에서만 `(available_at, created_at, id)` 순서로 한도를 적용한다. 이 모델은 키 하나만 다룬다. 한 행이라도 실패하면 배치 전체가 rollback된다. |
@@ -89,7 +91,7 @@ HTTP 상태는 서버의 `WriteHeader` 호출이지, 발신자가 응답을 읽�
 
 ## r1.0.45 구현 대조
 
-명령 해석에서 변환을 제거해도 이미지 분류와 파티션 결정은 유지됩니다. SDK 0.3.3의 변경은 송신과 미디어 범위에 한정되어 webhook 접수와 중복 응답의 경계에는 영향이 없습니다. 기동 시 0004 이전 이미지 문맥의 보존과 복원은 접수 전에 끝나며 `storage/statedb/tests/draw_migration.rs`에서 검증합니다.
+명령 해석에서 변환을 제거해도 이미지 분류와 파티션 결정은 유지됩니다. 기동 시 0004 이전 이미지 문맥의 보존과 복원은 접수 전에 끝나며 `storage/statedb/tests/draw_migration.rs`에서 검증합니다.
 
 ## r1.0.46 구현 대조
 

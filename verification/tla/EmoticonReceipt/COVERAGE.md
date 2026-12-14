@@ -4,6 +4,8 @@
 
 동기화 커밋: 711c15870344e9ca108b28d5aaf459d13bed7fa1
 
+`iris-shared-sqlitedb` 0.3.1은 읽기·쓰기 연결의 임시 데이터를 메모리에 둔다. 단일 writer의 트랜잭션과 커밋 결과 분류는 그대로다.
+
 ## 구현 대응
 
 경로는 `chatbot/src/` 기준이다. `bot/emoticon/store/delivery.rs`의 DB 트랜잭션이 끝나는 지점과 `bot/service/commands/emoticon.rs`의 외부 호출을 분리한다.

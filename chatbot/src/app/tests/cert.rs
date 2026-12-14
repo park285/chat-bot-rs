@@ -1,3 +1,5 @@
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use aws_lc_rs::rand::SystemRandom;
@@ -59,7 +61,14 @@ pub fn localhost(directory: &Path) -> Identity {
     };
     std::fs::write(&identity.ca_file, &identity.ca_pem).expect("write CA");
     std::fs::write(&identity.cert_file, pem("CERTIFICATE", &leaf_der)).expect("write certificate");
-    std::fs::write(&identity.key_file, pem("PRIVATE KEY", &leaf_pkcs8)).expect("write key");
+    std::fs::File::options()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&identity.key_file)
+        .expect("create PEM")
+        .write_all(pem("PRIVATE KEY", &leaf_pkcs8).as_bytes())
+        .expect("write PEM");
     identity
 }
 

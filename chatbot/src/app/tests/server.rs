@@ -62,6 +62,13 @@ async fn webhook_rejections_have_no_side_effects() {
     let addresses = harness.app.listen().await.expect("listen");
     let client = h3_client(&harness.identity, addresses.h3);
     let authority = format!("localhost:{}", addresses.h3.port());
+    let mut altered = signed(&authority, "altered", body("altered", "original"));
+    *altered.body_mut() = body("altered", "changed");
+    assert_eq!(
+        send(&client, altered).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(harness.count(NONCE_ROWS).await, 0);
     let mismatched = signed(&authority, "header-id", body("body-id", "hello"));
     assert_eq!(
         send(&client, mismatched).await.status,
