@@ -38,14 +38,14 @@ httputil = { package = "iris-shared-httputil", version = "0.2.1" }
 hyper = { version = "1.13.0", default-features = false, features = ["http1", "server"] }
 hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
 icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
-iris-client = { package = "iris-client-rs", version = "0.3.3" }
-iris-h3 = { package = "iris-shared-h3", version = "0.3.1" }
+iris-client = { package = "iris-client-rs", version = "0.3.4" }
+iris-h3 = { package = "iris-shared-h3", version = "0.3.2" }
 jpeg-encoder = { version = "0.7.1", default-features = false, features = ["std"] }
 jsonv = { package = "iris-shared-jsonv", version = "0.2.0" }
 kakaoformat = { package = "iris-shared-kakaoformat", version = "0.2.0" }
 logging = { package = "iris-shared-logging", version = "0.2.2" }
 markup5ever_rcdom = "0.40.1"
-redis = { version = "1.8.4", default-features = false, features = ["connection-manager", "tokio-rustls-comp"] }
+redis = { version = "1.8.5", default-features = false, features = ["connection-manager", "tokio-rustls-comp"] }
 regex = "1.13.2"
 regex-automata = "0.4.19"
 regex-syntax = "0.8.12"
@@ -55,7 +55,7 @@ ryu = "1.0.23"
 skrifa = { version = "0.50.0", default-features = false, features = ["std"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
-sqlitedb = { package = "iris-shared-sqlitedb", version = "0.3.0" }
+sqlitedb = { package = "iris-shared-sqlitedb", version = "0.3.1" }
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting", "parsing"] }
 tiny-skia = { version = "0.12.0", default-features = false, features = ["png-format", "simd", "std"] }

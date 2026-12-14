@@ -4,9 +4,11 @@
 
 동기화 커밋: 711c15870344e9ca108b28d5aaf459d13bed7fa1
 
+`iris-shared-sqlitedb` 0.3.1은 읽기·쓰기 연결의 임시 데이터를 메모리에 둔다. 단일 writer의 트랜잭션과 커밋 결과 분류는 그대로다.
+
 `seal.sha256`이 모델·설정과 아래 대응표의 구현 파일과 고정 의존성 버전을 봉인한다. 봉인한 파일이 바뀌면 `verify-tools.sh formal`이 실패하므로, 대응을 다시 확인한 뒤 `formal --update-seal`로 갱신한다.
 
-검사 대상은 `chatbot/src/storage/webhook_inbox/queries/`의 inbox SQL과 `chatbot/src/storage/webhook_inbox`·`chatbot/src/inbox`의 정산·복구 경로다. `claim_inbox.sql`에는 `AND status = 'pending'` 방어 조건이 있다. 검토한 코드는 위 동기화 커밋의 Rust 구현과 고정 의존성 `iris-shared-sqlitedb` 0.3.0, `iris-client-rs` 0.3.3(crates.io, `Cargo.lock`)이다. `sqlitedb` 0.3.0은 0.2.0과 코드가 같고 `rusqlite`만 0.44로 올렸다. 수락과 HTTP 응답은 `../WebhookInbox/`가, draw 원장 내부(과금, 공급자 호출 1회)는 `../DrawQuota/`가 검사한다. 이 모델은 draw 원장과 팩콘 영수증의 상태를 증거 값으로만 쓴다. 같은 메시지가 두 명령을 실행하지 않는다고 가정한다.
+검사 대상은 `chatbot/src/storage/webhook_inbox/queries/`의 inbox SQL과 `chatbot/src/storage/webhook_inbox`·`chatbot/src/inbox`의 정산·복구 경로다. `claim_inbox.sql`에는 `AND status = 'pending'` 방어 조건이 있다. 수락과 HTTP 응답은 `../WebhookInbox/`가, draw 원장 내부(과금, 공급자 호출 1회)는 `../DrawQuota/`가 검사한다. 이 모델은 draw 원장과 팩콘 영수증의 상태를 증거 값으로만 쓴다. 같은 메시지가 두 명령을 실행하지 않는다고 가정한다.
 
 ## 실행
 

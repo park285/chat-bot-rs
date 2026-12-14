@@ -38,13 +38,12 @@ pub(super) fn webhook_handler(
     settings: &Settings,
     metrics: &Arc<Metrics>,
 ) -> Result<WebhookHandler, iris_client::Error> {
-    let nonce_timeout = settings.inbox.dedup_timeout;
-    Handler::builder(inbox, ReplayStore::new(db, nonce_timeout))
+    Handler::builder(inbox, ReplayStore::new(db, settings.inbox.dedup_timeout))
         .token(settings.webhook_token.expose().trim())
         .metrics(WebhookObserver(Arc::clone(metrics)))
-        .nonce_timeout(nonce_timeout)
+        .without_nonce_timeout()
         .max_body_bytes(settings.inbox.max_body_bytes)
-        .admit_timeout(settings.inbox.admit_timeout)
+        .without_admit_timeout()
         .build()
 }
 
