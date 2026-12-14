@@ -6,6 +6,8 @@
 
 ## 미출시
 
+- **페르소나 준수율 개선 및 미쿠 설명 문체 정비:** `configs/prompts.ko.yml`의 앞단 공통 가드레일과 중복·어시스턴트형 지시를 경량화해 `<active_persona>` 우선순위를 높이고, `configs/personas.yml`의 `miku`에서 수식·개념·이미지·기술 설명의 강의체·표제어 개조식·상투적 후속 제안을 억제하며 가벼운 지식·개념 설명의 16세 구어 호응과 1회 이하 `♪` 기준을 정비했습니다. `eval/persona/`에 구어체 후속 제안·강의체/표제어 개조식 검사(`miku_no_lecture_style`)와 회귀 케이스 `T30-miku-math-concept`를 추가했습니다.
+
 ## r1.0.47 - 2026-12-14
 
 - 웹훅 수신 시 본문을 읽기 전에 서명과 콘텐츠 유형을 확인합니다. 중복 검사와 수신 기록의 기한은 SQLite 저장소에서 관리하고 SDK는 커밋 결과를 기다립니다. `iris-client-rs` 0.3.4, `iris-shared-h3` 0.3.2, `iris-shared-sqlitedb` 0.3.1, `redis` 1.8.5를 적용했습니다.

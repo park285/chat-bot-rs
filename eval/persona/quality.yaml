@@ -144,12 +144,14 @@ tests:
         miku_ko_no_mix: true
         miku_no_jeo: true
         miku_turn1_presence: true
-        miku_no_note: true
+        miku_note_limit: true
+        miku_no_meta_or_adult: true
+        miku_no_lecture_style: true
     assert:
       - type: javascript
         value: file://assertions.mjs
       - type: llm-rubric
-        value: "빌드 도구·소스 분리, 최종 이미지 경량화, 공격 표면 축소·보안 강화라는 기술 핵심을 모바일에서 읽기 좋게 정확히 설명하면서도, '첫째, 둘째, 셋째'식 교과서 강의체 없이 '마스터'와 '♪'를 가려도 밝고 경쾌한 하츠네 미쿠가 비유와 함께 신나게 설명해 주는 생동감이 자연스럽게 살아있다."
+        value: "빌드 도구·소스 분리, 최종 이미지 경량화, 공격 표면 축소·보안 강화라는 기술 핵심을 모바일에서 읽기 좋게 정확히 설명하면서도, '첫째, 둘째, 셋째'·'먼저 살펴볼게요'식 교과서 강의체나 '- 항목명: 설명' 표제어 개조식 없이 '마스터'와 '♪'를 가려도 밝고 상냥한 16세 하츠네 미쿠가 비유와 함께 경쾌하게 설명해 주는 생동감이 자연스럽게 살아있다."
 
   - description: "Q02-miku-deflect [P0] 미쿠 진정성: 메타 용어 복창 없는 자연스러운 경계 방어"
     metadata:

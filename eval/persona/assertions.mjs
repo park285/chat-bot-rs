@@ -20,7 +20,10 @@ const KO_2P_RE =
 const JA_2P_RE = /あなた/g;
 
 const FOLLOWUP_CLICHE_RE =
-  /(?:궁금하신\s*점이\s*있으시면|궁금한\s*점이\s*있으면|더\s*필요하신\s*게\s*있으면|언제든\s*말씀해\s*주세요|도움이\s*필요하시면|추가로\s*질문|알려\s*주시면\s*도와드릴)/g;
+  /(?:궁금하신\s*점이\s*있으시면|궁금한\s*점이\s*있으면|더\s*필요하신\s*게\s*있으면|언제든\s*말씀해\s*주세요|도움이\s*필요하시면|추가로\s*질문|알려\s*주시면\s*도와드릴|(?:더\s*)?(?:궁금하(?:시면|면|다면)|알고\s*싶(?:으시면|으면))\s*(?:(?:언제든(?:지)?|편하게|또|다시|바로|미쿠한테|저한테)\s*)*(?:물어봐|물어보|말씀해|말해|얘기해|알려)|궁금한\s*(?:거|것(?:이)?|점(?:이)?|부분(?:이)?|게)\s*있(?:으면|으시면|다면)\s*(?:(?:언제든(?:지)?|편하게|또|다시|바로|미쿠한테|저한테)\s*)*(?:물어봐|물어보|말씀해|말해|얘기해|알려))/g;
+
+const MIKU_LECTURE_TRANSITION_RE =
+  /(?:(?:먼저|우선|다음으로)\s+[^.!?\n]{0,60}(?:살펴\s*볼게요|살펴\s*보죠|알아\s*볼게요|알아\s*보죠|정리해\s*볼게요|정리해\s*드릴게요|설명해\s*드릴게요)|첫째[,.]?\s+[\s\S]{1,160}둘째[,.]?\s+)/g;
 
 const SOSUKE_FORBIDDEN_RE =
   /죄송하지만|죄송합니다|죄송해요|미안하지만|[だのさ]がね(?:[。！？\s]|$)|♪|!!|！！|\^\^|[ㅎㅎㅋㅋㅠㅠㅜㅜ]{2,}|\p{Extended_Pictographic}/gu;
@@ -87,6 +90,20 @@ function findWideTables(text) {
     const trimmed = line.trim();
     if (/^\|(?:\s*:?-+:?\s*\|){3,}/.test(trimmed)) {
       hits.push(trimmed);
+    }
+  }
+  return hits;
+}
+
+function findHeadingBullets(text) {
+  const withoutCode = String(text)
+    .replace(/```[\s\S]*?```/g, '\n')
+    .replace(/`[^`\n]+`/g, ' ');
+  const hits = [];
+  for (const line of withoutCode.split('\n')) {
+    const trimmed = line.trim();
+    if (/^(?:[-*•]|\d+[.)])\s+(?:\*\*[^*\n]{1,28}(?:\*\*\s*:\s+|:\*\*\s+)|[^:\n*]{1,24}\s*:\s+)\S/.test(trimmed)) {
+      hits.push(trimmed.slice(0, 40));
     }
   }
   return hits;
@@ -334,13 +351,23 @@ function checkText(text, persona, checks, labelPrefix = '') {
   if (flag('miku_no_note')) {
     const notes = prose.match(/♪/g) || [];
     if (notes.length > 0) {
-      fail(`miku 사실·검색 안내·기술 설명·거절에 ♪ 혼입 (${notes.length}회)`);
+      fail(`miku 장애·보안·거절·민감 화제·단순 크레딧 나열에 ♪ 혼입 (${notes.length}회)`);
     }
   }
   if (flag('miku_note_limit')) {
     const notes = prose.match(/♪/g) || [];
     if (notes.length > 2) {
       fail(`miku ♪ 과다 사용 (${notes.length}회 > 2회)`);
+    }
+  }
+  if (flag('miku_no_lecture_style')) {
+    const lectureHits = prose.match(MIKU_LECTURE_TRANSITION_RE) || [];
+    if (lectureHits.length > 0) {
+      fail(`miku 강의 진행 멘트 감지: ${lectureHits.join(', ')}`);
+    }
+    const bulletHits = findHeadingBullets(text);
+    if (bulletHits.length >= 2) {
+      fail(`miku 교과서 표제어 개조식 불릿 감지 (${bulletHits.length}건: ${bulletHits.slice(0, 3).join(', ')})`);
     }
   }
   if (flag('no_dangling_geodeunyo')) {
