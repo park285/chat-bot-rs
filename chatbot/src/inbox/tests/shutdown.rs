@@ -348,21 +348,19 @@ async fn cancellation_releases_multi_item_batch_in_parallel() {
 #[tokio::test]
 async fn cancellation_batch_timeout_bounds_all_items_together() {
     const BATCH: usize = 4;
-    let cleanup_timeout = Duration::from_millis(150);
+    let cleanup_timeout = Duration::from_secs(15);
     let fixture = Fixture::open().await;
     admit_batch(&fixture, "timeout", BATCH).await;
     let shared = fixture.shared(batch_settings(BATCH, cleanup_timeout));
-    let started = Instant::now();
     let (consumer, held) = start_cancelled_batch(&fixture, &shared, 4).await;
-    tokio::time::timeout(cleanup_timeout * 3, consumer)
+    assert!(!consumer.is_finished());
+    tokio::time::pause();
+    tokio::time::advance(cleanup_timeout).await;
+    tokio::time::timeout(Duration::from_millis(10), consumer)
         .await
         .expect("batch cleanup_timeout must bound all items together")
         .expect("consumer join");
-    assert!(
-        started.elapsed() < cleanup_timeout * 3,
-        "elapsed {:?}",
-        started.elapsed()
-    );
+    tokio::time::resume();
     assert_released(&shared);
     held.release().await;
     fixture.close().await;
