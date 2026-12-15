@@ -38,7 +38,7 @@ pub struct AppendParams {
 }
 
 pub struct Repository {
-    db: Arc<StateDb>,
+    pub(in crate::session) db: Arc<StateDb>,
     recent_emergency_ceiling: i64,
 }
 
@@ -64,9 +64,30 @@ impl Repository {
         let ceiling = self.recent_emergency_ceiling;
         let sid = params.sid.clone();
         self.mutate(sid, deadline, move |tx| {
-            append::append(tx, &params, ceiling)
+            append::append(tx, &params, ceiling, append::Receipt::Exchange)
         })
         .await
+    }
+
+    pub(in crate::session) fn append_turn(
+        &self,
+        tx: &Tx<'_>,
+        params: &AppendParams,
+    ) -> Result<(), ContextError> {
+        tx.execute(
+            queries::DELETE_EXPIRED_PARTS,
+            params![params.sid, tx.now_ms()],
+        )
+        .map_err(|source| ContextError::sql(&source))?;
+        if !append::append(
+            tx,
+            params,
+            self.recent_emergency_ceiling,
+            append::Receipt::Turn,
+        )? {
+            remove_applied(tx, &params.sid, &params.idempotency_key)?;
+        }
+        Ok(())
     }
 
     pub async fn commit_compaction(
@@ -87,6 +108,16 @@ impl Repository {
             .await
     }
 
+    pub(in crate::session) async fn budget_metadata(
+        &self,
+        sid: &str,
+    ) -> Result<(RecentMeta, i64), ContextError> {
+        let sid = sid.to_owned();
+        self.db
+            .read(move |connection| load::budget_metadata(connection, &sid))
+            .await
+    }
+
     pub async fn load_recent_meta(&self, sid: &str) -> Result<RecentMeta, ContextError> {
         let sid = sid.to_owned();
         self.db
@@ -102,15 +133,7 @@ impl Repository {
     ) -> Result<(), ContextError> {
         let (sid, key) = (sid.to_owned(), key.trim().to_owned());
         self.mutate(sid.clone(), deadline, move |tx| {
-            if key.is_empty() {
-                return Ok(());
-            }
-            let sql = |source| ContextError::sql(&source);
-            tx.execute(queries::DELETE_APPLIED_EXCHANGE_ITEM, params![sid, key])
-                .map_err(sql)?;
-            tx.execute(queries::DELETE_APPLIED_EXCHANGE_PART, params![sid])
-                .map(drop)
-                .map_err(sql)
+            remove_applied(tx, &sid, &key)
         })
         .await
     }
@@ -138,6 +161,18 @@ impl Repository {
             .await
             .map_err(ContextError::from_write)
     }
+}
+
+fn remove_applied(tx: &Tx<'_>, sid: &str, key: &str) -> Result<(), ContextError> {
+    if key.is_empty() {
+        return Ok(());
+    }
+    let sql = |source| ContextError::sql(&source);
+    tx.execute(queries::DELETE_APPLIED_EXCHANGE_ITEM, params![sid, key])
+        .map_err(sql)?;
+    tx.execute(queries::DELETE_APPLIED_EXCHANGE_PART, params![sid])
+        .map(drop)
+        .map_err(sql)
 }
 
 pub fn prune_expired(tx: &Tx<'_>, limit: usize) -> Result<usize, ContextError> {

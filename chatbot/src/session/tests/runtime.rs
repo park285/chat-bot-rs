@@ -271,6 +271,7 @@ async fn dropping_pre_generation_mid_generate_releases_the_claim() {
     let store = fixture.store.clone();
     let task = tokio::spawn(async move {
         let request = PreGeneration {
+            revision: None,
             session_id: "sid-drop",
             model: MODEL,
             input_tokens: 13_000,
@@ -370,6 +371,7 @@ async fn close_drains_queued_work_and_refuses_new_compactions() {
     assert_eq!(fixture.append("sid-y", "after close").await, Ok(()));
     assert_eq!(fixture.store.shared.claimed("sid-y"), (false, false));
     let request = PreGeneration {
+        revision: None,
         session_id: "sid-y",
         model: MODEL,
         input_tokens: 13_000,
@@ -413,6 +415,7 @@ fn pre_generate(fixture: &StoreFixture, sid: &'static str) -> JoinHandle<Result<
     let store = fixture.store.clone();
     tokio::spawn(async move {
         let request = PreGeneration {
+            revision: None,
             session_id: sid,
             model: MODEL,
             input_tokens: 13_000,
@@ -524,4 +527,51 @@ async fn close_waits_for_a_commit_left_by_a_dropped_caller() {
         1
     );
     fixture.close().await;
+}
+
+#[tokio::test]
+async fn a_waiting_request_recomposes_instead_of_reusing_a_stale_count() {
+    let sid = "sid-revision";
+    let f = seeded(Setup::compacting(), &[sid]).await;
+    f.generator.script(Script {
+        blocked: 1,
+        ..Script::default()
+    });
+    let first = pre_generate(&f, sid);
+    f.generator.started(1).await;
+    let old = f.snapshot(sid).await;
+    let limit = f.store.input_admission_limit(MODEL);
+    assert!(limit > 0);
+    let req = PreGeneration {
+        revision: Some(crate::session::SessionRevision::from_snapshot(&old)),
+        session_id: sid,
+        model: MODEL,
+        input_tokens: limit,
+        require_budget: false,
+    };
+    let mut waiting = Box::pin(f.store.compact_before_generation(req));
+    assert!(
+        timeout(Duration::from_millis(60), &mut waiting)
+            .await
+            .is_err()
+    );
+    f.generator.release(1);
+    assert_eq!(first.await.unwrap(), Ok(true));
+    let result = waiting.await;
+    let new = f.snapshot(sid).await;
+    let control = f
+        .store
+        .compact_before_generation(PreGeneration {
+            revision: Some(crate::session::SessionRevision::from_snapshot(&new)),
+            input_tokens: limit - 1500,
+            ..req
+        })
+        .await;
+    assert_ne!(
+        old.state_meta.summary_version,
+        new.state_meta.summary_version
+    );
+    assert_eq!(result, Ok(true));
+    assert_eq!(control, Ok(false));
+    f.close().await;
 }

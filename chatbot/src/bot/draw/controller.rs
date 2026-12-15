@@ -17,23 +17,32 @@ pub use request::{Base, Command};
 use super::creator::Creator;
 use super::state::{StateError, StateStore, has_reusable_scope};
 use crate::bot::media::ImageSource;
-use crate::bot::quota::Enforcer;
+use crate::bot::quota::{DrawOperation, Enforcer};
 use crate::bot::types::{
-    ImageDownloadResult, JobRuntime, Locker, MessageContext, PolicyReplier, ReplyPolicy,
-    ReplySender,
+    GuardReporter, HandoffGuard, ImageDownloadResult, JobRuntime, Locker, MessageContext,
+    PolicyReplier, QueueNotifier, ReplyPolicy, ReplySender,
 };
 use crate::messages::Catalog;
 use crate::platform::observability::Metrics;
-use crate::platform::promptguard::{BlockingGuard, CheckError};
+use crate::platform::promptguard::BlockingGuard;
 use crate::prompt::{PromptError, Store};
 use crate::session::Session;
 
-pub const DEPENDENCY_TIMEOUT: Duration = Duration::from_secs(10);
+use super::DEPENDENCY_TIMEOUT;
 const SYSTEM_KEY: &str = "image_generation.system";
 const REFRESH_KEY: &str = "image_generation.edit_refresh_user";
 
+pub struct DrawTurn {
+    pub context: MessageContext,
+    pub operation: DrawOperation,
+    pub prompt: String,
+    pub answer: String,
+}
+
 pub trait Runtime:
-    PolicyReplier
+    GuardReporter
+    + QueueNotifier
+    + PolicyReplier
     + JobRuntime
     + Locker
     + ReplySender<Error: std::error::Error + 'static>
@@ -49,12 +58,6 @@ pub trait Runtime:
         context: &MessageContext,
     ) -> impl Future<Output = Option<MessageContext>> + Send;
 
-    fn guard_failure(
-        &self,
-        context: &MessageContext,
-        error: &CheckError,
-    ) -> impl Future<Output = ()> + Send;
-
     fn session(
         &self,
         session_id: &str,
@@ -68,19 +71,19 @@ pub trait Runtime:
 
     fn send_mention(&self, context: &MessageContext) -> impl Future<Output = ()> + Send;
 
-    fn finalize_answer(
+    fn send_guarded_mention(
         &self,
         context: &MessageContext,
-        prompt: &str,
-        answer: &str,
-    ) -> impl Future<Output = bool> + Send;
+        guard: &dyn HandoffGuard,
+    ) -> impl Future<Output = ()> + Send {
+        async move {
+            if guard.permits().await {
+                self.send_mention(context).await;
+            }
+        }
+    }
 
-    fn notify_queue_full(
-        &self,
-        context: &MessageContext,
-        message_key: &'static str,
-        failure_log: &'static str,
-    ) -> impl Future<Output = ()> + Send;
+    fn finalize_draw(&self, turn: DrawTurn) -> impl Future<Output = bool> + Send;
 }
 
 pub struct Parts {

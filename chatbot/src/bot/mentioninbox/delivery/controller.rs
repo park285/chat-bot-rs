@@ -4,8 +4,9 @@ use std::time::SystemTime;
 
 use tokio::sync::Semaphore;
 
+use super::DeliveryMetrics;
 use super::lock::ClaimLocks;
-use super::ports::{DeliveryMetrics, DigestSender, Store};
+use super::ports::{DigestSender, Store};
 use super::retry::{prepare_expired, retry_expired};
 use super::validation::{
     ReturnTarget, deliverable, return_candidate, validate_envelope, validate_items, validate_ready,
@@ -79,8 +80,8 @@ type Stage = (Failure, &'static str);
 impl<S: Store, R: DigestSender, L: Lookup> Controller<S, R, L> {
     pub fn new(deps: Deps<S, R, L>) -> Self {
         Self {
+            locks: deps.store.claim_locks(),
             deps,
-            locks: ClaimLocks::default(),
             renders: Arc::new(Semaphore::new(MAX_CONCURRENT_RENDERS)),
         }
     }
@@ -161,6 +162,15 @@ impl<S: Store, R: DigestSender, L: Lookup> Controller<S, R, L> {
                     &claim.id,
                     &Failure::Rejected,
                     "mention_digest_claim_invalid",
+                )
+                .await;
+        }
+        if retry_expired(&claim, SystemTime::now()) {
+            return self
+                .fail(
+                    &claim.id,
+                    &Failure::RetryExpired,
+                    "mention_digest_retry_window_expired",
                 )
                 .await;
         }
@@ -267,6 +277,15 @@ impl<S: Store, R: DigestSender, L: Lookup> Controller<S, R, L> {
     }
 
     async fn transmit(&self, claim: &Claim, reply: &TextReply) -> Disposition {
+        if retry_expired(claim, SystemTime::now()) {
+            return self
+                .fail(
+                    &claim.id,
+                    &Failure::RetryExpired,
+                    "mention_digest_retry_window_expired",
+                )
+                .await;
+        }
         match self.send(reply).await {
             Ok(()) => self.complete(claim).await,
             Err(failure) => self.send_failed(&claim.id, failure).await,
@@ -290,13 +309,14 @@ impl<S: Store, R: DigestSender, L: Lookup> Controller<S, R, L> {
         }
         validate_ready(claim)
             .map_err(|_| (Failure::Rejected, "mention_digest_ready_claim_invalid"))?;
+        let reply = self
+            .render(claim, open_chat)
+            .await
+            .map_err(|failure| (failure, "mention_digest_render_failed"))?;
         if retry_expired(claim, SystemTime::now()) {
             return Err((Failure::RetryExpired, "mention_digest_retry_window_expired"));
         }
-        self.render(claim, open_chat)
-            .await
-            .map(Some)
-            .map_err(|failure| (failure, "mention_digest_render_failed"))
+        Ok(Some(reply))
     }
 
     async fn render(&self, claim: &Claim, open_chat: bool) -> Result<TextReply, Failure> {

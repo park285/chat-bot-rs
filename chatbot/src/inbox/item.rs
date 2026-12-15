@@ -35,14 +35,21 @@ impl Slot {
 
     pub(super) fn dequeue(&mut self) {
         if mem::take(&mut self.queued) {
-            self.shared.capacity.queued.fetch_sub(1, Ordering::AcqRel);
+            if self.shared.capacity.queued.fetch_sub(1, Ordering::AcqRel)
+                == self.shared.settings.queue_size
+            {
+                self.shared.wake.notify_one();
+            }
             self.shared.ledger().buffered.remove(&self.id);
         }
     }
 
     pub(super) fn release(&mut self) {
-        if mem::take(&mut self.reserved) {
-            self.shared.capacity.reserved.fetch_sub(1, Ordering::AcqRel);
+        if mem::take(&mut self.reserved)
+            && self.shared.capacity.reserved.fetch_sub(1, Ordering::AcqRel)
+                == self.shared.settings.finalize_capacity
+        {
+            self.shared.wake.notify_one();
         }
     }
 }
@@ -68,7 +75,7 @@ pub(super) async fn run<D: Dispatcher>(
         return;
     };
     let observation = Observation::start(Provider::Chatbot, "webhook", "", "request");
-    let permit = match shared.wait_for_worker(remaining).await {
+    let permit = match shared.wait_for_worker(remaining, item.created_at).await {
         Ok(permit) => permit,
         Err(outcome) => {
             slot.dequeue();
@@ -77,7 +84,10 @@ pub(super) async fn run<D: Dispatcher>(
         }
     };
     slot.dequeue();
-    let processing = Processing::default();
+    let processing = Processing::for_claim(
+        shared.repo.effect_claim(&item),
+        shared.settings.cleanup_timeout,
+    );
     let job = job(&item, processing.clone());
     let outcome = shared.attempt(dispatcher, job, permit).await;
     match processing.finish_parent(outcome) {
@@ -97,12 +107,11 @@ async fn settle(shared: &Shared, item: &Item, outcome: Outcome, observation: Obs
     let settled = shared.finalize(item, outcome, true).await;
     shared
         .analytics
-        .record(observation.finish(Usage::default(), observed(outcome, settled)));
+        .record(observation.finish(Usage::default(), observed(settled)));
 }
 
-const fn observed(outcome: Outcome, settled: bool) -> analytics::Outcome {
+const fn observed(outcome: Outcome) -> analytics::Outcome {
     match outcome {
-        _ if !settled => analytics::Outcome::Unknown,
         Outcome::Success => analytics::Outcome::Succeeded,
         Outcome::Shutdown | Outcome::Canceled => analytics::Outcome::Canceled,
         Outcome::Unknown => analytics::Outcome::Unknown,
@@ -141,17 +150,25 @@ fn job(item: &Item, processing: Processing) -> Job {
 }
 
 impl Shared {
-    async fn wait_for_worker(&self, remaining: Duration) -> Result<SemaphorePermit<'_>, Outcome> {
+    async fn wait_for_worker(
+        &self,
+        remaining: Duration,
+        created_at: SystemTime,
+    ) -> Result<SemaphorePermit<'_>, Outcome> {
         let acquired = tokio::select! {
             biased;
             () = self.jobs.cancelled() => return Err(Outcome::Shutdown),
             acquired = tokio::time::timeout(remaining, self.workers.acquire()) => acquired,
         };
-        match acquired {
-            Ok(Ok(permit)) if !self.jobs.is_cancelled() => Ok(permit),
-            Ok(_) => Err(Outcome::Shutdown),
-            Err(_) => Err(Outcome::Stale),
+        let permit = acquired
+            .map_err(|_| Outcome::Stale)?
+            .map_err(|_| Outcome::Shutdown)?;
+        if self.jobs.is_cancelled() {
+            return Err(Outcome::Shutdown);
         }
+        remaining_queue_age(self.settings.max_queue_age, created_at, SystemTime::now())
+            .ok_or(Outcome::Stale)?;
+        Ok(permit)
     }
 
     async fn attempt<D: Dispatcher>(

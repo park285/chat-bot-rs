@@ -203,7 +203,8 @@ async fn grounding_context_stays_pinned_through_compaction() {
     let context = context();
     harness.controller.ask(ask(&context, QUESTION)).await;
     let counted = harness.generator.counted();
-    assert_eq!(counted.len(), 3);
+    assert_eq!(counted.len(), 2);
+    assert_eq!(counted.last(), harness.generator.requests().first());
     for request in counted.iter().chain(harness.generator.requests().iter()) {
         assert!(
             request

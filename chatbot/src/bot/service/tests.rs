@@ -6,6 +6,7 @@ mod golden;
 mod handlers;
 mod imagegolden;
 mod images;
+mod recovery;
 mod referenced;
 mod replies;
 mod routes;
@@ -37,12 +38,20 @@ struct Sent {
     mentions: usize,
 }
 
+struct PausedSend {
+    ordinal: usize,
+    resume: tokio::sync::oneshot::Receiver<()>,
+}
+
 #[derive(Default)]
 struct Script {
     failures: VecDeque<bool>,
     responses: VecDeque<Result<ReplyAcceptedResponse, TransportError>>,
     sent: Vec<Sent>,
     hang: bool,
+    pause: Option<PausedSend>,
+    wait_for_status: bool,
+    status_started: bool,
 }
 
 #[derive(Default)]
@@ -61,6 +70,15 @@ impl Transport {
             hang: true,
             ..Script::default()
         }))
+    }
+
+    fn pause_send(&self, ordinal: usize) -> tokio::sync::oneshot::Sender<()> {
+        let (release, pause) = tokio::sync::oneshot::channel();
+        self.script().pause = Some(PausedSend {
+            ordinal,
+            resume: pause,
+        });
+        release
     }
 
     fn script(&self) -> MutexGuard<'_, Script> {
@@ -113,6 +131,8 @@ impl ReplyTransport for Transport {
         });
         let failed = script.failures.pop_front().unwrap_or(false);
         let hang = script.hang;
+        let ordinal = script.sent.len();
+        let pause = script.pause.take_if(|pause| pause.ordinal == ordinal);
         let result = script.responses.pop_front().unwrap_or_else(|| {
             if failed {
                 Err(rejection())
@@ -127,6 +147,9 @@ impl ReplyTransport for Transport {
             }
         });
         async move {
+            if let Some(pause) = pause {
+                pause.resume.await.expect("paused send released");
+            }
             if hang {
                 pending::<()>().await;
             }
@@ -134,11 +157,16 @@ impl ReplyTransport for Transport {
         }
     }
 
-    fn reply_status(
-        &self,
-        _request_id: &str,
-    ) -> impl Future<Output = Result<ReplyStatusSnapshot, TransportError>> + Send {
-        std::future::ready(Err(rejection()))
+    async fn reply_status(&self, _request_id: &str) -> Result<ReplyStatusSnapshot, TransportError> {
+        let wait = {
+            let mut script = self.script();
+            script.status_started = true;
+            script.wait_for_status
+        };
+        if wait {
+            pending::<()>().await;
+        }
+        Err(rejection())
     }
 }
 

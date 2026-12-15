@@ -165,6 +165,7 @@ async fn session_context_is_screened_and_bounded() {
         })
         .collect();
     *locked(&fake.session) = Some(Session {
+        revision: crate::session::SessionRevision::default(),
         summary: String::new(),
         turns,
     });

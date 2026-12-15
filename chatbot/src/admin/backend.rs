@@ -2,10 +2,9 @@ use std::fmt;
 use std::future::Future;
 
 use super::audit::{self, AuditLog, ListOptions, ListPage};
-use super::health::StatusSource;
-use crate::app::ProbeError;
-use crate::bot::types::{RoomId, ThreadId, UserId};
 use crate::platform::analytics::{ReadError, Repository, Snapshot, Window};
+use crate::platform::health::StatusSource;
+use crate::platform::identity::{RoomId, ThreadId, UserId};
 use crate::session::Session;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,8 +31,8 @@ impl Target {
 #[derive(Debug)]
 pub enum TargetError {
     Busy,
-    Audit(ProbeError),
-    Failed(ProbeError),
+    Audit(Box<dyn std::error::Error + Send + Sync>),
+    Failed(Box<dyn std::error::Error + Send + Sync>),
 }
 
 impl fmt::Display for TargetError {

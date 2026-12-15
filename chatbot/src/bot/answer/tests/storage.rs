@@ -14,15 +14,15 @@ use super::support::{
     stored_reply,
 };
 use crate::ai::ContextWindowResolver;
-use crate::bot::answer::{Controller, Memory, Outgoing, Runtime, SessionMemory, Staging};
-use crate::bot::irisreply::DeliveryOutcome;
+use crate::bot::answer::{Controller, Memory, Outgoing, Runtime, Staging};
+use crate::bot::irisreply::{Confirmed, Delivery, Unconfirmed};
 use crate::bot::types::{MessageContext, PolicyReplier, ReplyPolicy};
 use crate::bot::usage::{self, ReplyState, StoredReply};
 use crate::platform::observability::Metrics;
 use crate::platform::promptguard::{CheckError, Config, Guard};
 use crate::session::{
     CompactionSettings, Exchange, MemoryOptions, MetadataRepo, PreGeneration, Session,
-    SessionError, SessionId, Store, StoreError, TurnApplication, TurnCountApplyResult,
+    SessionError, SessionId, Store, StoreError,
 };
 use crate::tests::support::{TempState, text};
 
@@ -48,6 +48,18 @@ impl PolicyReplier for StoredRuntime {
 
 impl Runtime for StoredRuntime {
     type OutboxError = usage::Error;
+
+    fn begin_generation(
+        &self,
+        _context: &MessageContext,
+        _deadline: Instant,
+    ) -> impl Future<Output = bool> + Send {
+        ready(true)
+    }
+
+    fn begin_delivery(&self, _context: &MessageContext) -> impl Future<Output = bool> + Send {
+        ready(true)
+    }
 
     async fn load_reply(
         &self,
@@ -82,18 +94,14 @@ impl Runtime for StoredRuntime {
             .is_ok()
     }
 
-    async fn send_answer(
-        &self,
-        _context: &MessageContext,
-        outgoing: Outgoing<'_>,
-    ) -> Option<DeliveryOutcome> {
+    async fn send_answer(&self, _context: &MessageContext, outgoing: Outgoing<'_>) -> Delivery {
         let id = outgoing.reply.reply.client_request_id.clone();
         let fresh = locked(&self.delivered).insert(id);
         self.park.check(Checkpoint::Send).await;
-        Some(if fresh {
-            DeliveryOutcome::Fresh
+        Ok(if fresh {
+            Confirmed::Fresh
         } else {
-            DeliveryOutcome::Duplicate
+            Confirmed::Duplicate
         })
     }
 
@@ -110,9 +118,10 @@ impl Runtime for StoredRuntime {
         ready(())
     }
 
-    fn report_delivery_conflict(
+    fn report_unconfirmed(
         &self,
         _context: &MessageContext,
+        _failure: Unconfirmed,
     ) -> impl Future<Output = ()> + Send {
         ready(())
     }
@@ -124,22 +133,10 @@ impl Runtime for StoredRuntime {
     ) -> impl Future<Output = String> + Send {
         ready(answer)
     }
-
-    fn send_mention(&self, _context: &MessageContext) -> impl Future<Output = ()> + Send {
-        ready(())
-    }
-
-    fn guard_failure(
-        &self,
-        _context: &MessageContext,
-        _error: &CheckError,
-    ) -> impl Future<Output = ()> + Send {
-        ready(())
-    }
 }
 
 struct ParkedMemory {
-    inner: SessionMemory,
+    inner: Store,
     park: Arc<Park>,
 }
 
@@ -148,19 +145,15 @@ impl Memory for ParkedMemory {
         self.inner.load(session_id).await
     }
 
-    async fn append(&self, exchange: &Exchange<'_>, deadline: Instant) -> Result<(), StoreError> {
-        self.park.check(Checkpoint::Append).await;
-        self.inner.append(exchange, deadline).await
-    }
-
-    async fn remove_applied(
+    async fn apply_turn(
         &self,
-        session_id: &str,
-        key: &str,
+        exchange: &Exchange<'_>,
         deadline: Instant,
-    ) -> Result<(), StoreError> {
-        self.park.check(Checkpoint::Cleanup).await;
-        self.inner.remove_applied(session_id, key, deadline).await
+    ) -> Result<(), SessionError> {
+        self.park.check(Checkpoint::BeforeTurn).await;
+        self.inner.apply_turn(exchange, deadline).await?;
+        self.park.check(Checkpoint::AfterTurn).await;
+        Ok(())
     }
 
     async fn compact(&self, request: PreGeneration<'_>) -> Result<bool, StoreError> {
@@ -169,15 +162,6 @@ impl Memory for ParkedMemory {
 
     fn admission_limit(&self, model: &str) -> i64 {
         self.inner.admission_limit(model)
-    }
-
-    async fn count_turn(
-        &self,
-        application: TurnApplication<'_>,
-        deadline: Instant,
-    ) -> Result<TurnCountApplyResult, SessionError> {
-        self.park.check(Checkpoint::Count).await;
-        self.inner.count_turn(application, deadline).await
     }
 }
 
@@ -211,6 +195,10 @@ fn memory_options() -> MemoryOptions {
 
 impl Stack {
     async fn open() -> Self {
+        Self::configured(memory_options(), FakeGenerator::default()).await
+    }
+
+    async fn configured(options: MemoryOptions, generator: FakeGenerator) -> Self {
         let state = TempState::open().await;
         let db = Arc::clone(&state.db);
         let mut context = context();
@@ -225,15 +213,11 @@ impl Stack {
             .exec(SEED_SESSION, row.to_vec())
             .await
             .expect("seed session");
-        let store = Store::start(Arc::clone(&db), Duration::from_hours(1), memory_options())
-            .expect("store");
+        let store = Store::start(Arc::clone(&db), Duration::from_hours(1), options).expect("store");
         let metadata = Arc::new(MetadataRepo::new(Arc::clone(&db)));
         let memory_park = Arc::new(Park::default());
         let memory = Arc::new(ParkedMemory {
-            inner: SessionMemory {
-                store,
-                metadata: Arc::clone(&metadata),
-            },
+            inner: store,
             park: Arc::clone(&memory_park),
         });
         let runtime = StoredRuntime {
@@ -242,7 +226,7 @@ impl Stack {
             delivered: Mutex::new(HashSet::new()),
             failures: Mutex::new(Vec::new()),
         };
-        let generator = Arc::new(FakeGenerator::default());
+        let generator = Arc::new(generator);
         let metrics = Arc::new(Metrics::default());
         let controller = Controller::new(
             parts(&generator, Arc::clone(&memory), &metrics),
@@ -263,7 +247,7 @@ impl Stack {
 
     fn park(&self, checkpoint: Checkpoint) -> &Park {
         match checkpoint {
-            Checkpoint::Append | Checkpoint::Count | Checkpoint::Cleanup => &self.memory_park,
+            Checkpoint::BeforeTurn | Checkpoint::AfterTurn => &self.memory_park,
             Checkpoint::Stage | Checkpoint::Send | Checkpoint::Mark | Checkpoint::Clear => {
                 &self.controller.runtime().park
             }
@@ -288,10 +272,9 @@ async fn real_storage_survives_cancellation_at_every_checkpoint() {
         Checkpoint::Stage,
         Checkpoint::Send,
         Checkpoint::Mark,
-        Checkpoint::Append,
-        Checkpoint::Count,
+        Checkpoint::BeforeTurn,
+        Checkpoint::AfterTurn,
         Checkpoint::Clear,
-        Checkpoint::Cleanup,
     ] {
         let stack = Stack::open().await;
         stack.interrupt_and_retry(checkpoint).await;
@@ -352,4 +335,94 @@ impl Stack {
             .expect("metadata");
         assert_eq!(metadata[0].turn_count, 1, "{checkpoint:?}");
     }
+}
+
+impl crate::bot::types::GuardReporter for StoredRuntime {
+    fn guard_failure(
+        &self,
+        _context: &MessageContext,
+        _error: &CheckError,
+    ) -> impl Future<Output = ()> + Send {
+        ready(())
+    }
+}
+
+async fn concurrent_append(stack: &Stack) {
+    let context = &stack.context;
+    let exchange = Exchange {
+        session_id: &context.active_session_id,
+        room_id: &context.room_id,
+        user_id: &context.user_id,
+        prompt: "먼저 도착한 질문",
+        answer: "먼저 반영한 답변",
+        model: CHAT_MODEL,
+        usage: crate::ai::TokenUsage::default(),
+        idempotency_key: "concurrent",
+        persona: None,
+    };
+    stack
+        .memory
+        .inner
+        .append_turn_pair_idempotent(&exchange, None)
+        .await
+        .expect("append");
+}
+
+#[tokio::test]
+async fn a_real_append_during_counting_forces_recomposition_before_staging_usage() {
+    use tokio::sync::Notify;
+    let options = MemoryOptions {
+        generator: Some(Arc::new(FakeGenerator::default())),
+        ..memory_options()
+    };
+    let generator = FakeGenerator {
+        first_count: Some((Notify::new(), Notify::new())),
+        ..FakeGenerator::default()
+    }
+    .counting(vec![Ok(400_000), Ok(345)]);
+    let stack = Stack::configured(options, generator).await;
+    append_during_preflight(&stack).await;
+    let counted = stack.generator.counted();
+    assert_eq!(counted.len(), 2);
+    let seen = |index: usize| {
+        counted[index]
+            .messages
+            .iter()
+            .any(|m| m.content.contains("먼저 반영한 답변"))
+    };
+    assert!(!seen(0));
+    assert!(seen(1));
+    assert_eq!(stack.generator.requests(), [counted[1].clone()]);
+    let reply = stack
+        .controller
+        .runtime()
+        .repo
+        .load_reply(&stack.context.canonical_message_id)
+        .await
+        .expect("load")
+        .expect("answer");
+    assert_eq!(reply.state, ReplyState::Finalized);
+    assert_eq!(
+        reply.reply.content.answer().expect("tokens").tokens.input,
+        345
+    );
+    stack
+        .memory
+        .inner
+        .close(Instant::now() + Duration::from_secs(5))
+        .await
+        .expect("drain");
+    stack.state.close().await;
+}
+
+async fn append_during_preflight(stack: &Stack) {
+    let (reached, release) = stack.generator.first_count.as_ref().expect("barrier");
+    let mut request = Box::pin(stack.controller.ask(ask(&stack.context, QUESTION)));
+    tokio::select! {
+        () = &mut request => panic!("no preflight"),
+        () = reached.notified() => {}
+    }
+    concurrent_append(stack).await;
+    release.notify_one();
+    request.await;
 }

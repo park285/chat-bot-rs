@@ -4,7 +4,7 @@ use tokio_util::bytes::Bytes;
 
 use super::{Error, SelectedImage, Store};
 use crate::bot::irisreply::image_reply_command;
-use crate::bot::types::{ImageReplyCommand, MessageContext};
+use crate::bot::types::{ImageReplyCommand, MessageContext, ReplyReceipt};
 use crate::platform::digest::sha256;
 use crate::platform::errorchain::Chain;
 
@@ -29,7 +29,21 @@ fn terminal(state: &str) -> sqlitedb::rusqlite::Result<Option<StoredDelivery>> {
     }
 }
 
-fn read(connection: &Connection, meta: &MessageContext) -> Result<Option<StoredDelivery>, Error> {
+impl ReplyReceipt {
+    fn require_owner(&self, tx: &crate::storage::statedb::Tx<'_>) -> Result<(), Error> {
+        if let Some(claim) = &self.claim
+            && claim
+                .current_id(tx, &self.canonical_message_id, tx.now_ms())
+                .map_err(|error| Error::Storage(format!("check emoticon inbox claim: {error}")))?
+                .is_none()
+        {
+            return Err(Error::Storage("emoticon inbox claim lost".into()));
+        }
+        Ok(())
+    }
+}
+
+fn read(connection: &Connection, meta: &ReplyReceipt) -> Result<Option<StoredDelivery>, Error> {
     connection
         .query_row(READ, [&meta.canonical_message_id], |row| {
             let room: String = row.get(0)?;
@@ -62,7 +76,7 @@ impl Store {
         &self,
         meta: &MessageContext,
     ) -> Result<Option<StoredDelivery>, Error> {
-        let meta = meta.clone();
+        let meta = ReplyReceipt::from(meta);
         self.shared
             .db
             .read(move |connection| read(connection, &meta))
@@ -79,11 +93,12 @@ impl Store {
             Bytes::from_owner(image.data.clone()),
             image.content_type.to_owned(),
         );
-        let meta = meta.clone();
+        let meta = ReplyReceipt::from(meta);
         let image = image.clone();
         self.shared
             .db
             .write(WriteOptions::default(), move |tx| {
+                meta.require_owner(tx)?;
                 tx.execute(
                     INSERT,
                     params![
@@ -114,10 +129,11 @@ impl Store {
         meta: &MessageContext,
         state: &'static str,
     ) -> Result<StoredDelivery, Error> {
-        let meta = meta.clone();
+        let meta = ReplyReceipt::from(meta);
         self.shared
             .db
             .write(WriteOptions::default(), move |tx| {
+                meta.require_owner(tx)?;
                 tx.execute(
                     include_str!("../queries/settle_command_reply.sql"),
                     params![meta.canonical_message_id, state],

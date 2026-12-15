@@ -4,25 +4,27 @@ mod jobs;
 
 use std::time::Duration;
 
-use crate::admin::DependencySnapshot;
 use crate::admin::audit::{self, ListOptions, ListPage};
-use crate::admin::{AuditTrail, SessionTargets, StatusSource, Target, TargetError};
+use crate::admin::{AuditTrail, SessionTargets, Target, TargetError};
 use crate::bot::irisreply::DeliveryError;
 use crate::bot::profile::MediaDownloader;
 use crate::bot::sessioncmd;
 use crate::bot::types::{
-    ImageDownloadResult, ImageReplyCommand, LockScope, Locker, MessageContext, PolicyReplier,
-    ReplyPolicy, ReplySender,
+    Handoff, ImageDownloadResult, ImageReplyCommand, LockScope, Locker, MessageContext,
+    PolicyReplier, ReplyPolicy, ReplySender,
 };
 use crate::bot::userlock::LockGuard;
 use crate::platform::digest::log_ref;
+use crate::platform::health::DependencySnapshot;
+use crate::platform::health::StatusSource;
 use crate::session::Session;
 
 use super::core::Handle;
 use super::mention::canonical_nickname;
 use super::ports::Ports;
 
-pub use answer::{ErrorReply, QuestionSettlement, settle_detached};
+pub use crate::bot::usage::QuestionSettlement;
+pub use answer::{ErrorReply, settle_detached};
 pub use jobs::{admit_reported, refusal_outcome};
 
 const GENERATION_FAILED_KEY: &str = "bot.errors.generation_failed";
@@ -57,7 +59,41 @@ impl<P: Ports> ReplySender for Handle<P> {
     type Error = DeliveryError;
 
     async fn send_image_reply(&self, command: ImageReplyCommand) -> Result<(), DeliveryError> {
-        self.replies.sender().send_image_reply(command).await
+        let attempt = super::scope::ReplyAttempt::start();
+        let result = self.replies.sender().send_image_reply(command).await;
+        attempt.finish(result.as_ref().err().map_or(
+            crate::inbox::Outcome::Success,
+            super::reply::delivery_outcome,
+        ));
+        result
+    }
+
+    async fn send_guarded_image(
+        &self,
+        handoff: Handoff<'_, ImageReplyCommand>,
+    ) -> Option<Result<(), DeliveryError>> {
+        let attempt = super::scope::ReplyGuard::pending(handoff.guard);
+        let result = self
+            .replies
+            .sender()
+            .send_guarded_image(attempt.handoff(handoff.command))
+            .await;
+        attempt.finish(match &result {
+            None => crate::inbox::Outcome::Failed,
+            Some(Err(error)) => super::reply::delivery_outcome(error),
+            Some(Ok(())) => crate::inbox::Outcome::Success,
+        });
+        result
+    }
+}
+
+impl<P: Ports> crate::bot::profile::Runtime for Handle<P> {
+    async fn send_profile_image(
+        &self,
+        meta: &MessageContext,
+        command: ImageReplyCommand,
+    ) -> crate::inbox::Outcome {
+        self.replies.send_command_image(meta, &command).await
     }
 }
 
@@ -134,11 +170,15 @@ impl<P: Ports> SessionTargets for Handle<P> {
 }
 
 impl<P: Ports> Handle<P> {
-    pub async fn send_sender_mention(&self, context: &MessageContext, failure_log: &'static str) {
+    pub async fn send_sender_mention(
+        &self,
+        context: &MessageContext,
+        failure_log: &'static str,
+    ) -> Option<crate::inbox::Outcome> {
         let nickname = canonical_nickname(&self.lookup, context).await;
         self.replies
             .send_mention(context, &nickname, failure_log)
-            .await;
+            .await
     }
 
     pub async fn resolve_question_session(
@@ -155,12 +195,12 @@ impl<P: Ports> Handle<P> {
             .then_some(resolved)
     }
 
-    pub async fn resolve_active_session(&self, context: &MessageContext) -> Option<MessageContext> {
+    pub async fn plan_draw(&self, context: &MessageContext) -> Option<MessageContext> {
         let _session = self
             .acquire_lock(context, LockScope::Session, Duration::ZERO)
             .await?;
         let mut resolved = context.clone();
-        let outcome = self.sessions.resolve_active_session(&mut resolved).await;
+        let outcome = self.sessions.plan_draw(&mut resolved).await;
         self.session_resolved(&resolved, outcome)
             .await
             .then_some(resolved)

@@ -103,6 +103,7 @@ impl Error for SummaryError {}
 #[derive(Debug)]
 pub enum Failure {
     QueueFull,
+    DeliveryPending,
     QueueAgeExceeded,
     TimedOut,
     Panicked,
@@ -114,8 +115,22 @@ pub enum Failure {
 }
 
 impl Failure {
+    pub(crate) fn message_key(&self, catalog: &crate::messages::Catalog) -> &'static str {
+        let key = super::PENDING_SUMMARY_KEY;
+        if matches!(self, Self::DeliveryPending)
+            && catalog
+                .lookup(key)
+                .is_some_and(|notice| !notice.trim().is_empty())
+        {
+            key
+        } else {
+            "bot.errors.generation_failed"
+        }
+    }
+
     fn detail(&self) -> String {
         match self {
+            Self::DeliveryPending => "chat summary delivery still unconfirmed".to_owned(),
             Self::QueueFull => "chat summary queue is full".to_owned(),
             Self::QueueAgeExceeded => "chat summary queue age exceeded".to_owned(),
             Self::TimedOut => "chat summary job timed out".to_owned(),

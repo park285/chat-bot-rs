@@ -362,3 +362,140 @@ async fn independent_controllers_racing_never_show_two_messages() {
     fixture.assert_delivered_once(&claim).await;
     fixture.close().await;
 }
+
+#[tokio::test]
+async fn expired_claim_releases_new_due_mentions_on_the_first_return() {
+    use super::{ago, webhook};
+
+    for prune_first in [false, true] {
+        let fixture = Fixture::open().await;
+        let claim = fixture.claim_with(&["10"]).await;
+        expire_claim(&fixture, &claim, prune_first).await;
+        fixture
+            .admit(
+                webhook("11", "89211", &[TARGET]),
+                ago(Duration::from_mins(30)),
+            )
+            .await;
+        fixture
+            .admit(webhook(TARGET, "89212", &[]), ago(Duration::from_mins(1)))
+            .await;
+        let controller = fixture.controller(None);
+        let mut message = returning();
+        message.chat_log_id = "89212".to_owned();
+        assert_eq!(
+            controller.handle_return(&message, None).await,
+            Disposition::Continue
+        );
+        let items = fixture.item_states().await;
+        assert_eq!(
+            fixture.claim_row(&claim).await.expect("closed old").state,
+            "failed"
+        );
+        assert_eq!(
+            (items[0].0.as_str(), items[1].0.as_str()),
+            ("ignored", "delivered")
+        );
+        assert_eq!(fixture.iris.visible().len(), 1);
+        assert_eq!(
+            fixture.iris.visible()[0].thread_id.as_deref(),
+            Some("89212")
+        );
+        assert_eq!(
+            controller.handle_return(&message, None).await,
+            Disposition::Continue
+        );
+        assert_eq!(fixture.iris.attempts().len(), 1);
+        fixture.close().await;
+    }
+}
+
+#[tokio::test]
+async fn admission_and_pruning_skip_a_live_sender_and_respect_first_attempt_time() {
+    use super::{ago, webhook};
+
+    let fixture = Fixture::open().await;
+    let claim = fixture.claim_with(&["10"]).await;
+    let controller = fixture.controller(None);
+    let held = controller.locks.lock(&claim).await;
+    fixture
+        .exec("UPDATE mention_digest_claims SET created_at=created_at-192*3600*1000")
+        .await;
+    fixture
+        .admit(webhook(TARGET, "89212", &[]), ago(Duration::from_mins(1)))
+        .await;
+    fixture
+        .repository()
+        .prune(ago(Duration::from_hours(168)), 1)
+        .await
+        .expect("prune");
+    assert_eq!(
+        fixture.claim_row(&claim).await.expect("live claim").state,
+        "preparing"
+    );
+    assert_eq!(controller.locks.contenders(&claim), 1);
+    drop(held);
+    fixture
+        .exec("UPDATE mention_digest_claims SET first_attempt_at=updated_at")
+        .await;
+    fixture
+        .admit(webhook(TARGET, "89213", &[]), ago(Duration::from_mins(1)))
+        .await;
+    fixture
+        .repository()
+        .prune(ago(Duration::from_hours(168)), 1)
+        .await
+        .expect("prune");
+    assert_eq!(
+        fixture
+            .claim_row(&claim)
+            .await
+            .expect("fresh attempt")
+            .state,
+        "preparing"
+    );
+    assert_eq!(controller.locks.contenders(&claim), 0);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn uncertain_admission_does_not_retry_in_the_same_delivery_attempt() {
+    use crate::bot::irisreply::{FailureClass, TransportError};
+    let fixture = Fixture::open().await;
+    let id = fixture.claim_with(&["10"]).await;
+    let uncertain = TransportError::new(
+        FailureClass {
+            retryable: true,
+            ..FailureClass::default()
+        },
+        "response lost",
+    );
+    fixture.iris.fail_next([uncertain]);
+    let controller = fixture.controller(None);
+    assert_eq!(
+        controller.handle_return(&returning(), None).await,
+        Disposition::Continue
+    );
+    assert_eq!(fixture.iris.attempts().len(), 1);
+    assert_eq!(fixture.claim_row(&id).await.expect("pending").attempts, 1);
+    fixture.close().await;
+}
+
+async fn expire_claim(fixture: &Fixture, claim: &str, prune_first: bool) {
+    use super::ago;
+    fixture.exec("UPDATE mention_digest_claims SET created_at=created_at-192*3600*1000, returned_at=returned_at-192*3600*1000, updated_at=updated_at-192*3600*1000").await;
+    fixture
+        .exec("UPDATE mention_inbox_items SET mentioned_at=mentioned_at-192*3600*1000")
+        .await;
+    if prune_first {
+        fixture
+            .repository()
+            .prune(ago(Duration::from_hours(168)), 1)
+            .await
+            .expect("prune");
+        assert_eq!(
+            fixture.claim_row(claim).await.expect("old claim").state,
+            "failed"
+        );
+    }
+}

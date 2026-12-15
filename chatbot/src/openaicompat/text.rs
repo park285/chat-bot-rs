@@ -73,6 +73,7 @@ impl CompletedResponse {
         let usage = self.usage.as_ref();
         receipt.usage = preset::token_usage(usage);
         receipt.usage_reported = preset::usage_reported(usage);
+        receipt.input_reported = usage.is_some_and(|usage| usage.input_tokens.0.is_some());
         receipt.search_requests = preset::completed_search_calls(&items);
         let (billing, unknown) =
             preset::billing(self.service_tier.as_str().unwrap_or_default(), &items);

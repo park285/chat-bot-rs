@@ -12,8 +12,8 @@ use super::queries::{
     COUNT_OWNED_SESSIONS, DELETE_EXPIRED_CONTEXT, DELETE_METADATA, DELETE_SESSION_ACTIVE,
     DELETE_SESSION_INDEX, DELETE_SESSION_OWNER, DELETE_SESSION_PARTS, EXPIRE_PINS,
     GET_ACTIVE_SESSION, LIST_EVICTABLE_OWNER_SESSIONS, LIST_OVERFLOW_SESSIONS, LIST_SESSIONS,
-    LIST_STALE_UNINDEXED_SESSIONS, PRUNE_CATALOG_ACTIVE, PRUNE_CATALOG_INDEX,
-    REFRESH_PINNED_CONTEXT_EXPIRY, SET_PINNED,
+    LIST_STALE_UNINDEXED_SESSIONS, OCCUPIES_SESSION_SLOT, PRUNE_CATALOG_ACTIVE,
+    PRUNE_CATALOG_INDEX, REFRESH_PINNED_CONTEXT_EXPIRY, SET_PINNED,
 };
 use super::thread_binding::{ThreadBinding, bind_explicit_thread};
 use super::{SessionOwner, write};
@@ -37,6 +37,63 @@ pub struct Catalog {
     session_ttl: Duration,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Activation {
+    ttl_ms: i64,
+}
+
+impl Activation {
+    pub(crate) fn load(self, tx: &Tx<'_>, binding: &ThreadBinding) -> Result<(), SessionError> {
+        if !SessionId::is_valid(&binding.session_id)
+            || binding.room_id.is_empty()
+            || binding.user_id.is_empty()
+        {
+            return Err(SessionError::PublicationBlocked);
+        }
+        if !binding.thread_id.is_empty() {
+            bind_explicit_thread(tx, binding)?;
+        }
+        let owner = SessionOwner::new(&binding.room_id, &binding.user_id);
+        self.publish(tx, owner, &binding.session_id).map(drop)
+    }
+
+    pub(crate) fn pin(
+        self,
+        tx: &Tx<'_>,
+        session_id: &str,
+        pinned: bool,
+    ) -> Result<(), SessionError> {
+        if !SessionId::is_valid(session_id) {
+            return Err(SessionError::InvalidSessionId);
+        }
+        set_pinned(tx, session_id, pinned, self.ttl_ms / 1000)
+    }
+
+    pub(crate) fn publish(
+        self,
+        tx: &Tx<'_>,
+        owner: SessionOwner<'_>,
+        session_id: &str,
+    ) -> Result<SessionRef, SessionError> {
+        if !SessionId::is_valid(session_id) {
+            return Err(SessionError::InvalidSessionId);
+        }
+        let last_activity = Timestamp::from(tx.now()).truncate_seconds();
+        let publication = Publication {
+            room_id: owner.room_id.trim().to_owned(),
+            user_id: owner.user_id.trim().to_owned(),
+            session_id: session_id.to_owned(),
+            activity: exact_f64(last_activity.unix_seconds()),
+            ttl_ms: self.ttl_ms,
+        };
+        publish(tx, &publication)?;
+        Ok(SessionRef {
+            session_id: publication.session_id,
+            last_activity,
+        })
+    }
+}
+
 pub(super) struct Publication {
     room_id: String,
     user_id: String,
@@ -48,6 +105,12 @@ pub(super) struct Publication {
 impl Catalog {
     pub const fn new(db: Arc<StateDb>, session_ttl: Duration) -> Self {
         Self { db, session_ttl }
+    }
+
+    pub(crate) fn activation(&self) -> Activation {
+        Activation {
+            ttl_ms: i64::try_from(self.session_ttl.as_millis()).unwrap_or(i64::MAX),
+        }
     }
 
     pub async fn set_active_session(
@@ -78,23 +141,10 @@ impl Catalog {
         deadline: Option<Instant>,
     ) -> Result<(), SessionError> {
         let binding = binding.normalized();
-        if !SessionId::is_valid(&binding.session_id)
-            || binding.room_id.is_empty()
-            || binding.user_id.is_empty()
-        {
-            return Err(SessionError::PublicationBlocked);
-        }
-        let now = Timestamp::from(SystemTime::now()).unix_seconds();
-        let owner = SessionOwner::new(&binding.room_id, &binding.user_id);
-        let publication = self.publication(owner, &binding.session_id, now);
-        write(&self.db, deadline, move |tx| {
-            if !binding.thread_id.is_empty() {
-                bind_explicit_thread(tx, &binding)?;
-            }
-            publish(tx, &publication)
-        })
-        .await
-        .map_err(SessionError::published)
+        let activation = self.activation();
+        write(&self.db, deadline, move |tx| activation.load(tx, &binding))
+            .await
+            .map_err(SessionError::published)
     }
 
     pub(super) fn publication(
@@ -108,7 +158,7 @@ impl Catalog {
             user_id: owner.user_id.trim().to_owned(),
             session_id: session_id.to_owned(),
             activity: exact_f64(at),
-            ttl_ms: i64::try_from(self.session_ttl.as_millis()).unwrap_or(i64::MAX),
+            ttl_ms: self.activation().ttl_ms,
         }
     }
 
@@ -131,18 +181,7 @@ impl Catalog {
         owner: SessionOwner<'_>,
         session_id: &str,
     ) -> Result<SessionRef, SessionError> {
-        if !SessionId::is_valid(session_id) {
-            return Err(SessionError::InvalidSessionId);
-        }
-        let last_activity = Timestamp::from(SystemTime::now()).truncate_seconds();
-        publish(
-            tx,
-            &self.publication(owner, session_id, last_activity.unix_seconds()),
-        )?;
-        Ok(SessionRef {
-            session_id: session_id.to_owned(),
-            last_activity,
-        })
+        self.activation().publish(tx, owner, session_id)
     }
 
     pub async fn get_active_session(
@@ -153,12 +192,10 @@ impl Catalog {
         let now = unix_ms(SystemTime::now());
         self.db
             .read(move |connection| {
-                connection
-                    .query_row(GET_ACTIVE_SESSION, params![room_id, user_id, now], |row| {
-                        row.get(0)
-                    })
-                    .optional()
-                    .map_err(|source| SessionError::sql(&source))
+                Ok(
+                    active_selection(connection, SessionOwner::new(&room_id, &user_id), now)?
+                        .map(|selected| selected.session_id),
+                )
             })
             .await
     }
@@ -185,27 +222,12 @@ impl Catalog {
         pinned: bool,
         deadline: Option<Instant>,
     ) -> Result<(), SessionError> {
-        let ttl_seconds = i64::try_from(self.session_ttl.as_secs()).unwrap_or(i64::MAX);
+        let activation = self.activation();
         let owned = session_id.to_owned();
-        self.mutate(session_id, deadline, move |tx| {
-            set_pinned(tx, &owned, pinned, ttl_seconds)
+        write(&self.db, deadline, move |tx| {
+            activation.pin(tx, &owned, pinned)
         })
         .await
-    }
-
-    async fn mutate<F>(
-        &self,
-        session_id: &str,
-        deadline: Option<Instant>,
-        apply: F,
-    ) -> Result<(), SessionError>
-    where
-        F: FnOnce(&Tx<'_>) -> Result<(), SessionError> + Send + 'static,
-    {
-        if !SessionId::is_valid(session_id) {
-            return Err(SessionError::InvalidSessionId);
-        }
-        write(&self.db, deadline, apply).await
     }
 }
 
@@ -268,6 +290,50 @@ fn owned_sessions(
     rows.collect::<Result<Vec<_>, _>>().map_err(sql)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActiveSelection {
+    pub session_id: String,
+    pub activation_id: [u8; 16],
+}
+
+pub fn active_selection(
+    connection: &Connection,
+    owner: SessionOwner<'_>,
+    now: i64,
+) -> Result<Option<ActiveSelection>, SessionError> {
+    connection
+        .query_row(
+            GET_ACTIVE_SESSION,
+            params![owner.room_id, owner.user_id, now],
+            |row| {
+                Ok(ActiveSelection {
+                    session_id: row.get(0)?,
+                    activation_id: row.get(1)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(|source| SessionError::sql(&source))
+}
+
+pub fn occupies_session_slot(
+    tx: &Tx<'_>,
+    owner: SessionOwner<'_>,
+    session_id: &str,
+) -> Result<bool, SessionError> {
+    tx.query_row(
+        OCCUPIES_SESSION_SLOT,
+        params![
+            owner.room_id.trim(),
+            owner.user_id.trim(),
+            session_id,
+            tx.now_ms()
+        ],
+        |row| row.get(0),
+    )
+    .map_err(|source| SessionError::sql(&source))
+}
+
 pub fn count_owned_sessions(
     connection: &Connection,
     owner: SessionOwner<'_>,
@@ -306,43 +372,85 @@ pub fn evictable_owner_sessions(
     rows.collect::<Result<Vec<_>, _>>().map_err(sql)
 }
 
-pub fn overflow_sessions(
-    connection: &Connection,
-    max_count: usize,
-    now_ms: i64,
-    limit: usize,
-) -> Result<Vec<PrunableSession>, SessionError> {
-    if max_count == 0 || limit == 0 {
-        return Ok(Vec::new());
-    }
-    let sql = |source| SessionError::sql(&source);
-    let max_count = i64::try_from(max_count).unwrap_or(i64::MAX);
-    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-    let mut statement = connection.prepare(LIST_OVERFLOW_SESSIONS).map_err(sql)?;
-    let rows = statement
-        .query_map(params![max_count, now_ms, limit], prunable_session)
-        .map_err(sql)?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(sql)
+#[derive(Clone, Copy)]
+pub enum PruneRule {
+    Overflow(usize),
+    StaleBefore(i64),
 }
 
-pub fn stale_unindexed_sessions(
-    connection: &Connection,
-    cutoff_ms: i64,
-    now_ms: i64,
-    limit: usize,
-) -> Result<Vec<PrunableSession>, SessionError> {
-    if limit == 0 {
-        return Ok(Vec::new());
+pub enum PruneSet {
+    All,
+    Empty,
+    Keys(String),
+}
+
+impl PruneSet {
+    pub fn selected(sessions: &[PrunableSession]) -> Result<Self, serde_json::Error> {
+        if sessions.is_empty() {
+            return Ok(Self::Empty);
+        }
+        let keys: Vec<_> = sessions
+            .iter()
+            .map(|row| [&row.room_id, &row.user_id, &row.session_id])
+            .collect();
+        serde_json::to_string(&keys).map(Self::Keys)
     }
+}
+
+#[derive(Clone, Copy)]
+pub struct PruneScan<'a> {
+    pub connection: &'a Connection,
+    pub now_ms: i64,
+    pub proposed: &'a PruneSet,
+}
+
+pub fn prunable_sessions(
+    scan: PruneScan<'_>,
+    rule: PruneRule,
+    limit: usize,
+    eligible: impl Fn(&PrunableSession) -> bool,
+) -> Result<Vec<PrunableSession>, SessionError> {
+    let proposed = match scan.proposed {
+        PruneSet::All => None,
+        PruneSet::Empty => return Ok(Vec::new()),
+        PruneSet::Keys(json) => Some(json),
+    };
+    let (query, boundary) = match rule {
+        PruneRule::Overflow(0) => return Ok(Vec::new()),
+        PruneRule::Overflow(max) => (
+            LIST_OVERFLOW_SESSIONS,
+            i64::try_from(max).unwrap_or(i64::MAX),
+        ),
+        PruneRule::StaleBefore(cutoff) => (LIST_STALE_UNINDEXED_SESSIONS, cutoff),
+    };
     let sql = |source| SessionError::sql(&source);
-    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-    let mut statement = connection
-        .prepare(LIST_STALE_UNINDEXED_SESSIONS)
-        .map_err(sql)?;
-    let rows = statement
-        .query_map(params![cutoff_ms, now_ms, limit], prunable_session)
-        .map_err(sql)?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(sql)
+    let mut statement = scan.connection.prepare_cached(query).map_err(sql)?;
+    let first_page = i64::try_from(limit.saturating_add(128)).unwrap_or(i64::MAX);
+    let mut candidates = Vec::new();
+    for page in [first_page, -1] {
+        let rows = statement
+            .query_map(
+                params![boundary, scan.now_ms, proposed, page],
+                prunable_session,
+            )
+            .map_err(sql)?;
+        let mut seen = 0i64;
+        candidates.clear();
+        for row in rows {
+            seen += 1;
+            let target = row.map_err(sql)?;
+            if eligible(&target) {
+                candidates.push(target);
+            }
+            if candidates.len() == limit {
+                return Ok(candidates);
+            }
+        }
+        if seen < page {
+            break;
+        }
+    }
+    Ok(candidates)
 }
 
 pub fn delete_owned_session(

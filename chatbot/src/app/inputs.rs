@@ -6,8 +6,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::close::{Step, StepFuture};
 use super::loops;
-use super::readiness::ProbeError;
 use crate::bot::mentioninbox::{PruneSettings, StateRepository};
+use crate::platform::health::ProbeError;
 use crate::platform::observability::Metrics;
 use crate::platform::valkey::{InfoSource, run_sampler};
 

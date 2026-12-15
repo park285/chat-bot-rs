@@ -551,3 +551,121 @@ async fn mixed_separators_split_at_the_earliest_blank_line() {
         .expect("three events");
     assert_eq!(result.text, "xxy");
 }
+
+#[tokio::test]
+async fn partial_metadata_is_not_billed_as_complete_or_mistaken_for_an_explicit_zero() {
+    for (usage, complete, total) in [
+        (json!({"totalTokenCount":157}), false, 157),
+        (
+            json!({"candidatesTokenCount":4,"thoughtsTokenCount":2,"toolUsePromptTokenCount":3}),
+            false,
+            129,
+        ),
+        (
+            json!({"promptTokenCount":0,"candidatesTokenCount":4,"thoughtsTokenCount":2}),
+            true,
+            6,
+        ),
+        (
+            json!({"promptTokenCount":10,"candidatesTokenCount":2,"totalTokenCount":18}),
+            true,
+            18,
+        ),
+    ] {
+        let response = json!({"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":usage});
+        let stub = Stub::start(vec![events(&[&response.to_string()])]).await;
+        let (client, recorded) = gemini(&stub.url);
+        let mut result = client
+            .complete(&ask("q"), deadline(), None)
+            .await
+            .expect("answer");
+        assert_eq!(result.usage_reported, complete);
+        assert_eq!(recorded.observations()[0].usage.reported, complete);
+        if result.needs_input_count() {
+            result.apply_input_count(120);
+        }
+        assert_eq!(result.usage.total, total);
+    }
+}
+
+#[tokio::test]
+async fn an_agentic_error_inside_a_successful_stream_is_not_a_safe_static_fallback() {
+    let search = r#"{"candidates":[{"content":{"parts":[{"toolCall":{"toolType":"GOOGLE_SEARCH_WEB","args":{"queries":["q"]}}}]}}]}"#;
+    let refused = r#"{"error":{"code":400,"message":"Agentic video processing is not enabled","status":"INVALID_ARGUMENT"}}"#;
+    let stub = Stub::start(vec![events(&[search, refused]), events(&[OK_CHUNK])]).await;
+    let (client, _) = gemini(&stub.url);
+    let mut request = ask("q");
+    request.videos = vec![Video {
+        processing: VideoProcessing::Agentic,
+        ..Video::new("https://youtu.be/J-uSa6gguww")
+    }];
+    let error = client
+        .complete(&request, deadline(), None)
+        .await
+        .expect_err("stream error");
+    assert_eq!(provider_status(&error).map(|s| s.status), Some(400));
+    assert_eq!(provider_failure(&error), None);
+    assert_eq!(stub.captured().len(), 1);
+}
+
+#[tokio::test]
+async fn usage_metadata_accumulates_only_present_fields_including_explicit_zero() {
+    for input in [0, 50] {
+        let initial = json!({"usageMetadata":{"promptTokenCount":input,"thoughtsTokenCount":11,"toolUsePromptTokenCount":6}});
+        let middle = r#"{"usageMetadata":{"candidatesTokenCount":7,"cachedContentTokenCount":3}}"#;
+        let final_chunk = r#"{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"thoughtsTokenCount":0,"trafficType":"ON_DEMAND"}}"#;
+        let stub = Stub::start(vec![events(&[&initial.to_string(), middle, final_chunk])]).await;
+        let (client, recorded) = gemini(&stub.url);
+        let result = client
+            .complete(&ask("q"), deadline(), None)
+            .await
+            .expect("result");
+        assert!(!result.needs_input_count());
+        assert!(result.usage_reported);
+        assert_eq!(result.usage.input, input);
+        assert_eq!(result.usage.output, 7);
+        assert_eq!(result.usage.total, input + 13);
+        assert_eq!(result.usage.cached_input, 3);
+        assert_eq!(result.usage.reasoning_output, 0);
+        let observed = recorded.observations().pop().expect("meter");
+        assert!(observed.usage.reported);
+        assert_eq!(
+            (observed.usage.input, observed.usage.output),
+            (input + 6, 7)
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_streamed_400_without_text_or_usage_is_still_an_uncertain_generation() {
+    let refusal = r#"{"error":{"code":400,"status":"INVALID_ARGUMENT"}}"#;
+    let stub = Stub::start(vec![events(&[refusal])]).await;
+    let (client, recorded) = gemini(&stub.url);
+    let error = client
+        .generate(&ask("q"), deadline(), None)
+        .await
+        .expect_err("stream");
+    assert_eq!(provider_status(&error).map(|s| s.status), Some(400));
+    assert!(!error.rejected());
+    assert!(error.result.additional_cost_unknown);
+    assert!(recorded.observations()[0].additional_cost_unknown);
+    assert_eq!(stub.captured().len(), 1);
+}
+
+#[tokio::test]
+async fn an_intermediate_total_must_cover_later_components_without_counting_cached_input_twice() {
+    for (initial_total, expected, derived) in [(100, 107, true), (120, 120, false)] {
+        let initial =
+            json!({"usageMetadata":{"promptTokenCount":100,"totalTokenCount":initial_total}});
+        let last = r#"{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"candidatesTokenCount":7,"cachedContentTokenCount":20}}"#;
+        let stub = Stub::start(vec![events(&[&initial.to_string(), last])]).await;
+        let (client, _) = gemini(&stub.url);
+        let result = client
+            .complete(&ask("q"), deadline(), None)
+            .await
+            .expect("answer");
+        assert_eq!(result.usage.total, expected);
+        assert_eq!(result.usage_fields.total_derived, derived);
+        assert!(result.usage_reported);
+    }
+}

@@ -4,7 +4,7 @@ use sqlitedb::WriteOptions;
 use sqlitedb::rusqlite::types::Value;
 
 use super::{PNG, image_state, open_chat_meta, probe_time};
-use crate::bot::draw::state::keys::scope_keys;
+use crate::bot::draw::state::scope_keys;
 use crate::bot::draw::state::{StateError, StateStore, prune_expired};
 use crate::bot::media::MAX_IMAGE_BYTES;
 use crate::bot::types::MessageContext;
@@ -64,6 +64,8 @@ async fn stored_state_is_found_through_every_alias_until_it_expires() {
     let found = store.get(&meta).await.expect("get").expect("state");
     assert_eq!((found.prompt.as_str(), found.edit_count), ("prompt", 1));
     assert_eq!(found.stored_at, probe_time());
+    assert_eq!(found.image.data, &PNG[..]);
+    assert_eq!(found.image.mime_type, "image/png");
     let anchor = MessageContext {
         observed_thread_id: String::new(),
         thread_id: String::new(),
@@ -270,5 +272,88 @@ async fn records_of_another_scope_are_rejected() {
         .expect("alias another user's record");
     let error = store.get(&meta).await.expect_err("foreign record");
     assert!(matches!(error, StateError::NoValidCandidate(1)), "{error}");
+    state.close().await;
+}
+
+#[tokio::test]
+async fn a_newer_anchor_returns_its_own_bytes_when_a_thread_matches_an_older_blob() {
+    let state = TempState::open().await;
+    let context = open_chat_meta();
+    let old = StateStore::new(state.db.clone()).with_clock(probe_time);
+    old.store(image_state("first", vec![1; 45]), &context)
+        .await
+        .expect("thread and anchor");
+    let anchor = MessageContext {
+        observed_thread_id: String::new(),
+        thread_id: String::new(),
+        chat_log_id: context.observed_thread_id.clone(),
+        ..context.clone()
+    };
+    let new = StateStore::new(state.db.clone()).with_clock(later);
+    new.store(image_state("second", vec![2; 12]), &anchor)
+        .await
+        .expect("anchor only");
+    assert_eq!(blob_rows(&state).await, 2);
+    let found = new.get(&context).await.expect("read").expect("image");
+    assert_eq!(found.prompt, "second");
+    assert_eq!(found.image.data.as_ref(), &[2; 12]);
+    let thread = MessageContext {
+        room_type: String::new(),
+        ..context
+    };
+    let original = new
+        .get(&thread)
+        .await
+        .expect("read thread")
+        .expect("original");
+    assert_eq!(original.prompt, "first");
+    assert_eq!(original.image.data.as_ref(), &[1; 45]);
+    state.close().await;
+}
+
+#[tokio::test]
+async fn a_reader_finishes_its_original_image_while_a_writer_replaces_both_scopes() {
+    use crate::bot::draw::state::store::{Candidates, scope_ids};
+
+    let state = TempState::open().await;
+    let meta = open_chat_meta();
+    let first = StateStore::new(state.db.clone()).with_clock(probe_time);
+    first
+        .store(image_state("first", vec![8; 321]), &meta)
+        .await
+        .expect("first");
+    let keys = scope_keys(&meta).expect("keys");
+    let db = state.db.clone();
+    let (selected, ready) = tokio::sync::oneshot::channel();
+    let (resume, wait) = std::sync::mpsc::channel();
+    let reading = tokio::spawn(async move {
+        db.read(move |connection| {
+            let snapshot = connection.unchecked_transaction().expect("read");
+            let candidates = Candidates::read(&snapshot, &scope_ids(&keys), &keys, later())?;
+            selected.send(()).expect("selection");
+            wait.recv_timeout(Duration::from_secs(20))
+                .expect("replacement");
+            candidates.finish(&snapshot)
+        })
+        .await
+    });
+    ready.await.expect("reader selected");
+    let second = StateStore::new(state.db.clone()).with_clock(later);
+    second
+        .store(image_state("second", vec![9; 456]), &meta)
+        .await
+        .expect("second");
+    assert_eq!(blob_rows(&state).await, 1);
+    resume.send(()).expect("resume reader");
+    let old = reading
+        .await
+        .expect("reader")
+        .expect("read")
+        .expect("original");
+    assert_eq!(old.prompt, "first");
+    assert_eq!(old.image.data.as_ref(), &[8; 321]);
+    let current = second.get(&meta).await.expect("read").expect("current");
+    assert_eq!(current.prompt, "second");
+    assert_eq!(current.image.data.as_ref(), &[9; 456]);
     state.close().await;
 }

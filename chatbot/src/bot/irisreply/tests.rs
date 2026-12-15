@@ -12,8 +12,8 @@ use std::time::Duration;
 use iris_client::{ReplyAcceptedResponse, ReplyMeta, ReplyPayload, ReplyStatusSnapshot};
 
 use super::{ConflictCode, FailureClass, ReplyTransport, TransportError};
-use crate::bot::answer::deliverylatency::{Observer, Tracker};
 use crate::platform::observability::answermetrics::DeliveryPhase;
+use crate::platform::observability::deliverylatency::{Observer, Tracker};
 
 const BASE_ID: &str = "chatbotrs:v1:42:answer:0";
 
@@ -220,4 +220,12 @@ impl Observer for Phases {
             .unwrap_or_else(PoisonError::into_inner)
             .push((Some(phase), duration));
     }
+}
+
+fn not_sent() -> TransportError {
+    use iris_client::{Error, ErrorKind};
+    TransportError::from(Error::from_kind(ErrorKind::NotSent {
+        message: "connect refused".into(),
+        cause: Some(Box::new(Error::from_kind(ErrorKind::Retryable))),
+    }))
 }

@@ -12,75 +12,15 @@ const ACTIVE_REFRESH: Duration = Duration::from_secs(5);
 const TERMINAL_REFRESH: Duration = Duration::from_mins(1);
 const TERMINAL_RETRY: Duration = ACTIVE_REFRESH;
 
-const DEAD_REASONS: [DeadReason; 4] = [
-    DeadReason::Permanent,
-    DeadReason::MaxAttempts,
-    DeadReason::DecodeFailure,
-    DeadReason::OutcomeUnknown,
-];
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum TransitionLabel {
-    Succeeded,
-    Retry,
-    Dead,
-    Stale,
-    ClaimLost,
-    Failed,
-    Released,
-}
+pub use crate::platform::inbox_status::{Diagnostics, TransitionLabel};
 
 impl TransitionLabel {
-    pub const ALL: [Self; 7] = [
-        Self::Succeeded,
-        Self::Retry,
-        Self::Dead,
-        Self::Stale,
-        Self::ClaimLost,
-        Self::Failed,
-        Self::Released,
-    ];
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Succeeded => "succeeded",
-            Self::Retry => "retry",
-            Self::Dead => "dead",
-            Self::Stale => "stale",
-            Self::ClaimLost => "claim_lost",
-            Self::Failed => "failed",
-            Self::Released => "released",
-        }
-    }
-
     pub(super) const fn of(error: &Error) -> Self {
         if error.is_claim_lost() {
             Self::ClaimLost
         } else {
             Self::Failed
         }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Diagnostics {
-    pub transitions: [(TransitionLabel, u64); 7],
-    pub dead_reasons: [(DeadReason, u64); 4],
-    pub dead_rows: usize,
-    pub unresolved_dead_rows: usize,
-    pub oldest_retry_age: Duration,
-    pub oldest_dead_age: Duration,
-    pub local_buffered_depth: usize,
-    pub oldest_local_buffered_age: Duration,
-}
-
-impl Diagnostics {
-    pub const fn transition(&self, label: TransitionLabel) -> u64 {
-        self.transitions[label as usize].1
-    }
-
-    pub const fn dead_reason(&self, reason: DeadReason) -> u64 {
-        self.dead_reasons[dead_index(reason)].1
     }
 }
 
@@ -114,17 +54,8 @@ impl Ledger {
     }
 
     const fn add_dead(&mut self, reason: DeadReason, rows: u64) {
-        let total = &mut self.dead_reasons[dead_index(reason)];
+        let total = &mut self.dead_reasons[reason.index()];
         *total = total.saturating_add(rows);
-    }
-}
-
-const fn dead_index(reason: DeadReason) -> usize {
-    match reason {
-        DeadReason::Permanent => 0,
-        DeadReason::MaxAttempts => 1,
-        DeadReason::DecodeFailure => 2,
-        DeadReason::OutcomeUnknown => 3,
     }
 }
 
@@ -189,8 +120,8 @@ impl Shared {
         Diagnostics {
             transitions: TransitionLabel::ALL
                 .map(|label| (label, ledger.transitions[label as usize])),
-            dead_reasons: DEAD_REASONS
-                .map(|reason| (reason, ledger.dead_reasons[dead_index(reason)])),
+            dead_reasons: DeadReason::ALL
+                .map(|reason| (reason, ledger.dead_reasons[reason.index()])),
             dead_rows: ledger.backlog.dead,
             unresolved_dead_rows: ledger.backlog.unresolved_dead,
             oldest_retry_age: ledger.backlog.oldest_retry_age,
@@ -245,10 +176,14 @@ impl Shared {
     }
 
     pub(super) fn record_recovery(&self, recovery: RecoveryResult, source: &'static str) {
-        let exhausted = recovery.dead.saturating_sub(recovery.unknown);
+        let exhausted = recovery
+            .dead
+            .saturating_sub(recovery.unknown)
+            .saturating_sub(recovery.permanent);
         for (reason, rows) in [
             (DeadReason::MaxAttempts, exhausted),
             (DeadReason::OutcomeUnknown, recovery.unknown),
+            (DeadReason::Permanent, recovery.permanent),
         ] {
             if rows > 0 {
                 tracing::warn!(
@@ -272,6 +207,7 @@ impl Ledger {
         self.add(TransitionLabel::Dead, count(recovery.dead));
         self.add_dead(DeadReason::MaxAttempts, count(exhausted));
         self.add_dead(DeadReason::OutcomeUnknown, count(recovery.unknown));
+        self.add_dead(DeadReason::Permanent, count(recovery.permanent));
         self.add(TransitionLabel::Succeeded, count(recovery.completed));
         self.add(TransitionLabel::Stale, count(recovery.stale));
     }

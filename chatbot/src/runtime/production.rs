@@ -98,7 +98,10 @@ fn drains(service: Service<Bot>, memory: session::Store) -> Vec<Drain> {
                     return Ok(());
                 }
                 let lanes: Vec<String> = failures.iter().map(ToString::to_string).collect();
-                Err(ProbeError::from(lanes.join("; ")))
+                Err(ProbeError::from(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    lanes.join("; "),
+                )))
             }
         })
         .quiescing(move || quiescing.quiesce()),

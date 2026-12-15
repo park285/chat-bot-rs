@@ -326,7 +326,12 @@ fn llm_attempt_policy_defaults_switches_and_bounds() {
     let policy = config.ai.attempt_policy().unwrap();
     assert_eq!(policy.header_timeout, config.ai.response_header_timeout);
     assert_eq!(policy.max_attempts.get(), 3);
-    assert_eq!(policy.hedge_after, Some(Duration::from_secs(20)));
+    assert_eq!(policy.hedge_after, None);
+    let opted_in = Fixture::new().set("AI_HEDGE_AFTER", "20s").config();
+    assert_eq!(
+        opted_in.ai.attempt_policy().unwrap().hedge_after,
+        Some(Duration::from_secs(20))
+    );
     let single = Fixture::new()
         .set("AI_MAX_ATTEMPTS", "1")
         .set("AI_HEDGE_AFTER", "0s")

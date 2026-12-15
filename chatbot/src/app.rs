@@ -33,11 +33,12 @@ use crate::platform::observability::Metrics;
 use crate::storage::statedb::StateDb;
 use crate::storage::webhook_inbox::{AdmissionRecorder, RecoveryReconciler};
 
+pub use crate::platform::health::{Dependency, DependencyFuture, ProbeError};
 pub use close::{CloseError, CloseFailure};
 pub use console::Admin;
 pub use error::{BindError, CleanupFailure, RunError, RunFailure, StartError, StartFailure};
 pub use inputs::{Drain, DrainFuture, MentionPrune, Sampler};
-pub use readiness::{Dependency, DependencyFuture, Origin, ProbeError};
+pub use readiness::Origin;
 pub use settings::{Metrics as MetricsSettings, Settings};
 
 pub struct Parts<D> {

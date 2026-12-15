@@ -2,7 +2,7 @@ use serde_json::Value;
 use thiserror::Error;
 
 use super::stream::{Message, Usage, text_of};
-use crate::ai::{Citation, CompletionRequest, CompletionResult, TokenUsage};
+use crate::ai::{Citation, CompletionRequest, CompletionResult, InputAccounting, TokenUsage};
 use crate::platform::analytics;
 use crate::websearch::normalize_sources;
 
@@ -21,6 +21,9 @@ pub fn merge(turn: Option<&Message>, message: &Message) -> Message {
     merged.stop_reason.clone_from(&message.stop_reason);
     merged.stop_details.clone_from(&message.stop_details);
     let (total, next) = (&mut merged.usage, &message.usage);
+    total.original_input = original_input(total);
+    total.input_reported &= next.input_reported;
+    total.output_reported &= next.output_reported;
     total.input = total.input.saturating_add(next.input);
     total.output = total.output.saturating_add(next.output);
     total.cache_read = total.cache_read.saturating_add(next.cache_read);
@@ -54,7 +57,11 @@ pub fn partial(message: &Message, fallback_model: &str) -> CompletionResult {
             reasoning_output: usage.thinking,
             ..TokenUsage::default()
         },
-        usage_reported: usage.input_reported,
+        usage_fields: crate::ai::UsageFields {
+            original_input: original_input(usage),
+            total_derived: true,
+        },
+        usage_reported: usage.input_reported && usage.output_reported,
         model: model.to_owned(),
         web_search_calls: usage.web_search_requests,
         additional_cost_unknown: usage.web_search_requests > 0,
@@ -62,7 +69,17 @@ pub fn partial(message: &Message, fallback_model: &str) -> CompletionResult {
     }
 }
 
-const fn total_input(usage: &Usage) -> i64 {
+const fn original_input(usage: &Usage) -> InputAccounting {
+    match usage.original_input {
+        InputAccounting::Unspecified if usage.input_reported => InputAccounting::Included,
+        InputAccounting::Unspecified => InputAccounting::Missing {
+            included: total_input(usage),
+        },
+        accounted => accounted,
+    }
+}
+
+pub(super) const fn total_input(usage: &Usage) -> i64 {
     usage
         .input
         .saturating_add(usage.cache_read)
@@ -71,7 +88,7 @@ const fn total_input(usage: &Usage) -> i64 {
 
 pub const fn analytics_usage(usage: &Usage) -> analytics::Usage {
     analytics::Usage {
-        reported: usage.input_reported,
+        reported: usage.input_reported && usage.output_reported,
         input: total_input(usage),
         output: usage.output,
         cached_input: usage.cache_read,

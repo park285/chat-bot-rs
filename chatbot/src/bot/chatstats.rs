@@ -35,6 +35,8 @@ pub use summary::{
 };
 pub use volume::{TOP_MEMBERS, member_stats_request, render_volume};
 
+pub(crate) const PENDING_SUMMARY_KEY: &str = "bot.chat_summary.delivery_pending";
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Scope {
     room: Option<RoomId>,

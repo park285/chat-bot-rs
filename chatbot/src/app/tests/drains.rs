@@ -237,3 +237,42 @@ async fn failed_start_quiesces_child_lanes_before_closing_the_inbox() {
     );
     state.close().await;
 }
+
+#[tokio::test]
+async fn cancelled_reader_bounds_close_until_a_retry_reaps_it() {
+    use std::time::Duration;
+    use tokio::time::{Instant, timeout};
+    let harness = Harness::start(|_| {}).await;
+    let db = Arc::clone(&harness.state.db);
+    let (started, wait) = tokio::sync::oneshot::channel();
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let reader = tokio::spawn(async move {
+        db.read(move |c| {
+            let mut s = c.prepare("SELECT * FROM chatbot_state_origin")?;
+            let mut rs = s.query([])?;
+            assert!(rs.next()?.is_some());
+            started.send(()).expect("reader");
+            held.recv_timeout(PATIENCE).expect("reader");
+            Ok::<_, sqlitedb::Error>(())
+        })
+        .await
+    });
+    wait.await.expect("reader");
+    reader.abort();
+    let start = Instant::now();
+    let deadline = start + Duration::from_millis(400);
+    let mut close = Box::pin(harness.app.close(deadline));
+    let result = timeout(Duration::from_millis(1500), &mut close)
+        .await
+        .expect("bounded shutdown");
+    let error = result.expect_err("a detached reader is still using the state database");
+    assert!(error.to_string().contains("state database"), "{error}");
+    assert!(!harness.clients.valkey.closed.load(Ordering::SeqCst));
+    release.send(()).expect("release reader");
+    harness
+        .app
+        .close(Instant::now() + PATIENCE)
+        .await
+        .expect("retry joins state close");
+    assert!(harness.clients.valkey.closed.load(Ordering::SeqCst));
+}

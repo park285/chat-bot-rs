@@ -42,6 +42,8 @@ disabled room/user 목록은 비어 있을 수 있으며 콤마로 구분한 can
 
 멘션 capture, 최근 항목 ignore, due item claim은 `webhook_inbox` INSERT와 같은 SQLite 상태 DB transaction에서 실행됩니다. 중복 webhook admission은 recorder를 다시 실행하지 않습니다.
 
+복귀 시 같은 방·대상 사용자에게 `preparing` 또는 `ready` 묶음이 남아 있으면 첫 발송 시각을 기준으로 자동 재전송 기한을 확인합니다. 발송 전에는 생성 시각을 씁니다. 만료됐고 현재 전송자가 없으면 이전 묶음을 실패 처리하고 같은 접수 트랜잭션에서 새 대상 항목을 선택합니다. 전송자가 잠금을 보유하거나 기한이 남아 있으면 기존 묶음을 유지합니다. 0010의 `idx_mention_active_expiration`은 진행 중인 묶음만 인덱싱합니다.
+
 Claim ID는 `room_id`, target user ID, return message ID의 canonical 조합을 SHA-256한 값입니다. Markdown 본문은 최초 prepare에서 한 번만 저장하며, 전송 재시도는 저장된 body, reply thread, `clientRequestId`를 그대로 재사용합니다. Iris가 성공을 확인한 뒤 claim과 item은 한 transaction에서 delivered로 전이됩니다.
 
 재시도 가능한 digest 발송 실패는 carrier webhook row의 durable 재시도 예산을 소모하지 않습니다. 발송 직전 첫 delivery attempt 시각을 내구적으로 고정하고, 실패한 발송 1회는 별도 repository transaction에서 claim `attempts` 증가, 3회 상한 판정, terminal 전이까지 원자적으로 기록됩니다. `attempts`가 3회 미만이면 claim은 `ready`로 남아 대상 사용자의 다음 활동 트리거에서 재시도하고, 3회째 실패는 같은 transaction에서 claim과 item을 terminal 처리합니다. 프로세스 안에서는 claim별 lock이 발송부터 결과 기록까지 직렬화하고, 상태 DB의 단일 writer transaction은 여러 실패 기록이 경쟁해도 `attempts` 상한과 단일 terminal 전이를 보장합니다. Iris `409 Conflict`는 confirmed sender가 동일 `clientRequestId`로 bounded retry하고, 계속 충돌하면 claim을 terminal 처리합니다. 첫 delivery attempt 후 144시간이 지난 claim도 Iris의 168시간 admission retention을 넘겨 중복 재수락되지 않도록 발송 없이 terminal 처리합니다. success, 적용된 실패 전이, 실패 기록 오류는 각각 결과 metric으로 관측하며 `Applied=false` 경쟁 결과는 중복 계상하지 않습니다. 기록 transaction이 오류로 끝나면 ERROR 로그 후 원래 pipeline을 계속하고, 다음 트리거가 저장된 claim 상태를 다시 읽어 재시도 여부를 결정합니다.

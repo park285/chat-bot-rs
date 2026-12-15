@@ -1,7 +1,7 @@
 use serde::Serialize;
 
-use super::health::{DependencySnapshot, DependencyStatus};
 use crate::config::Config;
+use crate::platform::health::{DependencySnapshot, DependencyStatus};
 use crate::platform::observability::DrawCounters;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

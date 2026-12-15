@@ -1,6 +1,6 @@
 use crate::bot::irisreply::client_request_id;
 use crate::bot::profile::Lookup;
-use crate::bot::types::{MentionTarget, MessageContext, ReplyCommand};
+use crate::bot::types::{MentionTarget, ReplyAddress, ReplyCommand};
 use crate::platform::plaintext::strip_bidi_controls;
 
 use super::reply::reply_command;
@@ -8,7 +8,8 @@ use super::reply::reply_command;
 const ANONYMOUS_NICKNAME: &str = "사용자";
 const MENTION_SEPARATOR: &str = "\n\n";
 
-pub fn mention_target(meta: &MessageContext, canonical_nickname: &str) -> Option<MentionTarget> {
+pub fn mention_target(meta: &impl ReplyAddress, canonical_nickname: &str) -> Option<MentionTarget> {
+    let meta = meta.reply_target();
     let nickname = Some(canonical_nickname.trim())
         .filter(|nickname| !nickname.is_empty())
         .unwrap_or_else(|| meta.sender_name.trim());
@@ -28,7 +29,7 @@ fn visible_nickname(target: &MentionTarget) -> String {
 }
 
 pub fn mention_reply_command(
-    meta: &MessageContext,
+    meta: &impl ReplyAddress,
     canonical_nickname: &str,
 ) -> Option<ReplyCommand> {
     let target = mention_target(meta, canonical_nickname)?;
@@ -46,7 +47,7 @@ pub fn mention_reply_command(
 }
 
 pub fn prepare_mentioned_answer(
-    meta: &MessageContext,
+    meta: &impl ReplyAddress,
     canonical_nickname: &str,
     answer: &str,
 ) -> String {
@@ -58,7 +59,7 @@ pub fn prepare_mentioned_answer(
     format!("@{visible}{MENTION_SEPARATOR}{answer}")
 }
 
-pub fn mentioned_answer_target(meta: &MessageContext, answer: &str) -> Option<MentionTarget> {
+pub fn mentioned_answer_target(meta: &impl ReplyAddress, answer: &str) -> Option<MentionTarget> {
     let (mention_line, _) = answer.split_once(MENTION_SEPARATOR)?;
     let nickname = mention_line.strip_prefix('@')?;
     if nickname.is_empty() || nickname.contains(['\r', '\n']) {
@@ -67,7 +68,8 @@ pub fn mentioned_answer_target(meta: &MessageContext, answer: &str) -> Option<Me
     mention_target(meta, nickname)
 }
 
-pub async fn canonical_nickname(lookup: &impl Lookup, meta: &MessageContext) -> String {
+pub async fn canonical_nickname(lookup: &impl Lookup, meta: &impl ReplyAddress) -> String {
+    let meta = meta.reply_target();
     let user_id = meta.user_id.trim();
     let room_id = meta.room_id.trim();
     if user_id.is_empty() || room_id.is_empty() {

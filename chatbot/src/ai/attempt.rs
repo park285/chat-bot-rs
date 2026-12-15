@@ -18,7 +18,8 @@ use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
 
 use super::{provider_status, provider_transport};
-use crate::platform::analytics::{Outcome, Provider};
+use crate::platform::analytics::Outcome;
+pub use crate::platform::analytics::attempt::{Attempt, Ended, Label, Observer};
 
 const RETRYABLE_STATUSES: [u16; 6] = [408, 429, 500, 502, 503, 504];
 const FIRST_BACKOFF: Duration = Duration::from_millis(250);
@@ -47,22 +48,6 @@ impl fmt::Debug for Policy {
     }
 }
 
-pub trait Observer: Send + Sync {
-    fn observe(&self, attempt: &Attempt);
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Attempt {
-    pub label: Label,
-    pub number: u32,
-    pub hedge: bool,
-    pub ended: Ended,
-    pub status: Option<u16>,
-    pub headers: Option<Duration>,
-    pub first_event: Option<Duration>,
-    pub total: Duration,
-}
-
 impl Policy {
     #[must_use]
     pub const fn observed_by(self, observer: &'static dyn Observer) -> Self {
@@ -88,12 +73,6 @@ impl Policy {
             ..self
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Label {
-    pub provider: Provider,
-    pub operation: &'static str,
 }
 
 #[derive(Debug)]
@@ -133,12 +112,25 @@ struct Progress {
     first_event: Option<Instant>,
 }
 
+impl Progress {
+    fn refused(self, error: &(dyn Error + 'static)) -> bool {
+        self.first_event.is_none()
+            && provider_status(error).is_some_and(|status| {
+                status.rejected() && self.headers.is_some_and(|(_, code)| code == status.status)
+            })
+    }
+}
+
 pub struct Probe {
     progress: watch::Sender<Progress>,
     cutoff: Arc<AtomicU8>,
 }
 
 impl Probe {
+    pub(crate) fn refused(&self, error: &(dyn Error + 'static)) -> bool {
+        self.progress.borrow().refused(error)
+    }
+
     pub fn headers(&self, status: u16) {
         self.progress.send_if_modified(|progress| {
             let unset = progress.headers.is_none();
@@ -212,6 +204,8 @@ where
         launched: 0,
         failures: 0,
         hedged: false,
+        retry_at: Some(Instant::now()),
+        uncertain: None,
     };
     runner.launch(false);
     let result = tokio::select! {
@@ -225,26 +219,7 @@ where
     result
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Ended {
-    Succeeded,
-    Failed,
-    HeaderTimeout,
-    Deadline,
-    Canceled,
-}
-
 impl Ended {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Succeeded => "succeeded",
-            Self::Failed => "failed",
-            Self::HeaderTimeout => "header_timeout",
-            Self::Deadline => "deadline",
-            Self::Canceled => "canceled",
-        }
-    }
-
     const fn cutoff(self) -> u8 {
         match self {
             Self::HeaderTimeout => CUT_AT_HEADERS,
@@ -364,7 +339,7 @@ fn log(attempt: &Attempt) {
     }
 }
 
-struct Runner<F, Fut> {
+struct Runner<F, Fut, E> {
     policy: Policy,
     label: Label,
     start: F,
@@ -372,9 +347,11 @@ struct Runner<F, Fut> {
     launched: u32,
     failures: u32,
     hedged: bool,
+    retry_at: Option<Instant>,
+    uncertain: Option<Failed<E>>,
 }
 
-impl<T, E, F, Fut> Runner<F, Fut>
+impl<T, E, F, Fut> Runner<F, Fut, E>
 where
     F: FnMut(Probe) -> Fut,
     Fut: Future<Output = Result<T, E>>,
@@ -422,14 +399,17 @@ where
                 Some(Ok(value))
             }
             Step::Done(Err(error)) => {
+                let progress = self.slots[slot]
+                    .as_ref()
+                    .map(|running| *running.progress.borrow());
                 self.end(slot, Ended::Failed);
-                let delay = retry_delay(&error, self.failures);
-                self.recover(Failed::Provider(error), delay, deadline).await
+                self.recover(Failed::Provider(error), progress, deadline)
+                    .await
             }
             Step::HeaderTimeout => {
                 self.end(slot, Ended::HeaderTimeout);
                 let failure = Failed::HeaderTimeout(self.policy.header_timeout);
-                self.recover(failure, Some(Duration::ZERO), deadline).await
+                self.recover(failure, None, deadline).await
             }
         }
     }
@@ -437,20 +417,38 @@ where
     async fn recover(
         &mut self,
         failure: Failed<E>,
-        delay: Option<Duration>,
+        progress: Option<Progress>,
         deadline: Instant,
     ) -> Option<Result<T, Failed<E>>> {
-        if self.slots.iter().any(Option::is_some) {
-            return None;
-        }
-        let retry_at = delay
-            .and_then(|delay| Instant::now().checked_add(delay))
-            .filter(|at| *at < deadline && self.launched < self.policy.max_attempts.get());
-        let Some(at) = retry_at else {
-            return Some(Err(failure));
+        let (delay, unambiguous) = match (&failure, progress) {
+            (Failed::Provider(error), Some(progress)) => (
+                retry_delay(error, self.failures, progress),
+                progress.refused(error)
+                    || provider_transport(error).is_some_and(super::TransportError::unsent),
+            ),
+            _ => (None, false),
         };
-        sleep_until(at).await;
-        self.launch(false);
+        self.retry_at = self
+            .retry_at
+            .zip(delay.and_then(|delay| Instant::now().checked_add(delay)))
+            .map(|(previous, next)| previous.max(next))
+            .filter(|at| *at < deadline && self.launched < self.policy.max_attempts.get());
+        let pending = self.slots.iter().any(Option::is_some);
+        if !pending && self.retry_at.is_none() {
+            let outcome = if unambiguous {
+                self.uncertain.take().unwrap_or(failure)
+            } else {
+                failure
+            };
+            return Some(Err(outcome));
+        }
+        if !unambiguous {
+            self.uncertain = Some(failure);
+        }
+        if !pending && let Some(at) = self.retry_at {
+            sleep_until(at).await;
+            self.launch(false);
+        }
         None
     }
 
@@ -485,11 +483,13 @@ where
             return None;
         };
         let allowed = !self.hedged && self.launched < self.policy.max_attempts.get();
-        (allowed && !running.first_event()).then(|| running.started + after)
+        let progress = running.progress.borrow();
+        (allowed && progress.headers.is_none() && progress.first_event.is_none())
+            .then(|| running.started + after)
     }
 }
 
-impl<F, Fut> Runner<F, Fut> {
+impl<F, Fut, E> Runner<F, Fut, E> {
     fn commit(&mut self, slot: usize) {
         if self.slots[slot].as_ref().is_some_and(Running::first_event) {
             self.slots[1 - slot] = None;
@@ -526,13 +526,33 @@ pub fn is_retryable_status(status: u16) -> bool {
     RETRYABLE_STATUSES.contains(&status)
 }
 
-fn retry_delay<E: Error + 'static>(error: &E, failures: u32) -> Option<Duration> {
+fn retry_delay<E: Error + 'static>(
+    error: &E,
+    failures: u32,
+    progress: Progress,
+) -> Option<Duration> {
+    if progress.first_event.is_some()
+        || progress
+            .headers
+            .is_some_and(|(_, code)| (200..300).contains(&code))
+    {
+        return None;
+    }
     let error: &(dyn Error + 'static) = error;
     if let Some(status) = provider_status(error) {
+        if progress
+            .headers
+            .is_some_and(|(_, code)| code != status.status)
+        {
+            return None;
+        }
         return is_retryable_status(status.status)
-            .then(|| status.retry_after.unwrap_or_else(|| backoff(failures)));
+            .then(|| status.retry_after.unwrap_or_else(|| backoff(failures)))
+            .filter(|delay| *delay <= Duration::from_mins(1));
     }
-    provider_transport(error).map(|_| backoff(failures))
+    provider_transport(error)
+        .filter(|error| error.unsent() && progress.headers.is_none())
+        .map(|_| backoff(failures))
 }
 
 fn backoff(failures: u32) -> Duration {

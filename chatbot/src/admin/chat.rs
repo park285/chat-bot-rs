@@ -2,9 +2,9 @@ use std::fmt::Write as _;
 
 use super::access::Principal;
 use super::backend::Target;
-use super::health::DependencySnapshot;
 use super::paging::{Paging, utc_seconds};
 use super::runtime::RuntimeSummary;
+use crate::platform::health::DependencySnapshot;
 use crate::session::memoryv2::memtypes::Timestamp;
 use crate::session::{Session, Turn};
 

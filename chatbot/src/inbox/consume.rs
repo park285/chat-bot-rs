@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use tokio::task::JoinSet;
 use tokio::time::{Instant, Interval, MissedTickBehavior, interval_at};
@@ -8,12 +9,13 @@ use super::item::{self, Slot};
 use super::outcome::Outcome;
 use super::processing::Dispatcher;
 use super::shared::Shared;
-use crate::storage::webhook_inbox::Item;
+use crate::storage::webhook_inbox::{Error, Item};
 
 struct Consumer<D> {
     shared: Arc<Shared>,
     dispatcher: Arc<D>,
     schedule: BacklogSchedule,
+    next_retry: Option<Instant>,
 }
 
 pub(super) async fn run<D: Dispatcher>(shared: Arc<Shared>, dispatcher: Arc<D>) {
@@ -24,6 +26,7 @@ pub(super) async fn run<D: Dispatcher>(shared: Arc<Shared>, dispatcher: Arc<D>) 
         shared,
         dispatcher,
         schedule: BacklogSchedule::default(),
+        next_retry: None,
     };
     while !consumer.shared.loops.is_cancelled() {
         consumer.poll().await;
@@ -37,28 +40,40 @@ impl<D: Dispatcher> Consumer<D> {
     async fn poll(&mut self) {
         let now = Instant::now();
         let available = self.shared.capacity.available(&self.shared.settings);
-        if available > 0 {
-            self.claim(available.min(self.shared.settings.claim_batch_size))
-                .await;
+        if available > 0
+            && let Err(error) = self
+                .claim(available.min(self.shared.settings.claim_batch_size))
+                .await
+            && !self.shared.quiet(&error)
+        {
+            tracing::warn!(
+                error = &error as &(dyn std::error::Error + 'static),
+                "webhook_inbox_claim_failed"
+            );
         }
         if !self.shared.loops.is_cancelled() {
             self.shared.refresh_backlog(&mut self.schedule, now).await;
         }
     }
 
-    async fn claim(&self, limit: usize) {
-        match self.shared.repo.claim(limit).await {
-            Ok(claimed) => {
-                self.shared
-                    .record_decode_failures(&claimed.decode_failed_row_ids);
-                self.dispatch_claimed(claimed.items).await;
-            }
-            Err(error) if self.shared.quiet(&error) => {}
-            Err(error) => tracing::warn!(
-                error = &error as &(dyn std::error::Error + 'static),
-                "webhook_inbox_claim_failed"
-            ),
+    async fn claim(&mut self, limit: usize) -> Result<(), Error> {
+        let claimed = tokio::select! {
+            biased;
+            () = self.shared.forced.cancelled() => return Ok(()),
+            result = self.shared.repo.poll(limit) => result?,
+        };
+        self.next_retry = claimed.next_available_at.and_then(|at| {
+            let wait = at.duration_since(SystemTime::now()).unwrap_or_default();
+            Instant::now().checked_add(wait)
+        });
+        self.shared
+            .record_decode_failures(&claimed.decode_failed_row_ids);
+        let follow = claimed.items.len() == limit || !claimed.decode_failed_row_ids.is_empty();
+        self.dispatch_claimed(claimed.items).await;
+        if follow && self.shared.capacity.available(&self.shared.settings) > 0 {
+            self.shared.wake.notify_one();
         }
+        Ok(())
     }
 
     async fn dispatch_claimed(&self, items: Vec<Item>) {
@@ -121,11 +136,13 @@ impl<D: Dispatcher> Consumer<D> {
         self.shared.tasks.spawn(task);
     }
 
-    async fn idle(&self, ticks: &mut Interval) -> bool {
+    async fn idle(&mut self, ticks: &mut Interval) -> bool {
+        let retry = self.next_retry.take();
         tokio::select! {
             biased;
             () = self.shared.loops.cancelled() => false,
             () = self.shared.wake.notified() => true,
+            () = tokio::time::sleep_until(retry.unwrap_or_else(Instant::now)), if retry.is_some() => true,
             _ = ticks.tick() => true,
         }
     }

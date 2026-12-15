@@ -77,6 +77,7 @@ fn recorded(events: &Events) -> Vec<EvaluationEvent> {
 
 fn session(summary: &str, turns: &[(Role, &str)]) -> Session {
     Session {
+        revision: crate::session::SessionRevision::default(),
         summary: summary.to_owned(),
         turns: turns
             .iter()

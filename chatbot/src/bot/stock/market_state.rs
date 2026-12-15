@@ -1,7 +1,7 @@
 use thiserror::Error;
 use time::OffsetDateTime;
 
-use crate::integrations::tossinvest::Session;
+use super::data::TradingSession;
 
 const KOREA_UTC_OFFSET_SECONDS: i32 = 9 * 60 * 60;
 
@@ -56,7 +56,7 @@ struct Window {
     end: OffsetDateTime,
 }
 
-pub(super) type SessionSlot = (MarketState, Option<Session>);
+pub(super) type SessionSlot = (MarketState, Option<TradingSession>);
 
 pub(super) fn state_at(
     at: OffsetDateTime,
@@ -88,7 +88,7 @@ pub(super) fn state_at(
     Err(SessionError::Gap)
 }
 
-fn window(state: MarketState, session: Session) -> Result<Window, SessionError> {
+fn window(state: MarketState, session: TradingSession) -> Result<Window, SessionError> {
     let (Some(start), Some(end)) = (session.start, session.end) else {
         return Err(SessionError::InvalidRange(state));
     };

@@ -288,3 +288,15 @@ fn generation_leaves_time_to_validate_and_reply() {
         );
     }
 }
+
+#[test]
+fn an_older_catalog_can_explain_an_unconfirmed_summary_without_leaking_a_key() {
+    use crate::bot::chatstats::Failure;
+    for pending in ["", "  chat_summary:\n    delivery_pending: '  '\n"] {
+        let raw =
+            format!("bot:\n  errors:\n    generation_failed: '다시 확인해 주세요.'\n{pending}");
+        let catalog = Catalog::from_yaml(&raw).expect("legacy catalog");
+        let key = Failure::DeliveryPending.message_key(&catalog);
+        assert_eq!(catalog.get(key, &[]), "다시 확인해 주세요.");
+    }
+}

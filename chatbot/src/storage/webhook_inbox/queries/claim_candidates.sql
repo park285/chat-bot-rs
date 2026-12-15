@@ -1,14 +1,10 @@
-WITH heads AS (
-    SELECT min(head_row.id) AS id
-    FROM iris_webhook_inbox AS head_row
-    WHERE head_row.scope = ?1
-      AND head_row.status IN ('pending', 'processing')
-    GROUP BY head_row.ordering_key
-)
-SELECT current_row.id, current_row.available_at
-FROM heads
-CROSS JOIN iris_webhook_inbox AS current_row NOT INDEXED ON current_row.id = heads.id
-WHERE current_row.available_at <= ?2
-  AND current_row.status = 'pending'
-ORDER BY current_row.available_at, current_row.created_at, current_row.id
-LIMIT ?3
+SELECT i.id, i.available_at,
+       NOT EXISTS (
+           SELECT 1 FROM iris_webhook_inbox AS previous
+           WHERE previous.scope = ?1 AND previous.ordering_key = i.ordering_key
+             AND previous.status IN ('pending', 'processing') AND previous.id < i.id
+       )
+FROM iris_webhook_inbox AS i INDEXED BY idx_iris_webhook_inbox_claim
+WHERE i.scope = ?1 AND i.status IN ('pending', 'processing')
+  AND i.status = 'pending' AND i.available_at <= ?2
+ORDER BY i.available_at, i.created_at, i.id

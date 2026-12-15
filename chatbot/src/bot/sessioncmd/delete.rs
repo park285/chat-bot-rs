@@ -71,6 +71,12 @@ impl<R: Runtime> Controller<R> {
         let Some(_ask) = ask.await else {
             return Deleted::Failed;
         };
+        let draw = self
+            .runtime
+            .acquire_lock(&target, LockScope::Draw, COMMAND_LOCK_TIMEOUT);
+        let Some(_draw) = draw.await else {
+            return Deleted::Failed;
+        };
         let session = OwnedSession {
             room: target.room_id,
             user: target.user_id,

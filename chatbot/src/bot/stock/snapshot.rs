@@ -3,101 +3,63 @@ use std::sync::Arc;
 
 use time::OffsetDateTime;
 
+use super::data::{DailyHistory, Instrument, TradingDay};
 use super::decimal;
+use super::error::DataError;
 use super::error::{CandleError, SnapshotError};
 use super::indicators::{CandlePoint, period_returns, price_range};
 use super::market_state::{MarketState, state_at};
 use super::resolver::SymbolResolver;
 use super::snapshot_model::{PriceChange, Snapshot, SnapshotParts};
-use crate::integrations::tossinvest::{
-    self, Candle, CandleInterval, CandlePage, CandleRequest, Code, Currency, KrMarketCalendar,
-    Market, Price, StockInfo, UsMarketCalendar,
-};
-use crate::platform::plaintext::fold_eq_ascii;
+use crate::market::{Candle, CandlePage, Code, Currency, Market, Price};
 
 pub(super) const TARGET_CANDLES: usize = 253;
 pub(super) const MAX_CANDLE_PAGES: usize = 4;
 pub(super) const CANDLE_PAGE_SIZE: u16 = 200;
 
 pub trait MarketData: Send + Sync {
-    fn stocks(
+    fn instrument(
         &self,
         symbol: &str,
-    ) -> impl Future<Output = Result<Vec<StockInfo>, tossinvest::Error>> + Send;
+    ) -> impl Future<Output = Result<Option<Instrument>, DataError>> + Send;
 
-    fn prices(
+    fn price(&self, symbol: &str) -> impl Future<Output = Result<Option<Price>, DataError>> + Send;
+
+    fn adjusted_daily(
         &self,
-        symbol: &str,
-    ) -> impl Future<Output = Result<Vec<Price>, tossinvest::Error>> + Send;
+        request: DailyHistory,
+    ) -> impl Future<Output = Result<CandlePage, DataError>> + Send;
 
-    fn candles(
+    fn trading_day(
         &self,
-        request: CandleRequest,
-    ) -> impl Future<Output = Result<CandlePage, tossinvest::Error>> + Send;
-
-    fn kr_calendar(
-        &self,
-    ) -> impl Future<Output = Result<KrMarketCalendar, tossinvest::Error>> + Send;
-
-    fn us_calendar(
-        &self,
-    ) -> impl Future<Output = Result<UsMarketCalendar, tossinvest::Error>> + Send;
-}
-
-impl MarketData for tossinvest::Client {
-    async fn stocks(&self, symbol: &str) -> Result<Vec<StockInfo>, tossinvest::Error> {
-        Self::stocks(self, &[symbol]).await
-    }
-
-    async fn prices(&self, symbol: &str) -> Result<Vec<Price>, tossinvest::Error> {
-        Self::prices(self, &[symbol]).await
-    }
-
-    async fn candles(&self, request: CandleRequest) -> Result<CandlePage, tossinvest::Error> {
-        Self::candles(self, &request).await
-    }
-
-    async fn kr_calendar(&self) -> Result<KrMarketCalendar, tossinvest::Error> {
-        self.kr_market_calendar(None).await
-    }
-
-    async fn us_calendar(&self) -> Result<UsMarketCalendar, tossinvest::Error> {
-        self.us_market_calendar(None).await
-    }
+        market: Market,
+    ) -> impl Future<Output = Result<TradingDay, DataError>> + Send;
 }
 
 impl<T: MarketData> MarketData for Arc<T> {
-    fn stocks(
+    fn instrument(
         &self,
         symbol: &str,
-    ) -> impl Future<Output = Result<Vec<StockInfo>, tossinvest::Error>> + Send {
-        T::stocks(self, symbol)
+    ) -> impl Future<Output = Result<Option<Instrument>, DataError>> + Send {
+        T::instrument(self, symbol)
     }
 
-    fn prices(
-        &self,
-        symbol: &str,
-    ) -> impl Future<Output = Result<Vec<Price>, tossinvest::Error>> + Send {
-        T::prices(self, symbol)
+    fn price(&self, symbol: &str) -> impl Future<Output = Result<Option<Price>, DataError>> + Send {
+        T::price(self, symbol)
     }
 
-    fn candles(
+    fn adjusted_daily(
         &self,
-        request: CandleRequest,
-    ) -> impl Future<Output = Result<CandlePage, tossinvest::Error>> + Send {
-        T::candles(self, request)
+        request: DailyHistory,
+    ) -> impl Future<Output = Result<CandlePage, DataError>> + Send {
+        T::adjusted_daily(self, request)
     }
 
-    fn kr_calendar(
+    fn trading_day(
         &self,
-    ) -> impl Future<Output = Result<KrMarketCalendar, tossinvest::Error>> + Send {
-        T::kr_calendar(self)
-    }
-
-    fn us_calendar(
-        &self,
-    ) -> impl Future<Output = Result<UsMarketCalendar, tossinvest::Error>> + Send {
-        T::us_calendar(self)
+        market: Market,
+    ) -> impl Future<Output = Result<TradingDay, DataError>> + Send {
+        T::trading_day(self, market)
     }
 }
 
@@ -108,7 +70,7 @@ pub struct SnapshotBuilder<R, D> {
 }
 
 struct Quote {
-    stock: StockInfo,
+    stock: Instrument,
     currency: Currency,
     price_text: String,
     timestamp: OffsetDateTime,
@@ -150,19 +112,15 @@ impl<R: SymbolResolver, D: MarketData> SnapshotBuilder<R, D> {
     async fn quote(&self, symbol: &str) -> Result<Quote, SnapshotError> {
         let stock = self
             .data
-            .stocks(symbol)
+            .instrument(symbol)
             .await
             .map_err(SnapshotError::Stock)?
-            .into_iter()
-            .find(|stock| fold_eq_ascii(&stock.symbol, symbol))
             .ok_or(SnapshotError::StockMissing)?;
         let price = self
             .data
-            .prices(symbol)
+            .price(symbol)
             .await
             .map_err(SnapshotError::Price)?
-            .into_iter()
-            .find(|price| fold_eq_ascii(&price.symbol, symbol))
             .ok_or(SnapshotError::PriceMissing)?;
         quote(stock, &price)
     }
@@ -175,16 +133,14 @@ impl<R: SymbolResolver, D: MarketData> SnapshotBuilder<R, D> {
         let mut history = History::default();
         let mut before = None;
         for _ in 0..MAX_CANDLE_PAGES {
-            let request = CandleRequest {
+            let request = DailyHistory {
                 symbol: symbol.to_owned(),
-                interval: CandleInterval::Day,
                 count: CANDLE_PAGE_SIZE,
                 before,
-                adjusted: true,
             };
             let page = self
                 .data
-                .candles(request)
+                .adjusted_daily(request)
                 .await
                 .map_err(CandleError::Provider)?;
             history.extend(&page.candles, currency)?;
@@ -210,50 +166,23 @@ impl<R: SymbolResolver, D: MarketData> SnapshotBuilder<R, D> {
         let market = market
             .known()
             .ok_or_else(|| SnapshotError::UnsupportedMarket(market.to_string()))?;
-        self.state_for(market, at)
-            .await
-            .map(|state| (market, state))
-    }
-
-    async fn state_for(
-        &self,
-        market: Market,
-        at: OffsetDateTime,
-    ) -> Result<MarketState, SnapshotError> {
-        if market.is_us() {
-            let today = self
-                .data
-                .us_calendar()
-                .await
-                .map_err(SnapshotError::Calendar)?
-                .today;
-            let sessions = [
-                (MarketState::Day, today.day_market),
-                (MarketState::Pre, today.pre_market),
-                (MarketState::Regular, today.regular_market),
-                (MarketState::After, today.after_market),
-            ];
-            return state_at(at, &sessions).map_err(SnapshotError::Session);
-        }
         let today = self
             .data
-            .kr_calendar()
+            .trading_day(market)
             .await
-            .map_err(SnapshotError::Calendar)?
-            .today;
-        let Some(hours) = today.integrated else {
-            return Ok(MarketState::Closed);
-        };
+            .map_err(SnapshotError::Calendar)?;
         let sessions = [
-            (MarketState::Pre, hours.pre),
-            (MarketState::Regular, hours.regular),
-            (MarketState::After, hours.after),
+            (MarketState::Day, today.day),
+            (MarketState::Pre, today.pre),
+            (MarketState::Regular, today.regular),
+            (MarketState::After, today.after),
         ];
-        state_at(at, &sessions).map_err(SnapshotError::Session)
+        let state = state_at(at, &sessions).map_err(SnapshotError::Session)?;
+        Ok((market, state))
     }
 }
 
-fn quote(stock: StockInfo, price: &Price) -> Result<Quote, SnapshotError> {
+fn quote(stock: Instrument, price: &Price) -> Result<Quote, SnapshotError> {
     if stock.currency != price.currency {
         return Err(SnapshotError::CurrencyMismatch);
     }

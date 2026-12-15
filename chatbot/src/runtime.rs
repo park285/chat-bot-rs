@@ -1,5 +1,6 @@
 mod assembly;
 mod assets;
+mod backup;
 mod cli;
 mod clients;
 mod emoticon_sync;
@@ -12,6 +13,7 @@ mod providers;
 mod report;
 mod resolve;
 mod serve;
+mod stock;
 #[cfg(test)]
 mod tests;
 mod workers;

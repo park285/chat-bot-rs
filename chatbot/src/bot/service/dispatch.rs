@@ -6,6 +6,7 @@ use iris_client::webhook::ROOM_TYPE_DIRECT_CHAT;
 
 use crate::bot::answer::Ask;
 use crate::bot::draw;
+use crate::bot::image::Commands;
 use crate::bot::parse::{AdminCommand, Command};
 use crate::bot::question::Dashboard;
 use crate::bot::types::{LockScope, Locker, MessageContext, PolicyReplier, ReplyPolicy};
@@ -237,34 +238,28 @@ impl<P: Ports> Service<P> {
             prompt,
             deadline: tokio::time::Instant::now() + budget,
         };
-        self.controllers.answer.ask(ask).await;
+        self.controllers.generation.answer.ask(ask).await;
     }
 
     async fn draw(&self, processing: &Processing, meta: &MessageContext, route: DrawRoute<'_>) {
-        let replies = &self.handle.replies;
-        match (&self.controllers.draw, route) {
-            (Some(controller), DrawRoute::Create(prompt)) => {
+        let generation = &self.controllers.generation;
+        match route {
+            DrawRoute::Create(prompt) => {
                 let command = draw::Command {
                     prompt: prompt.to_owned(),
                     base: draw::Base::Previous,
                 };
-                controller.handle(processing, meta, command).await;
+                generation.draw(processing, meta, command).await;
             }
-            (Some(controller), DrawRoute::Usage) => controller.usage(meta).await,
-            (None, DrawRoute::Create(_)) => {
-                replies
-                    .send_message(
-                        meta,
-                        "bot.draw.unavailable",
-                        "send_draw_unavailable_message_failed",
-                    )
-                    .await;
-            }
-            (None, DrawRoute::Usage) => {
-                replies
-                    .send_message(meta, "bot.draw.usage", "send_draw_usage_message_failed")
-                    .await;
-            }
+            DrawRoute::Usage => match &generation.draw {
+                Some(controller) => controller.usage(meta).await,
+                None => {
+                    self.handle
+                        .replies
+                        .send_message(meta, "bot.draw.usage", "send_draw_usage_message_failed")
+                        .await;
+                }
+            },
         }
     }
 

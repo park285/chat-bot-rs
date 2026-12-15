@@ -14,10 +14,10 @@ use super::{Client, api_failure, status_failure, unfinished_provider};
 use crate::ai::attempt::{self, Failed, Probe};
 use crate::ai::exchange::{BodyError, Meter, outcome, read_limited};
 use crate::ai::{ImageGenerationResult, InlineImageError, InputImage, TokenUsage};
+use crate::config::ImageThinkingLevel;
 use crate::platform::analytics::{Billing, ImageUsage, Observation};
 use crate::platform::jsonstrict::JsonObject;
 use crate::platform::mediatype::parse_media_type;
-use crate::platform::plaintext;
 use iris_client::MediaContentType;
 
 const GENERATE_METHOD: &str = "generateContent";
@@ -27,33 +27,6 @@ const FINISH_UNSPECIFIED: &str = "FINISH_REASON_UNSPECIFIED";
 const GOOGLE_SEARCH_WEB: &str = "GOOGLE_SEARCH_WEB";
 const GOOGLE_SEARCH_IMAGE: &str = "GOOGLE_SEARCH_IMAGE";
 const DEFAULT_MIME: &str = "image/png";
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ImageThinkingLevel {
-    Minimal,
-    #[default]
-    Medium,
-    High,
-}
-
-impl ImageThinkingLevel {
-    pub fn parse(value: &str) -> Option<Self> {
-        match plaintext::lower(value.trim()).as_str() {
-            "minimal" => Some(Self::Minimal),
-            "" | "medium" => Some(Self::Medium),
-            "high" => Some(Self::High),
-            _ => None,
-        }
-    }
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Minimal => "MINIMAL",
-            Self::Medium => "MEDIUM",
-            Self::High => "HIGH",
-        }
-    }
-}
 
 pub struct ImageRequest<'a> {
     pub prompt: &'a str,
@@ -461,7 +434,10 @@ fn build_partial(
     PartialObservation {
         model,
         usage: token_usage(chunk.usage_metadata.as_ref()),
-        usage_reported: chunk.usage_metadata.is_some(),
+        usage_reported: chunk
+            .usage_metadata
+            .as_ref()
+            .is_some_and(UsageMetadata::reported),
         billing: extract_billing(chunk.usage_metadata.as_ref()),
         search_calls,
     }
@@ -504,9 +480,9 @@ fn extract_billing(metadata: Option<&UsageMetadata>) -> Billing {
     let service_tier = traffic_tier(&metadata.traffic_type);
     let image_output = modality_tokens(&metadata.candidates_tokens_details, "IMAGE");
     let has_usage = image_output > 0
-        || metadata.prompt_token_count > 0
-        || metadata.candidates_token_count > 0
-        || metadata.thoughts_token_count > 0;
+        || metadata.prompt_token_count.unwrap_or_default() > 0
+        || metadata.candidates_token_count.unwrap_or_default() > 0
+        || metadata.thoughts_token_count.unwrap_or_default() > 0;
     let image = has_usage.then(|| ImageUsage {
         text_input: modality_tokens(&metadata.prompt_tokens_details, "TEXT"),
         image_input: modality_tokens(&metadata.prompt_tokens_details, "IMAGE"),

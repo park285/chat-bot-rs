@@ -2,18 +2,19 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::bot::stock::{CatalogSource, Resolver};
-use crate::integrations::tossinvest::{self, Code, ListedStock, Market, SecurityType};
+use crate::bot::stock::{DataError, Failure, Listing};
+use crate::market::{Code, Market, SecurityType};
 
-pub(super) type Listing = (Market, Vec<ListedStock>);
+pub(super) type MarketListings = (Market, Vec<Listing>);
 
 pub(super) struct CatalogStub {
-    stocks: Vec<Listing>,
+    stocks: Vec<MarketListings>,
     failing: Mutex<Option<Market>>,
     calls: AtomicUsize,
 }
 
 impl CatalogStub {
-    pub(super) fn new(stocks: Vec<Listing>) -> Arc<Self> {
+    pub(super) fn new(stocks: Vec<MarketListings>) -> Arc<Self> {
         Arc::new(Self {
             stocks,
             failing: Mutex::new(None),
@@ -30,10 +31,10 @@ impl CatalogStub {
     }
 }
 
-pub(super) fn catalog_failure() -> tossinvest::Error {
-    tossinvest::Error::Validate {
-        operation: "list_stocks",
-        reason: "catalog fixture failure",
+pub(super) fn catalog_failure() -> DataError {
+    DataError {
+        failure: Failure::Unavailable,
+        source: "catalog fixture failure".into(),
     }
 }
 
@@ -41,7 +42,7 @@ impl CatalogSource for CatalogStub {
     fn list_stocks(
         &self,
         market: Market,
-    ) -> impl Future<Output = Result<Vec<ListedStock>, tossinvest::Error>> + Send {
+    ) -> impl Future<Output = Result<Vec<Listing>, DataError>> + Send {
         self.calls.fetch_add(1, Ordering::SeqCst);
         let failing = *self.failing.lock().unwrap_or_else(PoisonError::into_inner) == Some(market);
         let stocks = self
@@ -59,17 +60,16 @@ impl CatalogSource for CatalogStub {
     }
 }
 
-pub(super) fn listed(symbol: &str, name: &str, kind: SecurityType, common: bool) -> ListedStock {
-    ListedStock {
+pub(super) fn listed(symbol: &str, name: &str, kind: SecurityType, common: bool) -> Listing {
+    Listing {
         symbol: symbol.to_owned(),
         name: name.to_owned(),
         security_type: Code::Known(kind),
         is_common_share: common,
-        isin_code: String::new(),
     }
 }
 
-pub(super) fn common(symbol: &str, name: &str) -> ListedStock {
+pub(super) fn common(symbol: &str, name: &str) -> Listing {
     listed(symbol, name, SecurityType::Stock, true)
 }
 

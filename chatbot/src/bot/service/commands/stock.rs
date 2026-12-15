@@ -4,6 +4,7 @@ use std::sync::Arc;
 use crate::bot::irisreply::{ReplyTransport, image_reply_command};
 use crate::bot::service::command::CommandStage;
 use crate::bot::service::reply::Replies;
+use crate::bot::service::scope::Attribution;
 use crate::bot::stock::{
     CardGenerator, Failure, GenerateError, MarketData, Resolution, SymbolResolver, validate_query,
 };
@@ -93,14 +94,9 @@ impl<T: ReplyTransport, G: StockCards> StockJob<'_, T, G> {
             Err(error) => return reply_failure(replies, meta, &error).await,
         };
         let command = image_reply_command(meta, image.into(), CARD_MIME_TYPE.to_owned());
-        stage.mark_side_effect();
-        match replies.sender().send_images(&[command], None).await {
-            Ok(()) => Outcome::Success,
-            Err(error) => {
-                tracing::warn!(error = &error as &(dyn std::error::Error + 'static), room = %meta.room_id, "stock_command_delivery_failed");
-                Outcome::Unknown
-            }
-        }
+        Attribution::Job(stage.clone())
+            .scope(replies.send_command_image(meta, &command))
+            .await
     }
 }
 

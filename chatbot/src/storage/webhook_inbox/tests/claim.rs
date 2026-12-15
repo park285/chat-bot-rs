@@ -202,3 +202,113 @@ async fn claim_inbox_sql_rejects_non_pending_rows() {
     assert_eq!(stored, (1, item.claim_token));
     fixture.close().await;
 }
+
+#[tokio::test]
+async fn late_and_busy_partition_heads_cannot_hide_other_eligible_partitions() {
+    let f = Fixture::open().await;
+    f.admit_in("running", "a").await;
+    let running = f.claim_one().await;
+    for (id, thread) in [
+        ("late", "b"),
+        ("second-a", "a"),
+        ("second-b", "b"),
+        ("third-b", "b"),
+        ("c", "c"),
+        ("d", "d"),
+        ("e", "e"),
+        ("f", "f"),
+    ] {
+        f.admit_in(id, thread).await;
+    }
+    f.exec(
+        "UPDATE iris_webhook_inbox SET available_at = CASE message_id
+             WHEN 'message:late' THEN 9999999999999 WHEN 'message:c' THEN 3
+             WHEN 'message:d' THEN 2 WHEN 'message:e' THEN 2 WHEN 'message:f' THEN 2 ELSE 1 END,
+             created_at = iif(message_id='message:d', 8, 7) WHERE status='pending'",
+        vec![],
+    )
+    .await;
+    for expected in [["message:e", "message:f"], ["message:d", "message:c"]] {
+        let batch = f.claim(2).await;
+        let messages: Vec<_> = batch.items.iter().map(|i| i.message_id.as_str()).collect();
+        assert_eq!(messages, expected);
+        for item in &batch.items {
+            f.settle(item, Settlement::Succeeded).await;
+        }
+    }
+    let blocked = f.claim(2).await;
+    assert_eq!(blocked.items.len(), 0);
+    assert!(blocked.next_available_at.is_some());
+    f.settle(&running, Settlement::Succeeded).await;
+    assert_eq!(f.claim_one().await.message_id, "message:second-a");
+    f.close().await;
+}
+
+async fn poll_with_busy_writer(fixture: &Fixture) -> ClaimResult {
+    let release = fixture.state.hold_writer().await;
+    let poll = tokio::time::timeout(Duration::from_secs(2), fixture.repo.poll(8)).await;
+    release.send(()).expect("release writer");
+    poll.expect("idle poll waited for the writer")
+        .expect("poll")
+}
+
+#[tokio::test]
+async fn empty_busy_and_deferred_partitions_do_not_open_a_writer() {
+    let fixture = Fixture::open().await;
+    assert_eq!(
+        poll_with_busy_writer(&fixture).await,
+        ClaimResult::default()
+    );
+    fixture.admit_in("head", "thread").await;
+    fixture.admit_in("next", "thread").await;
+    let head = fixture.claim_one().await;
+    assert_eq!(
+        poll_with_busy_writer(&fixture).await,
+        ClaimResult::default()
+    );
+    let available_at = crate::storage::statedb::from_unix_ms(super::now_ms() + 60_000);
+    fixture
+        .settle(&head, Settlement::Unattempted { available_at })
+        .await;
+    assert_eq!(
+        poll_with_busy_writer(&fixture).await,
+        ClaimResult {
+            next_available_at: Some(available_at),
+            ..ClaimResult::default()
+        }
+    );
+    fixture.admit_in("free", "independent").await;
+    let ready = fixture.repo.poll(8).await.expect("claim due head");
+    assert_eq!(ready.next_available_at, Some(available_at));
+    assert_eq!(ready.items.len(), 1);
+    assert_eq!(ready.items[0].message_id, "message:free");
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn a_blocked_prefix_never_hides_ready_partitions_or_overfills_a_batch() {
+    let f = Fixture::open().await;
+    f.admit_in("busy", "thread").await;
+    let busy = f.claim_one().await;
+    for index in 0..66 {
+        f.admit_in(&format!("waiting-{index}"), "thread").await;
+    }
+    for index in 0..20 {
+        f.admit_in(&format!("free-{index}"), &format!("other-{index}"))
+            .await;
+    }
+    for (start, count) in [(0, 16), (16, 4)] {
+        let batch = f.repo.poll(16).await.expect("claim");
+        assert_eq!(batch.items.len(), count);
+        for (offset, item) in batch.items.iter().enumerate() {
+            assert_eq!(item.message_id, format!("message:free-{}", start + offset));
+        }
+    }
+    assert_eq!(poll_with_busy_writer(&f).await, ClaimResult::default());
+    f.settle(&busy, Settlement::Succeeded).await;
+    assert_eq!(
+        f.repo.poll(usize::MAX).await.expect("claim").items[0].message_id,
+        "message:waiting-0"
+    );
+    f.close().await;
+}

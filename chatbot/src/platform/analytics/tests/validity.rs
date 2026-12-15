@@ -9,7 +9,7 @@ use crate::platform::analytics::observation::{
 };
 use crate::platform::analytics::pricing::{TokenPrice, latest_price};
 use crate::platform::analytics::snapshot::Window;
-use crate::storage::statedb::from_unix_ms;
+use crate::platform::sqlite::from_unix_ms;
 
 #[test]
 fn provider_and_operation_pairs_follow_the_closed_set() {

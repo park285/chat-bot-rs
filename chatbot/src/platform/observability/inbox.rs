@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use super::text::{self, Family};
-use crate::inbox::Diagnostics;
+use crate::platform::inbox_status::Diagnostics;
 
 const TRANSITIONS: Family = Family::counter(
     "chat_bot_worker_inbox_transitions_total",

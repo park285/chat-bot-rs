@@ -7,15 +7,17 @@ use time::Date;
 
 use super::error::Error;
 use super::queries::{
-    BLOCK_REPLY, CANCEL_SESSION_REPLIES, CLEAR_REPLY, COMMIT_SESSION_DELETION, DAILY_USAGE,
-    DELETION_STATE, FINALIZE_STAGED_USAGE, LOAD_REPLY, MARK_REPLY_DELIVERED,
-    PREPARE_SESSION_DELETION, RESERVE_USAGE, STAGE_REPLY,
+    BLOCK_REPLY, CANCEL_SESSION_REPLIES, COMMIT_SESSION_DELETION, DAILY_USAGE, DELETION_STATE,
+    FINALIZE_STAGED_USAGE, HAS_REPLY, LOAD_REPLY, MARK_REPLY_DELIVERED, PREPARE_SESSION_DELETION,
+    RESERVE_USAGE, STAGE_REPLY,
 };
 use super::reply::{Columns, Reply, StoredReply, StoredRow, Tokens};
 use crate::bot::quota::kst_today;
 use crate::bot::types::date_only;
 use crate::session::{ThreadBinding, bind_reply_thread};
+use crate::storage::delivery::CLEAR_REPLY;
 use crate::storage::statedb::{StateDb, Tx};
+use crate::storage::webhook_inbox::EffectClaim;
 
 const DELETING: &str = "deleting";
 const DELETED: &str = "deleted";
@@ -24,6 +26,35 @@ const DELETED: &str = "deleted";
 pub struct DailyUsage {
     pub used_date: Date,
     pub tokens: u64,
+}
+
+type Publication = Box<dyn FnOnce(&Tx<'_>, &Reply) -> Result<(), Error> + Send>;
+
+pub struct Submission {
+    pub(crate) claim: Option<Arc<EffectClaim>>,
+    pub(crate) reply: Reply,
+    pub(crate) publish: Option<Publication>,
+}
+
+impl From<Reply> for Submission {
+    fn from(reply: Reply) -> Self {
+        Self {
+            reply,
+            publish: None,
+            claim: None,
+        }
+    }
+}
+
+pub struct SettlementOptions {
+    pub(crate) claim: Option<Arc<EffectClaim>>,
+    pub(crate) write: WriteOptions,
+}
+
+impl From<WriteOptions> for SettlementOptions {
+    fn from(write: WriteOptions) -> Self {
+        Self { claim: None, write }
+    }
 }
 
 #[derive(Clone)]
@@ -48,16 +79,33 @@ impl Repository {
 
     pub async fn stage_reply(
         &self,
-        reply: Reply,
+        submission: impl Into<Submission>,
         options: WriteOptions,
     ) -> Result<StoredReply, Error> {
-        let reply = reply.normalized()?;
-        let columns = reply.columns()?;
+        let mut submission = submission.into();
+        submission.reply = submission.reply.normalized()?;
+        let columns = submission.reply.columns()?;
         let used_date = date_only(kst_today((self.clock)()));
         self.db
-            .write(options, move |tx| stage(tx, &reply, &columns, &used_date))
+            .write(options, move |tx| {
+                stage(tx, submission, &columns, &used_date)
+            })
             .await
             .map_err(Error::from_write)
+    }
+
+    pub async fn has_reply(&self, canonical_message_id: &str) -> Result<bool, Error> {
+        let id = canonical_message_id.trim().to_owned();
+        if id.is_empty() {
+            return Ok(false);
+        }
+        self.db
+            .read(move |connection| {
+                connection
+                    .query_row(HAS_REPLY, [id], |row| row.get(0))
+                    .map_err(Error::sql("check question reply"))
+            })
+            .await
     }
 
     pub async fn load_reply(
@@ -85,11 +133,12 @@ impl Repository {
         canonical_message_id: &str,
         options: WriteOptions,
     ) -> Result<(), Error> {
-        let id = required(canonical_message_id, "canonical message id is required")?;
-        self.db
-            .write(options, move |tx| mark_delivered(tx, &id))
-            .await
-            .map_err(Error::from_write)
+        self.transition(
+            canonical_message_id,
+            QuestionSettlement::Delivered,
+            options.into(),
+        )
+        .await
     }
 
     pub async fn block_reply(
@@ -97,8 +146,12 @@ impl Repository {
         canonical_message_id: &str,
         options: WriteOptions,
     ) -> Result<(), Error> {
-        self.transition(canonical_message_id, Transition::Block, options)
-            .await
+        self.transition(
+            canonical_message_id,
+            QuestionSettlement::Blocked,
+            options.into(),
+        )
+        .await
     }
 
     pub async fn clear_reply(
@@ -106,19 +159,26 @@ impl Repository {
         canonical_message_id: &str,
         options: WriteOptions,
     ) -> Result<(), Error> {
-        self.transition(canonical_message_id, Transition::Clear, options)
-            .await
+        self.transition(
+            canonical_message_id,
+            QuestionSettlement::Cleared,
+            options.into(),
+        )
+        .await
     }
 
-    async fn transition(
+    pub(crate) async fn transition(
         &self,
         canonical_message_id: &str,
-        transition: Transition,
-        options: WriteOptions,
+        transition: QuestionSettlement,
+        options: SettlementOptions,
     ) -> Result<(), Error> {
         let id = required(canonical_message_id, "canonical message id is required")?;
         self.db
-            .write(options, move |tx| transition.apply(tx, &id))
+            .write(options.write, move |tx| {
+                require_owner(tx, &id, options.claim.as_deref())?;
+                transition.apply(tx, &id)
+            })
             .await
             .map_err(Error::from_write)
     }
@@ -158,17 +218,40 @@ fn required(value: &str, missing: &'static str) -> Result<String, Error> {
     Ok(trimmed.to_owned())
 }
 
+fn require_owner(tx: &Tx<'_>, id: &str, claim: Option<&EffectClaim>) -> Result<(), Error> {
+    if let Some(claim) = claim
+        && claim
+            .current_id(tx, id, tx.now_ms())
+            .map_err(Error::sql("check inbox claim for reply"))?
+            .is_none()
+    {
+        return Err(Error::ClaimLost);
+    }
+    Ok(())
+}
+
 fn stage(
     tx: &Tx<'_>,
-    reply: &Reply,
+    submission: Submission,
     columns: &Columns,
     used_date: &str,
 ) -> Result<StoredReply, Error> {
+    let Submission {
+        reply,
+        publish,
+        claim,
+    } = submission;
+    require_owner(tx, &reply.canonical_message_id, claim.as_deref())?;
     guard_stage(tx, &columns.active_session_id)?;
-    let inserted = insert(tx, reply, columns)? == 1;
+    let inserted = insert(tx, &reply, columns)? == 1;
     let stored = load(tx, &reply.canonical_message_id)?
         .ok_or(Error::Corrupt("staged reply is not readable after insert"))?;
-    if inserted {
+    if inserted && !stored.state.is_terminal() {
+        if let Some(publish) = publish
+            && stored.reply.content.answer().is_some()
+        {
+            publish(tx, &stored.reply)?;
+        }
         bind_thread(tx, &stored)?;
     }
     reserve(tx, &stored, used_date)?;
@@ -218,6 +301,7 @@ fn insert(tx: &Tx<'_>, reply: &Reply, columns: &Columns) -> Result<usize, Error>
             reply.rich_text,
             tx.now_ms(),
             columns.persona,
+            columns.image_prompt,
         ],
     )
     .map_err(Error::sql("stage question reply"))
@@ -307,17 +391,19 @@ fn refused(tx: &Tx<'_>, action: &'static str, id: &str) -> Error {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Transition {
-    Block,
-    Clear,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuestionSettlement {
+    Delivered,
+    Blocked,
+    Cleared,
 }
 
-impl Transition {
+impl QuestionSettlement {
     fn apply(self, tx: &Tx<'_>, id: &str) -> Result<(), Error> {
         let (statement, action) = match self {
-            Self::Block => (BLOCK_REPLY, "block"),
-            Self::Clear => (CLEAR_REPLY, "finalize"),
+            Self::Delivered => return mark_delivered(tx, id),
+            Self::Blocked => (BLOCK_REPLY, "block"),
+            Self::Cleared => (CLEAR_REPLY, "finalize"),
         };
         let changed = tx
             .execute(statement, params![id, tx.now_ms()])

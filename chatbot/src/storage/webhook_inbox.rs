@@ -1,3 +1,4 @@
+mod effect;
 mod error;
 mod queries;
 mod recovery;
@@ -24,11 +25,14 @@ use workercontract::AdmissionResult;
 use crate::platform::digest::{hex, sha256_hex};
 use crate::storage::statedb::{StateDb, Tx, duration_ms};
 
+pub use crate::platform::inbox_status::{DeadReason, OUTCOME_UNKNOWN, PERMANENT_FAILURE};
+pub(crate) use effect::CommandEffect;
+pub use effect::EffectClaim;
 pub use error::{AdmitError, BoxError, Error};
 pub use recovery::{DrawEvidence, ExpiredClaims, RecoveryReconciler, RecoveryResult};
 pub use replay::{ReplayStore, prune_nonce};
 pub use resolution::{DeadResolution, ResolveDeadError, resolve_dead};
-pub use settle::{DeadReason, OUTCOME_UNKNOWN, PERMANENT_FAILURE, Settlement, Transition};
+pub use settle::{Settlement, Transition};
 pub use snapshot::{ActiveBacklog, ReadySnapshot, TerminalBacklog};
 
 use store::{AdmissionRow, AdmitAbort, ClaimBatch};
@@ -69,6 +73,7 @@ pub struct Item {
 pub struct ClaimResult {
     pub items: Vec<Item>,
     pub decode_failed_row_ids: Vec<i64>,
+    pub next_available_at: Option<SystemTime>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +86,7 @@ pub struct Repository {
     db: Arc<StateDb>,
     policy: InboxPolicy,
     reconciler: Arc<dyn RecoveryReconciler>,
+    recovery_positions: recovery::Positions,
     recorder: Option<Arc<dyn AdmissionRecorder>>,
     resolver: PartitionResolver,
 }
@@ -106,6 +112,7 @@ impl Repository {
             db,
             policy,
             reconciler,
+            recovery_positions: recovery::Positions::default(),
             recorder: None,
             resolver,
         })
@@ -190,6 +197,16 @@ impl Repository {
             ordering_key: format!("{ordering_key}:{partition}"),
             payload: body.clone(),
         })
+    }
+
+    pub(crate) async fn poll(&self, limit: usize) -> Result<ClaimResult, Error> {
+        match self.db.read(store::availability).await? {
+            store::Availability::Ready => self.claim(limit).await,
+            store::Availability::Idle(next_available_at) => Ok(ClaimResult {
+                next_available_at,
+                ..ClaimResult::default()
+            }),
+        }
     }
 
     pub async fn claim(&self, limit: usize) -> Result<ClaimResult, Error> {

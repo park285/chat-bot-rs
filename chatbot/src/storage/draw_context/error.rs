@@ -3,6 +3,8 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum StateError {
+    #[error("verify draw handoff ownership")]
+    Claim(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("draw state coordination key unavailable")]
     CoordinationKey,
     #[error("draw state limit exceeded: {kind} {actual} exceeds {limit}")]
@@ -28,11 +30,11 @@ pub enum StateError {
 }
 
 impl StateError {
-    pub(in crate::bot::draw) fn sql(action: &'static str) -> impl FnOnce(rusqlite::Error) -> Self {
+    pub fn sql(action: &'static str) -> impl FnOnce(rusqlite::Error) -> Self {
         move |source| Self::Sql(action, source)
     }
 
-    pub(super) fn from_write(error: WriteError<Self>) -> Self {
+    pub fn from_write(error: WriteError<Self>) -> Self {
         match error {
             WriteError::NotStarted(sqlitedb::Error::Deadline) | WriteError::Expired => {
                 Self::Expired

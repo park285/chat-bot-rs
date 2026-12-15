@@ -302,6 +302,8 @@ pub struct FakeRuntime {
     pub deny_paid_work: bool,
     pub paid_active: Arc<AtomicUsize>,
     pub paid_granted: AtomicUsize,
+    pub summary_failure: Option<Outcome>,
+    pub submissions: AtomicUsize,
     pub undelivered: Vec<&'static str>,
     pub stalled: Vec<&'static str>,
     pub trace: Trace,
@@ -393,6 +395,27 @@ impl JobRuntime for FakeRuntime {
 }
 
 impl Runtime for FakeRuntime {
+    async fn send_summary(
+        &self,
+        meta: &MessageContext,
+        reply: &str,
+        policy: ReplyPolicy,
+    ) -> Outcome {
+        let sent = self.send_reply_with_policy(meta, reply, policy).await;
+        if let Some(outcome) = self.summary_failure {
+            outcome
+        } else if sent {
+            Outcome::Success
+        } else {
+            Outcome::Unknown
+        }
+    }
+
+    fn begin_summary(&self, _: &MessageContext, _: Instant) -> impl Future<Output = bool> + Send {
+        self.submissions.fetch_add(1, Ordering::SeqCst);
+        ready(true)
+    }
+
     fn chat_analytics_failed(
         &self,
         _: &MessageContext,
@@ -553,7 +576,9 @@ pub fn metrics_text(metrics: &Metrics) -> String {
 }
 
 pub fn meta(room_id: &str, user_id: &str) -> MessageContext {
+    static NEXT: AtomicUsize = AtomicUsize::new(1);
     MessageContext {
+        canonical_message_id: format!("summary-{}", NEXT.fetch_add(1, Ordering::Relaxed)),
         room_id: room_id.to_owned(),
         user_id: user_id.to_owned(),
         ..MessageContext::default()

@@ -23,7 +23,7 @@ pub type ParsedResult = Option<Result<AssistantResponse, response::Error>>;
 pub type Corrected = (
     CompletionResult,
     ParsedResult,
-    Option<(CompletionRequest, Arc<GenerationProtection>)>,
+    Option<Arc<GenerationProtection>>,
 );
 
 struct InspectedOutput {
@@ -132,8 +132,14 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
         let started = Instant::now();
         let generated = self.generate(&corrected_request).await;
         let duration = started.elapsed();
-        let mut corrected = generated.inspect_err(|_| {
+        let mut corrected = generated.map_err(|mut failure| {
             self.observe_correction(PromiseCorrectionStatus::CallError, Some(duration));
+            if let GenerationFailure::Provider(error) = &mut failure {
+                error.mark_prior_work();
+                error.result.usage = answer.usage.with_total() + error.result.usage.with_total();
+                error.result.usage_reported &= answer.usage_reported;
+            }
+            failure
         })?;
         let inspected = inspect_output(&corrected.text, None);
         let checked = self
@@ -150,12 +156,13 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
         let status = correction_status(&checked);
         self.observe_correction(status, Some(duration));
         checked?;
-        corrected.usage = answer.usage + corrected.usage;
-        Ok((
-            corrected,
-            inspected.parsed,
-            Some((corrected_request, protection)),
-        ))
+        self.fill_missing_input_tokens(&corrected_request, &mut corrected)
+            .await;
+        corrected.usage = answer.usage.with_total() + corrected.usage.with_total();
+        corrected.usage_reported &= answer.usage_reported;
+        corrected.usage_fields.original_input = crate::ai::InputAccounting::Included;
+        corrected.usage_fields.total_derived |= answer.usage_fields.total_derived;
+        Ok((corrected, inspected.parsed, Some(protection)))
     }
 
     fn observe_correction(

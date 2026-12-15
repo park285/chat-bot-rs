@@ -379,13 +379,10 @@ async fn assembled_close_plan_follows_the_stage_order() {
     let plan = &harness.app.plan;
     assert_eq!(names(&plan.ingress), ["h3 ingress"]);
     assert_eq!(names(&plan.admission), ["webhook admission"]);
+    assert_eq!(names(&plan.workers), ["webhook inbox"]);
     assert_eq!(
-        names(&plan.workers),
-        [
-            "webhook inbox",
-            "webhook inbox settlements",
-            "analytics writer"
-        ]
+        names(&plan.outputs),
+        ["webhook inbox settlements", "analytics writer"]
     );
     assert_eq!(
         names(&plan.resources),

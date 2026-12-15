@@ -8,7 +8,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{Lane, LaneSettings, SettingsError};
 use crate::bot::service::scope::Attribution;
-use crate::bot::types::{ChildJob, JobOutcome, JobRun, MessageContext};
+use crate::bot::types::{ChildJob, Finalization, JobOutcome, JobRun, MessageContext};
 use crate::inbox::{Outcome, Processing};
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -220,7 +220,7 @@ async fn close_cancels_running_job_with_shutdown() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn hanging_settle_is_abandoned_at_the_cleanup_deadline() {
+async fn stalled_feedback_releases_the_finalizer_only_after_cancellation() {
     let lane = lane(1, 4);
     let settles = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&settles);
@@ -237,12 +237,14 @@ async fn hanging_settle_is_abandoned_at_the_cleanup_deadline() {
             })
         }),
     };
+    let processing = Processing::default();
     assert!(
-        lane.submit(&Processing::default(), &MessageContext::default(), child)
+        lane.submit(&processing, &MessageContext::default(), child)
             .await
     );
     let closed = lane.close(Instant::now() + Duration::from_secs(5)).await;
-    assert_eq!(closed.map_err(|error| error.lane), Err("test"));
+    assert_eq!(closed, Ok(()));
+    assert_eq!(processing.settled().await, Outcome::Unknown);
     assert_eq!(settles.load(Ordering::SeqCst), 1);
 }
 
@@ -494,4 +496,143 @@ async fn a_refused_settle_finishes_after_the_submitting_handler_is_aborted() {
         Ok(Outcome::Rejected)
     );
     assert_eq!(lane.drained(Instant::now() + SECOND).await, Ok(()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_commit_keeps_its_owner_and_concurrency_slot_until_completion() {
+    let config = LaneSettings {
+        finalize_concurrency: 1,
+        finalize_capacity: 2,
+        ..settings(1, 4)
+    };
+    let lane = Lane::start("test", config).unwrap();
+    let locker = crate::bot::userlock::InMemoryLocker::new();
+    let lock = locker.acquire("fixture", Duration::ZERO).unwrap().unwrap();
+    let (send, wait) = tokio::sync::oneshot::channel();
+    let (started, entered) = tokio::sync::oneshot::channel();
+    let first = Processing::default();
+    let second = Processing::default();
+    let meta = MessageContext::default();
+    let delayed = delayed_commit(lock, started, wait);
+    assert!(lane.submit(&first, &meta, delayed).await);
+    entered.await.unwrap();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    assert!(
+        lane.submit(&second, &meta, job(instant(), &tx, SECOND))
+            .await
+    );
+    let first_done = first.settled();
+    tokio::pin!(first_done);
+    assert!(
+        timeout(SECOND + Duration::from_millis(20), &mut first_done)
+            .await
+            .is_err()
+    );
+    assert!(locker.is_locked("fixture"));
+    assert!(lane.close(Instant::now() + SECOND).await.is_err());
+    assert!(rx.try_recv().is_err());
+    send.send(()).expect("unblock");
+    assert_eq!(first_done.await, Outcome::Success);
+    assert!(!locker.is_locked("fixture"));
+    assert_eq!(
+        timeout(SECOND, rx.recv()).await.expect("second job"),
+        Some((JobOutcome::Success, Outcome::Success))
+    );
+    assert_eq!(second.settled().await, Outcome::Success);
+    assert!(lane.drained(Instant::now() + SECOND).await.is_ok());
+}
+
+#[tokio::test(start_paused = true)]
+async fn settle_panics_before_returning_a_future_and_after_timeout_are_both_observed() {
+    let lane = Lane::start(
+        "test",
+        LaneSettings {
+            finalize_concurrency: 1,
+            finalize_capacity: 1,
+            ..settings(1, 1)
+        },
+    )
+    .expect("lane");
+    let (tx, _) = mpsc::unbounded_channel();
+    for late in [false, true] {
+        let processing = Processing::default();
+        let mut child = job(instant(), &tx, SECOND);
+        child.settle = Box::new(move |_, _| {
+            assert!(late, "panic creating settlement");
+            Box::pin(late_commit_panic())
+        });
+        assert!(
+            lane.submit(&processing, &MessageContext::default(), child)
+                .await
+        );
+        assert_eq!(processing.settled().await, Outcome::Unknown);
+    }
+    assert_eq!(lane.close(Instant::now() + SECOND).await, Ok(()));
+}
+
+async fn late_commit_panic() -> Outcome {
+    Finalization::commit(tokio::time::sleep(SECOND * 2)).await;
+    panic!("late panic")
+}
+
+fn delayed_commit(
+    lock: crate::bot::userlock::LockGuard,
+    started: tokio::sync::oneshot::Sender<()>,
+    wait: tokio::sync::oneshot::Receiver<()>,
+) -> ChildJob {
+    ChildJob {
+        kind: "test",
+        timeout: SECOND,
+        max_queue_age: Duration::ZERO,
+        paid_work: None,
+        run: instant(),
+        settle: Box::new(move |_, _| {
+            Box::pin(async move {
+                started.send(()).unwrap();
+                Finalization::commit(wait).await.unwrap();
+                drop(lock);
+                Outcome::Success
+            })
+        }),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_write_does_not_exempt_the_next_unbounded_wait() {
+    let start = Instant::now();
+    let work = async {
+        Finalization::commit(tokio::time::sleep(SECOND * 2)).await;
+        std::future::pending::<Outcome>().await
+    };
+    let result = timeout(SECOND * 5, Finalization::run(start + SECOND, work)).await;
+    assert_eq!(result.expect("bounded after write"), None);
+    assert_eq!(start.elapsed(), SECOND * 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn overlapping_writes_hold_the_settlement_until_both_return() {
+    let start = Instant::now();
+    let work = async {
+        tokio::join!(
+            Finalization::commit(tokio::time::sleep(SECOND)),
+            Finalization::commit(tokio::time::sleep(SECOND * 4)),
+        );
+        Outcome::Success
+    };
+    let result = Finalization::run(start + SECOND * 2, work).await;
+    assert_eq!(result, Some(Outcome::Success));
+    assert_eq!(start.elapsed(), SECOND * 4);
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelling_a_pending_write_restores_the_original_cleanup_limit() {
+    let start = Instant::now();
+    let work = async {
+        let pending = Finalization::commit(std::future::pending::<()>());
+        assert!(timeout(SECOND, pending).await.is_err());
+        std::future::pending::<Outcome>().await
+    };
+    let result = timeout(SECOND * 5, Finalization::run(start + SECOND * 2, work)).await;
+    assert_eq!(result.expect("bounded after cancellation"), None);
+    assert_eq!(start.elapsed(), SECOND * 2);
 }

@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use iris_client::webhook::SignatureVersionDiagnostics;
 
 use super::text::{self, Family};
-use crate::ai::TokenUsage;
+use crate::platform::analytics::TokenUsage;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Event {

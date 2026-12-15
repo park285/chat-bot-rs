@@ -42,6 +42,7 @@ async fn composed_prompts_stay_within_the_cache_breakpoint_limit() {
     let composer =
         Composer::new(Arc::new(prompts), &personas, SKILL, guard(true, None)).expect("composer");
     let history = Session {
+        revision: crate::session::SessionRevision::default(),
         summary: "earlier summary".to_owned(),
         turns: vec![
             turn(Role::User, "first question"),

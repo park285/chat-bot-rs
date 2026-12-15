@@ -2,7 +2,7 @@
 
 **결과:** 같은 사용자의 메시지 2개, 메시지마다 겹칠 수 있는 처리 시도 2개, 날짜 2개, 한도 1과 2에서 다섯 불변식이 모두 통과했다. 사용량 행은 과금 뒤 환불되지 않은 draw 수와 항상 같고, 한 메시지의 공급자 호출은 한 번만 일어나며, 이미지를 보냈을 수 있는 draw는 환불되지 않는다.
 
-동기화 커밋: 1a76e37e8add1bef1395e4f2a791ae782ebdc5af
+동기화 커밋: 41147051c05f1d15f7d4450e51dd5f798c619147
 
 `iris-shared-sqlitedb` 0.3.2는 읽기 풀에서 만료된 연결을 분리해 잠금 밖에서 닫는다. 단일 writer의 트랜잭션, 임시 데이터의 메모리 저장과 커밋 결과 분류는 유지한다.
 
@@ -85,3 +85,31 @@ TLC_WORKERS=2 bash scripts/ci/verify-tools.sh tlc verification/tla/DrawQuota/Dra
 ## r1.0.46 구현 대조
 
 `chatbot/src/bot/draw/controller/admit.rs`에서 `resolve_session`을 `LockScope::Draw`와 `snapshot_locks`(`LockScope::Ask`·`LockScope::Image`) 확보 뒤로 옮겼으며, 세션 해석과 준비는 여전히 `reserve` 이전에 끝납니다. 예약 뒤의 `draw_operations` 원장·사용량·정산·환불 전이와 SQL은 변경되지 않았습니다.
+
+## 1a76e37e 기준 작업 트리의 예약과 정산
+
+`711c1587` 이후의 실제 쓰기 경계를 다시 확인했습니다. 기존 모델의 호출 횟수는 **이미지 생성·편집 공급자 호출**을 뜻합니다. 웹 검색 요청 수와 커밋을 기다리는 Rust future의 상태는 모델의 변수가 아닙니다.
+
+| 모델 경계 | 구현과 별도 검증 |
+|---|---|
+| `Reserve` | `bot/sessioncmd/planning.rs`는 기존 대화를 지우지 않고 사용할 세션과 필요한 자리를 결정합니다. `bot/quota/draws.rs`는 소유자·스레드·삭제 상태·수신함 임대를 확인한 뒤 예약과 할당량을 한 트랜잭션에서 적용합니다. 새 예약이 취소된 호출자에게 돌아오면 `reserve_owned`가 같은 토큰의 예약만 환불합니다. |
+| `SkipStart` | OpenAI 검색 전에 `begin_grounding`이 수신함과 그림의 처리권을 검사합니다. 검색 실패와 이미지 요청 전 취소는 환불됩니다. 유료 검색이 시작된 뒤 결과가 불명확하면 웹훅 복구가 자동 재시도를 막습니다. |
+| `Start` | `start_draw`가 두 임대와 삭제 상태를 확인합니다. 쓰기 성공을 확인한 뒤에만 메모리의 `ProviderRequested` 단계로 갑니다. 명시적으로 커밋 여부가 불명확하면 보수적으로 `outcome_unknown`을 유지합니다. DB 대기 도중 취소되어 이미지 호출이 없었을 때는 `reserved` 또는 `provider_started`에서 같은 토큰으로 환불할 수 있습니다. |
+| `CheckClaim` | 멘션 직전과 실제 이미지 직전에 각각 다시 검사합니다. 두 번째 확인 뒤 실제 전송 사이에 임대가 끝날 수 있습니다. 모델은 그 사이의 네트워크 인계를 원자적으로 보장하지 않습니다. |
+| `Finish` | 환불·결과 불명·확정 인계는 원장의 토큰과 상태를 기준으로 정산합니다. 만료된 수신함이 새 작업이나 발송을 시작할 권한과 이미 발생한 비용을 정산할 책임을 구분합니다. |
+
+다섯 불변식과 기존 상태 범위를 유지했습니다. 별도 사본에서 만료 후 환불은 `DeliveredStaysCharged`, 한도 무시는 `WithinLimit`, 잘못된 재선점과 발송 분류는 각각 `SingleProviderCall`, 시작 시 사용량 훼손은 `UsageMatchesLedger`를 위반했습니다. 다섯 변이 모두 종료 코드는 12였습니다. 저장소 내 `DoubleRefund`는 정식 검사에서 따로 실행합니다. `bot/draw/controller/admit.rs`의 취소 시험, `tests/interrupt.rs`와 `bot/service/tests/recovery/draw.rs`에서 실제 트랜잭션과 중단 시점을 검사합니다.
+
+0009를 적용할 때 구버전 예약·해제 행만으로는 검색 미실행을 확정할 수 없습니다. 최초 대기열 거절이 입증된 경우를 제외하고 시도 이력이 있는 해당 수신함 행은 수동 검토 대상입니다. 구버전의 검색 호출 횟수는 이 모형이 세지 않습니다. 기한이 지난 예약의 이미지 할당량은 기존 `Sweep`과 같은 원장 정리에서 처리합니다. `storage/statedb/tests/command_migration.rs`가 두 번 재기동해도 한 번만 환불되는지 검사합니다.
+
+### 세션 용량과 저장 순서
+
+`session/planning.rs`에서 작업이 살아 있는 동안 질문과 그림의 대상 ID를 공유합니다. `bot/sessioncmd/planning.rs`는 만료된 목록에 다시 들어갈 세션까지 세고, 같은 ID를 두 작업이 사용하면 한 자리로 셉니다. 선택 변경은 `activation_id`로 구분합니다. 실제 저장 시점에 남은 작업과 진행 중인 그림 기록을 다시 확인합니다. 그림이 완료되면 이전 계획이 계속 자리를 점유하지 않습니다. 이 규칙은 `bot/service/tests/recovery/draw.rs`에서 순서를 바꿔 검증하며, 할당량 모델의 상태 변수에는 포함하지 않습니다.
+
+`platform/sqlite.rs`가 읽기 작업을 추적하고 쓰기 트랜잭션의 시각을 정합니다. `storage/statedb.rs`는 기존 그림 보존, 스키마 적용, 그림 및 영수증 복원을 순서대로 요청합니다. 0011은 활성 선택의 세대 값을 추가하며, 0012는 만료·진행 중인 그림·미완료 답변 인덱스와 복구에 필요한 세션을 조회하는 뷰를 추가합니다. 둘 다 예약·차감·환불 상태 전이를 변경하지 않습니다.
+
+`session/queries/count_owned_sessions.sql`과 `occupies_session_slot.sql`은 목록에 남아 있지 않은 세션의 미완료 답변도 예약으로 봅니다. 기존 답변 여러 건과 같은 세션의 새 작업은 한 자리만 점유합니다. 목록 만료 전후의 복구와 새 그림의 순서를 바꾼 경합은 Rust 통합 시험으로 검사합니다. 이 경우의 세션 용량은 모델의 이미지 횟수 한도와 별개입니다.
+
+## r1.0.50에서의 그림 멘션과 인계
+
+`bot/draw/controller/job.rs`의 `DrawHandoff`는 수신함과 그림 예약의 처리권을 검사합니다. `bot/service/runtime/jobs.rs`에서 닉네임을 조회한 후 실제 멘션 인계와 이미지 인계에 같은 검사를 사용합니다. 전송을 재발급할 때도 `bot/irisreply/delivery.rs`에서 다시 검사합니다. 이 변경으로 공급자 호출 횟수, 예약과 환불의 기준은 달라지지 않습니다. 재발급 시점은 [ReplyOwnership](../ReplyOwnership/COVERAGE.md)과 `bot/service/tests/recovery/ownership.rs`에서 다룹니다. 그림·수신함 토큰의 실제 결합은 Rust 시험으로 확인합니다.

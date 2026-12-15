@@ -288,30 +288,14 @@ async fn loading_guards_answers_but_not_notices_behind_a_deleted_session() {
 }
 
 #[tokio::test]
-async fn preparation_notice_ignores_answers() {
+async fn existence_check_covers_notices_and_answers_without_restoring_content() {
     let fixture = Fixture::open(Duration::from_secs(5)).await;
-    fixture
-        .stage(&meta("message:a"), answer(3))
-        .await
-        .expect("stage answer");
-    fixture
-        .stage(&meta("message:n"), Content::Notice)
-        .await
-        .expect("stage notice");
-    assert_eq!(
-        fixture
-            .replies
-            .load_preparation_notice(&meta("message:a"))
-            .await
-            .expect("load"),
-        None
-    );
-    let notice = fixture
-        .replies
-        .load_preparation_notice(&meta("message:n"))
-        .await
-        .expect("load");
-    assert_eq!(notice.map(|stored| stored.state), Some(ReplyState::Staged));
+    for (id, content) in [("message:a", answer(3)), ("message:n", Content::Notice)] {
+        let meta = meta(id);
+        assert!(!fixture.replies.has_reply(&meta).await.expect("before"));
+        fixture.stage(&meta, content).await.expect("stage");
+        assert!(fixture.replies.has_reply(&meta).await.expect("after"));
+    }
     fixture.state.close().await;
 }
 

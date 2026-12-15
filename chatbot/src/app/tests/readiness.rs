@@ -5,10 +5,9 @@ use std::time::Duration;
 use http::StatusCode;
 use tokio::time::Instant;
 
-use super::super::readiness::{
-    Checks, Dependency, IrisState, Readiness, ReadyCache, respond, status_text, warm_interval,
-};
+use super::super::readiness::{Checks, IrisState, Readiness, ReadyCache, respond, warm_interval};
 use super::support::Probe;
+use crate::platform::health::{Dependency, ready_status_text};
 
 struct Fixture {
     readiness: Readiness,
@@ -97,8 +96,8 @@ async fn problems_are_reported_in_check_order() {
         fixture.readiness.evaluate().await,
         ["valkey", "iris", "state-db"]
     );
-    assert_eq!(status_text(&["valkey"]), "degraded");
-    assert_eq!(status_text(&[]), "ready");
+    assert_eq!(ready_status_text(&["valkey"]), "degraded");
+    assert_eq!(ready_status_text(&[]), "ready");
 }
 
 #[tokio::test]
@@ -189,4 +188,32 @@ async fn diagnostic_http1_client_keeps_sdk_ping_but_cannot_report_reply_readines
     );
     assert_eq!(readiness.evaluate().await, ["iris"]);
     client.close().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cold_cache_shares_an_inflight_probe_with_other_readers_and_the_warmer() {
+    let f = fixture(true);
+    f.iris.stalled.store(true, Ordering::SeqCst);
+    let ((), a, b) = tokio::join!(
+        f.readiness.warm(),
+        f.readiness.cached(),
+        f.readiness.cached()
+    );
+    assert_eq!(a, ["iris"]);
+    assert_eq!(a, b);
+    assert_eq!(f.iris.pings.load(Ordering::SeqCst), 1);
+    assert_eq!(f.state.pings.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn dependency_cache_does_not_retain_a_previous_inbox_failure() {
+    let f = fixture(true);
+    f.inbox_failed.store(true, Ordering::SeqCst);
+    f.readiness.warm().await;
+    assert_eq!(f.readiness.public(), ["webhook-inbox"]);
+    f.inbox_failed.store(false, Ordering::SeqCst);
+    let clear: [&str; 0] = [];
+    assert_eq!(f.readiness.public(), clear);
+    assert_eq!(f.readiness.cached().await, clear);
+    assert_eq!(f.iris.pings.load(Ordering::SeqCst), 1);
 }

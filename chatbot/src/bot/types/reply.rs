@@ -1,8 +1,10 @@
 use std::future::Future;
+use std::pin::Pin;
 
 use tokio_util::bytes::Bytes;
 
 use super::MessageContext;
+use crate::platform::promptguard::CheckError;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MentionTarget {
@@ -52,6 +54,52 @@ pub struct FileReplyCommand {
     pub thread_id: String,
 }
 
+pub trait HandoffGuard: Sync {
+    fn permits(&self) -> Pin<Box<dyn Future<Output = bool> + Send + '_>>;
+}
+
+pub struct Handoff<'a, T> {
+    pub command: T,
+    pub guard: Option<&'a dyn HandoffGuard>,
+}
+
+impl<T> From<T> for Handoff<'_, T> {
+    fn from(command: T) -> Self {
+        Self {
+            command,
+            guard: None,
+        }
+    }
+}
+
+impl HandoffGuard for MessageContext {
+    fn permits(&self) -> Pin<Box<dyn Future<Output = bool> + Send + '_>> {
+        Box::pin(async {
+            if let Some(claim) = &self.inbox_claim
+                && let Err(error) = claim.check(&self.canonical_message_id).await
+            {
+                tracing::warn!(
+                    error = &error as &(dyn std::error::Error + 'static),
+                    "reply_claim_rejected"
+                );
+                return false;
+            }
+            true
+        })
+    }
+}
+
+impl MessageContext {
+    pub(crate) fn handoff<T>(&self, command: T) -> Handoff<'_, T> {
+        Handoff {
+            command,
+            guard: self.inbox_claim.as_ref().map(|_| self as &dyn HandoffGuard),
+        }
+    }
+}
+
+pub type GuardedImage<E> = Option<Result<(), E>>;
+
 pub trait ReplySender: Sync {
     type Error;
 
@@ -59,6 +107,20 @@ pub trait ReplySender: Sync {
         &self,
         command: ImageReplyCommand,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
+    fn send_guarded_image(
+        &self,
+        handoff: Handoff<'_, ImageReplyCommand>,
+    ) -> impl Future<Output = GuardedImage<Self::Error>> + Send {
+        async move {
+            if let Some(guard) = handoff.guard
+                && !guard.permits().await
+            {
+                return None;
+            }
+            Some(self.send_image_reply(handoff.command).await)
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -109,4 +171,21 @@ pub trait PolicyReplier: Sync {
         message: &str,
         policy: ReplyPolicy,
     ) -> impl Future<Output = bool> + Send;
+}
+
+pub trait GuardReporter: Sync {
+    fn guard_failure(
+        &self,
+        context: &MessageContext,
+        error: &CheckError,
+    ) -> impl Future<Output = ()> + Send;
+}
+
+pub trait QueueNotifier: Sync {
+    fn notify_queue_full(
+        &self,
+        context: &MessageContext,
+        message_key: &'static str,
+        failure_log: &'static str,
+    ) -> impl Future<Output = ()> + Send;
 }

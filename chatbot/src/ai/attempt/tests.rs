@@ -104,7 +104,7 @@ async fn first_event_before_the_hedge_threshold_keeps_a_single_attempt() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn stalled_first_event_starts_one_hedge_and_drops_the_loser() {
+async fn waiting_for_headers_starts_one_hedge_and_drops_the_loser() {
     let (calls, drops) = (AtomicU32::new(0), AtomicU32::new(0));
     let drops = &drops;
     let started = Instant::now();
@@ -112,7 +112,7 @@ async fn stalled_first_event_starts_one_hedge_and_drops_the_loser() {
         let number = next(&calls);
         async move {
             match number {
-                1 => stall(probe, true, drops).await,
+                1 => stall(probe, false, drops).await,
                 _ => respond(probe, number, 3, 4).await,
             }
         }
@@ -127,7 +127,7 @@ async fn stalled_first_event_starts_one_hedge_and_drops_the_loser() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn missing_headers_time_out_and_retry_at_once() {
+async fn missing_headers_stop_without_resending() {
     let (calls, drops) = (AtomicU32::new(0), AtomicU32::new(0));
     let drops = &drops;
     let started = Instant::now();
@@ -141,9 +141,10 @@ async fn missing_headers_time_out_and_retry_at_once() {
         }
     })
     .await;
-    assert_eq!(result.unwrap(), 2);
+    assert!(matches!(result, Err(Failed::HeaderTimeout(_))));
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
     assert_eq!(drops.load(Ordering::Relaxed), 1);
-    assert_eq!(started.elapsed(), Duration::from_secs(31));
+    assert_eq!(started.elapsed(), Duration::from_secs(30));
 }
 
 #[tokio::test(start_paused = true)]
@@ -247,7 +248,7 @@ async fn deadline_cancels_the_running_attempt() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn transport_failures_retry_after_backoff() {
+async fn connection_failures_retry_after_backoff() {
     let calls = AtomicU32::new(0);
     let started = Instant::now();
     let result = run(policy(2, None), deadline(180), LABEL, |_probe| {
@@ -255,7 +256,7 @@ async fn transport_failures_retry_after_backoff() {
         ready(
             (number > 1)
                 .then_some(number)
-                .ok_or_else(|| TransportError::new("generation", false)),
+                .ok_or_else(|| TransportError::before_submission("generation", false)),
         )
     })
     .await;
@@ -306,7 +307,7 @@ async fn timed_out_attempts_are_failures_and_hedge_losers_are_canceled() {
         let number = next(&calls);
         async move {
             match number {
-                1 => linger(probe, true, outcomes).await,
+                1 => linger(probe, false, outcomes).await,
                 _ => respond(probe, number, 0, 1).await,
             }
         }
@@ -373,7 +374,7 @@ async fn every_attempt_is_reported_to_the_observer() {
             let number = next(&calls);
             async move {
                 match number {
-                    1 => stall(probe, true, drops).await,
+                    1 => stall(probe, false, drops).await,
                     _ => respond(probe, number, 3, 4).await,
                 }
             }
@@ -392,9 +393,151 @@ async fn every_attempt_is_reported_to_the_observer() {
     assert_eq!(
         *recorded.0.lock().unwrap(),
         [
-            report(Ended::Canceled, false, None, 23),
+            (Ended::Canceled, false, None, None, Duration::from_secs(23)),
             report(Ended::Succeeded, true, Some(3), 4),
             report(Ended::Deadline, false, None, 10),
         ]
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn ambiguous_transport_never_resends() {
+    for response in [None, Some(200)] {
+        let calls = AtomicU32::new(0);
+        let result = run(policy(3, None), deadline(180), LABEL, |probe| {
+            next(&calls);
+            ambiguous_submission(&probe, response)
+        })
+        .await;
+        assert!(matches!(result, Err(Failed::Provider(_))));
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn retry_after_above_a_minute_stops_even_with_spare_budget() {
+    let calls = AtomicU32::new(0);
+    let result = run(policy(3, None), deadline(180), LABEL, |probe| {
+        next(&calls);
+        fail(&probe, status(429, Some(61)))
+    })
+    .await;
+    assert!(matches!(result, Err(Failed::Provider(_))));
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+}
+
+fn ambiguous_submission(probe: &Probe, status: Option<u16>) -> Ready<Result<(), TransportError>> {
+    if let Some(status) = status {
+        probe.headers(status);
+    }
+    ready(Err(TransportError::new("generation", false)))
+}
+
+#[tokio::test(start_paused = true)]
+async fn headers_stop_hedging_even_when_the_first_event_is_delayed() {
+    for code in [200, 429, 503] {
+        let calls = AtomicU32::new(0);
+        let result = run(policy(3, Some(2)), deadline(60), LABEL, |probe| {
+            slow_body(probe, code, next(&calls))
+        })
+        .await;
+        assert_eq!(result.expect("response"), 1);
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_ambiguous_attempt_prevents_retry_when_the_other_attempt_is_rejected() {
+    for (first_event, ambiguous) in [(false, 1), (true, 1), (false, 2), (true, 2)] {
+        let calls = AtomicU32::new(0);
+        let result = run(policy(3, Some(2)), deadline(60), LABEL, |probe| {
+            interrupted_pair(probe, first_event, next(&calls) == ambiguous)
+        })
+        .await;
+        assert!(matches!(result, Err(Failed::Provider(_))));
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+    }
+}
+
+async fn interrupted_pair(
+    probe: Probe,
+    first_event: bool,
+    ambiguous: bool,
+) -> Result<u32, Rejected> {
+    sleep(Duration::from_secs(3)).await;
+    if ambiguous {
+        probe.headers(200);
+        if first_event {
+            probe.first_event();
+        }
+        return Err(status(503, None));
+    }
+    fail(&probe, status(503, None)).await
+}
+
+async fn slow_body(probe: Probe, code: u16, number: u32) -> Result<u32, Rejected> {
+    probe.headers(code);
+    sleep(Duration::from_secs(5)).await;
+    Ok(number)
+}
+
+#[tokio::test(start_paused = true)]
+async fn retries_respect_the_longest_retry_after_across_both_attempts() {
+    let calls = AtomicU32::new(0);
+    let start = Instant::now();
+    let result = run(policy(3, Some(2)), deadline(60), LABEL, |probe| {
+        let number = next(&calls);
+        async move {
+            sleep(Duration::from_secs(3)).await;
+            match number {
+                1 => fail(&probe, status(429, Some(15))).await,
+                2 => fail(&probe, status(503, Some(1))).await,
+                _ => Ok(number),
+            }
+        }
+    })
+    .await;
+    assert_eq!(result.expect("retry"), 3);
+    assert_eq!(start.elapsed(), Duration::from_secs(21));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_hedged_refusal_keeps_an_earlier_uncertain_header_timeout() {
+    for code in [400, 429] {
+        let calls = AtomicU32::new(0);
+        let result = run(policy(3, Some(2)), deadline(60), LABEL, |probe| {
+            delayed_refusal(probe, next(&calls), code)
+        })
+        .await;
+        assert!(
+            matches!(result, Err(Failed::HeaderTimeout(_))),
+            "{result:?}"
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_later_refusal_only_supersedes_a_proven_rejection() {
+    for (earlier, expected) in [(503, 503), (429, 400)] {
+        let calls = AtomicU32::new(0);
+        let result = run(policy(3, None), deadline(10), LABEL, |probe| {
+            let code = [earlier, 400][usize::try_from(next(&calls) - 1).unwrap()];
+            fail(&probe, status(code, None))
+        })
+        .await;
+        let Err(Failed::Provider(Rejected(error))) = result else {
+            panic!("expected provider failure")
+        };
+        assert_eq!(error.status, expected);
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+    }
+}
+
+async fn delayed_refusal(probe: Probe, index: u32, code: u16) -> Result<u32, Rejected> {
+    if index == 1 {
+        return pending().await;
+    }
+    sleep(Duration::from_secs(29)).await;
+    fail(&probe, status(code, None)).await
 }

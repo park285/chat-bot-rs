@@ -54,3 +54,42 @@ impl DeliveryOutcome {
         }
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Confirmed {
+    Fresh,
+    Duplicate,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Unconfirmed {
+    Conflict,
+    NotSent,
+    Permanent,
+    Unknown,
+}
+
+pub type Delivery = Result<Confirmed, Unconfirmed>;
+
+impl Confirmed {
+    pub(crate) const fn of(outcome: DeliveryOutcome) -> Option<Self> {
+        match outcome {
+            DeliveryOutcome::Fresh => Some(Self::Fresh),
+            DeliveryOutcome::Duplicate => Some(Self::Duplicate),
+            DeliveryOutcome::Conflict => None,
+        }
+    }
+
+    pub(crate) const fn either_fresh(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Duplicate, Self::Duplicate) => Self::Duplicate,
+            _ => Self::Fresh,
+        }
+    }
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Fresh => "fresh",
+            Self::Duplicate => "duplicate",
+        }
+    }
+}

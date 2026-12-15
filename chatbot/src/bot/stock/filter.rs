@@ -1,5 +1,5 @@
 use super::normalize::{is_separator, normalize_name, normalize_text, search_key};
-use crate::integrations::tossinvest::{Market, SecurityType};
+use crate::market::{Market, SecurityType};
 use std::sync::LazyLock;
 
 use regex::{Captures, Regex};

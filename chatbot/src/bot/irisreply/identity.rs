@@ -1,10 +1,11 @@
 use aws_lc_rs::digest::{Context, Digest, SHA256};
-use iris_client::validate_client_request_id;
 use tokio_util::bytes::Bytes;
 
 use crate::bot::artifact::Prepared;
-use crate::bot::types::{ImageReplyCommand, MessageContext};
+use crate::bot::types::{ImageReplyCommand, ReplyAddress, ReplyTarget};
 use crate::platform::digest::{hex, sha256_hex};
+
+pub use crate::platform::irisrequest::client_request_id_for_canonical;
 
 const TRUNCATED_HASH_LEN: usize = 32;
 const ARTIFACT_DIGEST_BYTES: usize = 8;
@@ -28,40 +29,23 @@ pub fn truncated_log_hash(value: &str) -> Option<String> {
     (!normalized.is_empty()).then(|| truncated_hash(&normalized))
 }
 
-fn canonical_message_id(meta: &MessageContext) -> Option<&str> {
+fn canonical_message_id(meta: ReplyTarget<'_>) -> Option<&str> {
     Some(meta.canonical_message_id.trim()).filter(|id| !id.is_empty())
 }
 
-pub fn content_reply_identity(meta: &MessageContext) -> Option<String> {
-    canonical_message_id(meta).map(|id| format!("canonical\x1f{id}"))
+pub fn content_reply_identity(meta: &impl ReplyAddress) -> Option<String> {
+    canonical_message_id(meta.reply_target()).map(|id| format!("canonical\x1f{id}"))
 }
 
-pub fn client_request_id_for_canonical(
-    message_id: &str,
-    phase: &str,
-    ordinal: usize,
-) -> Option<String> {
-    let message_id = message_id.trim();
-    if message_id.is_empty() {
-        return None;
-    }
-    let candidate = format!("chatbotrs:v1:{message_id}:{phase}:{ordinal}");
-    Some(if validate_client_request_id(&candidate).is_ok() {
-        candidate
-    } else {
-        sha256_hex(candidate.as_bytes())
-    })
+pub fn client_request_id(meta: &impl ReplyAddress, phase: &str, ordinal: usize) -> Option<String> {
+    client_request_id_for_canonical(meta.reply_target().canonical_message_id, phase, ordinal)
 }
 
-pub fn client_request_id(meta: &MessageContext, phase: &str, ordinal: usize) -> Option<String> {
-    client_request_id_for_canonical(&meta.canonical_message_id, phase, ordinal)
-}
-
-pub fn answer_client_request_id(meta: &MessageContext) -> Option<String> {
+pub fn answer_client_request_id(meta: &impl ReplyAddress) -> Option<String> {
     client_request_id(meta, "answer", 0)
 }
 
-pub fn artifact_client_request_id(meta: &MessageContext, prepared: &Prepared) -> Option<String> {
+pub fn artifact_client_request_id(meta: &impl ReplyAddress, prepared: &Prepared) -> Option<String> {
     let seed = content_reply_identity(meta)?;
     let digest = digest_of(&[
         prepared.format().as_str().as_bytes(),
@@ -77,8 +61,8 @@ pub fn artifact_client_request_id(meta: &MessageContext, prepared: &Prepared) ->
     ))
 }
 
-pub fn draw_image_client_request_id(meta: &MessageContext, payload: &str) -> Option<String> {
-    canonical_message_id(meta).map(|seed| {
+pub fn draw_image_client_request_id(meta: &impl ReplyAddress, payload: &str) -> Option<String> {
+    canonical_message_id(meta.reply_target()).map(|seed| {
         format!(
             "chatbotrs:{}:image:{}",
             truncated_hash(seed),
@@ -87,7 +71,7 @@ pub fn draw_image_client_request_id(meta: &MessageContext, payload: &str) -> Opt
     })
 }
 
-pub fn image_client_request_id(meta: &MessageContext, image_data: &[u8]) -> Option<String> {
+pub fn image_client_request_id(meta: &impl ReplyAddress, image_data: &[u8]) -> Option<String> {
     content_reply_identity(meta).map(|seed| {
         format!(
             "chatbotrs:{}:image:{}",
@@ -98,17 +82,15 @@ pub fn image_client_request_id(meta: &MessageContext, image_data: &[u8]) -> Opti
 }
 
 pub fn image_reply_command(
-    meta: &MessageContext,
+    meta: &impl ReplyAddress,
     image_data: Bytes,
     mime_type: String,
 ) -> ImageReplyCommand {
+    let meta = meta.reply_target();
     ImageReplyCommand {
-        room_id: meta.room_id.clone(),
-        client_request_id: image_client_request_id(meta, &image_data).unwrap_or_default(),
-        thread_id: meta
-            .outbound_thread()
-            .map_or("", |thread| thread.thread_id_str())
-            .to_owned(),
+        room_id: meta.room_id.to_owned(),
+        client_request_id: image_client_request_id(&meta, &image_data).unwrap_or_default(),
+        thread_id: meta.thread_id.to_owned(),
         image_data,
         mime_type,
     }

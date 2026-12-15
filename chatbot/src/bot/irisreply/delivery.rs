@@ -9,11 +9,11 @@ use tokio::time::{Instant, MissedTickBehavior};
 
 use super::failure::{DeliveryError, ReplyKind};
 use super::policy::{PollPolicy, RetryPolicy};
-use super::transport::{ReplyTransport, TransportError};
+use super::transport::{ConflictCode, ReplyTransport, TransportError};
 use super::{DeliveryOutcome, FailureClass, QUESTION_REPLY};
-use crate::bot::answer::deliverylatency::Tracker;
 use crate::platform::digest::log_ref;
 use crate::platform::observability::answermetrics::DeliveryPhase;
+use crate::platform::observability::deliverylatency::Tracker;
 
 struct PhaseTimer<'a> {
     tracker: Option<&'a Tracker>,
@@ -47,6 +47,7 @@ enum Confirmation<'r> {
 
 pub(super) struct Delivery<'a, T> {
     pub(super) transport: &'a T,
+    pub(super) guard: Option<&'a dyn crate::bot::types::HandoffGuard>,
     pub(super) room: &'a str,
     pub(super) payload: ReplyPayload<'a>,
     pub(super) meta: &'a ReplyMeta,
@@ -95,13 +96,19 @@ impl<T: ReplyTransport> Delivery<'_, T> {
                 }
                 accepted
             }
-            None => self.admit(base).await.map_err(|error| {
-                if error.conflict().is_some() {
-                    DeliveryError::Conflict(error)
-                } else {
-                    DeliveryError::Admission(error)
-                }
-            })?,
+            None => self
+                .admit(base)
+                .await
+                .map_err(|error| match error.conflict() {
+                    Some(ConflictCode::OutcomeUnknown) => DeliveryError::OutcomeUnknown {
+                        kind: self.kind,
+                        state: "outcome_unknown".to_owned(),
+                        detail: ConflictCode::OutcomeUnknown.as_str().to_owned(),
+                    },
+                    Some(ConflictCode::PreHandoffFailed) => DeliveryError::ReissueExhausted(error),
+                    Some(_) => DeliveryError::Conflict(error),
+                    None => DeliveryError::Admission(error),
+                })?,
         };
         let outcome = DeliveryOutcome::of(&accepted);
         let confirmed = self.confirm(&accepted).await;
@@ -111,18 +118,28 @@ impl<T: ReplyTransport> Delivery<'_, T> {
         confirmed.map(|()| outcome)
     }
 
+    async fn handoff(
+        &self,
+        client_request_id: String,
+    ) -> Result<ReplyAcceptedResponse, TransportError> {
+        let mut meta = self.meta.clone();
+        meta.client_request_id = Some(client_request_id);
+        let payload = self.payload.clone();
+        if let Some(guard) = self.guard
+            && !guard.permits().await
+        {
+            return Err(TransportError::handoff_denied());
+        }
+        self.transport.send(self.room, payload, &meta).await
+    }
+
     async fn admit(&self, base: &str) -> Result<ReplyAcceptedResponse, TransportError> {
         let _timer = PhaseTimer::start(self.tracker, DeliveryPhase::IrisAdmission);
         send_with_reissue(
             base,
             reissued_client_request_id,
             TransportError::is_pre_handoff_conflict,
-            |client_request_id, _generation| {
-                let mut meta = self.meta.clone();
-                meta.client_request_id = Some(client_request_id);
-                let payload = self.payload.clone();
-                async move { self.transport.send(self.room, payload, &meta).await }
-            },
+            |client_request_id, _generation| self.handoff(client_request_id),
         )
         .await
         .inspect(|accepted| {

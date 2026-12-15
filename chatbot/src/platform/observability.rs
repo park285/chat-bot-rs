@@ -1,11 +1,12 @@
 pub mod answermetrics;
+pub mod deliverylatency;
 pub mod labels;
 pub mod llmmetrics;
 
 mod answer;
 mod attempts;
 mod counters;
-mod emoticon;
+pub mod emoticon;
 mod family;
 mod guard;
 mod inbox;
@@ -32,9 +33,8 @@ use self::labels::{
     GuardEvaluation, ThreadBindingCode,
 };
 use self::llmmetrics::{FailureReason, InputTokenPreflight};
-use crate::ai::{TokenUsage, attempt};
-use crate::bot::mentioninbox::SendResult;
-use crate::inbox::Diagnostics;
+use crate::platform::analytics::{TokenUsage, attempt};
+use crate::platform::inbox_status::Diagnostics;
 
 pub use self::attempts::{MAX_OPERATION_BYTES, MAX_OPERATIONS, bounded_operation};
 pub use self::counters::{DrawCounters, DrawOutcome, Event};
@@ -129,14 +129,6 @@ impl Metrics {
 
     pub fn observe_artifact_delivery(&self, format: ArtifactFormat, status: ArtifactStatus) {
         self.answer.artifact(format, status);
-    }
-
-    pub fn observe_mention_digest_send(&self, result: SendResult) {
-        self.mention.send(result);
-    }
-
-    pub fn observe_mention_digest_items(&self, count: usize) {
-        self.mention.items(count);
     }
 
     pub fn observe_kakao_feed_degraded(&self, status: FeedDegraded) {

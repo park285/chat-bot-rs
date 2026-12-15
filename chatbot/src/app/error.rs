@@ -4,9 +4,9 @@ use std::{fmt, io};
 use thiserror::Error as DeriveError;
 
 use super::close::CloseError;
-use super::readiness::ProbeError;
 use crate::inbox;
 use crate::platform::errorchain::Chain;
+use crate::platform::health::ProbeError;
 use crate::storage::webhook_inbox;
 
 #[derive(Debug, DeriveError)]

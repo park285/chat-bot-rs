@@ -87,3 +87,49 @@ async fn prune_once_uses_the_retention_window() {
     );
     fixture.close().await;
 }
+
+#[tokio::test]
+async fn expiry_crosses_a_full_page_of_locked_claims_with_equal_timestamps() {
+    let fixture = Fixture::open(&policy()).await;
+    fixture
+        .admit(&message("10", "1000", &["20", "30"]), at(0))
+        .await;
+    let mut claims = [claim_id(ROOM, "20", "2000"), claim_id(ROOM, "30", "3000")];
+    for (user, id) in [("20", "2000"), ("30", "3000")] {
+        fixture.admit(&message(user, id, &[]), at(3600)).await;
+    }
+    claims.sort();
+    fixture
+        .state
+        .exec("UPDATE mention_digest_claims SET created_at=1000", vec![])
+        .await
+        .expect("tie");
+    let [first, second] = claims;
+    let repository = &fixture.repository;
+    let held = repository.locks.lock(&first).await;
+    fixture.metrics.take();
+    repository.prune(at(1), 1).await.expect("expiry");
+    assert_eq!(
+        fixture.claim_state(&first).await.expect("busy").0,
+        "preparing"
+    );
+    assert_eq!(
+        fixture.claim_state(&second).await.expect("expired").0,
+        "failed"
+    );
+    assert_eq!(
+        fixture.metrics.take().resolves,
+        [(Resolution::PermanentFailure, 1)]
+    );
+    drop(held);
+    repository.prune(at(1), 1).await.expect("next sweep");
+    assert_eq!(
+        fixture.claim_state(&first).await.expect("unlocked").0,
+        "failed"
+    );
+    assert_eq!(
+        fixture.metrics.take().resolves,
+        [(Resolution::PermanentFailure, 1)]
+    );
+    fixture.close().await;
+}

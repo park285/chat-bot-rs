@@ -412,3 +412,80 @@ async fn deadline_keeps_the_usage_streamed_before_it() {
         (30, 3, 11)
     );
 }
+
+fn partial_step(reason: &str, input: Option<i64>, output: i64, cached: i64) -> Reply {
+    let mut usage = json!({"output_tokens":output,"cache_read_input_tokens":cached});
+    if let Some(count) = input {
+        usage["input_tokens"] = json!(count);
+    }
+    let message =
+        json!({"content":[{"type":"text","text":"진행"}],"stop_reason":reason,"usage":usage});
+    Reply::events(message_sse(&message.to_string()))
+}
+
+#[tokio::test]
+async fn pause_usage_fills_only_the_matching_submission_and_preserves_explicit_zero() {
+    for (first, next, expected) in [
+        (None, Some(20), 145),
+        (Some(0), None, 206),
+        (None, None, 320),
+        (Some(10), Some(0), 21),
+    ] {
+        let stub = Stub::start(vec![
+            partial_step("pause_turn", first, 2, 6),
+            partial_step("end_turn", next, 3, 5),
+            Reply::json(200, r#"{"input_tokens":200}"#),
+        ])
+        .await;
+        let (client, recorded) = recorded(&stub.url, 1, None);
+        let mut result = client
+            .complete(&ask("q"), deadline(), None)
+            .await
+            .expect("complete");
+        assert_eq!(result.needs_input_count(), first.is_none());
+        if result.needs_input_count() {
+            result.apply_input_count(120);
+        }
+        assert_eq!(
+            (result.usage.input, result.usage.output, result.usage.total),
+            (expected, 5, expected + 5)
+        );
+        assert_eq!(result.usage.cached_input, 11);
+        assert_eq!(result.usage_reported, first.is_some() && next.is_some());
+        assert_eq!(recorded.observations().len(), 2);
+        let captured = stub.captured();
+        assert_eq!(captured.len(), 2 + usize::from(next.is_none()));
+        if next.is_none() {
+            assert_eq!(captured[2].target, "/v1/messages/count_tokens");
+            assert_eq!(
+                captured[2].json()["messages"],
+                captured[1].json()["messages"]
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn each_missing_continuation_input_is_counted_with_its_own_echoes() {
+    let stub = Stub::start(vec![
+        partial_step("pause_turn", Some(10), 2, 0),
+        partial_step("pause_turn", None, 3, 0),
+        Reply::json(200, r#"{"input_tokens":40}"#),
+        partial_step("end_turn", None, 4, 0),
+        Reply::json(200, r#"{"input_tokens":55}"#),
+    ])
+    .await;
+    let result = client(&stub.url)
+        .complete(&ask("q"), deadline(), None)
+        .await
+        .expect("complete");
+    let calls = stub.captured();
+    assert_eq!(calls.len(), 5);
+    assert_eq!(calls[2].json()["messages"], calls[1].json()["messages"]);
+    assert_eq!(calls[4].json()["messages"], calls[3].json()["messages"]);
+    assert_ne!(calls[2].json()["messages"], calls[4].json()["messages"]);
+    assert_eq!(result.usage.input, 105);
+    assert_eq!(result.usage.total, 114);
+    assert!(!result.needs_input_count());
+    assert!(!result.usage_reported);
+}

@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
 use serde_json::Value;
@@ -11,14 +11,43 @@ use super::queries::{
     APPLY_INBOX_RECOVERY, CLASSIFY_INBOX, SELECT_EXPIRED_INBOX, SELECT_STALE_CLAIM,
     SELECT_STALE_INBOX,
 };
-use super::settle::{OUTCOME_UNKNOWN, PERMANENT_FAILURE};
 use super::store::{ClaimRef, fenced, json_list, sql_count, update_metadata};
-use super::{BoxError, Error, Repository, SCOPE};
+use super::{BoxError, Error, OUTCOME_UNKNOWN, PERMANENT_FAILURE, Repository, SCOPE};
+use crate::storage::delivery::{CLEAR_REPLY, apply_summary};
 use crate::storage::statedb::{Tx, unix_ms};
 
 const STALE_REASON: &str = "inbox age exceeded";
 
-type Candidate = (i64, String);
+type Candidate = (i64, String, i64);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Position {
+    after_ms: i64,
+    after_id: i64,
+    before_ms: i64,
+}
+
+type RecoveryPage = (RecoveryResult, Option<Position>);
+const FIRST: Position = Position {
+    after_ms: i64::MIN,
+    after_id: 0,
+    before_ms: i64::MAX,
+};
+
+#[derive(Default)]
+pub(super) struct Positions {
+    expired: Mutex<Option<Position>>,
+    stale: Mutex<Option<Position>>,
+}
+
+impl Positions {
+    const fn for_scan(&self, candidates: &Candidates) -> Option<&Mutex<Option<Position>>> {
+        match candidates {
+            Candidates::Expired { .. } => Some(&self.expired),
+            Candidates::StaleBefore { .. } => Some(&self.stale),
+            Candidates::Claim(_) => None,
+        }
+    }
+}
 
 const METADATA_GROUPS: [(&str, bool); 6] = [
     ("processing lease expired", true),
@@ -52,9 +81,11 @@ pub struct ExpiredClaims {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RecoveryResult {
+    pub blocked: usize,
     pub retried: usize,
     pub dead: usize,
     pub unknown: usize,
+    pub permanent: usize,
     pub completed: usize,
     pub stale: usize,
 }
@@ -79,18 +110,38 @@ pub(super) enum Candidates {
 }
 
 impl Candidates {
-    fn select(&self, tx: &Tx<'_>) -> Result<Vec<Candidate>, Error> {
+    fn window(&self, tx: &Tx<'_>, start: Position) -> Position {
+        let cutoff = match self {
+            Self::Expired { now_ms, .. } => (*now_ms).min(tx.now_ms()),
+            Self::StaleBefore { before_ms, .. } => *before_ms,
+            Self::Claim(_) => i64::MAX,
+        };
+        Position {
+            before_ms: start.before_ms.min(cutoff),
+            ..start
+        }
+    }
+
+    fn select(&self, tx: &Tx<'_>, page: Position) -> Result<Vec<Candidate>, Error> {
         match self {
-            Self::Expired { now_ms, limit, .. } => rows(
-                tx,
-                SELECT_EXPIRED_INBOX,
-                params![SCOPE, (*now_ms).min(tx.now_ms()), sql_count(*limit)],
-            ),
-            Self::StaleBefore { before_ms, limit } => rows(
-                tx,
-                SELECT_STALE_INBOX,
-                params![SCOPE, before_ms, sql_count(*limit)],
-            ),
+            Self::Expired { limit, .. } | Self::StaleBefore { limit, .. } => {
+                let sql = if self.stale() {
+                    SELECT_STALE_INBOX
+                } else {
+                    SELECT_EXPIRED_INBOX
+                };
+                rows(
+                    tx,
+                    sql,
+                    params![
+                        SCOPE,
+                        page.before_ms,
+                        sql_count(*limit),
+                        page.after_ms,
+                        page.after_id
+                    ],
+                )
+            }
             Self::Claim(claim) => rows(
                 tx,
                 SELECT_STALE_CLAIM,
@@ -150,12 +201,21 @@ impl Repository {
         options: WriteOptions,
     ) -> Result<RecoveryResult, Error> {
         let reconciler = Arc::clone(&self.reconciler);
-        self.db
+        let cursor = self.recovery_positions.for_scan(&candidates);
+        let start = cursor
+            .and_then(|cursor| *cursor.lock().unwrap_or_else(PoisonError::into_inner))
+            .unwrap_or(FIRST);
+        let (result, next) = self
+            .db
             .write(options, move |tx| {
-                reconcile(tx, reconciler.as_ref(), &candidates)
+                reconcile(tx, reconciler.as_ref(), &candidates, start)
             })
             .await
-            .map_err(Error::from_write)
+            .map_err(Error::from_write)?;
+        if let Some(cursor) = cursor {
+            *cursor.lock().unwrap_or_else(PoisonError::into_inner) = next;
+        }
+        Ok(result)
     }
 }
 
@@ -170,17 +230,39 @@ fn reconcile(
     tx: &Tx<'_>,
     reconciler: &dyn RecoveryReconciler,
     candidates: &Candidates,
-) -> Result<RecoveryResult, Error> {
-    let (ids, message_ids): (Vec<i64>, Vec<String>) = candidates.select(tx)?.into_iter().unzip();
-    if ids.is_empty() {
-        return Ok(RecoveryResult::default());
-    }
+    start: Position,
+) -> Result<RecoveryPage, Error> {
+    let page = candidates.window(tx, start);
+    let rows = candidates.select(tx, page)?;
+    let Some((last_id, _, last_time)) = rows.last() else {
+        return Ok((RecoveryResult::default(), None));
+    };
+    let last = Position {
+        after_ms: *last_time,
+        after_id: *last_id,
+        ..page
+    };
+    let (ids, message_ids): (Vec<i64>, Vec<String>) = rows
+        .into_iter()
+        .map(|(id, message, _)| (id, message))
+        .unzip();
     let evidence = reconciler
         .reconcile_inbox_draws(tx, &message_ids)
         .map_err(Error::Reconcile)?;
     let decisions = classify(tx, &ids, candidates, &evidence)?;
     apply(tx, &decisions)?;
-    record(tx, &decisions)
+    let full = match candidates {
+        Candidates::Expired { limit, .. } | Candidates::StaleBefore { limit, .. } => {
+            ids.len() == *limit
+        }
+        Candidates::Claim(_) => false,
+    };
+    let next = (full && (decisions.len() < ids.len() || start != FIRST)).then_some(last);
+    let result = RecoveryResult {
+        blocked: ids.len() - decisions.len(),
+        ..record(tx, &decisions)?
+    };
+    Ok((result, next))
 }
 
 fn rows(tx: &Tx<'_>, statement: &str, args: impl Params) -> Result<Vec<Candidate>, Error> {
@@ -188,7 +270,7 @@ fn rows(tx: &Tx<'_>, statement: &str, args: impl Params) -> Result<Vec<Candidate
         .prepare_cached(statement)
         .map_err(Error::sql("select inbox reconciliation candidates"))?;
     statement
-        .query_map(args, |row| Ok((row.get(0)?, row.get(1)?)))
+        .query_map(args, |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
         .map_err(Error::sql("select inbox reconciliation candidates"))?
         .collect::<Result<_, _>>()
         .map_err(Error::sql("read inbox reconciliation candidates"))
@@ -202,9 +284,24 @@ struct Decision {
     lease_until: Option<i64>,
     status: String,
     reason: String,
+    action: Option<String>,
 }
 
 impl Decision {
+    fn finalize_delivery(&self, tx: &Tx<'_>) -> Result<(), Error> {
+        match (self.action.as_deref(), self.reason.as_str()) {
+            (Some("finalize"), "") | (Some("finalize_permanent"), PERMANENT_FAILURE) => {
+                let changed = tx
+                    .execute(CLEAR_REPLY, params![self.message_id, tx.now_ms()])
+                    .map_err(Error::sql("finalize confirmed inbox reply"))?;
+                fenced(changed)
+            }
+            (Some("cursor"), "") => apply_summary(tx, &self.message_id)
+                .map_err(Error::sql("apply confirmed summary position")),
+            _ => Ok(()),
+        }
+    }
+
     fn problem(&self) -> Option<&'static str> {
         if self.id <= 0 || self.message_id.is_empty() || self.attempts < 0 {
             return Some("requires positive ID, messageID and nonnegative attempts");
@@ -267,6 +364,7 @@ fn classify(
                 lease_until: row.get(4)?,
                 status: row.get(5)?,
                 reason: row.get(6)?,
+                action: row.get(7)?,
             })
         })
         .map_err(Error::sql("classify inbox"))?
@@ -284,6 +382,7 @@ fn apply(tx: &Tx<'_>, decisions: &[Decision]) -> Result<(), Error> {
     }
     let now = tx.now_ms();
     decisions.iter().try_for_each(|decision| {
+        decision.finalize_delivery(tx)?;
         let affected = tx
             .execute(
                 APPLY_INBOX_RECOVERY,
@@ -317,7 +416,9 @@ fn record(tx: &Tx<'_>, decisions: &[Decision]) -> Result<RecoveryResult, Error> 
         retried: groups[0].len(),
         dead: groups[1].len() + groups[2].len() + groups[5].len(),
         unknown: groups[2].len(),
+        permanent: groups[5].len(),
         completed: groups[3].len(),
         stale: groups[4].len(),
+        ..RecoveryResult::default()
     })
 }

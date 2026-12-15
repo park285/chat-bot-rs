@@ -1,4 +1,5 @@
 pub const BIND_THREAD_STATE: &str = include_str!("queries/bind_thread_state.sql");
+pub const OCCUPIES_SESSION_SLOT: &str = include_str!("queries/occupies_session_slot.sql");
 pub const COUNT_OWNED_SESSIONS: &str = include_str!("queries/count_owned_sessions.sql");
 pub const COUNT_PINNED: &str = include_str!("queries/count_pinned.sql");
 pub const DELETE_EXPIRED_CONTEXT: &str = include_str!("queries/delete_expired_context.sql");

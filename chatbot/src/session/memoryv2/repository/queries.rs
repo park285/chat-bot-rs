@@ -23,3 +23,5 @@ pub const CATALOG_UPSERT_INDEX: &str = include_str!("queries/catalog_upsert_inde
 pub const CATALOG_TRIM_INDEX: &str = include_str!("queries/catalog_trim_index.sql");
 pub const CATALOG_ACTIVATE: &str = include_str!("queries/catalog_activate.sql");
 pub const CATALOG_EXTEND_ACTIVE: &str = include_str!("queries/catalog_extend_active.sql");
+
+pub(super) const READ_BUDGET_METADATA: &str = include_str!("queries/read_budget_metadata.sql");

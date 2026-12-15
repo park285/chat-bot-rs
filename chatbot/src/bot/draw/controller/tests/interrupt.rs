@@ -65,6 +65,17 @@ async fn delivered_images_settle_as_handled_after_a_timeout() {
         ]
     );
     assert_eq!(locked(&harness.fake().images).len(), 1);
+    let editable = harness
+        .controller
+        .parts
+        .states
+        .get(&super::context())
+        .await
+        .expect("editable state");
+    assert!(
+        editable.is_some(),
+        "a delayed session write must not lose the edit base"
+    );
     assert_eq!(harness.used().await, 1);
     harness.close().await;
 }
@@ -73,8 +84,8 @@ async fn delivered_images_settle_as_handled_after_a_timeout() {
 async fn stale_jobs_are_refunded_with_a_failure_notice() {
     let harness = Harness::new(Vec::new()).await;
     harness.submit(Base::Previous).await;
-    let job = harness.take_job();
-    let settled = (job.settle)(super::context(), JobOutcome::Stale).await;
+    let (meta, job) = harness.take_job();
+    let settled = (job.settle)(meta, JobOutcome::Stale).await;
     assert_eq!(settled, Outcome::Stale);
     assert_eq!(harness.replies(), ["failed"]);
     assert_eq!(harness.used().await, 0);
@@ -85,8 +96,8 @@ async fn stale_jobs_are_refunded_with_a_failure_notice() {
 async fn delivered_image_with_claim_lost_skips_unknown_notice() {
     let harness = Harness::new(vec![grounding_reply(1, BRIEF), image_reply()]).await;
     harness.submit(Base::Previous).await;
-    let job = harness.take_job();
-    (job.run)(super::context()).await;
+    let (meta, job) = harness.take_job();
+    (job.run)(meta.clone()).await;
     harness
         .state
         .exec(
@@ -95,7 +106,7 @@ async fn delivered_image_with_claim_lost_skips_unknown_notice() {
         )
         .await
         .expect("expire draw claim");
-    let settled = (job.settle)(super::context(), JobOutcome::Success).await;
+    let settled = (job.settle)(meta, JobOutcome::Success).await;
     assert_eq!(settled, Outcome::Unknown);
     assert_eq!(
         harness.replies(),
@@ -120,5 +131,49 @@ async fn started_shutdown_skips_remaining_notice_and_refunds() {
     assert_eq!(settled, Outcome::Shutdown);
     assert_eq!(harness.replies(), ["accepted"]);
     assert_eq!(harness.used().await, 0);
+    harness.close().await;
+}
+
+#[tokio::test]
+async fn a_lost_reservation_cannot_start_web_grounding() {
+    let harness = Harness::new(vec![grounding_reply(1, BRIEF)]).await;
+    harness.submit(Base::Previous).await;
+    harness.state.exec("UPDATE draw_operations SET created_at=created_at-300000, updated_at=updated_at-300000, claim_expires_at=claim_expires_at-300000",vec![]).await.expect("expire reservation");
+    harness.complete().await;
+    assert_eq!(harness.server.seen(), 0);
+    assert_eq!(harness.used().await, 0);
+    harness.close().await;
+}
+
+#[tokio::test]
+async fn cancellation_while_waiting_for_the_start_write_refunds_the_unsent_request() {
+    use crate::bot::media::ImageSource;
+    use crate::bot::types::ImageDownloadResult;
+    let fake = Fake::default();
+    *locked(&fake.upload) = Some(Ok(ImageDownloadResult {
+        data: b"GIF89a".to_vec().into(),
+        mime_type: "image/gif".into(),
+    }));
+    let harness = Harness::with(vec![], fake).await;
+    let upload = ImageSource::url("https://example.invalid/fixture.gif").expect("url");
+    harness.submit(Base::Upload(upload)).await;
+    let (meta, job) = harness.take_job();
+    let writer = harness.state.hold_writer().await;
+    let mut run = (job.run)(meta.clone());
+    tokio::select! {
+        biased;
+        ()=&mut run=>panic!("writer must block provider start"),
+        ()=std::future::ready(())=>{}
+    }
+    assert_eq!(harness.replies(), ["edit accepted"]);
+    drop(run);
+    writer.send(()).expect("unblock writer");
+    assert_eq!(
+        (job.settle)(meta, JobOutcome::Canceled).await,
+        Outcome::Canceled
+    );
+    assert_eq!(harness.server.seen(), 0);
+    assert_eq!(harness.used().await, 0);
+    assert_eq!(harness.fake().held.load(Ordering::SeqCst), 0);
     harness.close().await;
 }

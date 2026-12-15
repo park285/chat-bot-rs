@@ -86,6 +86,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: ${{ needs.changes.outputs.persona == 'true' && '0' || '1' }}
           persist-credentials: false
 
       - name: Comment ban scan
@@ -94,7 +95,7 @@ jobs:
       - name: Formal verification
         id: formal
         if: ${{ needs.changes.outputs.formal == 'true' }}
-        run: bash scripts/ci/verify-tools.sh formal --require tla/DrawQuota --require tla/WebhookInbox --require tla/WebhookInboxRecovery --require tla/EmoticonReceipt
+        run: bash scripts/ci/verify-tools.sh formal --require tla/DrawQuota --require tla/WebhookInbox --require tla/WebhookInboxRecovery --require tla/EmoticonReceipt --require tla/ReplyOwnership
 
       - name: Shell syntax
         id: shell
@@ -102,14 +103,16 @@ jobs:
         run: |
           git ls-files -z -- '*.sh' | xargs -0 -r -n 1 bash -n
 
+      - name: Prepare the evaluation YAML parser
+        if: ${{ needs.changes.outputs.persona == 'true' }}
+        run: npm install --prefix "$RUNNER_TEMP/persona" --ignore-scripts --no-save --no-package-lock --no-audit --no-fund js-yaml@5.5.0
+
       - name: Persona JavaScript syntax and offline loading
         id: persona
         if: ${{ needs.changes.outputs.persona == 'true' }}
         run: |
           git ls-files -z -- '*.mjs' | xargs -0 -r -n 1 node --check
-          node --input-type=module -e 'import "./eval/persona/provider.mjs"; import "./eval/persona/vertex-judge.mjs";'
-          printf '%s\n' '{"providers":[{"label":"local","config":{}}],"prompts":["local"],"tests":[{"vars":{}}]}' |
-            node eval/persona/plan.mjs ab false '' json
+          env -i PATH="$RUNNER_TEMP/persona/node_modules/.bin:$PATH" npm_config_offline=true node eval/persona/check.mjs
 
   rust:
     name: rust

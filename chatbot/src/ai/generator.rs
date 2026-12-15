@@ -58,14 +58,29 @@ pub trait VideoEstimator: Send + Sync {
 #[error("generate completion")]
 pub struct GenerationError {
     pub result: Box<CompletionResult>,
+    prior_work: bool,
     #[source]
     source: Box<dyn Error + Send + Sync>,
 }
 
 impl GenerationError {
+    pub(crate) fn rejected(&self) -> bool {
+        !self.prior_work
+            && self.result.usage == super::TokenUsage::default()
+            && self.result.text.is_empty()
+            && self.result.web_search_calls == 0
+            && !self.result.additional_cost_unknown
+            && super::provider_status(self).is_some_and(super::StatusError::rejected)
+    }
+
+    pub(crate) const fn mark_prior_work(&mut self) {
+        self.prior_work = true;
+    }
+
     pub fn new(result: CompletionResult, source: impl Error + Send + Sync + 'static) -> Self {
         Self {
             result: Box::new(result),
+            prior_work: false,
             source: Box::new(source),
         }
     }

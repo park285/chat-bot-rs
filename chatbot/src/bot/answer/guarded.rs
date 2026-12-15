@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::ai::Message;
-use crate::bot::service::offload::{Canceled, Offload};
+use crate::platform::offload::{Canceled, Offload};
 use crate::prompt::{GenerationProtection, ProtectionError};
 
 static GUARD_WORK: Offload = Offload::new(4 << 10, 4);

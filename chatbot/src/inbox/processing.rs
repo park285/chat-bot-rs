@@ -1,11 +1,12 @@
 use std::mem;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use iris_client::webhook::Message;
 use tokio::sync::oneshot::Receiver;
 
 use super::outcome::Outcome;
+use crate::storage::webhook_inbox::EffectClaim;
 
 pub trait Dispatcher: Send + Sync + 'static {
     fn dispatch(&self, job: Job) -> impl Future<Output = ()> + Send;
@@ -30,6 +31,8 @@ pub struct Processing(Arc<Mutex<Tracker>>);
 
 #[derive(Debug, Default)]
 struct Tracker {
+    claim: Option<Arc<EffectClaim>>,
+    cleanup_timeout: Option<Duration>,
     outcome: Outcome,
     children: Vec<Receiver<Outcome>>,
     sealed: bool,
@@ -43,6 +46,22 @@ pub(super) enum Finish {
 }
 
 impl Processing {
+    pub(super) fn for_claim(claim: Arc<EffectClaim>, cleanup_timeout: Duration) -> Self {
+        Self(Arc::new(Mutex::new(Tracker {
+            claim: Some(claim),
+            cleanup_timeout: Some(cleanup_timeout),
+            ..Tracker::default()
+        })))
+    }
+
+    pub(crate) fn cleanup_timeout(&self) -> Option<Duration> {
+        self.lock().cleanup_timeout
+    }
+
+    pub(crate) fn claim(&self) -> Option<Arc<EffectClaim>> {
+        self.lock().claim.clone()
+    }
+
     pub fn report(&self, outcome: Outcome) {
         let mut tracker = self.lock();
         if !tracker.completed {

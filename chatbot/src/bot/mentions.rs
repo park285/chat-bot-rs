@@ -3,35 +3,74 @@ mod tests;
 
 use std::collections::HashSet;
 
-use crate::bot::types::IncomingMentionTarget;
+use iris_client::webhook::WebhookMention;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IncomingMentionTarget {
+    pub user_id: String,
+    pub nickname: String,
+    pub at: Vec<i64>,
+    pub len: i64,
+}
 
 const MAX_MENTION_TARGETS: usize = 8;
 const MAX_USER_ID_DIGITS: usize = 20;
 const MENTION_SIGIL: char = '@';
 
-fn canonical_user_id(raw: &str) -> Option<String> {
+fn canonical_user_id(raw: &str) -> Option<u64> {
     let raw = raw.trim();
     if raw.is_empty() || raw.len() > MAX_USER_ID_DIGITS || !raw.bytes().all(|b| b.is_ascii_digit())
     {
         return None;
     }
-    raw.parse::<u64>()
-        .ok()
-        .filter(|value| *value != 0)
-        .map(|value| value.to_string())
+    raw.parse::<u64>().ok().filter(|value| *value != 0)
+}
+
+impl From<&WebhookMention> for IncomingMentionTarget {
+    fn from(target: &WebhookMention) -> Self {
+        Self {
+            user_id: target.user_id.trim().to_owned(),
+            nickname: target.nickname.trim().to_owned(),
+            at: target.at.clone(),
+            len: target.len,
+        }
+    }
 }
 
 pub fn normalized_targets(targets: &[IncomingMentionTarget]) -> Vec<IncomingMentionTarget> {
+    normalize(targets.iter().map(|t| {
+        (
+            t.user_id.as_str(),
+            t.nickname.as_str(),
+            t.at.as_slice(),
+            t.len,
+        )
+    }))
+}
+
+pub(crate) fn normalized_webhook(targets: &[WebhookMention]) -> Vec<IncomingMentionTarget> {
+    normalize(targets.iter().map(|t| {
+        (
+            t.user_id.as_str(),
+            t.nickname.as_str(),
+            t.at.as_slice(),
+            t.len,
+        )
+    }))
+}
+
+fn normalize<'a>(
+    targets: impl ExactSizeIterator<Item = (&'a str, &'a str, &'a [i64], i64)>,
+) -> Vec<IncomingMentionTarget> {
     let mut seen = HashSet::with_capacity(targets.len().min(MAX_MENTION_TARGETS));
     targets
-        .iter()
-        .filter_map(|target| {
-            let user_id = canonical_user_id(&target.user_id)?;
-            seen.insert(user_id.clone()).then(|| IncomingMentionTarget {
-                user_id,
-                nickname: target.nickname.trim().to_owned(),
-                at: target.at.clone(),
-                len: target.len,
+        .filter_map(|(user_id, nickname, at, len)| {
+            let user_id = canonical_user_id(user_id)?;
+            seen.insert(user_id).then(|| IncomingMentionTarget {
+                user_id: user_id.to_string(),
+                nickname: nickname.trim().to_owned(),
+                at: at.to_vec(),
+                len,
             })
         })
         .take(MAX_MENTION_TARGETS)

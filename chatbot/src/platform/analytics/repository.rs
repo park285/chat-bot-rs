@@ -12,7 +12,7 @@ use super::aggregate::{AggregateError, Aggregation, Row};
 use super::observation::Observation;
 use super::pricing::{OPENAI_PRICES, TokenPrice};
 use super::snapshot::{Aggregate, Snapshot, Window};
-use crate::storage::statedb::{StateDb, Tx, duration_ms, unix_ms};
+use crate::platform::sqlite::{StateDb, Tx, duration_ms, unix_ms};
 
 const RECORD_SQL: &str = include_str!("queries/record.sql");
 const READ_SQL: &str = include_str!("queries/read.sql");

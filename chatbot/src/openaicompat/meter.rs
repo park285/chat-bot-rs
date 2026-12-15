@@ -6,6 +6,7 @@ use crate::platform::analytics::{Billing, Observation, Outcome, Recorder, Usage}
 pub struct Receipt {
     pub usage: TokenUsage,
     pub usage_reported: bool,
+    pub input_reported: bool,
     pub billing: Billing,
     pub additional_cost_unknown: bool,
     pub model: String,
@@ -31,6 +32,16 @@ impl Receipt {
         CompletionResult {
             usage: self.usage,
             usage_reported: self.usage_reported,
+            usage_fields: crate::ai::UsageFields {
+                original_input: if self.input_reported {
+                    crate::ai::InputAccounting::Included
+                } else {
+                    crate::ai::InputAccounting::Missing {
+                        included: self.usage.input,
+                    }
+                },
+                total_derived: false,
+            },
             billing: self.billing.clone(),
             additional_cost_unknown: self.additional_cost_unknown,
             model: self.model.clone(),
@@ -39,10 +50,10 @@ impl Receipt {
         }
     }
 
-    fn usage(&self) -> Usage {
+    const fn usage(&self) -> Usage {
         let usage = self.usage;
         Usage {
-            reported: self.usage_reported || usage != TokenUsage::default(),
+            reported: self.usage_reported,
             input: usage.input,
             output: usage.output,
             cached_input: usage.cached_input,

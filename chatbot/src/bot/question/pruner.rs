@@ -2,16 +2,17 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use thiserror::Error;
-use tokio::task::{JoinError, JoinHandle};
-use tokio::time::{Instant, MissedTickBehavior, interval_at, timeout_at};
+use tokio::task::JoinError;
+use tokio::time::{Instant, MissedTickBehavior, interval_at};
 use tokio_util::sync::CancellationToken;
 
 use super::prune::Retention;
+use crate::platform::background::Task;
 
 #[derive(Debug)]
 pub struct Pruner {
     cancel: CancellationToken,
-    task: JoinHandle<()>,
+    task: Task,
 }
 
 #[derive(Debug, Error)]
@@ -25,7 +26,7 @@ pub enum StopError {
 impl Pruner {
     pub fn start(retention: Arc<Retention>) -> Self {
         let cancel = CancellationToken::new();
-        let task = tokio::spawn(run(retention, cancel.clone()));
+        let task = Task::start(run(retention, cancel.clone()));
         Self { cancel, task }
     }
 
@@ -33,16 +34,13 @@ impl Pruner {
         self.task.is_finished()
     }
 
-    pub async fn stop(mut self, deadline: Instant) -> Result<(), StopError> {
+    pub async fn stop(&self, deadline: Instant) -> Result<(), StopError> {
         self.cancel.cancel();
-        match timeout_at(deadline, &mut self.task).await {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(error)) => Err(StopError::Failed(error)),
-            Err(_) => {
-                self.task.abort();
-                Err(StopError::Expired)
-            }
-        }
+        self.task
+            .join(deadline)
+            .await
+            .map_err(|_| StopError::Expired)?
+            .map_err(StopError::Failed)
     }
 }
 

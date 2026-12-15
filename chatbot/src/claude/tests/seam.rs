@@ -33,11 +33,7 @@ async fn retryable_status_is_retried_after_retry_after() {
 
 #[tokio::test]
 async fn stalled_attempt_is_hedged_and_canceled() {
-    let stub = Stub::start(vec![
-        Reply::stall("text/event-stream"),
-        Reply::events(message_sse(SEARCHED)),
-    ])
-    .await;
+    let stub = Stub::start(vec![Reply::Hang, Reply::events(message_sse(SEARCHED))]).await;
     let (client, recorded) = recorded(&stub.url, 3, Some(Duration::from_millis(200)));
     let result = client
         .complete(&structured_request(), deadline(), None)
@@ -135,16 +131,16 @@ async fn timed_out_attempts_keep_the_usage_streamed_so_far() {
 }
 
 #[tokio::test]
-async fn missing_headers_time_out_and_are_retried() {
+async fn missing_headers_stop_after_one_unconfirmed_submission() {
     let stub = Stub::start(vec![Reply::Hang, Reply::events(message_sse(SEARCHED))]).await;
     let (client, recorded) = with_policy(&stub.url, impatient(2));
-    let result = client
+    let error = client
         .complete(&structured_request(), deadline(), None)
         .await
-        .expect("complete");
-    assert_eq!(result.text, r#"{"answer":"ok"}"#);
-    assert_eq!(stub.captured().len(), 2);
-    assert_eq!(recorded.outcomes(), [Outcome::Failed, Outcome::Succeeded]);
+        .expect_err("header timeout");
+    assert!(provider_transport(&error).is_some_and(TransportError::is_timeout));
+    assert_eq!(stub.captured().len(), 1);
+    assert_eq!(recorded.outcomes(), [Outcome::Failed]);
 }
 
 #[tokio::test]

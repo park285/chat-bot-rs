@@ -5,9 +5,10 @@ use time::{Date, Month, OffsetDateTime, Time};
 
 use super::types::{
     Candle, CandlePage, Code, Currency, IntegratedHours, KoreanMarketDetail, KrMarketCalendar,
-    KrMarketDay, ListedStock, Market, Price, ProviderCode, SecurityType, Session, StockInfo,
-    StockStatus, UsMarketCalendar, UsMarketDay,
+    KrMarketDay, ListedStock, Market, Price, SecurityType, Session, StockInfo, StockStatus,
+    UsMarketCalendar, UsMarketDay,
 };
+use crate::market::MarketCode;
 use crate::platform::jsonstrict::{self, JsonObject};
 
 pub(super) const REQUIRED_FIELD_EMPTY: &str = "required field is empty";
@@ -85,7 +86,7 @@ fn filled(value: Option<String>) -> Option<String> {
     value.filter(|text| !text.is_empty())
 }
 
-fn code<T: ProviderCode>(value: Option<String>) -> Option<Code<T>> {
+fn code<T: MarketCode>(value: Option<String>) -> Option<Code<T>> {
     filled(value).map(|raw| T::from_code(&raw).map_or(Code::Unrecognized(raw), Code::Known))
 }
 

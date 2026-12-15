@@ -1,12 +1,14 @@
 use std::time::{Duration, SystemTime};
 
-use sqlitedb::rusqlite::params;
+use sqlitedb::rusqlite::{OptionalExtension, params};
+
+use super::super::repository::{expire_claim, replay_cutoff_ms};
 
 use super::super::error::Error;
 use super::super::identity::claim_id;
 use super::super::policy::Normalized;
 use super::super::queries::{
-    CLAIM_ITEMS, COUNT_DUE, HAS_ACTIVE_CLAIM, IGNORE_EXPIRED, IGNORE_RECENT, INSERT_CLAIM,
+    ACTIVE_CLAIM_WINDOW, CLAIM_ITEMS, COUNT_DUE, IGNORE_EXPIRED, IGNORE_RECENT, INSERT_CLAIM,
     SELECT_DUE,
 };
 use super::{Capture, Observation};
@@ -58,9 +60,25 @@ impl ReturnWindow {
                 params![room, sender, self.cutoff_ms, admitted],
             )
             .map_err(Error::sql("ignore recent mention inbox items"))?;
-        let active: bool = tx
-            .query_row(HAS_ACTIVE_CLAIM, params![room, sender], |row| row.get(0))
+        let window = tx
+            .query_row(
+                ACTIVE_CLAIM_WINDOW,
+                params![room, sender, replay_cutoff_ms(tx.now())],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)),
+            )
+            .optional()
             .map_err(Error::sql("read active mention digest claim"))?;
+        let active = match window {
+            None => false,
+            Some((_, false)) => true,
+            Some((id, true)) => match expire_claim(tx, capture.locks, &id)? {
+                None => true,
+                Some(count) => {
+                    observation.failed += count;
+                    false
+                }
+            },
+        };
         let due = if active {
             Vec::new()
         } else {

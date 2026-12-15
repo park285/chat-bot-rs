@@ -136,24 +136,39 @@ async fn pre_handoff_conflict_reissues_with_derived_identity() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn exhausted_reissue_and_coded_conflicts_settle_as_conflict() {
+async fn exhausted_pre_handoff_reissues_remain_distinct_from_unconfirmed_conflicts() {
     let exhausted = FakeTransport::with(
         (0..3).map(|_| Err(conflict(ConflictCode::PreHandoffFailed))),
         [],
     );
     let (result, sender) = send(exhausted).await;
-    assert_eq!(result.expect("settled"), DeliveryOutcome::Conflict);
+    let exhausted = result.expect_err("all three attempts rejected");
+    assert!(matches!(exhausted, DeliveryError::ReissueExhausted(_)));
+    assert_eq!(
+        crate::bot::irisreply::Unconfirmed::from(&exhausted),
+        crate::bot::irisreply::Unconfirmed::Permanent
+    );
     assert_eq!(sender.transport().sent().len(), 3);
-    for code in [
-        ConflictCode::PayloadMismatch,
-        ConflictCode::OutcomeUnknown,
-        ConflictCode::AlreadyExists,
-    ] {
+    for code in [ConflictCode::PayloadMismatch, ConflictCode::AlreadyExists] {
         let (result, sender) = send(FakeTransport::with([Err(conflict(code))], [])).await;
         assert_eq!(result.expect("settled"), DeliveryOutcome::Conflict);
         assert_eq!(sender.transport().sent().len(), 1);
     }
     assert!(!DeliveryOutcome::Conflict.is_confirmed());
+}
+
+#[tokio::test(start_paused = true)]
+async fn unknown_conflict_preserves_ambiguous_delivery_for_review() {
+    let transport = FakeTransport::with([Err(conflict(ConflictCode::OutcomeUnknown))], []);
+    let (result, sender) = send(transport).await;
+    let error = result.expect_err("not a permanent conflict");
+    assert!(matches!(error, DeliveryError::OutcomeUnknown { .. }));
+    assert_eq!(
+        crate::bot::irisreply::Unconfirmed::from(&error),
+        crate::bot::irisreply::Unconfirmed::Unknown
+    );
+    assert!(!error.is_permanent());
+    assert_eq!(sender.transport().sent().len(), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -312,7 +327,7 @@ async fn file_reply_validates_thread_and_settles_conflicts() {
 async fn cancelled_delivery_stops_and_resends_with_the_same_identity() {
     let sender = Sender::new(FakeTransport::with(
         [
-            Err(retryable(Duration::ZERO)),
+            Err(super::not_sent()),
             Ok(accepted("handoff_completed", "req-1")),
         ],
         [],

@@ -1,15 +1,14 @@
 use std::fmt;
 use std::num::ParseIntError;
 
-use super::cli::Invocation;
-use super::flags::{FlagSet, Kind, Spec};
+use super::cli::{Invocation, finish_state};
+use super::flags::{Kind, Spec};
 use super::report;
 use crate::platform::errorchain::Chain;
 use crate::storage::statedb::StateDb;
 use crate::storage::webhook_inbox::resolve_dead;
 
 pub(super) const COMMAND: &str = "resolve-webhook-inbox-dead";
-const STATE_DB_PATH: &str = "STATE_DB_PATH";
 pub(super) const DECISIVE_IDS: usize = 9;
 
 pub(super) const FLAGS: &[Spec] = &[
@@ -65,22 +64,8 @@ pub(super) fn parse_ids(raw: &str) -> Result<Vec<i64>, IdError> {
 }
 
 pub(super) async fn run(args: &[String], invocation: &mut Invocation<'_>) -> u8 {
-    let set = FlagSet {
-        name: COMMAND,
-        specs: FLAGS,
-    };
-    let parsed = match set.parse(args) {
-        Ok(parsed) if parsed.rest.is_empty() => parsed,
-        Ok(_) => {
-            let _ = invocation.stderr.write_all(set.usage().as_bytes());
-            return 2;
-        }
-        Err(rejection) => {
-            let _ = invocation
-                .stderr
-                .write_all(set.report(&rejection).as_bytes());
-            return 2;
-        }
+    let Some(parsed) = invocation.subcommand(COMMAND, FLAGS, args) else {
+        return 2;
     };
     let ids = match parse_ids(parsed.text("ids")) {
         Ok(ids) => ids,
@@ -89,11 +74,7 @@ pub(super) async fn run(args: &[String], invocation: &mut Invocation<'_>) -> u8 
             return 2;
         }
     };
-    let path = invocation
-        .environment
-        .plain()
-        .path(STATE_DB_PATH)
-        .unwrap_or_default();
+    let path = invocation.state_path();
     let db = match StateDb::attach(path).await {
         Ok(db) => db,
         Err(error) => {
@@ -101,40 +82,23 @@ pub(super) async fn run(args: &[String], invocation: &mut Invocation<'_>) -> u8 
             return 1;
         }
     };
-    let outcome = resolve(&db, &ids, parsed.text("operator"), invocation).await;
-    let closed = db.close().await.map_err(|error| Chain(&error).to_string());
-    match join(outcome, closed) {
-        Ok(()) => 0,
+    let outcome = resolve_dead(&db, &ids, parsed.text("operator"))
+        .await
+        .map_err(|error| Chain(&error).to_string());
+    let resolution = match finish_state(db, outcome).await {
+        Ok(resolution) => resolution,
         Err(error) => {
             report::stage_text(invocation.stderr, "resolve webhook inbox dead rows", &error);
-            1
+            return 1;
         }
-    }
-}
-
-async fn resolve(
-    db: &StateDb<sqlitedb::Attached>,
-    ids: &[i64],
-    operator: &str,
-    invocation: &mut Invocation<'_>,
-) -> Result<(), String> {
-    let resolution = resolve_dead(db, ids, operator)
-        .await
-        .map_err(|error| Chain(&error).to_string())?;
+    };
     let line = format!(
         "dead resolution checked: target_rows={}, newly_resolved_rows={}, newly_blocked_rows={}\n",
         resolution.target_rows, resolution.newly_resolved_rows, resolution.newly_blocked_rows
     );
-    invocation
-        .stdout
-        .write_all(line.as_bytes())
-        .map_err(|error| Chain(&error).to_string())
-}
-
-fn join(first: Result<(), String>, second: Result<(), String>) -> Result<(), String> {
-    match (first, second) {
-        (Ok(()), Ok(())) => Ok(()),
-        (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
-        (Err(first), Err(second)) => Err(format!("{first}\n{second}")),
-    }
+    invocation.write_report(
+        "dead resolution committed, write resolution report",
+        line.as_bytes(),
+        0,
+    )
 }

@@ -7,7 +7,6 @@ use std::sync::Arc;
 use tokio::time::{Instant, timeout_at};
 
 use super::delivery::should_mention;
-use super::deliverylatency::{Observer, Tracker};
 use super::engine::{Engine, Generated};
 use super::guarded;
 use super::memory::Memory;
@@ -16,11 +15,12 @@ use super::{Controller, MAX_VISION_IMAGE_BYTES, MAX_VISION_IMAGES, Question, Run
 use crate::ai::{CompletionResult, InputImage, TokenUsage};
 use crate::bot::parse::CommandKind;
 use crate::bot::persona::PersonaId;
-use crate::bot::service::offload::Offload;
 use crate::bot::types::{MessageContext, resolve_stored_model};
 use crate::bot::usage::{Answer, Content, StoredReply, Tokens};
 use crate::platform::digest::log_ref;
 use crate::platform::observability::answermetrics::DeliveryPhase;
+use crate::platform::observability::deliverylatency::{Observer, Tracker};
+use crate::platform::offload::Offload;
 use crate::platform::promptguard::{Enforcement, Source};
 
 pub const IMAGE_DETAIL: &str = "auto";
@@ -121,23 +121,16 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
         let Some(stored) = self.load(context).await else {
             return false;
         };
-        if let Some(notice) = stored
-            .as_ref()
-            .filter(|stored| stored.reply.content.answer().is_none())
-        {
+        if let Some(stored) = stored {
             stage!(debug, context, question.kind, "start");
-            self.deliver(question, notice, None).await;
+            self.resume(question, &stored).await;
             return false;
         }
-        if !self.guarded(question).await {
+        if !self.guarded(question, Source::UserPrompt, false).await {
             return false;
         }
         stage!(debug, context, question.kind, "start");
-        let Some(stored) = stored else {
-            return true;
-        };
-        self.deliver(question, &stored, None).await;
-        false
+        true
     }
 
     async fn load(&self, context: &MessageContext) -> Option<Option<StoredReply>> {
@@ -150,18 +143,23 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
         }
     }
 
-    async fn guarded(&self, question: Question<'_>) -> bool {
+    pub(super) async fn guarded(
+        &self,
+        question: Question<'_>,
+        source: Source,
+        resuming: bool,
+    ) -> bool {
         let checked = self
             .parts
             .guard
-            .check(
-                question.prompt.to_owned(),
-                Source::UserPrompt,
-                Enforcement::Interactive,
-            )
+            .check(question.prompt.to_owned(), source, Enforcement::Interactive)
             .await;
         match checked {
             Ok(_) => true,
+            Err(crate::platform::promptguard::CheckError::GuardUnavailable) if resuming => {
+                self.runtime.report_usage_failure(question.context).await;
+                false
+            }
             Err(error) => {
                 self.runtime.guard_failure(question.context, &error).await;
                 false
@@ -220,7 +218,7 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
             Ok(output) => output,
             Err(error) => return self.handle_output_error(inquiry, &error).await,
         };
-        let staging = self.staging(inquiry.question.context, output, &generated.answer);
+        let staging = self.staging(inquiry.question, output, &generated.answer);
         let context = inquiry.question.context;
         let started = Instant::now();
         let staged = self.runtime.stage_reply(context, staging).await;
@@ -299,10 +297,11 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
 
     fn staging(
         &self,
-        context: &MessageContext,
+        question: Question<'_>,
         output: Output,
         completion: &CompletionResult,
     ) -> Staging {
+        let context = question.context;
         let model =
             resolve_stored_model([self.settings.chat_model.as_str(), completion.model.as_str()])
                 .unwrap_or_default();
@@ -319,6 +318,7 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
                 active_session_id: context.active_session_id.clone(),
                 session_thread_id: context.session_thread_key().unwrap_or_default().to_owned(),
                 persona: persona.to_owned(),
+                image_prompt: question.kind == CommandKind::AskImage,
             })),
         }
     }

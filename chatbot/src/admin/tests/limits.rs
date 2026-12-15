@@ -128,6 +128,7 @@ async fn audit_pages_are_capped() {
 fn chat_session_render_is_capped() {
     let content = "a".repeat(16 << 10);
     let session = Session {
+        revision: crate::session::SessionRevision::default(),
         summary: String::new(),
         turns: (0..2_000)
             .map(|_| turn("assistant", &content, "2026-03-13T01:00:00Z"))

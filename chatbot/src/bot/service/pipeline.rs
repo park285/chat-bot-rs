@@ -1,9 +1,10 @@
 use iris_client::webhook::MESSAGE_TYPE_PHOTO;
 
+use super::userlock::user_lock_key;
 use crate::bot::answer::{self, Question, Staging};
 use crate::bot::parse::Command;
-use crate::bot::types::{IncomingMessage, MessageContext};
-use crate::bot::usage::Content;
+use crate::bot::types::{IncomingMessage, LockScope, MessageContext};
+use crate::bot::usage::{Content, StoredReply};
 use crate::inbox::{Job, Outcome, Processing};
 use crate::platform::digest::log_ref;
 use crate::platform::observability::Event;
@@ -17,6 +18,17 @@ use super::ports::Ports;
 use super::referenced::{Reference, ReferencedReply};
 use super::routing::{Feed, Routed, observe_feed, route_job};
 use super::scope::Attribution;
+
+fn restore_failure(error: &crate::bot::sessioncmd::Error) -> Outcome {
+    tracing::warn!(
+        error = error as &(dyn std::error::Error + 'static),
+        "restore_reply_target_failed"
+    );
+    match error {
+        crate::bot::sessioncmd::Error::ScopeMismatch => Outcome::Unknown,
+        _ => Outcome::Failed,
+    }
+}
 
 struct Incoming<'a> {
     message: &'a IncomingMessage,
@@ -146,6 +158,7 @@ impl<P: Ports> Service<P> {
             return;
         }
         let mut meta = MessageContext::from_incoming(&message);
+        meta.inbox_claim = processing.claim();
         let shape = command_shape(Command::parse(&message.text).as_ref());
         let long_text = LongText {
             replies: &self.handle.replies,
@@ -245,7 +258,7 @@ impl<P: Ports> Service<P> {
             .preferences
             .load(&mut meta, shape.thread_preference, shape.question)
             .await;
-        if incoming.asks_question() && self.resumed_preparation(&incoming, &meta).await {
+        if incoming.asks_question() && self.resumed_reply(&incoming, &meta).await {
             log_incoming(&incoming, &meta);
             return;
         }
@@ -339,29 +352,85 @@ impl<P: Ports> Service<P> {
             .await
     }
 
-    async fn resumed_preparation(&self, incoming: &Incoming<'_>, meta: &MessageContext) -> bool {
-        if meta.user_id.trim().is_empty() {
-            return false;
-        }
+    async fn resumed_reply(&self, incoming: &Incoming<'_>, meta: &MessageContext) -> bool {
         let Some(kind) = incoming.question_kind() else {
             return false;
         };
-        match self.handle.questions.load_preparation_notice(meta).await {
-            Ok(None) => false,
-            Ok(Some(stored)) => {
-                let question = Question {
-                    context: meta,
-                    prompt: &incoming.question,
-                    kind,
-                };
-                self.controllers.answer.resume(question, &stored).await;
-                true
+        let Some(key) = user_lock_key(meta, LockScope::Ask) else {
+            return false;
+        };
+        match self.handle.questions.has_reply(meta).await {
+            Ok(false) => return false,
+            Ok(true) => {}
+            Err(error) => {
+                self.handle.replies.question_error(meta, &error).await;
+                return true;
+            }
+        }
+        let Ok(Some(_lock)) = self.handle.locker.acquire(&key, std::time::Duration::ZERO) else {
+            Attribution::report(Outcome::Failed);
+            return true;
+        };
+        let stored = match self.handle.questions.load_reply(meta).await {
+            Ok(Some(stored)) => stored,
+            Ok(None) => {
+                Attribution::report(Outcome::Unknown);
+                return true;
             }
             Err(error) => {
                 self.handle.replies.question_error(meta, &error).await;
-                true
+                return true;
             }
+        };
+        let restored = match self.reply_context(meta, &stored).await {
+            Ok(restored) => restored,
+            Err(outcome) => {
+                Attribution::report(outcome);
+                return true;
+            }
+        };
+        let question = Question {
+            context: &restored,
+            prompt: &incoming.question,
+            kind,
+        };
+        self.controllers
+            .generation
+            .answer
+            .resume(question, &stored)
+            .await;
+        true
+    }
+
+    async fn reply_context(
+        &self,
+        meta: &MessageContext,
+        stored: &StoredReply,
+    ) -> Result<MessageContext, Outcome> {
+        let reply = &stored.reply;
+        if reply.room_id != meta.room_id
+            || reply.user_id != meta.user_id
+            || reply.canonical_message_id != meta.canonical_message_id
+        {
+            return Err(Outcome::Unknown);
         }
+        let mut restored = meta.clone();
+        if !stored.state.is_terminal()
+            && let Some(answer) = reply.content.answer()
+        {
+            if answer.session_thread_id != meta.session_thread_key().unwrap_or_default() {
+                return Err(Outcome::Unknown);
+            }
+            self.handle
+                .sessions
+                .restore_reply_session(&mut restored, &answer.active_session_id)
+                .await
+                .map_err(|error| restore_failure(&error))?;
+        }
+        restored.thread_replies = Some(!reply.thread_id.is_empty());
+        restored.thread_id.clone_from(&reply.thread_id);
+        restored.thread_scope = reply.thread_scope;
+        Ok(restored)
     }
 
     async fn unavailable_thread_reference(
@@ -416,7 +485,13 @@ impl<P: Ports> Service<P> {
             content: Content::Notice,
         };
         match answer::Runtime::stage_reply(handle, meta, staging).await {
-            Ok(stored) => self.controllers.answer.resume(question, &stored).await,
+            Ok(stored) => {
+                self.controllers
+                    .generation
+                    .answer
+                    .resume(question, &stored)
+                    .await;
+            }
             Err(error) => handle.replies.question_error(meta, &error).await,
         }
     }

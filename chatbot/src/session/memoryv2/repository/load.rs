@@ -216,3 +216,38 @@ pub(super) fn load_recent_meta(
         meta => Ok(meta.unwrap_or_default()),
     }
 }
+
+pub(super) fn budget_metadata(
+    connection: &Connection,
+    sid: &str,
+) -> Result<(RecentMeta, i64), ContextError> {
+    let (recent, state) = connection
+        .query_row(
+            super::queries::READ_BUDGET_METADATA,
+            params![sid, unix_ms(SystemTime::now())],
+            |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                ))
+            },
+        )
+        .map_err(|source| ContextError::sql(&source))?;
+    let Some(recent) = recent else {
+        return if state.is_some() {
+            Err(ContextError::Unsupported)
+        } else {
+            Ok((RecentMeta::default(), 0))
+        };
+    };
+    let recent = decode_part::<RecentMeta>(Some(&recent))?;
+    if !valid_recent_counters(&recent) {
+        return Err(ContextError::Unsupported);
+    }
+    let revision = state
+        .as_deref()
+        .map(|body| decode_part::<StateMeta>(Some(body)))
+        .transpose()?
+        .map_or(0, |meta| meta.summary_version);
+    Ok((recent, revision))
+}

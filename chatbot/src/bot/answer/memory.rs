@@ -1,29 +1,29 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use sqlitedb::{Priority, WriteOptions};
 use tokio::time::Instant;
 
-use crate::session::{
-    Exchange, MetadataRepo, PreGeneration, Session, SessionError, Store, StoreError,
-    TurnApplication, TurnCountApplyResult,
-};
+use crate::session::{Exchange, PreGeneration, Session, SessionError, Store, StoreError};
+
+use crate::storage::webhook_inbox::EffectClaim;
 
 pub trait Memory: Send + Sync + 'static {
     fn load(&self, session_id: &str) -> impl Future<Output = Result<Session, StoreError>> + Send;
 
-    fn append(
+    fn apply_turn(
         &self,
         exchange: &Exchange<'_>,
         deadline: Instant,
-    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+    ) -> impl Future<Output = Result<(), SessionError>> + Send;
 
-    fn remove_applied(
+    fn apply_claimed_turn(
         &self,
-        session_id: &str,
-        idempotency_key: &str,
-        deadline: Instant,
-    ) -> impl Future<Output = Result<(), StoreError>> + Send;
+        _exchange: &Exchange<'_>,
+        _deadline: Instant,
+        _claim: Arc<EffectClaim>,
+    ) -> impl Future<Output = Result<(), SessionError>> + Send {
+        std::future::ready(Err(SessionError::PublicationBlocked))
+    }
 
     fn compact(
         &self,
@@ -31,61 +31,43 @@ pub trait Memory: Send + Sync + 'static {
     ) -> impl Future<Output = Result<bool, StoreError>> + Send;
 
     fn admission_limit(&self, model: &str) -> i64;
-
-    fn count_turn(
-        &self,
-        application: TurnApplication<'_>,
-        deadline: Instant,
-    ) -> impl Future<Output = Result<TurnCountApplyResult, SessionError>> + Send;
 }
 
-pub struct SessionMemory {
-    pub store: Store,
-    pub metadata: Arc<MetadataRepo>,
-}
-
-impl Memory for SessionMemory {
+impl Memory for Store {
     async fn load(&self, session_id: &str) -> Result<Session, StoreError> {
-        self.store.load(session_id).await
+        self.load(session_id).await
     }
 
-    async fn append(&self, exchange: &Exchange<'_>, deadline: Instant) -> Result<(), StoreError> {
-        self.store
-            .append_turn_pair_idempotent(exchange, Some(deadline))
-            .await
-    }
-
-    async fn remove_applied(
+    async fn apply_turn(
         &self,
-        session_id: &str,
-        idempotency_key: &str,
+        exchange: &Exchange<'_>,
         deadline: Instant,
-    ) -> Result<(), StoreError> {
-        self.store
-            .remove_applied_exchange(session_id, idempotency_key, Some(deadline))
-            .await
+    ) -> Result<(), SessionError> {
+        self.commit_turn(exchange, deadline, |_, _| Ok(())).await
+    }
+
+    async fn apply_claimed_turn(
+        &self,
+        exchange: &Exchange<'_>,
+        deadline: Instant,
+        claim: Arc<EffectClaim>,
+    ) -> Result<(), SessionError> {
+        self.commit_turn(exchange, deadline, move |tx, id| {
+            claim
+                .current_id(tx, id, tx.now_ms())
+                .map_err(|error| SessionError::sql(&error))?
+                .map(drop)
+                .ok_or(SessionError::PublicationBlocked)
+        })
+        .await
     }
 
     async fn compact(&self, request: PreGeneration<'_>) -> Result<bool, StoreError> {
-        self.store.compact_before_generation(request).await
+        self.compact_before_generation(request).await
     }
 
     fn admission_limit(&self, model: &str) -> i64 {
-        self.store.input_admission_limit(model)
-    }
-
-    async fn count_turn(
-        &self,
-        application: TurnApplication<'_>,
-        deadline: Instant,
-    ) -> Result<TurnCountApplyResult, SessionError> {
-        let options = WriteOptions {
-            priority: Priority::High,
-            deadline: Some(deadline),
-        };
-        self.metadata
-            .increment_turn_count_once(application, options)
-            .await
+        self.input_admission_limit(model)
     }
 }
 
@@ -94,21 +76,21 @@ impl<M: Memory> Memory for Arc<M> {
         M::load(self, session_id)
     }
 
-    fn append(
+    fn apply_turn(
         &self,
         exchange: &Exchange<'_>,
         deadline: Instant,
-    ) -> impl Future<Output = Result<(), StoreError>> + Send {
-        M::append(self, exchange, deadline)
+    ) -> impl Future<Output = Result<(), SessionError>> + Send {
+        M::apply_turn(self, exchange, deadline)
     }
 
-    fn remove_applied(
+    fn apply_claimed_turn(
         &self,
-        session_id: &str,
-        idempotency_key: &str,
+        exchange: &Exchange<'_>,
         deadline: Instant,
-    ) -> impl Future<Output = Result<(), StoreError>> + Send {
-        M::remove_applied(self, session_id, idempotency_key, deadline)
+        claim: Arc<EffectClaim>,
+    ) -> impl Future<Output = Result<(), SessionError>> + Send {
+        M::apply_claimed_turn(self, exchange, deadline, claim)
     }
 
     fn compact(
@@ -120,13 +102,5 @@ impl<M: Memory> Memory for Arc<M> {
 
     fn admission_limit(&self, model: &str) -> i64 {
         M::admission_limit(self, model)
-    }
-
-    fn count_turn(
-        &self,
-        application: TurnApplication<'_>,
-        deadline: Instant,
-    ) -> impl Future<Output = Result<TurnCountApplyResult, SessionError>> + Send {
-        M::count_turn(self, application, deadline)
     }
 }

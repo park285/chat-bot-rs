@@ -9,7 +9,7 @@ use crate::platform::digest::log_ref;
 use crate::platform::observability::Event;
 
 use super::preferences::StatusBoard;
-use crate::bot::service::scope::ReplyAttempt;
+use crate::bot::service::scope::ReplyGuard;
 
 const CARD_MIME_TYPE: &str = "image/png";
 
@@ -58,31 +58,28 @@ pub struct QuestionHelp<'a, T, G> {
 impl<T: ReplyTransport, G: CardGate> QuestionHelp<'_, T, G> {
     pub async fn ask_usage(self, meta: &mut MessageContext, text_only: bool) -> Outcome {
         self.replies.metrics().count(Event::BotAskAccepted);
-        match &self.cards {
+        let cards = match &self.cards {
             Some(cards) if !text_only && self.allow_cards(cards.gate, meta).await => {
-                self.with_cards(meta, cards.cards).await
+                Some(cards.cards)
             }
-            _ => self.plaintext(meta).await,
-        }
-    }
-
-    async fn plaintext(&self, meta: &mut MessageContext) -> Outcome {
-        let text = self.board.render(meta, true).await;
-        let sent = self.send_text(meta, &text, "plaintext").await;
-        self.outcome(
+            _ => None,
+        };
+        let text = self.board.render(meta, cards.is_none()).await;
+        let phase = if cards.is_some() {
+            "status"
+        } else {
+            "plaintext"
+        };
+        let sent = self.send_text(meta, &text, phase).await;
+        let metric = cards.is_none().then_some(ReplyMetric::UsageReply);
+        let outcome = self.outcome(
             sent,
             meta,
-            usage_policy(Some(ReplyMetric::UsageReply), "send_usage_message_failed"),
-        )
-    }
-
-    async fn with_cards(&self, meta: &mut MessageContext, cards: &[Card]) -> Outcome {
-        let text = self.board.render(meta, false).await;
-        let sent = self.send_text(meta, &text, "status").await;
-        let outcome = self.outcome(sent, meta, usage_policy(None, "send_usage_message_failed"));
-        if outcome != Outcome::Success {
+            usage_policy(metric, "send_usage_message_failed"),
+        );
+        let Some(cards) = cards.filter(|_| outcome == Outcome::Success) else {
             return outcome;
-        }
+        };
         let sent = self.send_cards(meta, cards).await;
         self.outcome(
             sent,
@@ -136,7 +133,7 @@ impl<T: ReplyTransport, G: CardGate> QuestionHelp<'_, T, G> {
             client_request_id: help_client_request_id(meta, part),
             ..reply_command(meta, text)
         };
-        self.replies.send_command(&command).await
+        self.replies.send_command(meta.handoff(&command)).await
     }
 
     async fn send_cards(&self, meta: &MessageContext, cards: &[Card]) -> Result<(), ReplyError> {
@@ -147,11 +144,11 @@ impl<T: ReplyTransport, G: CardGate> QuestionHelp<'_, T, G> {
                 ..image_reply_command(meta, card.data.into(), CARD_MIME_TYPE.to_owned())
             })
             .collect();
-        let attempt = ReplyAttempt::start();
+        let attempt = ReplyGuard::pending(Some(meta));
         let result = self
             .replies
             .sender()
-            .send_images(&commands, None)
+            .send_images(attempt.handoff(&commands), None)
             .await
             .map_err(ReplyError::Delivery);
         attempt.finish(

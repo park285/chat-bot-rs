@@ -30,6 +30,7 @@ cat "$run/step-1/inbox.txt" "$run/preferences.txt" "$run/exit-codes.txt" "$run/c
 - [텍스트 질문과 답변](answer.md): 질문에 답하고, 같은 대화의 후속 질문에는 해당 세션의 문맥을 반영한다.
 - [이미지·파일 질문](image-question.md): 첨부 사진이나 답장으로 지정한 사진의 내용을 묻는다.
 - [그림 생성과 이어 그리기](draw.md): 새 이미지를 만들거나 첨부·답장·직전 이미지의 수정을 요청한다.
+- [팩콘 조회와 이미지 전송](emoticon.md)에서는 등록된 키를 찾고 같은 요청의 이미지와 전송 ID를 유지하는 방법을 확인합니다.
 - [개인 답장 위치와 페르소나](preferences.md): 사용자별로 답장 위치와 질문에 적용할 말투를 저장한다.
 - [대화 세션 관리](sessions.md): 세션 목록에서 이전 대화를 선택하거나 새 대화를 만들고 고정·해제·삭제할 수 있다.
 - [내 계정과 방 식별자](identity.md): 일대일 일반 채팅에서 자신의 사용자 ID 또는 현재 방 ID를 확인한다.
@@ -44,6 +45,6 @@ cat "$run/step-1/inbox.txt" "$run/preferences.txt" "$run/exit-codes.txt" "$run/c
 
 ## 모델과 검증 경계
 
-이 저장소의 형식 모델은 [WebhookInbox](../../verification/tla/WebhookInbox/COVERAGE.md), [WebhookInboxRecovery](../../verification/tla/WebhookInboxRecovery/COVERAGE.md), [DrawQuota](../../verification/tla/DrawQuota/COVERAGE.md) 세 가지다. 같은 파티션의 수락·복구·할당량 정산 불변식을 검사하며 모든 명령이나 카카오 전달을 증명하지는 않는다.
+형식 모델은 네 가지입니다. [WebhookInbox](../../verification/tla/WebhookInbox/COVERAGE.md)는 파티션 내 수락과 순서, [WebhookInboxRecovery](../../verification/tla/WebhookInboxRecovery/COVERAGE.md)는 임대 만료와 증거별 복구를 다룹니다. [DrawQuota](../../verification/tla/DrawQuota/COVERAGE.md)는 그림 할당량과 공급자 시작·정산을, [EmoticonReceipt](../../verification/tla/EmoticonReceipt/COVERAGE.md)는 같은 팩콘 요청의 선택과 전송 영수증을 다룹니다. 각 모형은 명시된 상태 범위 안에서 검사합니다.
 
 Iris 대역이 확인하는 것은 `/reply`에 도착한 내용과 합성 `handoff_completed` 응답이다. 수신 측 카카오 표시나 실제 Iris의 서명 재검증·멱등성·전달 성공을 뜻하지 않는다. 빈 이력·통계, 한강 고정 측정값, 멘션 최근 창 1ms, 비활성 Toss도 드라이버 조건이다. 공개 서비스의 실제 데이터, 유료 모델 품질, DB 장애, 보존 기간 경과는 이 실행으로 판단하지 않는다.

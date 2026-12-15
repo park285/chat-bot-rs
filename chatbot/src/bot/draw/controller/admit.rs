@@ -1,5 +1,7 @@
+use std::mem::DropGuard;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::oneshot;
 
 use thiserror::Error;
 use tokio::time::{Instant, timeout};
@@ -13,7 +15,7 @@ use super::{Controller, DEPENDENCY_TIMEOUT, FAILED, Notice, REFRESH_KEY, Runtime
 use crate::bot::draw::state::{ImageState, StateError, check_image_size, has_reusable_scope};
 use crate::bot::media::ImageSource;
 use crate::bot::profile::log_ref;
-use crate::bot::quota::{self, DrawOperation, DrawRequest, DrawState};
+use crate::bot::quota::{self, DrawOperation, DrawOutcome, DrawRequest, DrawState, Enforcer};
 use crate::bot::types::{ImageDownloadResult, LockScope, MessageContext};
 use crate::inbox::{Outcome, Processing};
 use crate::platform::observability::Event;
@@ -39,20 +41,49 @@ struct Snapshot {
     state: Option<ImageState>,
 }
 
-#[must_use]
-enum Reservation {
-    Acquired(DrawOperation),
-    Complete,
-    OutcomeUnknown,
+type ReserveResult = Result<DrawOperation, quota::Error>;
+
+fn reserve_owned<G: Send + 'static>(
+    processing: &Processing,
+    quota: Arc<Enforcer>,
+    request: DrawRequest,
+    lock: G,
+) -> impl Future<Output = Option<(G, ReserveResult)>> + Send + use<G> {
+    let deadline = Some(Instant::now() + DEPENDENCY_TIMEOUT);
+    let (deliver, receive) = oneshot::channel();
+    let (finish, child) = oneshot::channel();
+    processing.defer(child);
+    tokio::spawn(async move {
+        let reservation = quota.reserve_draw(request, deadline).await;
+        let (cancel, aborted) = oneshot::channel();
+        let handoff = DropGuard::new((lock, reservation), move |owned| {
+            drop(cancel.send(owned));
+        });
+        drop(deliver.send(handoff));
+        let outcome = match aborted.await {
+            Ok((_guard, Ok(operation))) if operation.new => {
+                release_unclaimed(&quota, &operation).await
+            }
+            Ok((_, Err(quota::Error::CommitUnknown(_)))) => Outcome::Unknown,
+            _ => Outcome::Success,
+        };
+        finish.send(outcome).ok();
+    });
+    async move { receive.await.ok().map(DropGuard::dismiss) }
 }
 
-const fn duplicate_reservation(operation: &DrawOperation) -> Reservation {
-    match operation.state {
-        DrawState::Reserved | DrawState::ProviderStarted | DrawState::Unknown => {
-            Reservation::OutcomeUnknown
-        }
-        DrawState::HandoffCompleted | DrawState::Failed | DrawState::Released => {
-            Reservation::Complete
+async fn release_unclaimed(quota: &Enforcer, operation: &DrawOperation) -> Outcome {
+    match quota
+        .finish_draw(operation, DrawOutcome::Released, None)
+        .await
+    {
+        Ok(()) => Outcome::Success,
+        Err(error) => {
+            tracing::error!(
+                error = &error as &(dyn std::error::Error + 'static),
+                "draw_reservation_release_failed"
+            );
+            Outcome::Unknown
         }
     }
 }
@@ -79,13 +110,8 @@ impl<R: Runtime> Controller<R> {
         let Some((context, request)) = self.prepare(context, prompt, base).await else {
             return;
         };
-        let operation = match self.reserve(&context).await {
-            Reservation::Acquired(operation) => operation,
-            Reservation::Complete => return,
-            Reservation::OutcomeUnknown => {
-                processing.report(Outcome::Unknown);
-                return;
-            }
+        let Some((lock, operation)) = self.reserve(processing, &context, lock).await else {
+            return;
         };
         let admitted = Admitted {
             prompt: prompt.trim().to_owned(),
@@ -347,24 +373,34 @@ impl<R: Runtime> Controller<R> {
         }
     }
 
-    async fn reserve(&self, context: &MessageContext) -> Reservation {
+    async fn reserve(
+        &self,
+        processing: &Processing,
+        context: &MessageContext,
+        lock: R::Guard,
+    ) -> Option<(R::Guard, DrawOperation)> {
         let settings = &self.settings;
         let exempt = settings.exempt_rooms.contains(context.room_id.trim())
             || settings.exempt_users.contains(context.user_id.trim());
         let request = DrawRequest::new(context, exempt, settings.quota_lease);
-        let deadline = Some(Instant::now() + DEPENDENCY_TIMEOUT);
-        match self.parts.quota.reserve_draw(request, deadline).await {
-            Ok(operation) if operation.new => Reservation::Acquired(operation),
-            Ok(operation) => duplicate_reservation(&operation),
+        let (lock, result) =
+            reserve_owned(processing, Arc::clone(&self.parts.quota), request, lock).await?;
+        match result {
+            Ok(operation) if operation.new => return Some((lock, operation)),
+            Ok(DrawOperation {
+                state: DrawState::Reserved | DrawState::ProviderStarted | DrawState::Unknown,
+                ..
+            })
+            | Err(quota::Error::ClaimLost) => processing.report(Outcome::Unknown),
+            Ok(_) => {}
             Err(error) => {
-                self.quota_failed(context, &error).await;
                 if matches!(error, quota::Error::CommitUnknown(_)) {
-                    Reservation::OutcomeUnknown
-                } else {
-                    Reservation::Complete
+                    processing.report(Outcome::Unknown);
                 }
+                self.quota_failed(context, &error).await;
             }
         }
+        None
     }
 
     async fn quota_failed(&self, context: &MessageContext, error: &quota::Error) {
@@ -424,4 +460,53 @@ fn checked_input<E>(image: ImageDownloadResult) -> Result<ImageDownloadResult, I
     }
     check_image_size(image.data.len())?;
     Ok(image)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reserve_owned;
+    use crate::bot::draw::controller::tests::{Harness, context};
+    use crate::bot::quota::DrawRequest;
+    use crate::inbox::{Outcome, Processing};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    async fn wait_for_charge(harness: &Harness) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while harness.used().await == 0 {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "reservation not committed"
+            );
+            tokio::task::yield_now().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn dropping_the_reservation_receiver_refunds_only_its_own_charge() {
+        let harness = Harness::new(vec![]).await;
+        let request = DrawRequest::new(&context(), false, Duration::from_secs(300));
+        let processing = Processing::default();
+        let handoff = reserve_owned(&processing, Arc::clone(&harness.quota), request.clone(), ());
+        wait_for_charge(&harness).await;
+        drop(handoff);
+        assert_eq!(processing.settled().await, Outcome::Success);
+        assert_eq!(harness.used().await, 0);
+        harness
+            .quota
+            .reserve_draw(request.clone(), None)
+            .await
+            .expect("newer reservation");
+        let duplicate = Processing::default();
+        drop(reserve_owned(
+            &duplicate,
+            Arc::clone(&harness.quota),
+            request,
+            (),
+        ));
+        assert_eq!(duplicate.settled().await, Outcome::Success);
+        assert_eq!(harness.used().await, 1);
+        assert_eq!(harness.server.seen(), 0);
+        harness.close().await;
+    }
 }

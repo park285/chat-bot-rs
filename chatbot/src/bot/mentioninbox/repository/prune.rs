@@ -2,13 +2,14 @@ use std::time::{Duration, SystemTime};
 
 use sqlitedb::rusqlite::params;
 
+use super::super::delivery::ClaimLocks;
 use super::super::error::{Error, Invalid};
 use super::super::queries::{
-    COUNT_PENDING, DELETE_DELIVERED_CLAIMS, DELETE_TERMINAL_ITEMS, EXPIRE_PENDING,
+    COUNT_PENDING, DELETE_DELIVERED_CLAIMS, DELETE_TERMINAL_ITEMS, EXPIRE_PENDING, EXPIRED_CLAIMS,
 };
 use super::super::{PruneResult, Resolution};
-use super::StateRepository;
-use crate::storage::statedb::unix_ms;
+use super::{StateRepository, expire_claim, replay_cutoff_ms};
+use crate::storage::statedb::{Tx, unix_ms};
 
 const BATCH_PAUSE: Duration = Duration::from_millis(50);
 pub(in super::super) const MAX_BATCHES_PER_PASS: usize = 256;
@@ -90,6 +91,7 @@ impl StateRepository {
         if batch_size == 0 {
             return Err(Error::Invalid(Invalid::ZeroBatchSize));
         }
+        self.expire_claims(batch_size.min(64)).await?;
         let before_ms = unix_ms(before);
         let mut result = PruneResult {
             expired_pending: self
@@ -110,6 +112,26 @@ impl StateRepository {
         result.pending = self.count_pending().await?;
         self.metrics.set_mention_digest_pending(result.pending);
         Ok(result)
+    }
+
+    async fn expire_claims(&self, batch_size: usize) -> Result<(), Error> {
+        let mut after = (i64::MIN, String::new());
+        for batch in 0..MAX_BATCHES_PER_PASS {
+            if batch > 0 {
+                tokio::time::sleep(BATCH_PAUSE).await;
+            }
+            let locks = self.locks.clone();
+            let (resolved, next) = self
+                .write(move |tx| expire_batch(tx, &locks, &after, batch_size))
+                .await?;
+            if resolved > 0 {
+                self.metrics
+                    .observe_mention_inbox_resolve(Resolution::PermanentFailure, resolved);
+            }
+            let Some(next) = next else { break };
+            after = next;
+        }
+        Ok(())
     }
 
     async fn drain(&self, sweep: Sweep, before_ms: i64, batch_size: usize) -> Result<usize, Error> {
@@ -159,4 +181,33 @@ impl StateRepository {
             })
             .await
     }
+}
+
+type ClaimPosition = (i64, String);
+type ExpirationPage = (usize, Option<ClaimPosition>);
+
+fn expire_batch(
+    tx: &Tx<'_>,
+    locks: &ClaimLocks,
+    after: &ClaimPosition,
+    batch_size: usize,
+) -> Result<ExpirationPage, Error> {
+    let cutoff = replay_cutoff_ms(tx.now());
+    let limit = i64::try_from(batch_size).unwrap_or(i64::MAX);
+    let action = "select expired mention digest claims";
+    let rows = tx
+        .prepare_cached(EXPIRED_CLAIMS)
+        .map_err(Error::sql(action))?
+        .query_map(params![cutoff, after.0, after.1, limit], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(Error::sql(action))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Error::sql(action))?;
+    let mut resolved = 0;
+    for (_, id) in &rows {
+        resolved += expire_claim(tx, locks, id)?.unwrap_or_default();
+    }
+    let next = rows.last().filter(|_| rows.len() == batch_size).cloned();
+    Ok((resolved, next))
 }

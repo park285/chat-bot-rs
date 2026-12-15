@@ -10,7 +10,7 @@ struct Entry {
 
 type Entries = Arc<Mutex<HashMap<String, Entry>>>;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ClaimLocks {
     entries: Entries,
 }
@@ -44,6 +44,14 @@ impl ClaimLocks {
             _held: lock.lock_owned().await,
             _ticket: ticket,
         }
+    }
+
+    pub(in crate::bot::mentioninbox) fn try_lock(&self, claim_id: &str) -> Option<ClaimGuard> {
+        let (lock, ticket) = self.register(claim_id);
+        Some(ClaimGuard {
+            _held: lock.try_lock_owned().ok()?,
+            _ticket: ticket,
+        })
     }
 
     fn register(&self, claim_id: &str) -> (Arc<AsyncMutex<()>>, Ticket) {

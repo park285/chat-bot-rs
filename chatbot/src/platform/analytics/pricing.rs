@@ -5,7 +5,7 @@ use std::time::SystemTime;
 use time::{Date, Month};
 
 use super::observation::{Observation, Provider};
-use crate::storage::statedb::from_unix_ms;
+use crate::platform::sqlite::from_unix_ms;
 
 const UNPRICED: &str = "unpriced";
 const UNPRICED_TIER: &str = "unpriced-tier";

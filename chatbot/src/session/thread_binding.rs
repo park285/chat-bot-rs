@@ -1,6 +1,6 @@
 use std::time::SystemTime;
 
-use sqlitedb::rusqlite::{OptionalExtension, params};
+use sqlitedb::rusqlite::{Connection, OptionalExtension, params};
 use tokio::time::Instant;
 
 use super::error::SessionError;
@@ -94,24 +94,17 @@ impl MetadataRepo {
             return Err(SessionError::MetadataNotFound);
         }
         let now = unix_ms(SystemTime::now());
-        let row = self
-            .db
+        self.db
             .read(move |connection| {
                 let [room_id, user_id, thread_id] = key;
-                connection
-                    .query_row(
-                        RESOLVE_THREAD,
-                        params![room_id, user_id, thread_id, now],
-                        |row| Ok((metadata_row(row)?, row.get::<_, String>(10)?)),
-                    )
-                    .optional()
-                    .map_err(|source| SessionError::sql(&source))
+                resolve_thread(
+                    connection,
+                    SessionOwner::new(&room_id, &user_id),
+                    &thread_id,
+                    now,
+                )
             })
-            .await?;
-        let (metadata, source) = row.ok_or(SessionError::MetadataNotFound)?;
-        let source =
-            ThreadResolutionSource::parse(&source).ok_or(SessionError::UnknownResolutionSource)?;
-        Ok(ThreadResolution { metadata, source })
+            .await
     }
 
     pub async fn bind_thread(
@@ -125,6 +118,26 @@ impl MetadataRepo {
         })
         .await
     }
+}
+
+pub fn resolve_thread(
+    connection: &Connection,
+    owner: SessionOwner<'_>,
+    thread_id: &str,
+    now: i64,
+) -> Result<ThreadResolution, SessionError> {
+    let (metadata, source) = connection
+        .query_row(
+            RESOLVE_THREAD,
+            params![owner.room_id, owner.user_id, thread_id, now],
+            |row| Ok((metadata_row(row)?, row.get::<_, String>(10)?)),
+        )
+        .optional()
+        .map_err(|source| SessionError::sql(&source))?
+        .ok_or(SessionError::MetadataNotFound)?;
+    let source =
+        ThreadResolutionSource::parse(&source).ok_or(SessionError::UnknownResolutionSource)?;
+    Ok(ThreadResolution { metadata, source })
 }
 
 pub fn bind_reply_thread(tx: &Tx<'_>, binding: &ThreadBinding) -> Result<(), SessionError> {

@@ -1,6 +1,7 @@
 pub(super) const ADMIT_INBOX: &str = include_str!("queries/admit_inbox.sql");
 pub(super) const APPLY_INBOX_RECOVERY: &str = include_str!("queries/apply_inbox_recovery.sql");
 pub(super) const CLAIM_CANDIDATES: &str = include_str!("queries/claim_candidates.sql");
+pub(super) const PARTITION_HEADS: &str = include_str!("queries/partition_heads.sql");
 pub(super) const CLAIM_INBOX: &str = include_str!("queries/claim_inbox.sql");
 pub(super) const COMPLETE_INBOX: &str = include_str!("queries/complete_inbox.sql");
 pub(super) const DEFER_INBOX_UNTIL: &str = include_str!("queries/defer_inbox_until.sql");
@@ -34,3 +35,6 @@ pub(super) const SELECT_EXPIRED_INBOX: &str = include_str!("queries/select_expir
 pub(super) const SELECT_STALE_CLAIM: &str = include_str!("queries/select_stale_claim.sql");
 pub(super) const SELECT_STALE_INBOX: &str = include_str!("queries/select_stale_inbox.sql");
 pub(super) const UPDATE_RETRY_ERRORS: &str = include_str!("queries/update_retry_errors.sql");
+
+pub(super) const CHANGE_COMMAND_EFFECT: &str = include_str!("queries/change_command_effect.sql");
+pub(super) const READ_COMMAND_EFFECT: &str = include_str!("queries/read_command_effect.sql");

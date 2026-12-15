@@ -93,7 +93,7 @@ function readRepoFile(relPath, gitRef) {
   return fs.readFileSync(path.join(REPO_ROOT, relPath), 'utf8');
 }
 
-function loadAssets(variant, gitRef) {
+export function loadAssets(variant, gitRef) {
   const ref = variant === 'v1' ? process.env.BASELINE_GIT_REF || gitRef : null;
   if (variant === 'v1' && !ref) {
     throw new Error('A baseline revision is required for v1');
@@ -110,7 +110,7 @@ function loadAssets(variant, gitRef) {
   return bundle;
 }
 
-function buildSystemInstruction(assets, personaId) {
+export function buildSystemInstruction(assets, personaId) {
   const bot = assets.prompts.bot;
   const structured = bot.structured;
   const guidance = structured.developer_guidance;
@@ -215,7 +215,7 @@ async function generateOne(assets, config, vars, history, userText) {
   return parseReply(result, assets.schema.properties, variant);
 }
 
-function parseReply({ output, tokenUsage }, schema, variant) {
+export function parseReply({ output, tokenUsage }, schema, variant) {
   let parsed;
   try {
     parsed = JSON.parse(output);

@@ -193,6 +193,7 @@ async fn blank_session_ids_are_rejected_by_every_entry_point() {
     let store = &fixture.store;
     for sid in ["", "  "] {
         let request = PreGeneration {
+            revision: None,
             session_id: sid,
             model: "",
             input_tokens: 1,
@@ -292,6 +293,7 @@ async fn idle_checks_read_only_the_recent_meta() {
         Ok(false)
     );
     let request = PreGeneration {
+        revision: None,
         session_id: sid,
         model: MODEL,
         input_tokens: 5000,

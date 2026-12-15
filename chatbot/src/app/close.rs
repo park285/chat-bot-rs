@@ -1,10 +1,11 @@
 use std::fmt;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use tokio::time::Instant;
+use tokio::sync::Mutex;
+use tokio::task::JoinHandle;
+use tokio::time::{Instant, timeout_at};
 use tokio_util::sync::CancellationToken;
 
 use super::background::{BackgroundLoop, LoopTimeout};
@@ -12,11 +13,42 @@ use crate::platform::errorchain::Chain;
 
 pub(super) type StepError = Box<dyn std::error::Error + Send + Sync>;
 pub(super) type StepFuture = Pin<Box<dyn Future<Output = Result<(), StepError>> + Send>>;
-type CloseFn = Box<dyn Fn(Instant) -> StepFuture + Send + Sync>;
+type CloseFn = Arc<dyn Fn(Instant) -> StepFuture + Send + Sync>;
+
+#[derive(Clone, Copy)]
+enum Stage {
+    Ingress(Instant),
+    Admission,
+    Workers,
+    Signal,
+    Finalize,
+    Resources,
+}
+
+impl Stage {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Ingress(_) => "stop ingress",
+            Self::Admission => "stop webhook admission",
+            Self::Workers | Self::Signal => "stop workers",
+            Self::Finalize => "finish worker outputs",
+            Self::Resources => "close runtime resources",
+        }
+    }
+}
+
+enum Progress {
+    Idle,
+    Running {
+        task: JoinHandle<Result<(), StepError>>,
+        provisional: bool,
+    },
+    Done,
+}
 
 pub(super) struct Step {
     pub(super) name: &'static str,
-    done: AtomicBool,
+    progress: Mutex<Progress>,
     close: CloseFn,
 }
 
@@ -27,30 +59,90 @@ impl Step {
     ) -> Self {
         Self {
             name,
-            done: AtomicBool::new(false),
-            close: Box::new(close),
+            progress: Mutex::new(Progress::Idle),
+            close: Arc::new(close),
         }
     }
 
-    async fn run(&self, deadline: Instant) -> Result<(), StepError> {
-        if self.done.load(Ordering::Acquire) {
-            return Ok(());
+    async fn run(&self, stage: Stage, deadline: Instant) -> Result<(), StepError> {
+        let mut progress = timeout_at(deadline, self.progress.lock())
+            .await
+            .map_err(|_| "deadline exceeded")?;
+        let resumed = matches!(*progress, Progress::Running { .. });
+        let result = self.advance(&mut progress, stage, deadline).await;
+        if !resumed {
+            return result;
         }
-        match (self.close)(deadline).await {
-            Ok(()) => {
-                self.done.store(true, Ordering::Release);
-                Ok(())
+        let recheck = match &result {
+            Ok(()) => matches!(*progress, Progress::Idle) && !matches!(stage, Stage::Signal),
+            Err(error) => timed_out(error),
+        };
+        if recheck {
+            if Instant::now() >= deadline {
+                return result.and(Err("deadline exceeded".into()));
             }
-            Err(error) => {
-                tracing::error!(
-                    step = self.name,
-                    error = &*error as &(dyn std::error::Error + 'static),
-                    "close step failed"
-                );
-                Err(error)
-            }
+            return self.advance(&mut progress, stage, deadline).await;
         }
+        result
     }
+
+    async fn advance(
+        &self,
+        progress: &mut Progress,
+        stage: Stage,
+        deadline: Instant,
+    ) -> Result<(), StepError> {
+        if matches!(progress, Progress::Idle) {
+            if matches!(stage, Stage::Resources) && Instant::now() >= deadline {
+                return Err("deadline exceeded".into());
+            }
+            let close = Arc::clone(&self.close);
+            let grace = match stage {
+                Stage::Ingress(until) => until,
+                _ => deadline,
+            };
+            *progress = Progress::Running {
+                task: tokio::spawn(async move { close(grace).await }),
+                provisional: matches!(stage, Stage::Signal),
+            };
+        }
+        self.join(progress, deadline).await
+    }
+
+    async fn join(&self, progress: &mut Progress, deadline: Instant) -> Result<(), StepError> {
+        let Progress::Running { task, provisional } = progress else {
+            return Ok(());
+        };
+        let result = timeout_at(deadline, task)
+            .await
+            .map_err(|_| "deadline exceeded")?;
+        let provisional = *provisional;
+        *progress = Progress::Idle;
+        let result = result?;
+        if let Err(error) = &result {
+            tracing::error!(
+                step = self.name,
+                error = &**error as &(dyn std::error::Error + 'static),
+                "close step failed"
+            );
+        } else if !provisional {
+            *progress = Progress::Done;
+        }
+        result
+    }
+}
+
+fn timed_out(error: &StepError) -> bool {
+    error.is::<tokio::time::error::Elapsed>()
+        || error.is::<crate::inbox::CloseError>()
+        || error.is::<crate::session::CloseError>()
+        || matches!(
+            error.downcast_ref::<super::listener::ShutdownError>(),
+            Some(super::listener::ShutdownError::Deadline)
+        )
+        || error
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|cause| cause.kind() == std::io::ErrorKind::TimedOut)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +157,7 @@ pub(super) struct Plan {
     pub profile: Vec<Arc<BackgroundLoop>>,
     pub loops: Vec<Arc<BackgroundLoop>>,
     pub workers: Vec<Step>,
+    pub outputs: Vec<Step>,
     pub resources: Vec<Step>,
     pub budgets: Budgets,
     pub runtime: CancellationToken,
@@ -123,30 +216,17 @@ impl std::error::Error for CloseError {}
 
 impl Plan {
     pub(super) async fn close(&self, deadline: Instant) -> Result<(), CloseError> {
-        let Budgets { http, workers } = self.budgets;
+        let workers = self.budgets.workers;
         let mut failures = Vec::new();
-        stage(
-            &mut failures,
-            "stop ingress",
-            &self.ingress,
-            budget(deadline, http),
-        )
-        .await;
-        let admission = budget(deadline, workers);
-        stage(
-            &mut failures,
-            "stop webhook admission",
-            &self.admission,
-            admission,
-        )
-        .await;
+        let stopped = self.stop_ingress(&mut failures, deadline).await;
         let loops_stopped = self
             .stop_maintenance(&mut failures, budget(deadline, workers))
             .await;
-        let worker_budget = budget(deadline, workers);
-        let drained = stage(&mut failures, "stop workers", &self.workers, worker_budget).await;
-        if drained {
-            self.close_resources(&mut failures, loops_stopped, budget(deadline, http))
+        if self
+            .drain(&mut failures, stopped, budget(deadline, workers))
+            .await
+        {
+            self.close_resources(&mut failures, loops_stopped, deadline)
                 .await;
         }
         self.runtime.cancel();
@@ -157,15 +237,54 @@ impl Plan {
         }
     }
 
+    async fn drain(
+        &self,
+        failures: &mut Vec<CloseFailure>,
+        ingress_stopped: bool,
+        deadline: Instant,
+    ) -> bool {
+        if !stage(failures, Stage::Workers, &self.workers, deadline).await {
+            return false;
+        }
+        if !ingress_stopped && !self.ingress_ended(deadline).await {
+            return false;
+        }
+        stage(failures, Stage::Finalize, &self.outputs, deadline).await
+    }
+
+    async fn stop_ingress(&self, failures: &mut Vec<CloseFailure>, deadline: Instant) -> bool {
+        let Budgets { http, workers } = self.budgets;
+        let grace = budget(deadline, http);
+        let until = grace.checked_add(workers).unwrap_or(deadline).min(deadline);
+        let ingress = stage(failures, Stage::Ingress(grace), &self.ingress, until).await;
+        let admission = budget(until, workers);
+        let admission_stopped = stage(failures, Stage::Admission, &self.admission, admission).await;
+        ingress && admission_stopped
+    }
+
+    async fn ingress_ended(&self, deadline: Instant) -> bool {
+        for step in self.ingress.iter().chain(&self.admission) {
+            let Ok(mut progress) = timeout_at(deadline, step.progress.lock()).await else {
+                return false;
+            };
+            if matches!(*progress, Progress::Idle) {
+                return false;
+            }
+            if step.join(&mut progress, deadline).await.is_err() {
+                return false;
+            }
+        }
+        true
+    }
+
     async fn stop_maintenance(&self, failures: &mut Vec<CloseFailure>, deadline: Instant) -> bool {
         for background in self.profile.iter().chain(&self.loops) {
             background.cancel();
         }
+        let before = failures.len();
         failures.extend(stop_loops(&self.profile, deadline).await);
-        let stuck = stop_loops(&self.loops, deadline).await;
-        let stopped = stuck.is_empty();
-        failures.extend(stuck);
-        stopped
+        failures.extend(stop_loops(&self.loops, deadline).await);
+        failures.len() == before
     }
 
     async fn close_resources(
@@ -174,20 +293,18 @@ impl Plan {
         loops_stopped: bool,
         deadline: Instant,
     ) {
-        if !loops_stopped && !loops_ended(&self.loops, deadline).await {
+        let loop_budget = budget(deadline, self.budgets.workers);
+        if !loops_stopped
+            && (!loops_ended(&self.profile, loop_budget).await
+                || !loops_ended(&self.loops, loop_budget).await)
+        {
             return;
         }
-        stage(
-            failures,
-            "close runtime resources",
-            &self.resources,
-            deadline,
-        )
-        .await;
+        stage(failures, Stage::Resources, &self.resources, deadline).await;
     }
 }
 
-fn budget(deadline: Instant, timeout: Duration) -> Instant {
+pub(super) fn budget(deadline: Instant, timeout: Duration) -> Instant {
     if timeout.is_zero() {
         deadline
     } else {
@@ -197,18 +314,26 @@ fn budget(deadline: Instant, timeout: Duration) -> Instant {
 
 async fn stage(
     failures: &mut Vec<CloseFailure>,
-    label: &'static str,
+    stage: Stage,
     steps: &[Step],
     deadline: Instant,
 ) -> bool {
     let before = failures.len();
     for step in steps {
-        if let Err(error) = step.run(deadline).await {
+        let role = if matches!(stage, Stage::Workers) && failures.len() != before {
+            Stage::Signal
+        } else {
+            stage
+        };
+        if let Err(error) = step.run(role, deadline).await {
             failures.push(CloseFailure::Step {
-                stage: label,
+                stage: stage.label(),
                 step: step.name,
                 error,
             });
+            if matches!(stage, Stage::Finalize) {
+                break;
+            }
         }
     }
     failures.len() == before

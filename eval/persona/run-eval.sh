@@ -38,9 +38,16 @@ case "$mode" in
   *) usage ;;
 esac
 
+read_evaluation_yaml() {
+  if command -v js-yaml >/dev/null && [[ "$(js-yaml --version)" == 5.5.0 ]]; then
+    js-yaml "$DIR/$config"
+  else
+    npx --offline --ignore-scripts --yes --package="$PACKAGE" -- js-yaml "$DIR/$config"
+  fi
+}
+
 estimate() {
-  npx --offline --ignore-scripts --yes --package="$PACKAGE" -- js-yaml "$DIR/$config" |
-    node "$DIR/plan.mjs" "$mode" "$current" "$case_id" "$1"
+  read_evaluation_yaml | node "$DIR/plan.mjs" "$mode" "$current" "$case_id" "$1"
 }
 
 if [[ "$mode" != redteam && "$mode" != view ]]; then

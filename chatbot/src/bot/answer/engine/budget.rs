@@ -8,11 +8,16 @@ use crate::bot::answer::context::insert_context;
 use crate::bot::answer::failure::{CountError, GenerationFailure};
 use crate::bot::answer::memory::Memory;
 use crate::platform::observability::llmmetrics::{InputTokenPreflight, InputTokenPreflightOutcome};
-use crate::session::PreGeneration;
+use crate::session::{PreGeneration, SessionRevision};
 
 pub const MAX_PRE_GENERATION_COMPACTION_PASSES: usize = 3;
 const PREFLIGHT_STEP: &str = "count input tokens before generation";
 const UNCONVERGED_STEP: &str = "count input tokens after pre-generation compaction";
+
+enum Preflight {
+    Ready(Option<i64>),
+    Recompose,
+}
 
 impl<R: Runtime, M: Memory> Engine<'_, R, M> {
     pub fn counter(&self) -> Option<&dyn InputTokenCounter> {
@@ -38,22 +43,24 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
         &self,
         request: &mut CompletionRequest,
         pinned: &[Message],
-    ) -> Result<(), GenerationFailure> {
+        revision: &mut SessionRevision,
+    ) -> Result<Option<i64>, GenerationFailure> {
         for _ in 0..MAX_PRE_GENERATION_COMPACTION_PASSES {
-            if !self.compact_if_needed(request).await? {
-                return Ok(());
+            if let Preflight::Ready(tokens) = self.compact_if_needed(request, *revision).await? {
+                return Ok(tokens);
             }
             let mut recomposed = self.compose().await?;
-            insert_context(&mut recomposed, pinned);
-            request.messages = recomposed;
+            insert_context(&mut recomposed.messages, pinned);
+            *revision = recomposed.revision;
+            request.messages = recomposed.messages;
         }
-        self.admit_unconverged(request).await
+        self.admit_unconverged(request).await.map(Some)
     }
 
     async fn admit_unconverged(
         &self,
         request: &CompletionRequest,
-    ) -> Result<(), GenerationFailure> {
+    ) -> Result<i64, GenerationFailure> {
         let limit = self
             .controller
             .parts
@@ -92,15 +99,16 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
             input_tokens = tokens,
             admission_limit = limit
         );
-        Ok(())
+        Ok(tokens)
     }
 
     async fn compact_if_needed(
         &self,
         request: &mut CompletionRequest,
-    ) -> Result<bool, GenerationFailure> {
+        revision: SessionRevision,
+    ) -> Result<Preflight, GenerationFailure> {
         let Some(counter) = self.counter() else {
-            return Ok(false);
+            return Ok(Preflight::Ready(None));
         };
         let started = Instant::now();
         let tokens = match self.count(counter, request).await {
@@ -120,16 +128,22 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
             input_tokens = tokens
         );
         let tokens = self.fit_video_frames(counter, request, tokens).await?;
-        self.compact(request, tokens).await
+        if self.compact(request, tokens, revision).await? {
+            Ok(Preflight::Recompose)
+        } else {
+            Ok(Preflight::Ready(Some(tokens)))
+        }
     }
 
     async fn compact(
         &self,
         request: &CompletionRequest,
         tokens: i64,
+        revision: SessionRevision,
     ) -> Result<bool, GenerationFailure> {
         let started = Instant::now();
         let pre_generation = PreGeneration {
+            revision: Some(revision),
             session_id: &self.question.context.active_session_id,
             model: request.model.as_deref().unwrap_or_default(),
             input_tokens: tokens,
@@ -176,11 +190,11 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
         error: CountError,
         started: Instant,
         require_count: bool,
-    ) -> Result<bool, GenerationFailure> {
+    ) -> Result<Preflight, GenerationFailure> {
         self.observe_count_failure(&error);
         if !require_count && error.unsupported() {
             self.log_count_outcome("input_tokens_preflight_skipped", started, &error);
-            return Ok(false);
+            return Ok(Preflight::Ready(None));
         }
         self.log_count_outcome("input_tokens_preflight_failed", started, &error);
         Err(GenerationFailure::Count {
@@ -222,7 +236,7 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
         request: &CompletionRequest,
         answer: &mut CompletionResult,
     ) {
-        if answer.usage.input > 0 {
+        if !answer.needs_input_count() {
             return;
         }
         let Some(counter) = self.counter() else {
@@ -231,7 +245,7 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
         let started = Instant::now();
         match self.count(counter, request).await {
             Ok(tokens) => {
-                answer.usage.input = tokens;
+                answer.apply_input_count(tokens);
                 stage!(
                     info,
                     self.question.context,

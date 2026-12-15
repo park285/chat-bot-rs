@@ -3,18 +3,33 @@ use std::time::SystemTime;
 use super::diagnostics::TransitionLabel;
 use super::outcome::Outcome;
 use super::shared::{Shared, WORKER_KIND, deadline_after};
-use crate::storage::webhook_inbox::{Error, Item, Settlement, Transition};
+use crate::storage::webhook_inbox::{DeadReason, Error, Item, Settlement, Transition};
 
 impl Shared {
-    pub(super) async fn finalize(&self, item: &Item, outcome: Outcome, handler_ran: bool) -> bool {
+    pub(super) async fn finalize(
+        &self,
+        item: &Item,
+        outcome: Outcome,
+        handler_ran: bool,
+    ) -> Outcome {
         let permit = self.finalizers.acquire().await;
         let settlement = self.settlement(item, outcome, handler_ran);
         let deadline = deadline_after(self.settings.cleanup_timeout);
         let result = self.repo.settle(item, settlement, deadline).await;
         drop(permit);
+        let outcome = match result {
+            Ok(Transition::Dead(DeadReason::OutcomeUnknown)) if handler_ran => Outcome::Unknown,
+            Ok(Transition::Dead(DeadReason::Permanent)) if handler_ran => Outcome::Permanent,
+            _ => outcome,
+        };
         self.log_finalize(item, outcome, &result);
         self.record_finalize(outcome, &result);
-        result.is_ok()
+        if result.is_ok() {
+            self.wake.notify_one();
+            outcome
+        } else {
+            Outcome::Unknown
+        }
     }
 
     pub(super) async fn discard_stale(&self, item: &Item) {
@@ -33,6 +48,9 @@ impl Shared {
             );
         }
         self.record_transition(&result);
+        if result.is_ok() {
+            self.wake.notify_one();
+        }
     }
 
     fn settlement(&self, item: &Item, outcome: Outcome, handler_ran: bool) -> Settlement<'static> {

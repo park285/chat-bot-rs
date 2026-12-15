@@ -185,3 +185,89 @@ async fn backlog_snapshots_separate_dead_work_from_retries() {
     );
     fixture.close().await;
 }
+
+#[tokio::test]
+async fn concurrent_nonce_reservations_share_a_commit_and_never_report_a_rolled_back_insert() {
+    let f = Fixture::open().await;
+    let store = ReplayStore::new(Arc::clone(&f.state.db), MINUTE);
+    f.exec("CREATE TRIGGER fail_nonce_batch BEFORE INSERT ON iris_nonce WHEN (SELECT count(*) FROM iris_nonce) = 1 BEGIN SELECT RAISE(ABORT,'fixture'); END",vec![]).await;
+    let release = f.state.hold_writer().await;
+    let a = store.is_duplicate("first", MINUTE);
+    let b = store.is_duplicate("second", MINUTE);
+    let c = store.is_duplicate("first", MINUTE);
+    tokio::pin!(a, b, c);
+    tokio::select! {
+        biased;
+        _ = &mut a => panic!("first insert reported before commit"),
+        _ = &mut b => panic!("second insert reported before commit"),
+        _ = &mut c => panic!("duplicate reported before commit"),
+        () = std::future::ready(()) => {}
+    }
+    release.send(()).expect("release writer");
+    let results = tokio::join!(a, b, c);
+    assert!(results.0.is_err() && results.1.is_err() && results.2.is_err());
+    assert_eq!(f.count("SELECT count(*) FROM iris_nonce").await, 0);
+    f.close().await;
+}
+
+#[tokio::test]
+async fn canceling_a_nonce_owner_before_the_transaction_keeps_other_checks_live() {
+    let f = Fixture::open().await;
+    let store = ReplayStore::new(Arc::clone(&f.state.db), MINUTE);
+    let release = f.state.hold_writer().await;
+    let mut canceled = Box::pin(store.is_duplicate("abandoned", MINUTE));
+    let mut live = Box::pin(store.is_duplicate("live", MINUTE));
+    tokio::select! {
+        biased;
+        _ = &mut canceled => panic!("writer expected to be held"),
+        _ = &mut live => panic!("writer expected to be held"),
+        () = std::future::ready(()) => {}
+    }
+    drop(canceled);
+    release.send(()).expect("release writer");
+    assert!(!live.await.expect("live request"));
+    assert_eq!(f.count("SELECT count(*) FROM iris_nonce").await, 1);
+    assert!(
+        !store
+            .is_duplicate("abandoned", MINUTE)
+            .await
+            .expect("first live reservation")
+    );
+    f.close().await;
+}
+
+#[tokio::test]
+async fn repeated_nonce_keys_in_concurrent_batches_are_admitted_exactly_once_per_key() {
+    let f = Fixture::open().await;
+    let store = Arc::new(ReplayStore::new(Arc::clone(&f.state.db), MINUTE));
+    let release = f.state.hold_writer().await;
+    let mut tasks = tokio::task::JoinSet::new();
+    for id in 0..257 {
+        let store = Arc::clone(&store);
+        tasks.spawn(async move {
+            let k = id % 13;
+            let seen = store
+                .is_duplicate(&format!("n{k}"), Duration::from_secs(120 + k))
+                .await
+                .expect("reserved");
+            (k, seen)
+        });
+    }
+    tokio::task::yield_now().await;
+    release.send(()).expect("release writer");
+    let mut fresh = Vec::new();
+    while let Some(done) = tasks.join_next().await {
+        let (id, seen) = done.expect("check");
+        if !seen {
+            fresh.push(id);
+        }
+    }
+    fresh.sort_unstable();
+    assert_eq!(fresh, (0..13).collect::<Vec<_>>());
+    assert_eq!(
+        f.count("SELECT count(DISTINCT expires_at - created_at) FROM iris_nonce")
+            .await,
+        13
+    );
+    f.close().await;
+}

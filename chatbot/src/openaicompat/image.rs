@@ -197,7 +197,7 @@ impl<'r> ImageStream<'r> {
         }
         let usage = response.usage.0.as_ref();
         self.receipt.usage = preset::token_usage(usage);
-        self.receipt.usage_reported = usage.is_some();
+        self.receipt.usage_reported = preset::usage_reported(usage);
         self.receipt.adopt_model(response.model.as_str());
         if self.text.as_str().is_empty() {
             self.text.push(&selection.text)?;

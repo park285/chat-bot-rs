@@ -1,7 +1,9 @@
 use std::time::SystemTime;
 
+use iris_client::REPLY_AUTOMATIC_REPLAY_HORIZON;
 use sqlitedb::rusqlite::{OptionalExtension, params};
 
+use super::super::delivery::ClaimLocks;
 use super::super::error::{Error, Permanent};
 use super::super::queries::{
     COMPLETE_CLAIM, COMPLETE_ITEMS, FAIL_CLAIM, FAIL_ITEMS, READ_CLAIM_ITEMS, READ_CLAIM_STATE,
@@ -10,6 +12,28 @@ use super::super::queries::{
 use super::super::{ClaimState, ItemState, MAX_DELIVERY_ATTEMPTS, Resolution, SendFailure};
 use super::{StateRepository, claim_key};
 use crate::storage::statedb::{Tx, unix_ms};
+
+pub(in crate::bot::mentioninbox) fn replay_cutoff_ms(now: SystemTime) -> i64 {
+    now.checked_sub(REPLY_AUTOMATIC_REPLAY_HORIZON)
+        .map_or(i64::MIN, unix_ms)
+}
+
+pub(in crate::bot::mentioninbox) fn expire_claim(
+    tx: &Tx<'_>,
+    locks: &ClaimLocks,
+    claim_id: &str,
+) -> Result<Option<usize>, Error> {
+    let Some(_guard) = locks.try_lock(claim_id) else {
+        return Ok(None);
+    };
+    Transition {
+        tx,
+        claim_id,
+        at_ms: tx.now_ms(),
+    }
+    .fail()
+    .map(Some)
+}
 
 struct Transition<'a> {
     tx: &'a Tx<'a>,

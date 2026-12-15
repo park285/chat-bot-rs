@@ -1,4 +1,5 @@
 use std::fmt;
+use std::future::Future;
 use std::sync::Arc;
 
 use super::log_ref;
@@ -8,19 +9,17 @@ use super::roster::Roster;
 use crate::bot::irisreply::image_reply_command;
 use crate::bot::mentions::targets_with_prompt_names;
 use crate::bot::types::{
-    ImageDownloadResult, IncomingMentionTarget, MessageContext, PolicyReplier, ReplyPolicy,
-    ReplySender,
+    ImageDownloadResult, ImageReplyCommand, IncomingMentionTarget, MessageContext, PolicyReplier,
+    ReplyPolicy,
 };
 use crate::messages::Catalog;
 
-pub trait Runtime:
-    PolicyReplier + ReplySender<Error: std::error::Error + 'static> + MediaDownloader
-{
-}
-
-impl<T> Runtime for T where
-    T: PolicyReplier + ReplySender<Error: std::error::Error + 'static> + MediaDownloader
-{
+pub trait Runtime: PolicyReplier + MediaDownloader {
+    fn send_profile_image(
+        &self,
+        meta: &MessageContext,
+        command: ImageReplyCommand,
+    ) -> impl Future<Output = crate::inbox::Outcome> + Send;
 }
 
 pub struct Controller<R, L> {
@@ -191,8 +190,8 @@ impl<R: Runtime, L: Lookup> Controller<R, L> {
             return;
         };
         let command = image_reply_command(meta, downloaded.data, downloaded.mime_type);
-        if let Err(error) = self.runtime.send_image_reply(command).await {
-            tracing::error!(room = %meta.room_id, user_id = %log_ref(&meta.user_id), chat_log_id = %meta.chat_log_id, error = &error as &(dyn std::error::Error + 'static), "profile_image_send_failed");
+        if self.runtime.send_profile_image(meta, command).await == crate::inbox::Outcome::Permanent
+        {
             self.reply_key(
                 meta,
                 "bot.profile.image_send_failed",

@@ -63,6 +63,7 @@ pub fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 pub type Finalized = (String, String);
+type Queued = (MessageContext, ChildJob);
 pub type Upload = Result<ImageDownloadResult, String>;
 
 pub struct Held(Arc<AtomicUsize>);
@@ -78,7 +79,7 @@ pub struct Fake {
     pub replies: Mutex<Vec<String>>,
     pub images: Mutex<Vec<ImageReplyCommand>>,
     pub finalized: Mutex<Vec<Finalized>>,
-    pub jobs: Mutex<Vec<ChildJob>>,
+    pub jobs: Mutex<Vec<Queued>>,
     pub guard_failures: AtomicUsize,
     pub held: Arc<AtomicUsize>,
     pub reject: AtomicBool,
@@ -112,10 +113,10 @@ impl JobRuntime for Fake {
     fn enqueue(
         &self,
         _processing: &Processing,
-        _meta: &MessageContext,
+        meta: &MessageContext,
         job: ChildJob,
     ) -> impl Future<Output = bool> + Send {
-        locked(&self.jobs).push(job);
+        locked(&self.jobs).push((meta.clone(), job));
         ready(!self.reject.load(Ordering::SeqCst))
     }
 }
@@ -160,15 +161,6 @@ impl Runtime for Fake {
         }))
     }
 
-    fn guard_failure(
-        &self,
-        _context: &MessageContext,
-        _error: &CheckError,
-    ) -> impl Future<Output = ()> + Send {
-        self.guard_failures.fetch_add(1, Ordering::SeqCst);
-        ready(())
-    }
-
     fn session(
         &self,
         _session_id: &str,
@@ -198,13 +190,8 @@ impl Runtime for Fake {
         ready(())
     }
 
-    fn finalize_answer(
-        &self,
-        _context: &MessageContext,
-        prompt: &str,
-        answer: &str,
-    ) -> impl Future<Output = bool> + Send {
-        locked(&self.finalized).push((prompt.to_owned(), answer.to_owned()));
+    fn finalize_draw(&self, turn: super::DrawTurn) -> impl Future<Output = bool> + Send {
+        locked(&self.finalized).push((turn.prompt, turn.answer));
         let hang = self.hang_finalize.load(Ordering::SeqCst);
         async move {
             if hang {
@@ -212,16 +199,6 @@ impl Runtime for Fake {
             }
             true
         }
-    }
-
-    fn notify_queue_full(
-        &self,
-        _context: &MessageContext,
-        message_key: &'static str,
-        _failure_log: &'static str,
-    ) -> impl Future<Output = ()> + Send {
-        locked(&self.replies).push(message_key.to_owned());
-        ready(())
     }
 }
 
@@ -321,23 +298,23 @@ impl Harness {
         processing
     }
 
-    pub fn take_job(&self) -> ChildJob {
+    pub fn take_job(&self) -> Queued {
         locked(&self.fake().jobs).pop().expect("queued job")
     }
 
     pub async fn complete(&self) -> Outcome {
-        let job = self.take_job();
-        (job.run)(context()).await;
-        (job.settle)(context(), JobOutcome::Success).await
+        let (meta, job) = self.take_job();
+        (job.run)(meta.clone()).await;
+        (job.settle)(meta, JobOutcome::Success).await
     }
 
     pub async fn interrupt_when(&self, reached: impl Fn() -> bool, outcome: JobOutcome) -> Outcome {
-        let job = self.take_job();
-        let mut run = (job.run)(context());
+        let (meta, job) = self.take_job();
+        let mut run = (job.run)(meta.clone());
         let waited = tokio::time::timeout(WAIT, advance(&mut run, reached)).await;
         assert_eq!(waited, Ok(true), "run must stop at the interruption point");
         drop(run);
-        (job.settle)(context(), outcome).await
+        (job.settle)(meta, outcome).await
     }
 
     pub fn replies(&self) -> Vec<String> {
@@ -350,5 +327,28 @@ impl Harness {
 
     pub async fn close(self) {
         self.state.close().await;
+    }
+}
+
+impl crate::bot::types::GuardReporter for Fake {
+    fn guard_failure(
+        &self,
+        _context: &MessageContext,
+        _error: &CheckError,
+    ) -> impl Future<Output = ()> + Send {
+        self.guard_failures.fetch_add(1, Ordering::SeqCst);
+        ready(())
+    }
+}
+
+impl crate::bot::types::QueueNotifier for Fake {
+    fn notify_queue_full(
+        &self,
+        _context: &MessageContext,
+        message_key: &'static str,
+        _failure_log: &'static str,
+    ) -> impl Future<Output = ()> + Send {
+        locked(&self.replies).push(message_key.to_owned());
+        ready(())
     }
 }

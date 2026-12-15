@@ -9,8 +9,6 @@ use std::sync::Arc;
 use redis::RedisError;
 use redis::aio::ConnectionManager;
 
-use crate::app::{Dependency, DependencyFuture, ProbeError};
-
 pub use bootstrap::{
     BootstrapError, CONNECTION_TIMEOUT, Failure, RESPONSE_TIMEOUT, Retry, connect,
 };
@@ -39,16 +37,6 @@ impl Valkey {
         redis::cmd("PING")
             .query_async::<()>(&mut self.connection.clone())
             .await
-    }
-}
-
-impl Dependency for Valkey {
-    fn ping(&self) -> DependencyFuture<'_, Result<(), ProbeError>> {
-        Box::pin(async move { Self::ping(self).await.map_err(ProbeError::from) })
-    }
-
-    fn close(&self) -> DependencyFuture<'_, ()> {
-        Box::pin(async {})
     }
 }
 

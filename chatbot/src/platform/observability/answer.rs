@@ -9,7 +9,7 @@ use super::answermetrics::{
 use super::family::{CounterVec, Histogram, HistogramVec};
 use super::labels::{ArtifactFormat, ArtifactStatus};
 use super::text::{self, Family};
-use crate::bot::answer::deliverylatency::Observer;
+use crate::platform::observability::deliverylatency::Observer;
 
 const ANSWER_BUCKETS: [f64; 9] = [0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0];
 const FIRST_PROGRESS_BUCKETS: [f64; 18] = [

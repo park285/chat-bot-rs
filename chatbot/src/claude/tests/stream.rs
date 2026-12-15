@@ -126,3 +126,30 @@ async fn streamed_tool_input_is_echoed_on_continuation() {
         json!({"query": "<b>"})
     );
 }
+
+#[tokio::test]
+async fn partial_usage_uses_the_input_estimate_only_for_the_local_total() {
+    for (fields, expected) in [
+        (json!({"output_tokens":7}), 127),
+        (json!({"cache_read_input_tokens":5,"output_tokens":7}), 127),
+        (json!({"input_tokens":0,"output_tokens":7}), 7),
+        (json!({"input_tokens":9}), 9),
+    ] {
+        let body = json!({"model":"m","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":fields});
+        let stub = Stub::start(vec![Reply::events(message_sse(&body.to_string()))]).await;
+        let (client, recorded) = recorded(&stub.url, 1, None);
+        let mut result = client
+            .complete(&ask("q"), deadline(), None)
+            .await
+            .expect("answer");
+        let complete =
+            fields.get("input_tokens").is_some() && fields.get("output_tokens").is_some();
+        assert_eq!(recorded.observations()[0].usage.reported, complete);
+        assert_eq!(result.usage_reported, complete);
+        if result.needs_input_count() {
+            result.apply_input_count(120);
+        }
+        assert_eq!(result.usage.total, expected);
+        assert_eq!(result.usage_reported, complete);
+    }
+}

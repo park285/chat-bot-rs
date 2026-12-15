@@ -34,9 +34,7 @@ fn blocking(journal: &Journal, name: &'static str, release: &Arc<Notify>) -> Ste
     Step::new(name, move |deadline| {
         let (journal, release) = (Arc::clone(&journal), Arc::clone(&release));
         Box::pin(async move {
-            tokio::time::timeout_at(deadline, release.notified())
-                .await
-                .map_err(|_| "close blocked: deadline exceeded".to_owned())?;
+            tokio::time::timeout_at(deadline, release.notified()).await?;
             journal
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -53,6 +51,7 @@ fn plan(journal: &Journal, workers: Vec<Step>, loops: Vec<Arc<BackgroundLoop>>) 
         profile: Vec::new(),
         loops,
         workers,
+        outputs: Vec::new(),
         resources: vec![
             recording(journal, "iris client"),
             recording(journal, "state database"),
@@ -186,9 +185,8 @@ async fn close_retains_worker_dependencies_until_workers_drain() {
     let plan = plan(&journal, workers, Vec::new());
     let error = plan.close(far()).await.expect_err("worker drain deadline");
     assert!(
-        error
-            .to_string()
-            .contains("stop workers: close bot: close blocked"),
+        error.to_string().contains("stop workers: close bot:")
+            && error.to_string().contains("deadline exceeded"),
         "{error}"
     );
     assert!(!entries(&journal).contains(&"iris client"));
@@ -256,4 +254,349 @@ async fn cancelled_ended_preserves_the_stuck_loop_until_aborted() {
         .await
         .expect("stuck loop is aborted after cancelled ended");
     stuck.stop(far()).await.expect("aborted loop is reaped");
+}
+
+#[tokio::test(start_paused = true)]
+async fn concurrent_deadlines_do_not_duplicate_a_close_or_lose_the_running_task() {
+    use std::sync::atomic::AtomicUsize;
+    let journal = Journal::default();
+    let release = Arc::new(Notify::new());
+    let started = Arc::new(Notify::new());
+    let count = Arc::new(AtomicUsize::new(0));
+    let held_release = Arc::clone(&release);
+    let held_started = Arc::clone(&started);
+    let held_count = Arc::clone(&count);
+    let step = Step::new("held writer", move |_| {
+        held_count.fetch_add(1, Ordering::SeqCst);
+        held_started.notify_one();
+        let release = Arc::clone(&held_release);
+        Box::pin(async move {
+            release.notified().await;
+            Ok(())
+        })
+    });
+    let plan = Arc::new(plan(&journal, vec![step], Vec::new()));
+    let target = Arc::clone(&plan);
+    let attempt = tokio::spawn(async move { target.close(far()).await });
+    started.notified().await;
+    assert!(
+        plan.close(Instant::now() + Duration::from_millis(2))
+            .await
+            .is_err()
+    );
+    assert!(attempt.await.expect("first").is_err());
+    assert!(!entries(&journal).contains(&"iris client"));
+    release.notify_one();
+    let (a, b) = tokio::join!(plan.close(far()), plan.close(far()));
+    assert!(a.is_ok() && b.is_ok());
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        entries(&journal),
+        [
+            "h3 ingress",
+            "webhook admission",
+            "iris client",
+            "state database"
+        ]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn spent_worker_budget_still_stops_children_and_tracks_settlement_before_clients() {
+    use crate::bot::types::{JobOutcome, MessageContext};
+    use crate::inbox::{Outcome, Processing};
+
+    let journal = Journal::default();
+    let release = Arc::new(Notify::new());
+    let lane = child_lane();
+    let (tx, started) = tokio::sync::oneshot::channel();
+    let (done, finished) = tokio::sync::oneshot::channel();
+    let processing = Processing::default();
+    let child = blocked_child(tx, done);
+    assert!(
+        lane.submit(&processing, &MessageContext::default(), child)
+            .await
+    );
+    started.await.expect("running");
+    let workers = vec![
+        Step::new("quiesce", {
+            let lane = lane.clone();
+            move |_| {
+                lane.quiesce();
+                Box::pin(std::future::ready(Ok(())))
+            }
+        }),
+        blocking(&journal, "held parent", &release),
+        Step::new("child", move |deadline| {
+            let lane = lane.clone();
+            Box::pin(async move { lane.close(deadline).await.map_err(lane_timeout) })
+        }),
+    ];
+    let mut plan = plan(&journal, workers, Vec::new());
+    plan.outputs.push(recording(&journal, "analytics"));
+    assert!(plan.close(far()).await.is_err());
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(1), finished)
+            .await
+            .expect("stop signal")
+            .expect("settled"),
+        JobOutcome::Shutdown
+    );
+    assert_eq!(processing.settled().await, Outcome::Shutdown);
+    assert!(!entries(&journal).contains(&"analytics"));
+    assert!(!entries(&journal).contains(&"iris client"));
+    release.notify_one();
+    plan.close(far()).await.expect("retry");
+    let calls = entries(&journal);
+    assert_eq!(calls.iter().filter(|name| **name == "analytics").count(), 1);
+    assert!(calls.ends_with(&["iris client", "state database"]));
+}
+
+fn blocked_child(
+    started: tokio::sync::oneshot::Sender<()>,
+    done: tokio::sync::oneshot::Sender<crate::bot::types::JobOutcome>,
+) -> crate::bot::types::ChildJob {
+    crate::bot::types::ChildJob {
+        kind: "child",
+        timeout: Duration::from_secs(60),
+        max_queue_age: Duration::ZERO,
+        paid_work: None,
+        run: Box::new(move |_| {
+            Box::pin(async move {
+                started.send(()).expect("run");
+                std::future::pending::<()>().await;
+            })
+        }),
+        settle: Box::new(move |_, outcome| {
+            Box::pin(async move {
+                done.send(outcome).expect("settle");
+                outcome.into()
+            })
+        }),
+    }
+}
+
+fn lane_timeout(error: crate::bot::service::lane::CloseError) -> super::super::close::StepError {
+    std::io::Error::new(std::io::ErrorKind::TimedOut, error).into()
+}
+
+fn child_lane() -> crate::bot::service::lane::Lane {
+    use crate::bot::service::lane::{Lane, LaneSettings};
+    Lane::start(
+        "child",
+        LaneSettings {
+            workers: 1,
+            queue_capacity: 1,
+            cleanup_timeout: Duration::from_secs(1),
+            finalize_concurrency: 1,
+            finalize_capacity: 1,
+        },
+    )
+    .expect("lane")
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_child_must_finish_before_outputs_can_close_on_a_retry() {
+    let journal = Journal::default();
+    let release_parent = Arc::new(Notify::new());
+    let release_child = Arc::new(Notify::new());
+    let tasks = tokio_util::task::TaskTracker::new();
+    let tracker = tasks.clone();
+    let parent = Arc::clone(&release_parent);
+    let child = Arc::clone(&release_child);
+    let parent = Step::new("dispatch", move |_| {
+        let parent = parent.clone();
+        let child = child.clone();
+        let tracker = tracker.clone();
+        Box::pin(async move {
+            parent.notified().await;
+            tracker.spawn(child.notified_owned());
+            Ok(())
+        })
+    });
+    let mut plan = plan(&journal, vec![parent], Vec::new());
+    plan.outputs = vec![
+        Step::new("settlements", move |_| {
+            tasks.close();
+            let tracker = tasks.clone();
+            Box::pin(async move {
+                tracker.wait().await;
+                Ok(())
+            })
+        }),
+        recording(&journal, "writer"),
+    ];
+    assert!(plan.close(far()).await.is_err());
+    release_parent.notify_one();
+    assert!(plan.close(far()).await.is_err());
+    assert!(!entries(&journal).contains(&"writer"));
+    assert!(!entries(&journal).contains(&"state database"));
+    release_child.notify_one();
+    plan.close(far()).await.expect("drained");
+    assert!(entries(&journal).ends_with(&["writer", "iris client", "state database"]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_panic_or_failure_is_not_erased_by_a_no_op_second_close() {
+    for panic in [true, false] {
+        let journal = Journal::default();
+        let release = Arc::new(Notify::new());
+        let worker = delayed_failure(&release, panic);
+        let plan = plan(&journal, vec![worker], Vec::new());
+        assert!(plan.close(far()).await.is_err());
+        release.notify_one();
+        let failure = plan
+            .close(far())
+            .await
+            .expect_err("surface original failure");
+        assert!(failure.to_string().contains("delayed failure"), "{failure}");
+        assert!(!entries(&journal).contains(&"state database"));
+        plan.close(far()).await.expect("subsequent retry");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn successful_child_drain_before_parent_exit_is_checked_again_after_exit() {
+    let journal = Journal::default();
+    let release = Arc::new(Notify::new());
+    let workers = vec![
+        blocking(&journal, "dispatch", &release),
+        recording(&journal, "drain"),
+    ];
+    let plan = plan(&journal, workers, Vec::new());
+    assert!(plan.close(far()).await.is_err());
+    tokio::task::yield_now().await;
+    assert!(entries(&journal).contains(&"drain"));
+    release.notify_one();
+    plan.close(far()).await.expect("drained");
+    assert!(entries(&journal).ends_with(&["dispatch", "drain", "iris client", "state database"]));
+}
+
+fn delayed_failure(release: &Arc<Notify>, panic: bool) -> Step {
+    let first = Arc::new(AtomicBool::new(true));
+    let release = Arc::clone(release);
+    Step::new("pending", move |_| {
+        let first = first.swap(false, Ordering::SeqCst);
+        let release = release.clone();
+        Box::pin(async move {
+            if first {
+                release.notified().await;
+                assert!(!panic, "delayed failure");
+                return Err("delayed failure".into());
+            }
+            Ok(())
+        })
+    })
+}
+
+#[tokio::test(start_paused = true)]
+async fn forced_ingress_finishing_during_worker_drain_still_allows_a_flush() {
+    for admission in [false, true] {
+        let journal = Journal::default();
+        let release = Arc::new(Notify::new());
+        let slow = forced_step(&release);
+        let worker = Step::new("worker", move |_| {
+            release.notify_one();
+            Box::pin(std::future::ready(Ok(())))
+        });
+        let mut plan = plan(&journal, vec![worker], Vec::new());
+        if admission {
+            plan.admission = vec![slow];
+        } else {
+            plan.ingress = vec![slow];
+        }
+        plan.outputs.push(recording(&journal, "flush"));
+        let error = plan.close(far()).await.expect_err("original timeout");
+        assert!(error.to_string().contains("forced: deadline exceeded"));
+        assert!(entries(&journal).ends_with(&["flush", "iris client", "state database"]));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_finished_provisional_child_at_the_deadline_does_not_authorize_flushing() {
+    let journal = Journal::default();
+    let gate = Arc::new(Notify::new());
+    let stop = Arc::clone(&gate);
+    let parent = Step::new("parent", move |_| {
+        let stop = Arc::clone(&stop);
+        Box::pin(async move {
+            stop.notified().await;
+            Ok(())
+        })
+    });
+    let child = recording(&journal, "child");
+    let mut plan = plan(&journal, vec![parent, child], Vec::new());
+    let flushed = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&flushed);
+    plan.outputs.push(Step::new("flush", move |_| {
+        flag.store(true, Ordering::SeqCst);
+        Box::pin(std::future::ready(Ok(())))
+    }));
+    plan.close(far()).await.expect_err("hold parent");
+    gate.notify_one();
+    tokio::task::yield_now().await;
+    assert!(entries(&journal).contains(&"child"));
+    plan.close(Instant::now())
+        .await
+        .expect_err("no time to recheck");
+    assert!(!flushed.load(Ordering::SeqCst));
+    plan.close(far()).await.expect("rechecked");
+    assert!(flushed.load(Ordering::SeqCst));
+    assert_eq!(
+        entries(&journal)
+            .iter()
+            .filter(|&&name| name == "child")
+            .count(),
+        2
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn reaping_a_late_metrics_timeout_uses_the_new_close_budget() {
+    let journal = Journal::default();
+    let first = Arc::new(AtomicBool::new(true));
+    let gate = Arc::new(Notify::new());
+    let stop = Arc::clone(&gate);
+    let pending = Step::new("metrics", move |_| {
+        if !first.swap(false, Ordering::SeqCst) {
+            return Box::pin(std::future::ready(Ok(())));
+        }
+        let stop = Arc::clone(&stop);
+        Box::pin(async move {
+            stop.notified().await;
+            Err(super::super::listener::ShutdownError::Deadline.into())
+        })
+    });
+    let mut plan = plan(&journal, Vec::new(), Vec::new());
+    plan.resources = vec![pending];
+    plan.close(far()).await.expect_err("outer deadline");
+    gate.notify_one();
+    plan.close(far()).await.expect("rechecks listener");
+}
+
+fn forced_step(gate: &Arc<Notify>) -> Step {
+    let release = Arc::clone(gate);
+    Step::new("forced", move |_| {
+        let eventual = Arc::clone(&release);
+        Box::pin(async move {
+            eventual.notified().await;
+            Ok(())
+        })
+    })
+}
+
+#[tokio::test(start_paused = true)]
+async fn non_http_resources_use_the_remaining_close_deadline_not_the_request_grace() {
+    let journal = Journal::default();
+    let mut plan = plan(&journal, Vec::new(), Vec::new());
+    let wait = plan.budgets.http * 3;
+    let database = Step::new("state database", move |_| {
+        Box::pin(async move {
+            tokio::time::sleep(wait).await;
+            Ok(())
+        })
+    });
+    plan.resources = vec![database, recording(&journal, "client")];
+    plan.close(far()).await.expect("remaining time");
+    assert!(entries(&journal).ends_with(&["client"]));
 }

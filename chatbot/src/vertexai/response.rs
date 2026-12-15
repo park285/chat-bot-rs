@@ -129,18 +129,17 @@ fn has_tokens(details: &[Option<ModalityCount>], modality: &str) -> bool {
 }
 
 pub struct Streamed {
-    pub usage_reported: bool,
     result: CompletionResult,
     text: String,
     finish: String,
     search: Search,
     evidence: Evidence,
+    counts: UsageMetadata,
 }
 
 impl Streamed {
     pub fn new(model: &str) -> Self {
         Self {
-            usage_reported: false,
             result: CompletionResult {
                 model: model.to_owned(),
                 ..CompletionResult::default()
@@ -149,11 +148,12 @@ impl Streamed {
             finish: String::new(),
             search: Search::default(),
             evidence: Evidence::default(),
+            counts: UsageMetadata::default(),
         }
     }
 
     pub const fn metered_usage(&self) -> Usage {
-        analytics_usage(&self.result.usage, self.usage_reported)
+        analytics_usage(&self.result.usage, self.result.usage_reported)
     }
 
     pub const fn billing(&self) -> &Billing {
@@ -166,7 +166,20 @@ impl Streamed {
 
     pub fn absorb(&mut self, chunk: &Chunk) -> Result<(), Invalid> {
         if let Some(usage) = &chunk.usage_metadata {
-            self.usage_reported = true;
+            self.counts.merge_counts(usage);
+            let tokens = token_usage(Some(&self.counts));
+            self.result.usage = tokens;
+            self.result.usage_reported = self.counts.reported();
+            self.result.usage_fields = crate::ai::UsageFields {
+                original_input: if self.counts.prompt_token_count.is_some() {
+                    crate::ai::InputAccounting::Included
+                } else {
+                    crate::ai::InputAccounting::Missing {
+                        included: tokens.input,
+                    }
+                },
+                total_derived: self.counts.total_token_count.is_none(),
+            };
             let tier = traffic_tier(&usage.traffic_type);
             if !tier.is_empty() {
                 self.result.billing.service_tier = tier;
@@ -175,10 +188,6 @@ impl Streamed {
         self.evidence.observe(chunk);
         if !chunk.model_version.is_empty() {
             self.result.model.clone_from(&chunk.model_version);
-        }
-        let usage = token_usage(chunk.usage_metadata.as_ref());
-        if usage != TokenUsage::default() {
-            self.result.usage = usage;
         }
         let Some(Some(candidate)) = chunk.candidates.first() else {
             return blocked(chunk);
@@ -224,15 +233,25 @@ pub(super) fn traffic_tier(traffic: &str) -> String {
 }
 
 pub(super) fn token_usage(usage: Option<&UsageMetadata>) -> TokenUsage {
-    usage.map_or_else(TokenUsage::default, |usage| TokenUsage {
-        input: usage.prompt_token_count.into(),
-        output: usage.candidates_token_count.into(),
-        total: usage.total_token_count.into(),
-        cached_input: usage.cached_content_token_count.into(),
+    let Some(usage) = usage else {
+        return TokenUsage::default();
+    };
+    let input = i64::from(usage.prompt_token_count.unwrap_or_default());
+    let output = i64::from(usage.candidates_token_count.unwrap_or_default());
+    let reasoning_output = i64::from(usage.thoughts_token_count.unwrap_or_default());
+    let tool_use_input = i64::from(usage.tool_use_prompt_token_count.unwrap_or_default());
+    let total = usage
+        .total_token_count
+        .map_or_else(|| usage.component_total(), i64::from);
+    TokenUsage {
+        input,
+        output,
+        total,
+        reasoning_output,
+        tool_use_input,
+        cached_input: usage.cached_content_token_count.unwrap_or_default().into(),
         cache_write: 0,
-        reasoning_output: usage.thoughts_token_count.into(),
-        tool_use_input: usage.tool_use_prompt_token_count.into(),
-    })
+    }
 }
 
 pub const fn analytics_usage(usage: &TokenUsage, reported: bool) -> Usage {

@@ -2,11 +2,12 @@ use std::collections::HashMap;
 
 use super::Resolution;
 use super::aliases::{Aliases, unique};
+use super::data::Listing;
 use super::filter::{Filter, Product, SearchQuery, bracketed, explicit_name_filters, parse};
 use super::normalize::{
     Key, MAX_SYMBOL_BYTES, is_symbol, normalize_name, search_key, symbol_variant_key,
 };
-use crate::integrations::tossinvest::{ListedStock, Market, SecurityType};
+use crate::market::{Market, SecurityType};
 
 pub(super) const MAX_CATALOG_NAME_CHARS: usize = 200;
 
@@ -28,7 +29,7 @@ pub(super) struct Catalog {
 }
 
 impl Catalog {
-    pub(super) fn add(&mut self, item: &ListedStock, market: Market, aliases: &Aliases) {
+    pub(super) fn add(&mut self, item: &Listing, market: Market, aliases: &Aliases) {
         let name = item.name.trim();
         let symbol = item.symbol.trim().to_ascii_uppercase();
         if name.is_empty()

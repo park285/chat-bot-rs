@@ -12,6 +12,7 @@ mod response;
 #[cfg(test)]
 mod tests;
 
+pub use crate::platform::analytics::TokenUsage;
 pub use context_window::{ContextWindow, ContextWindowResolver, ContextWindowSource};
 pub use error::{
     DeadlineExceeded, Failure, StatusError, TransportError, is_deadline_exceeded, provider_failure,
@@ -27,7 +28,9 @@ pub use request::{
     REASONING_EFFORT_LOWEST, ResponseFormat, Video, VideoClip, VideoProcessing, WebSearch,
     specified,
 };
-pub use response::{Citation, CompletionResult, ImageGenerationResult, TokenUsage};
+pub use response::{
+    Citation, CompletionResult, ImageGenerationResult, InputAccounting, UsageFields,
+};
 
 use crate::platform::plaintext;
 

@@ -13,7 +13,7 @@ use crate::ai::attempt::Policy;
 use crate::ai::{is_claude_family, is_gpt56_family};
 
 const MAX_ATTEMPTS: RangeInclusive<u64> = 1..=5;
-const DEFAULT_HEDGE_AFTER: Duration = Duration::from_secs(20);
+const DEFAULT_HEDGE_AFTER: Duration = Duration::ZERO;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChatProvider {

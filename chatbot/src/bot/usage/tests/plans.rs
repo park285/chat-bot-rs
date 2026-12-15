@@ -2,9 +2,10 @@ use sqlitedb::rusqlite::types::Value;
 
 use super::Fixture;
 use crate::bot::usage::queries::{
-    BLOCK_REPLY, CANCEL_SESSION_REPLIES, CLEAR_REPLY, DAILY_USAGE, LOAD_REPLY,
-    MARK_REPLY_DELIVERED, PRUNE_REPLIES, STAGE_REPLY,
+    BLOCK_REPLY, CANCEL_SESSION_REPLIES, DAILY_USAGE, LOAD_REPLY, MARK_REPLY_DELIVERED,
+    PRUNE_REPLIES, STAGE_REPLY,
 };
+use crate::storage::delivery::CLEAR_REPLY;
 use crate::tests::support::text;
 
 async fn plan(fixture: &Fixture, sql: &str, args: Vec<Value>) -> Vec<String> {
@@ -110,6 +111,7 @@ fn sample_stage_args() -> Vec<Value> {
         Value::Integer(0),
         Value::Integer(100),
         text("miku"),
+        Value::Integer(0),
     ]
 }
 

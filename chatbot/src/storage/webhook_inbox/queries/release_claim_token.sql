@@ -7,4 +7,5 @@ SET status = 'pending',
 WHERE scope = ?1
   AND status = 'processing'
   AND claim_token = ?2
+  AND lease_until > ?4
   AND id NOT IN (SELECT kept.value FROM json_each(?3) AS kept)

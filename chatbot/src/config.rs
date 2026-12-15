@@ -19,8 +19,9 @@ pub use self::access::{Access, Admin, AdminRole};
 pub use self::ai::{Ai, Anthropic, Breaker, Chat, ChatProvider, Gemini, Vertex};
 use self::reader::Reader;
 pub use self::runtime::{
-    AiUsage, AnthropicSearch, H3Server, Hangang, Image, ImageProvider, ImageQuota, Iris,
-    IrisClient, MentionInbox, Session, StreamNotify, TossInvest, WebSearch,
+    AiUsage, AnthropicSearch, H3Server, Hangang, Image, ImageProvider, ImageQuota,
+    ImageThinkingLevel, Iris, IrisClient, MentionInbox, Session, StreamNotify, TossInvest,
+    WebSearch,
 };
 pub use self::shared::{
     Assets, Guard, GuardEscalation, HttpTimeouts, Listener, Metrics, Ready, Valkey,

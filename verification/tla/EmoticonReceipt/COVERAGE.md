@@ -2,7 +2,7 @@
 
 팩콘 명령 하나를 두 실행이 처리하거나 영수증 저장 직후 프로세스가 끝나더라도 같은 메시지의 이미지와 요청 ID가 바뀌면 안 된다. 늦은 응답이 이미 정산한 영수증을 뒤집으면 복구 시 다른 결과로 분류될 수 있다.
 
-동기화 커밋: 1a76e37e8add1bef1395e4f2a791ae782ebdc5af
+동기화 커밋: 41147051c05f1d15f7d4450e51dd5f798c619147
 
 `iris-shared-sqlitedb` 0.3.2는 읽기 풀에서 만료된 연결을 분리해 잠금 밖에서 닫는다. 단일 writer의 트랜잭션, 임시 데이터의 메모리 저장과 커밋 결과 분류는 유지한다.
 
@@ -55,3 +55,13 @@ cargo test --locked -p chat-bot --lib -- bot::service::tests::emoticon storage::
 ## r1.0.45 구현 대조
 
 팩콘이 일반 명령과 같은 발송 판정 함수를 사용합니다. 준비된 영수증을 읽은 다음에도 인계 전 실패만 재시도하며, 인계 여부가 불분명하면 기존 영수증을 유지합니다. `bot/service/reply.rs`의 `delivery_outcome`과 `bot/irisreply/transport.rs`의 인계 전 충돌 판정을 검증 대상에 포함했습니다.
+
+## 1a76e37e 기준 작업 트리의 전송 판정
+
+`711c1587` 이후 `bot/irisreply/{sender,delivery,failure}.rs`, `bot/service/commands/emoticon.rs`와 `storage/webhook_inbox/queries/classify_inbox.sql`을 대조했습니다. 요청 ID와 선택한 이미지의 저장, 최종 영수증의 단방향 전이는 유지합니다. Iris가 인계 전 거절을 반복해 재발급 횟수를 소진한 경우와 인계 여부가 불확실한 경우를 구분합니다. `failed`는 영구 실패, `outcome_unknown`은 재전송 없이 검토, `handoff_completed`는 완료입니다. 실제 상태 조회 실패 및 처리 중단은 Rust 시험에서 다룹니다. 모델은 외부 수신자의 실제 표시 횟수나 응답을 보장하지 않습니다.
+
+프로필과 주식 카드의 전송 시도 범위는 `bot/service/reply.rs`에서 각 명령의 외부 작업 표식 저장 이후에 시작합니다. 팩콘은 공통 전송 판정을 쓰지만 `bot/service/commands/emoticon.rs`의 별도 요청 ID와 준비한 이미지 재사용 절차를 유지합니다. 두 종류의 표식을 혼용하지 않습니다.
+
+## r1.0.50에서의 팩콘 처리권
+
+`bot/emoticon/store/delivery.rs`의 이미지 준비와 전송 정산은 각각 같은 쓰기 트랜잭션에서 현재 수신함 처리권을 검사합니다. 교체된 담당자가 이미지 바이트를 지우는 경우를 `bot/service/tests/recovery/ownership.rs`가 검사합니다. 모델은 여러 실행이 준비된 결과를 읽고 경쟁하는 순서를 계속 허용합니다. 실제 구현보다 넓은 경합 범위에서 선택과 최종 영수증의 불변성을 검사하기 위해서입니다. 임대 만료·교체 전후의 승인은 [ReplyOwnership](../ReplyOwnership/COVERAGE.md)을 함께 확인하십시오.

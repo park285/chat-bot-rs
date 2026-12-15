@@ -387,3 +387,29 @@ async fn dead_backlog_is_exposed_without_inflating_local_depth() {
     running.close().await;
     fixture.close().await;
 }
+
+#[tokio::test]
+async fn unresolved_effect_overrides_handler_success_in_totals_and_analytics() {
+    let fixture = Fixture::open().await;
+    fixture.admit("unresolved", "unresolved").await;
+    fixture
+        .state
+        .exec(
+            "UPDATE chatbot_webhook_inbox_metadata SET command_effect='generation'",
+            vec![],
+        )
+        .await
+        .expect("generation began");
+    let running = fixture.start(Handler(|_: Job| std::future::ready(())), settings());
+    fixture
+        .settled("unresolved", &Row::dead("outcome_unknown"))
+        .await;
+    running.close().await;
+    let attempts = running.inbox.totals().attempts;
+    assert_eq!((attempts.success, attempts.outcome_unknown), (0, 1));
+    assert_eq!(
+        fixture.observed.outcomes(),
+        [Some(crate::platform::analytics::Outcome::Unknown)]
+    );
+    fixture.close().await;
+}

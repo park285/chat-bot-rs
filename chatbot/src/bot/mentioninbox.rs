@@ -2,7 +2,6 @@ mod admission;
 pub mod delivery;
 mod error;
 mod identity;
-mod labels;
 mod link;
 mod policy;
 mod queries;
@@ -13,21 +12,20 @@ mod tests;
 
 use std::time::SystemTime;
 
-pub use admission::{AdmissionMetrics, AdmissionRecorder};
+pub use crate::mention_digest::{
+    AdmissionMetrics, ClaimResult, ClaimState, ItemState, MAX_CLAIM_ITEMS, PolicyPhase,
+    PolicyScope, RecordResult, RepositoryMetrics, Resolution, SendResult, UnknownLabel,
+};
+pub use admission::AdmissionRecorder;
 pub use error::Error;
 pub use identity::{
     canonical_positive_id, claim_id, client_request_id, markdown_sha256, short_claim_id,
 };
-pub use labels::{
-    ClaimResult, ClaimState, ItemState, PolicyPhase, PolicyScope, RecordResult, Resolution,
-    SendResult, UnknownLabel,
-};
 pub use link::{LinkError, SourceLink, build_message_link, build_thread_link};
 pub use policy::{AccessPolicy, Policy};
 pub use render::{RenderError, render_digest};
-pub use repository::{Digest, PruneSettings, RepositoryMetrics, StateRepository};
+pub use repository::{Digest, PruneSettings, StateRepository};
 
-pub const MAX_CLAIM_ITEMS: usize = 50;
 pub const MAX_DELIVERY_ATTEMPTS: i64 = 3;
 pub const MAX_MARKDOWN_CHARS: usize = 15_000;
 

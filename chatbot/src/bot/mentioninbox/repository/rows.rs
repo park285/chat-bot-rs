@@ -1,8 +1,38 @@
-use sqlitedb::rusqlite::types::Type;
+use sqlitedb::rusqlite::types::{FromSql, FromSqlError, FromSqlResult, Type, ValueRef};
 use sqlitedb::rusqlite::{self, Row};
 
-use super::super::{Claim, Item, Resolution};
+use super::super::{Claim, Item};
+use crate::mention_digest::{
+    ClaimResult, ClaimState, ItemState, PolicyPhase, PolicyScope, RecordResult, Resolution,
+    SendResult, UnknownLabel,
+};
 use crate::storage::statedb::from_unix_ms;
+
+macro_rules! read_labels {
+    ($($name:ident),+) => {
+        $(
+        impl FromSql for $name {
+            fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+                value
+                    .as_str()?
+                    .parse()
+                    .map_err(|error: UnknownLabel| FromSqlError::Other(Box::new(error)))
+            }
+        }
+        )+
+    };
+}
+
+read_labels!(
+    ItemState,
+    ClaimState,
+    Resolution,
+    RecordResult,
+    ClaimResult,
+    SendResult,
+    PolicyPhase,
+    PolicyScope
+);
 
 fn time_at(row: &Row<'_>, index: usize) -> rusqlite::Result<std::time::SystemTime> {
     row.get(index).map(from_unix_ms)

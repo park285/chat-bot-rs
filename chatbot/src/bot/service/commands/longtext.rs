@@ -1,16 +1,17 @@
-use crate::bot::irisreply::ReplyTransport;
-use crate::bot::irisreply::client_request_id;
+use crate::bot::irisreply::{ReplyTransport, TextReply, client_request_id};
 use crate::bot::longtext::{EventReader, Resolver, is_candidate};
-use crate::bot::service::reply::Replies;
+use crate::bot::service::reply::{Replies, ReplyError, confirmed};
+use crate::bot::service::scope::ReplyGuard;
 use crate::bot::types::{IncomingMessage, MessageContext, ReplyCommand, ReplyPolicy};
 use crate::bot::usage::{Content, Reply, ReplyState, Repository, StoredReply};
 use crate::inbox::Outcome;
+use crate::platform::irisrequest::LONG_TEXT_ERROR;
 use sqlitedb::WriteOptions;
 
 use super::preferences::Preferences;
+use crate::storage::webhook_inbox::CommandEffect;
 
 const UNAVAILABLE_KEY: &str = "bot.errors.long_text_unavailable";
-const ERROR_PHASE: &str = "long-text-error";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Restored {
@@ -48,7 +49,7 @@ impl<T: ReplyTransport, E: EventReader> LongText<'_, T, E> {
         if let Some(stored) = previous.as_ref().filter(|stored| {
             stored.reply.content == Content::Notice
                 && Some(stored.reply.client_request_id.as_str())
-                    == client_request_id(meta, ERROR_PHASE, 0).as_deref()
+                    == client_request_id(meta, LONG_TEXT_ERROR, 0).as_deref()
         }) {
             return Restored::Failed(self.deliver(meta, stored).await);
         }
@@ -91,7 +92,7 @@ impl<T: ReplyTransport, E: EventReader> LongText<'_, T, E> {
         self.preferences
             .load(meta, shape.thread_preference, false)
             .await;
-        let Some(client_request_id) = client_request_id(meta, ERROR_PHASE, 0) else {
+        let Some(client_request_id) = client_request_id(meta, LONG_TEXT_ERROR, 0) else {
             return Outcome::Unknown;
         };
         let (thread_id, thread_scope) =
@@ -109,9 +110,13 @@ impl<T: ReplyTransport, E: EventReader> LongText<'_, T, E> {
             reply_text: self.replies.message(UNAVAILABLE_KEY, &[]),
             content: Content::Notice,
         };
+        let submission = crate::bot::usage::Submission {
+            claim: meta.inbox_claim.clone(),
+            ..reply.into()
+        };
         match self
             .ledger
-            .stage_reply(reply, WriteOptions::default())
+            .stage_reply(submission, WriteOptions::default())
             .await
         {
             Ok(stored) if stored.reply.content == Content::Notice => {
@@ -121,43 +126,73 @@ impl<T: ReplyTransport, E: EventReader> LongText<'_, T, E> {
         }
     }
 
+    async fn send_notice(&self, meta: &MessageContext, reply: &Reply) -> Result<(), Outcome> {
+        let command = ReplyCommand {
+            room_id: reply.room_id.clone(),
+            thread_id: reply.thread_id.clone(),
+            client_request_id: reply.client_request_id.clone(),
+            message: reply.reply_text.clone(),
+            mention: None,
+        };
+        if !meta.begin_effect(CommandEffect::LongText, None).await {
+            return Err(Outcome::Failed);
+        }
+        let attempt = ReplyGuard::committed(meta);
+        let sent = confirmed(
+            self.replies
+                .sender()
+                .send_text(attempt.handoff(&TextReply::plain(&command)), None)
+                .await,
+        );
+        let outcome = sent.as_ref().err().map(ReplyError::outcome);
+        attempt.finish(outcome.unwrap_or(Outcome::Success));
+        self.replies
+            .settle(sent, meta, ReplyPolicy::new("send_long_text_error_failed"));
+        if outcome == Some(Outcome::Failed) {
+            return Err(meta.not_sent(CommandEffect::LongText).await);
+        }
+        if let Some(outcome) = outcome {
+            return Err(outcome);
+        }
+        if self
+            .ledger
+            .transition(
+                &meta.canonical_message_id,
+                crate::bot::usage::QuestionSettlement::Delivered,
+                crate::bot::usage::SettlementOptions {
+                    claim: meta.inbox_claim.clone(),
+                    write: WriteOptions::default(),
+                },
+            )
+            .await
+            .is_err()
+        {
+            return Err(Outcome::Unknown);
+        }
+        Ok(())
+    }
+
     async fn deliver(&self, meta: &MessageContext, stored: &StoredReply) -> Outcome {
         match stored.state {
             ReplyState::Finalized | ReplyState::Canceled => return Outcome::Permanent,
             ReplyState::Blocked => return Outcome::Unknown,
             ReplyState::Delivered => {}
             ReplyState::Staged => {
-                let reply = &stored.reply;
-                let command = ReplyCommand {
-                    room_id: reply.room_id.clone(),
-                    thread_id: reply.thread_id.clone(),
-                    client_request_id: reply.client_request_id.clone(),
-                    message: reply.reply_text.clone(),
-                    mention: None,
-                };
-                let sent = self.replies.send_command(&command).await;
-                let outcome = sent
-                    .as_ref()
-                    .err()
-                    .map(super::super::reply::ReplyError::outcome);
-                self.replies
-                    .settle(sent, meta, ReplyPolicy::new("send_long_text_error_failed"));
-                if let Some(outcome) = outcome {
+                if let Err(outcome) = self.send_notice(meta, &stored.reply).await {
                     return outcome;
-                }
-                if self
-                    .ledger
-                    .mark_reply_delivered(&meta.canonical_message_id, WriteOptions::default())
-                    .await
-                    .is_err()
-                {
-                    return Outcome::Failed;
                 }
             }
         }
         if self
             .ledger
-            .clear_reply(&meta.canonical_message_id, WriteOptions::default())
+            .transition(
+                &meta.canonical_message_id,
+                crate::bot::usage::QuestionSettlement::Cleared,
+                crate::bot::usage::SettlementOptions {
+                    claim: meta.inbox_claim.clone(),
+                    write: WriteOptions::default(),
+                },
+            )
             .await
             .is_err()
         {

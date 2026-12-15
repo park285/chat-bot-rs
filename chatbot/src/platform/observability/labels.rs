@@ -5,8 +5,7 @@ use super::answermetrics::{
 };
 use super::family::Label;
 use super::llmmetrics::{FailureReason, InputTokenPreflightOutcome, InputTokenPreflightReason};
-use crate::bot::emoticon::{CachePath, Eviction, LoadOutcome, Lookup};
-use crate::bot::mentioninbox::{
+use crate::mention_digest::{
     ClaimResult, PolicyPhase, PolicyScope, RecordResult, Resolution, SendResult,
 };
 
@@ -42,6 +41,24 @@ macro_rules! closed {
 }
 
 closed! {
+    CachePath {
+        Request => "request",
+        Prewarm => "prewarm",
+    }
+    Lookup {
+        Hit => "hit",
+        Miss => "miss",
+    }
+    Eviction {
+        Count => "count",
+        Bytes => "bytes",
+    }
+    LoadOutcome {
+        Hit => "hit",
+        Loaded => "loaded",
+        Coalesced => "coalesced",
+        Error => "error",
+    }
     GuardSource {
         UserPrompt => "user_prompt",
         PromptBundle => "prompt_bundle",

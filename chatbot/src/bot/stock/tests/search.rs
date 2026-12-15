@@ -1,6 +1,6 @@
-use super::support::{CatalogStub, Listing, common, listed, resolver};
+use super::support::{CatalogStub, MarketListings, common, listed, resolver};
 use crate::bot::stock::{Resolution, ResolveError};
-use crate::integrations::tossinvest::{Market, SecurityType};
+use crate::market::{Market, SecurityType};
 
 type Entry = (&'static str, &'static str, SecurityType, bool);
 
@@ -104,7 +104,7 @@ const US_ETC: &[Entry] = &[
     ),
 ];
 
-fn listing(market: Market, entries: &[Entry]) -> Listing {
+fn listing(market: Market, entries: &[Entry]) -> MarketListings {
     (
         market,
         entries
@@ -114,7 +114,7 @@ fn listing(market: Market, entries: &[Entry]) -> Listing {
     )
 }
 
-fn security_catalog() -> Vec<Listing> {
+fn security_catalog() -> Vec<MarketListings> {
     vec![
         listing(Market::Kospi, KOSPI),
         listing(Market::Kosdaq, KOSDAQ),
@@ -218,7 +218,7 @@ async fn qualified_name_and_symbol_collisions_stay_ambiguous() {
     );
 }
 
-fn semiconductor_catalog() -> Vec<Listing> {
+fn semiconductor_catalog() -> Vec<MarketListings> {
     vec![
         (
             Market::Kospi,

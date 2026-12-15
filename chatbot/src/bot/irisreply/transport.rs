@@ -83,6 +83,7 @@ pub struct FailureClass {
 
 #[derive(Clone, Debug)]
 enum TransportCause {
+    HandoffDenied,
     Message(String),
     Client(Arc<iris_client::Error>),
 }
@@ -94,6 +95,17 @@ pub struct TransportError {
 }
 
 impl TransportError {
+    pub(super) fn handoff_denied() -> Self {
+        Self {
+            class: FailureClass::default(),
+            cause: TransportCause::HandoffDenied,
+        }
+    }
+
+    pub(super) const fn is_handoff_denied(&self) -> bool {
+        matches!(self.cause, TransportCause::HandoffDenied)
+    }
+
     pub fn new(class: FailureClass, message: impl Into<String>) -> Self {
         Self {
             class,
@@ -119,6 +131,7 @@ impl TransportError {
 
     pub fn is_not_sent(&self) -> bool {
         match &self.cause {
+            TransportCause::HandoffDenied => true,
             TransportCause::Client(error) => error.is_not_sent(),
             TransportCause::Message(_) => false,
         }
@@ -152,6 +165,9 @@ impl From<iris_client::Error> for TransportError {
 impl fmt::Display for TransportError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.cause {
+            TransportCause::HandoffDenied => {
+                formatter.write_str("Iris handoff no longer permitted")
+            }
             TransportCause::Message(message) => formatter.write_str(message),
             TransportCause::Client(error) => error.fmt(formatter),
         }
@@ -161,7 +177,7 @@ impl fmt::Display for TransportError {
 impl std::error::Error for TransportError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match &self.cause {
-            TransportCause::Message(_) => None,
+            TransportCause::HandoffDenied | TransportCause::Message(_) => None,
             TransportCause::Client(error) => error.source(),
         }
     }

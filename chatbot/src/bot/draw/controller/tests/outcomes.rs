@@ -125,8 +125,8 @@ async fn rejected_jobs_are_refunded_and_a_redelivery_runs() {
     let harness = Harness::new(generation()).await;
     harness.fake().reject.store(true, Ordering::SeqCst);
     harness.submit(Base::Previous).await;
-    let rejected = harness.take_job();
-    let settled = (rejected.settle)(context(), JobOutcome::Rejected).await;
+    let (meta, rejected) = harness.take_job();
+    let settled = (rejected.settle)(meta, JobOutcome::Rejected).await;
     assert_eq!(settled, Outcome::Rejected);
     assert_eq!(harness.replies(), ["bot.draw.queue_full"]);
     assert_eq!(harness.used().await, 0);
@@ -143,13 +143,13 @@ async fn rejected_jobs_are_refunded_and_a_redelivery_runs() {
 async fn duplicates_of_a_running_draw_report_an_unknown_outcome() {
     let harness = Harness::new(generation()).await;
     harness.submit(Base::Previous).await;
-    let first = harness.take_job();
+    let (meta, first) = harness.take_job();
     let duplicate = harness.submit(Base::Previous).await;
     assert_eq!(duplicate.reported(), Outcome::Unknown);
     assert!(locked(&harness.fake().jobs).is_empty());
-    (first.run)(context()).await;
+    (first.run)(meta.clone()).await;
     assert_eq!(
-        (first.settle)(context(), JobOutcome::Success).await,
+        (first.settle)(meta, JobOutcome::Success).await,
         Outcome::Success
     );
     harness.close().await;
@@ -225,7 +225,7 @@ async fn run_gemini_command(
             },
         )
         .await;
-    let job = locked(&controller.runtime.jobs).pop()?;
+    let (ctx, job) = locked(&controller.runtime.jobs).pop()?;
     (job.run)(ctx.clone()).await;
     Some((job.settle)(ctx, JobOutcome::Success).await)
 }

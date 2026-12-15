@@ -30,9 +30,21 @@ it does not own claim eligibility. The core row owns status, identity, attempts,
 
 Claim 수는 managed inbox queue의 실제 빈 slot로 제한하므로 local pool 포화가 실행 attempt를 소비하지 않습니다. `ordering_key`는 `<room/thread digest>:<user/lane partition digest>`입니다. 기존 두 digest의 입력과 encoding은 보존합니다. user identity가 없으면 기존 canonical builder의 room/thread partition을 사용합니다. 구 schema의 NULL partition 활성 행은 전환 전에 drain하며 새 runtime은 구 테이블을 읽지 않습니다. Queue rejection remains retryable so a durably admitted command is not lost. The overload notice says the command will be retried automatically; `queueFullNoticeSuppressWindow` suppresses repeated notices while the same durable row is retried. 억제 창은 Valkey `chatbot:queue-full-notice:{<room>}:<message key>`의 `SET NX PX 60000`이라 재시작과 writer 인계 뒤에도 이어지고, 안내 전송이 실패하면 `DELIFEQ`로 자기 창만 지워 다음 재시도가 다시 알립니다. 이 해제마저 Valkey 오류로 실패하면 `queue_full_notice_release_failed` 경고 로그를 남기고, 창이 60초 TTL로 만료될 때까지 같은 방·안내 종류의 재알림이 억제될 수 있습니다. 창 확인이 Valkey 오류로 실패하면 안내를 보내고(fail-open) `queue_full_notice_gate_failed` 경고 로그를 남기므로, 장애 중에는 재시도마다 안내가 중복될 수 있습니다. 오류여도 `SET NX`가 서버에 적용됐을 수 있으므로, 그 뒤 안내 전송이 실패하면 같은 token으로 `DELIFEQ`를 보내 그 창을 닫습니다. Command timeout은 cancellation-independent cleanup context로 실패 안내 전송에 성공하면 terminal 처리하고, 안내 전송도 실패한 경우에만 retry합니다. `command.ask_timeout_ms`는 항상 `AI_STREAM_TIMEOUT + command.cleanup_timeout_ms` 이상이어야 합니다. `command.image_timeout_ms`는 `30s cumulative referenced image download + IMAGE_VISION_TIMEOUT + 15s execution margin` 이상이어야 하며 cancellation-independent cleanup은 별도 processing lease 예산으로 계산합니다. Shutdown/panic/cancellation은 retryable입니다. A processing lease must be strictly greater than the full lifetime after claim: inbox queue age, handler execution and the inbox cleanup grace a timed-out or shut-down handler gets to finish before it is aborted, followed by the longest child command/draw/summary queue and execution path, its reserved finalizer queue and cleanup, and inbox database settlement. Finalizer wait uses the configured capacity and concurrency; parent cancellation does not end managed child work. The committed test profile has a 1890000ms upper bound and a 1920000ms processing lease. These are fixture values, not evidence of the active production profile. Prepare the operating profile explicitly and validate it with `--check-worker-profile` before deployment; invalid values are rejected without substitution. Draw cleanup must also cover the cancellation-independent 3000ms quota release. Expired claims are changed to `retry` on the next consumer maintenance pass, including after restart.
 
-이 계약은 message loss를 막는 at-least-once 처리입니다. 외부 reply나 상태 변경이 성공한 뒤 core `completed` 기록 전에 process가 종료되면 lease recovery 후 같은 message가 다시 실행될 수 있습니다. 따라서 `message_id`와 downstream `ClientRequestID` idempotency를 유지해야 하며, 모든 side effect가 원자적으로 묶였다는 별도 증거 없이 end-to-end exactly-once로 표현하지 않습니다.
+외부 발송과 SQLite 커밋은 서로 다른 작업입니다. 처리 중 종료하면 같은 메시지가 다시 선택될 수 있습니다. `message_id`와 Iris 요청 ID를 유지하고, 사용 가능한 영수증에 따라 재개할 단계를 고릅니다. 생성·검색·전송의 실제 결과를 확인할 수 없으면 자동 반복을 막습니다.
 
-staged-reply outbox는 ask 응답과 장문 복원 실패 안내를 보존합니다. 팩콘 선택은 별도 `emoticon_command_replies` 영수증으로 보존하며, 모든 비-ask 명령의 결과를 저장하지는 않습니다. 일반 직접 응답은 전송 결과를 inbox에 정산하지만, 외부 전송과 inbox 커밋 사이의 종료까지 원자적으로 보장하지 않습니다.
+| 마지막으로 확인된 내용 | 다음 동작 |
+| --- | --- |
+| 외부 작업을 시작하기 전의 거절 또는 미실행 확인 | 횟수와 나이 한도 안에서 재시도합니다. |
+| 생성·검색 시작 후 결과 없음, 전송 여부 미확정 | `manual_review / outcome_unknown`으로 보냅니다. 실패 안내가 전달됐어도 동일합니다. |
+| 앞선 작업 없이 공급자가 HTTP 요청을 명확히 거절함 | `provider_rejected`를 기록하고 `permanent`로 종결합니다. HTTP 성공 뒤 스트림 내부의 오류, 검색·보정·다른 요청의 미확정 결과는 이 근거가 될 수 없습니다. |
+| 답변이나 장문 복원 실패 안내만 `staged`, 발송 시작 증거 없음 | 동일한 본문과 요청 ID를 씁니다. 잠금이 바쁘면 보존하고 다시 시도합니다. |
+| 답변 `delivered`, 후처리 미완료 | 재발송 없이 원장, 턴, 세션별 완료 기록을 대조합니다. 재개 가능한 범위를 벗어나면 수동 검토합니다. |
+| 요약 `sending` | 발송을 확인하지 못했다면 같은 범위를 자동 재발송하지 않습니다. 전송이 거절됐다는 확실한 기록이 뒤늦게 확인되면 거절 상태를 복구합니다. |
+| 요약 `confirmed` | 저장된 대상과 예상 버전을 확인해 커서만 반영합니다. 성공하면 `applied`가 됩니다. |
+| 프로필·주식 이미지 `image_delivered` | 같은 이미지를 다시 보내지 않습니다. |
+| 팩콘 선택이 저장됨 | 기존 `emoticon_command_replies`의 상태와 저장된 선택을 사용합니다. |
+
+정산 시점에 유효한 토큰과 임대가 있어야 합니다. 재시도 가능 시각이 임대 종료보다 늦어도 만료 후 복구 단계에서 미시도·미완료 작업을 다시 판정합니다. 수동 검토는 자동 재발송 권한이 아닙니다. [명령 증거 뷰](../../../chatbot/src/storage/statedb/migrations/0009_inbox_command_effect.sql), [정산](../../../chatbot/src/storage/webhook_inbox/settle.rs), [임대 복구 분류](../../../chatbot/src/storage/webhook_inbox/queries/classify_inbox.sql)를 함께 확인하십시오.
 
 Draw recovery does not depend on dispatching an over-age message back to its handler. Expired claim
 recovery, pending stale sweeps, and token-fenced stale submissions classify its durable receipt:
@@ -177,29 +189,42 @@ LIMIT 100;
 
 ## Dead 보존 종결
 
-`0041` 이후 `chatbot_webhook_inbox_metadata`가 nullable `resolved_at`, `resolved_by`, `resolution_disposition`을 추가합니다. 세 필드가 모두 `NULL`이면 미종결입니다. 종결은 core `status = 'manual_review'`에서만 허용하며, 세 필드가 모두 존재하고 작업자 이름은 양끝 공백을 제거한 1~128자여야 합니다. disposition은 `closed_without_replay` 하나만 지원합니다.
+[SQLite 초기 스키마](../../../chatbot/src/storage/statedb/migrations/0001_baseline.sql)부터 `chatbot_webhook_inbox_metadata`에 `resolved_at`, `resolved_by`, `resolution_disposition` 세 필드가 있습니다. 세 필드가 모두 `NULL`이면 미종결입니다. 종결은 core `status = 'manual_review'`에서만 허용하며, 세 필드가 모두 존재하고 작업자 이름은 양끝 공백을 제거한 1~128자여야 합니다. disposition은 `closed_without_replay` 하나만 지원합니다.
 
-이 종결은 운영상 처리를 마쳤다는 기록입니다. 전송 성공이나 사용자의 미수신을 확정하지 않습니다. inbox의 `status`, `attempts`, `terminal_at`, `payload`, `message_id`와 metadata의 `last_error`와 outbox의 `reply_text`, canonical identity, `client_request_id`를 보존합니다. 재전송하거나 재시도 큐로 되돌리지 않습니다. `terminal_at` 기준 worker profile의 기존 terminal retention을 그대로 적용하므로 종결 시각부터 보존 기간을 다시 계산하지 않습니다. 별도 감사 테이블이나 추가 보존 기간도 없습니다.
+이 종결은 운영상 처리를 마쳤다는 기록입니다. 전송 성공이나 사용자의 미수신을 확정하지 않습니다. inbox의 `status`, `attempts`, `terminal_at`, `payload`, `message_id`와 metadata의 `last_error`와 outbox의 `reply_text`, canonical identity, `client_request_id`를 보존합니다. 재전송하거나 재시도 큐로 되돌리지 않습니다.
 
-운영 종결은 대상 DB, inbox ID, 작업자와 무재전송 종결 범위에 대한 명시적 승인을 받은 뒤 수행합니다. 검증과 변경의 원본은 `chat-bot resolve-webhook-inbox-dead` 명령 하나이며, 로컬 테스트도 같은 `webhookinbox.ResolveDead`를 실행합니다. SQL을 따로 작성해 상태 DB에 실행하지 않습니다.
+보존 시각은 수신함과 발송함에서 다르게 계산합니다. **운영 종결 직후에도 답변 본문은 남습니다.**
+
+- [수신함과 종결 메타데이터](../../../chatbot/src/storage/webhook_inbox/queries/prune_inbox_manual_review.sql)는 작업자 프로필의 기존 보존 기간을 사용합니다. 수동 검토로 들어갈 때의 `iris_webhook_inbox.terminal_at`은 그대로입니다. 수신함 행을 지우면 종결 메타데이터도 함께 지웁니다.
+- [발송함 정리](../../../chatbot/src/bot/usage/queries/prune_replies_before.sql)는 [`AI_USAGE_RETENTION_DAYS`](../../../chatbot/src/config/runtime.rs)를 따릅니다. 기본값은 30일, 최솟값은 7일입니다. `staged`와 `delivered`의 기준은 `created_at`입니다. [무재전송 종결](../../../chatbot/src/storage/webhook_inbox/queries/block_dead_resolution_outbox.sql)로 `staged`가 `blocked`로 바뀌면 **발송함에 새로 기록한 `terminal_at`부터** 보존 기간을 계산합니다. 이미 `blocked`인 답변의 기준 시각은 바뀌지 않습니다. 수신함 행이 사라진 뒤에도 발송함 내용이 남을 수 있습니다.
+- 두 정리 작업은 주기와 처리량에 따라 늦어질 수 있습니다. 수신함에서 사라졌다는 이유만으로 답변까지 삭제됐다고 판단하지 마십시오.
+
+운영 종결은 대상 DB, inbox ID, 작업자와 무재전송 종결 범위에 대한 명시적 승인을 받은 뒤 수행합니다. 승인된 작업에는 [종결 명령](../../../chatbot/src/runtime/resolve.rs)만 사용합니다. [로컬 시험](../../../chatbot/src/storage/webhook_inbox/tests/resolution.rs)도 같은 [`resolve_dead`](../../../chatbot/src/storage/webhook_inbox/resolution.rs)를 실행합니다. SQL을 직접 작성해 대상 상태를 변경하지 마십시오.
 
 명령은 쉼표로 구분한 양의 정수 ID 1~8개(`-ids`)와 작업자(`-operator`)를 받습니다. 누락·빈 값·잘못된 ID·중복·상한 초과, 존재하지 않거나 dead가 아닌 inbox, 누락되거나 전달 완료·기타 상태인 outbox, artifact가 하나라도 남아 있는 outbox, 충돌하거나 일부만 있는 종결 메타데이터는 전체 거절합니다. 본문은 출력하지 않습니다.
 
 검사와 변경은 상태 DB의 쓰기 transaction(`BEGIN IMMEDIATE`) 하나에서 실행됩니다. text-only `staged` outbox만 `blocked`로 바꾸고, `terminal_at`이 비어 있을 때만 현재 시각을 넣습니다. 이미 `blocked`인 outbox와 기존 `terminal_at`은 변경하지 않습니다. 종결 메타데이터는 세 필드가 모두 `NULL`인 행에만 설정합니다. 같은 작업자와 disposition으로 재실행하면 기존 감사값과 행을 변경하지 않습니다. 이미 종결된 inbox의 outbox가 `staged`이거나 다른 작업자의 기록이 있으면 전체 거절합니다. 변경 전후의 대상 행 전체를 비교하므로 허용되지 않은 변경이나 중간 실패는 transaction 전체를 되돌립니다.
 
-운영 host에서는 실행 중인 bot 컨테이너 안에서 같은 상태 DB로 실행합니다. 아래 ID와 작업자는 예시이므로 승인된 값으로 바꿉니다.
+이미 이행을 마친 운영 환경에서는 실행 중인 봇 컨테이너 안에서 같은 상태 DB에 연결합니다. 이 명령은 `StateDb::attach`로 접속하며 봇을 새로 기동하거나 스키마를 이행하지 않습니다. 아래 ID와 작업자는 예시이므로 승인된 값으로 바꿉니다.
 
 ```bash
 sudo podman exec chatbotrs-bot /app/chat-bot resolve-webhook-inbox-dead -ids=101,102 -operator=operator-name
 ```
 
-성공하면 `dead resolution checked: target_rows=…, newly_resolved_rows=…, newly_blocked_rows=…`를 출력하고 0으로 끝납니다. 인자 오류는 2, 검사 거절이나 쓰기 실패는 1로 끝나며 이때는 아무것도 바꾸지 않습니다. 쓰기 결과가 불명확하면 같은 인자로 한 번 다시 실행해 확인합니다. 이미 반영됐다면 행을 바꾸지 않고 `newly_resolved_rows=0`으로 끝나며, 혼합·충돌·누락 상태는 거절되므로 완료로 간주하지 않습니다.
+성공하면 `dead resolution checked: target_rows=…, newly_resolved_rows=…, newly_blocked_rows=…`를 출력하고 0으로 끝납니다. **종료 코드 1만으로는 미반영을 판단할 수 없습니다.**
 
-## Shutdown and recovery
+- 옵션 해석 오류, ID 생략, 정수 변환 실패는 2입니다. 종결 처리를 시작하지 않습니다.
+- 연결 실패, 중복 ID, 1~8개 범위 위반, 빈 작업자, 대상 검사 거절은 1입니다. 이 경우 해당 명령이 종결한 행은 없습니다.
+- 커밋 결과 불명, DB 닫기 또는 출력 실패도 1입니다. `dead resolution committed`가 포함된 출력 오류는 종결 트랜잭션이 이미 성공한 뒤 발생했습니다. 닫기 오류가 본 작업 오류와 함께 발생하면 두 원인을 확인하십시오.
+- 결과가 불명확하면 승인된 동일한 ID와 작업자로 한 번 더 대조합니다. 이미 반영된 건만 있으면 새 변경 없이 `newly_resolved_rows=0`, `newly_blocked_rows=0`으로 끝납니다. 대상이 사라졌거나 충돌로 거절됐으면 성공으로 간주하지 마십시오. 결과 확인을 위해 원래 메시지를 재전송하지 마십시오.
 
-Shutdown order is ingress, admission, maintenance loops, a quiesce step after which the command/draw/summary/capture pools start no queued or newly submitted job (each settles as shutdown, and running jobs continue), inbox consumer and parent handlers (a running parent gets the inbox cleanup grace to finish), command/draw/summary/capture pools, compaction, inbox settlement of rows whose parent handed work to a child pool, the analytics writer, then Iris/DB/Valkey resources. The inbox stage does not wait for child work; the pools cancel it, and the settlement stage records each such row before the state DB closes. `HTTP_SHUTDOWN_TIMEOUT` is HTTP-owned; the worker shutdown budget is owned only by `webhook_inbox.settings.shutdown_timeout_ms` in `STACK_WORKER_PROFILE_FILE`. Queued jobs are finalized and in-flight jobs are canceled before the state DB closes. Signal cancellation뿐 아니라 listener failure도 동일한 staged shutdown을 실행합니다.
+## 종료와 재시작
 
-Do not manually change `processing` rows during an ordinary restart. Lease recovery applies the durable draw and emoticon receipt classification above before requeueing safe abandoned claims. Manual row mutation, deployment, restart, and static-secret changes require their normal separate approval and owning ops-skill route.
+수신 중지와 접수 종료를 요청한 뒤 유지 작업을 중단합니다. 이어서 자식 작업의 신규 실행을 막고 수신함의 부모 처리, 명령·그림·요약, 세션 압축을 차례로 정리합니다. 마지막으로 수신함 정산과 분석 기록을 비운 뒤 외부 클라이언트와 DB를 닫습니다. [실행 계약](../architecture/execution-partitions.md)과 [조립 순서](../../../chatbot/src/app/assemble.rs)를 참조하십시오.
+
+HTTP/3의 유예 기한에 도달하면 남은 요청의 강제 종료를 시작합니다. 종료 완료를 기다리는 상한은 전체 종료 예산 안에서 별도로 적용합니다. 앞선 작업이 끝나기 전에 내린 중지 신호만으로 후속 단계가 끝났다고 간주하지 않습니다. 정산 중인 쓰기와 DB 이용자가 남으면 종료 기한 초과를 보고합니다. 재호출은 진행 중인 작업의 결과를 회수합니다.
+
+일반 재시작 중에는 `processing` 행을 수동으로 고치지 마십시오. 실행 토큰과 영수증을 대조해 안전하게 재개할 작업을 고릅니다. 실데이터 변경, 배포, 재시작 및 비밀 설정 변경은 각각 운영 담당자의 승인 범위에서 수행합니다.
 
 ## 명령 응답과 초기화의 실패 경계
 
@@ -218,3 +243,64 @@ Do not manually change `processing` rows during an ordinary restart. Lease recov
 r1.0.45의 writer가 처음 DB를 열면 `0007_emoticon_command_replies.sql`이 발송 영수증 테이블과 inbox 삭제에 맞춘 정리 트리거를 추가합니다. 신규 선택부터 원본과 요청 ID를 보관하며 이전 발송의 증거를 만들지 않습니다. `--check-ai-providers`가 성공하더라도 DB 이행은 writer가 시작할 때 이루어집니다.
 
 0007이 반영된 DB는 이력이 0006까지인 r1.0.44에서 `UnknownMigration`으로 거절됩니다. 이행 후에는 DB와 영수증을 그대로 두고 0007을 이해하는 후속 빌드로 복구합니다. 이행 완료 여부를 확인할 수 없는 경우에도 이전 이미지로 자동 전환하지 않습니다. 이력 삭제, 수동 재전송, DB 복원은 이 절차에 포함되지 않습니다.
+
+## 0008부터 0012까지 적용하기 전
+
+**0009는 과거에 시도했지만 실행 여부를 확인할 수 없는 행을 수동 검토로 전환하고 원본 본문을 `{}`로 바꿉니다.** 이 결과는 이행된 DB 안에서 되돌릴 수 없습니다. 이전 버전으로 접수를 멈추고, 처리 중인 작업과 재시도 대기열을 비운 다음 일관된 DB 백업과 복구 가능성을 확인하십시오. 새 버전이 DB를 처음 열기 전에 이행 대상을 확인해야 합니다. 이전 바이너리는 새 이력이 있는 DB를 열 수 없습니다. 운영 중 쓰기 이력과 외부 발송을 따로 되돌리면 중복이 생길 수 있으므로 자동으로 이전 DB를 덮어쓰지 마십시오.
+
+### 백업 복원과 재기동 시험
+
+운영 파일을 그대로 복사하면 WAL에만 남은 변경을 놓칠 수 있습니다. 승인된 같은 호스트에 권한이 `0700`인 전용 디렉터리를 만들고 SQLite 온라인 백업 API로 독립된 `0600` 파일을 만드십시오. 서비스 중에는 예행 시험을 할 수 있습니다. 최종 판정은 재배포 잠금 아래 작성자를 멈추고 DB 전용 잠금을 확보한 뒤 다시 합니다. 대기·처리 중인 수신, 미완료 답변, 그림, 멘션과 준비 중인 팩콘이 남으면 전환하지 마십시오.
+
+검증된 배포 이미지에 최종 백업을 읽기 전용으로, 별도 작업 공간을 쓰기 가능하게 연결합니다. 운영 DB·설정·인증 정보와 네트워크를 연결하지 않습니다. 다음 명령은 예시 컨테이너 경로를 사용합니다.
+
+```sh
+/app/chat-bot verify-state-backup --backup /vault/backup.db --work-dir /proof/rehearsal --expect-migrations 7
+```
+
+`--work-dir`는 상위 디렉터리만 존재하는 절대 경로여야 합니다. 명령은 파일 링크나 WAL·SHM·저널이 딸린 백업을 거부합니다. 원본을 복사한 후 사본에서 이행 전 원장 수와 기원, 수신함 미처리 건수, 무결성과 외래 키를 검사합니다. 운영 이행 경로를 두 번 열어 기원과 수신함 행 수가 유지되는지도 확인합니다. 성공 시 `{"before":7,"after":12,"integrity":"ok","reopened":true}`를 반환합니다. 실패한 작업 디렉터리도 비공개로 유지합니다. 출력만으로는 업무 데이터별 대조를 대신할 수 없습니다.
+
+이행 전에 중단했다면 원장과 파일 상태를 확인하고 기존 버전의 기동 가능성을 판단합니다. 새 버전이 DB를 연 뒤에는 이행 상태부터 확인하고, 호환되는 검증 빌드로 복구합니다. 이전 DB를 자동 복원하거나 이전 이미지로 관리 명령을 실행하지 마십시오.
+
+### 0009 영향 조회
+
+다음 읽기 전용 조회는 0007까지 적용된 DB 사본에서 사용자 정보나 본문을 출력하지 않고 0009의 수동 검토 대상 수를 확인합니다. 결과가 있다면 기존 버전에서 처리를 마칠 수 있는지 먼저 확인하고, 남은 건은 이행에 따른 본문 소실을 운영자가 검토해야 합니다. 조회 이후에도 쓰기가 이어지면 수치가 바뀔 수 있습니다.
+
+```sql
+SELECT i.status, count(*) AS review_count
+FROM iris_webhook_inbox AS i
+WHERE i.scope = 'chatbotrs' AND i.status IN ('pending', 'processing') AND i.attempts > 0
+  AND NOT EXISTS (
+      SELECT 1 FROM draw_operations
+      WHERE message_id = i.message_id AND state NOT IN ('reserved', 'released')
+  )
+  AND NOT (
+      i.status = 'pending' AND i.attempts = 1
+      AND EXISTS (
+          SELECT 1 FROM chatbot_webhook_inbox_metadata
+          WHERE inbox_id = i.id AND last_error = 'rejected'
+      )
+      AND NOT EXISTS (SELECT 1 FROM question_reply_outbox WHERE canonical_message_id = i.message_id)
+      AND NOT EXISTS (SELECT 1 FROM draw_operations WHERE message_id = i.message_id AND state <> 'released')
+  )
+  AND NOT EXISTS (SELECT 1 FROM emoticon_command_replies WHERE canonical_message_id = i.message_id)
+  AND NOT EXISTS (
+      SELECT 1 FROM question_reply_outbox
+      WHERE canonical_message_id = i.message_id AND state <> 'staged'
+  )
+GROUP BY i.status
+ORDER BY i.status;
+```
+
+- 0008은 요약 커서의 버전과 발송 영수증을 추가합니다. 과거 발송을 추정해 영수증을 만들지 않습니다.
+- 0009는 명령별 외부 작업 단계와 이미지 질문 여부를 저장합니다. 처음 대기열에서 거절된 것이 확실한 행은 되살릴 수 있습니다. 이때 `pending`, 시도 한 번, `last_error='rejected'`와 모순되는 영수증이 없는지 확인합니다. 이후 처리 없이 대기열에 반환되면 `retry_scheduled`만 바뀔 수 있습니다. `processing`이나 두 번 이상 시도한 행에는 이 예외를 적용하지 않습니다.
+- 0009가 비우는 것은 수신함의 `payload`입니다. 발송함의 `staged` 답변·첨부는 보존됩니다. 올바른 소유자의 미삭제 세션에 연결된 답변은 0012 이후 세션 목록이 만료돼도 한 자리를 차지하며, 수신함을 수동 검토로 옮겼다는 이유로 자동 전송하지 않습니다. 텍스트만 있는 답변은 별도로 승인된 무재전송 종결로 `blocked`가 되면 더 이상 자리를 예약하지 않습니다. 유효한 세션 목록 자체는 그대로 남습니다. 첨부가 있는 답변은 위 종결 명령의 대상이 아닙니다. [기존 보존 기한에 따른 정리](../../../chatbot/src/bot/usage/queries/prune_replies_before.sql)는 대기·처리 중인 수신함에 연결된 답변을 제외합니다.
+- 구버전 그림의 `reserved` 또는 `released`만으로는 유료 검색을 실행하지 않았다고 판정할 수 없습니다. 대기열 거절 증거가 없으면 자동 재개하지 않습니다. 기존 할당량 정리 절차가 만료된 이미지 예약분만 한 번 환불합니다. `provider_started`와 전송 완료 행의 기존 정산 규칙은 유지합니다.
+- 구버전 장문 안내는 저장된 요청 ID가 원래 ID 계산 결과와 일치할 때만 구별합니다. 거절 기록을 복원하거나 이미 적용한 그림의 중복 방지 표식을 정리할 때도 근거가 부족한 항목은 보존합니다.
+- 0010은 진행 중인 멘션 묶음의 만료 시각에 부분 인덱스를 추가합니다. 0011은 활성 세션을 다시 고른 경우까지 구별하는 16바이트 선택 식별자를 추가합니다.
+
+- [0012](../../../chatbot/src/storage/statedb/migrations/0012_session_pruning.sql)는 `session_metadata.updated_at`, 진행 중인 `draw_operations.session_id`, 미완료 답변의 방·사용자·세션에 인덱스를 추가합니다. `chatbot_pending_answer_sessions` 뷰는 이미 준비하거나 전달한 답변을 반영할 세션의 자리를 예약합니다. 기존 행의 값은 바뀌지 않습니다. 생성하는 동안 단일 쓰기 연결을 점유하며 DB와 WAL에 여유 공간이 필요합니다. 복구 가능한 사본에서 이행 소요 시간과 실제 크기 증가를 먼저 측정하십시오. 활성 목록 10만 건을 넣은 합성 DB에서 갱신 시각 인덱스 하나를 추가할 때 약 2.8 MiB가 더 필요했습니다. 이 수치는 운영 DB의 필요 공간을 보장하지 않습니다.
+
+목록의 만료와 대화 기록의 만료는 별개입니다. [주기 정리](../../../chatbot/src/app/loops.rs)는 읽기 연결에서 최대 512건을 찾고 16건씩 다시 검사해 삭제합니다. 정리 도중 쓰기 기한이 끝나면 이전에 확정한 묶음은 남고 다음 주기에 대상을 새로 고릅니다. `state_expiry_failed`의 `domain=session`이 반복되면 적체와 쓰기 대기를 함께 확인하십시오. 정리 시간을 재려고 서비스의 쓰기 연결을 점유하지 마십시오.
+
+[두 번 재기동하는 이행 시험](../../../chatbot/src/storage/statedb/tests/command_migration.rs)은 자동 처리 대상 보존, 불명확한 처리의 격리, 할당량 환불과 외래 키 일관성을 확인합니다.

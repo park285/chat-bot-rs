@@ -23,7 +23,9 @@ pub struct Usage {
     pub cache_creation: i64,
     pub web_search_requests: i64,
     pub thinking: i64,
+    pub original_input: crate::ai::InputAccounting,
     pub input_reported: bool,
+    pub output_reported: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -178,7 +180,11 @@ impl Message {
         text_of(delta, "stop_reason").clone_into(&mut self.stop_reason);
         self.stop_details = delta.get("stop_details").cloned().unwrap_or_default();
         let usage = object(event, "usage").unwrap_or(&empty);
-        self.usage.output = integer(usage, "output_tokens").unwrap_or_default();
+        if let Some(output) = integer(usage, "output_tokens") {
+            self.usage.output = output;
+            self.usage.output_reported = true;
+        }
+        self.usage.input_reported |= integer(usage, "input_tokens").is_some();
         for (name, slot) in [
             ("input_tokens", &mut self.usage.input),
             (
@@ -226,6 +232,7 @@ fn decode_message(message: Option<&Map<String, Value>>) -> Message {
     let message = message.unwrap_or(&empty);
     let usage = object(message, "usage").unwrap_or(&empty);
     let input = integer(usage, "input_tokens");
+    let output = integer(usage, "output_tokens");
     Message {
         model: text_of(message, "model").to_owned(),
         content: message
@@ -239,7 +246,7 @@ fn decode_message(message: Option<&Map<String, Value>>) -> Message {
         stop_details: message.get("stop_details").cloned().unwrap_or_default(),
         usage: Usage {
             input: input.unwrap_or_default(),
-            output: integer(usage, "output_tokens").unwrap_or_default(),
+            output: output.unwrap_or_default(),
             cache_read: integer(usage, "cache_read_input_tokens").unwrap_or_default(),
             cache_creation: integer(usage, "cache_creation_input_tokens").unwrap_or_default(),
             web_search_requests: object(usage, "server_tool_use")
@@ -248,7 +255,9 @@ fn decode_message(message: Option<&Map<String, Value>>) -> Message {
             thinking: object(usage, "output_tokens_details")
                 .and_then(|details| integer(details, "thinking_tokens"))
                 .unwrap_or_default(),
+            original_input: crate::ai::InputAccounting::Unspecified,
             input_reported: input.is_some(),
+            output_reported: output.is_some(),
         },
     }
 }

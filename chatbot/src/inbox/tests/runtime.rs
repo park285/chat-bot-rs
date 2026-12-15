@@ -281,3 +281,152 @@ async fn queued_item_past_its_queue_age_is_discarded_without_running() {
     assert_eq!(super::settlements(&diagnostics), 2);
     fixture.close().await;
 }
+
+#[tokio::test]
+async fn full_batches_and_released_slots_continue_without_another_poll_or_admission() {
+    let fixture = Fixture::open().await;
+    for n in 0..48 {
+        let id = format!("ready-{n}");
+        fixture.admit(&id, &id).await;
+    }
+    let (handler, mut jobs) = recorder();
+    let running = fixture.start(
+        handler,
+        Settings {
+            poll_interval: Duration::from_hours(1),
+            queue_size: 4,
+            claim_batch_size: 2,
+            finalize_capacity: 4,
+            ..settings()
+        },
+    );
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..48 {
+        assert!(seen.insert(next(&mut jobs).await.message_id));
+    }
+    running.close().await;
+    assert_eq!(running.inbox.totals().attempts.success, 48);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn committing_a_partition_head_wakes_its_successor_while_the_poller_sleeps() {
+    let fixture = Fixture::open().await;
+    for n in 0..6 {
+        fixture.admit(&format!("same-{n}"), "same").await;
+    }
+    let (handler, mut starts) = gated();
+    let running = fixture.start(
+        handler,
+        Settings {
+            poll_interval: Duration::from_hours(1),
+            ..settings()
+        },
+    );
+    for n in 0..6 {
+        let (job, release) = next(&mut starts).await;
+        assert_eq!(job.message_id, format!("message:same-{n}"));
+        assert!(starts.try_recv().is_err());
+        drop(release);
+    }
+    fixture.settled("same-5", &Row::completed()).await;
+    running.close().await;
+    assert_eq!(running.inbox.totals().attempts.success, 6);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn a_delayed_retry_and_its_successor_run_before_the_next_poll() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let fixture = Fixture::open().await;
+    fixture.admit("retry", "same").await;
+    fixture.admit("next", "same").await;
+    let (tx, mut calls) = tokio::sync::mpsc::unbounded_channel();
+    let attempts = AtomicUsize::new(0);
+    let handler = Handler(move |job: Job| {
+        if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+            job.processing.report(crate::inbox::Outcome::Failed);
+        }
+        tx.send(job.message_id).expect("call");
+        std::future::ready(())
+    });
+    let running = fixture.start(
+        handler,
+        Settings {
+            poll_interval: Duration::from_hours(1),
+            retry_base_delay: Duration::from_millis(80),
+            ..settings()
+        },
+    );
+    for id in ["message:retry", "message:retry", "message:next"] {
+        assert_eq!(next(&mut calls).await, id);
+    }
+    fixture.settled("next", &Row::completed()).await;
+    assert_eq!(fixture.row("retry").await.attempts, 2);
+    running.close().await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn restart_schedules_an_already_deferred_head_from_durable_time() {
+    use crate::storage::webhook_inbox::Settlement;
+    let fixture = Fixture::open().await;
+    fixture.admit("deferred", "same").await;
+    let claimed = fixture.claim_one().await;
+    let available_at = std::time::SystemTime::now() + Duration::from_millis(350);
+    fixture
+        .repo
+        .settle(&claimed, Settlement::Unattempted { available_at }, None)
+        .await
+        .expect("defer");
+    let (handler, mut jobs) = recorder();
+    let running = fixture.start(
+        handler,
+        Settings {
+            poll_interval: Duration::from_hours(1),
+            ..settings()
+        },
+    );
+    let job = next(&mut jobs).await;
+    assert_eq!(job.message_id, "message:deferred");
+    assert!(job.timing.started_at + Duration::from_millis(2) >= available_at);
+    fixture.settled("deferred", &Row::completed()).await;
+    running.close().await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn worker_ready_at_the_same_poll_as_queue_expiry_cannot_start_a_stale_item() {
+    use crate::inbox::item::{self, Slot};
+
+    let fixture = Fixture::open().await;
+    fixture.admit("race", "race").await;
+    let mut claimed = fixture.claim_one().await;
+    let max_queue_age = Duration::from_millis(80);
+    let shared = fixture.shared(Settings {
+        max_queue_age,
+        ..settings()
+    });
+    let (handler, mut jobs) = recorder();
+    let held = shared.workers.acquire().await.expect("worker");
+    let slot = Slot::claim(&shared, &claimed);
+    claimed.created_at = std::time::SystemTime::now();
+    let mut run = std::pin::pin!(item::run(
+        Arc::clone(&shared),
+        Arc::new(handler),
+        claimed,
+        slot
+    ));
+    std::future::poll_fn(|cx| {
+        assert!(run.as_mut().poll(cx).is_pending());
+        std::task::Poll::Ready(())
+    })
+    .await;
+    tokio::time::sleep(max_queue_age + Duration::from_millis(10)).await;
+    drop(held);
+    run.await;
+    assert!(jobs.try_recv().is_err());
+    assert_eq!(fixture.row("race").await, Row::stale(1));
+    assert_eq!(shared.workers.available_permits(), 1);
+    fixture.close().await;
+}

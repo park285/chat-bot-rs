@@ -1,36 +1,26 @@
 use thiserror::Error;
 
-use crate::bot::answer::deliverylatency::Tracker;
 use crate::bot::artifact::{Format, Prepared};
 use crate::bot::irisreply::{
-    DeliveryError, DeliveryOutcome, ReplyTransport, TextReply, client_request_id_for_canonical,
+    Confirmed, Delivery, DeliveryError, DeliveryOutcome, ReplyTransport, TextReply, Unconfirmed,
+    client_request_id_for_canonical,
 };
-use crate::bot::types::{FileReplyCommand, MarkdownReplyCommand, MessageContext, ReplyCommand};
+use crate::bot::types::{
+    FileReplyCommand, MarkdownReplyCommand, MessageContext, ReplyAddress, ReplyCommand, ReplyTarget,
+};
 use crate::bot::usage::{Content, Reply};
 use crate::platform::observability::Event;
+use crate::platform::observability::deliverylatency::Tracker;
 use crate::platform::observability::labels::{ArtifactFormat, ArtifactStatus};
 
 use super::mention::mentioned_answer_target;
-use super::offload::{Canceled, Offload};
 use super::reply::Replies;
+use super::scope::ReplyGuard;
 use super::split::split_reply_text;
+use crate::platform::offload::{Canceled, Offload};
 
 const PLAIN_TEXT_CONTENT_TYPE: &str = "text/plain";
 const REJECTED_EXTENSIONS: [&str; 3] = [".py", ".sh", ".js"];
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Confirmed {
-    Fresh,
-    Duplicate,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Unconfirmed {
-    Conflict,
-    Unknown,
-}
-
-pub type Delivery = Result<Confirmed, Unconfirmed>;
 
 #[derive(Clone, Copy, Default)]
 pub struct Outgoing<'a> {
@@ -38,13 +28,12 @@ pub struct Outgoing<'a> {
     pub latency: Option<&'a Tracker>,
 }
 
-impl<'a> Outgoing<'a> {
-    const fn plain(latency: Option<&'a Tracker>) -> Self {
-        Self {
-            mention: false,
-            latency,
-        }
-    }
+#[derive(Clone, Copy)]
+struct Dispatch<'a> {
+    target: ReplyTarget<'a>,
+    open_chat: bool,
+    attempt: &'a ReplyGuard<'a>,
+    latency: Option<&'a Tracker>,
 }
 
 static SPLITS: Offload = Offload::new(32 << 10, 2);
@@ -57,27 +46,10 @@ pub async fn split_off_runtime(text: &str) -> Result<Vec<String>, Canceled> {
     SPLITS.try_run(move || split_reply_text(&owned)).await
 }
 
-impl Confirmed {
-    const fn of(outcome: DeliveryOutcome) -> Option<Self> {
-        match outcome {
-            DeliveryOutcome::Fresh => Some(Self::Fresh),
-            DeliveryOutcome::Duplicate => Some(Self::Duplicate),
-            DeliveryOutcome::Conflict => None,
-        }
-    }
-
-    const fn either_fresh(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::Duplicate, Self::Duplicate) => Self::Duplicate,
-            _ => Self::Fresh,
-        }
-    }
-}
-
 fn classify(result: &Result<DeliveryOutcome, DeliveryError>) -> Delivery {
     match result {
         Ok(outcome) => Confirmed::of(*outcome).ok_or(Unconfirmed::Conflict),
-        Err(_) => Err(Unconfirmed::Unknown),
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -136,16 +108,28 @@ impl<T: ReplyTransport> Replies<T> {
         reply: &Reply,
         outgoing: Outgoing<'_>,
     ) -> Delivery {
-        match &reply.content {
-            Content::Notice => self.deliver_notice(reply, outgoing.latency).await,
-            Content::Answer(answer) => match &answer.artifact {
-                Some(_) => self.deliver_artifact(meta, reply, outgoing.latency).await,
-                None => self.deliver_answer(meta, reply, outgoing).await,
-            },
+        if !reply.matches_claim(meta) {
+            return Err(Unconfirmed::NotSent);
         }
+        let attempt = ReplyGuard::pending(Some(meta));
+        let dispatch = Dispatch {
+            target: meta.reply_target(),
+            open_chat: meta.is_open_chat(),
+            attempt: &attempt,
+            latency: outgoing.latency,
+        };
+        let result = match &reply.content {
+            Content::Notice => self.deliver_notice(dispatch, reply).await,
+            Content::Answer(answer) => match &answer.artifact {
+                Some(artifact) => self.deliver_artifact(dispatch, reply, artifact).await,
+                None => self.deliver_answer(dispatch, reply, outgoing.mention).await,
+            },
+        };
+        attempt.disarm();
+        result
     }
 
-    async fn deliver_notice(&self, reply: &Reply, latency: Option<&Tracker>) -> Delivery {
+    async fn deliver_notice(&self, dispatch: Dispatch<'_>, reply: &Reply) -> Delivery {
         let command = ReplyCommand {
             room_id: reply.room_id.clone(),
             message: reply.reply_text.clone(),
@@ -155,7 +139,10 @@ impl<T: ReplyTransport> Replies<T> {
         };
         let result = self
             .sender()
-            .send_text(&TextReply::plain(&command), latency)
+            .send_text(
+                dispatch.attempt.handoff(&TextReply::plain(&command)),
+                dispatch.latency,
+            )
             .await;
         let delivery = classify(&result);
         if let Err(error) = &result {
@@ -179,11 +166,10 @@ impl<T: ReplyTransport> Replies<T> {
 
     async fn deliver_answer(
         &self,
-        meta: &MessageContext,
+        dispatch: Dispatch<'_>,
         reply: &Reply,
-        outgoing: Outgoing<'_>,
+        mention: bool,
     ) -> Delivery {
-        let Outgoing { mention, latency } = outgoing;
         let Ok(parts) = split_off_runtime(&reply.reply_text).await else {
             tracing::warn!(
                 room = %reply.room_id,
@@ -200,12 +186,16 @@ impl<T: ReplyTransport> Replies<T> {
                 client_request_id: part_client_request_id(reply, parts.len(), index),
                 thread_id: reply.thread_id.clone(),
                 mention: (mention && index == 0)
-                    .then(|| mentioned_answer_target(meta, part))
+                    .then(|| mentioned_answer_target(&dispatch.target, part))
                     .flatten(),
-                open_chat: meta.is_open_chat(),
+                open_chat: dispatch.open_chat,
                 plaintext: !reply.rich_text,
             };
-            match self.deliver_part(&command, latency).await? {
+            let delivered = self.deliver_part(dispatch, &command).await;
+            if index > 0 && delivered.is_err() {
+                return Err(Unconfirmed::Unknown);
+            }
+            match delivered? {
                 Confirmed::Fresh => fresh = true,
                 Confirmed::Duplicate => {}
             }
@@ -220,8 +210,8 @@ impl<T: ReplyTransport> Replies<T> {
 
     async fn deliver_part(
         &self,
+        dispatch: Dispatch<'_>,
         command: &MarkdownReplyCommand,
-        latency: Option<&Tracker>,
     ) -> Delivery {
         let failure = |outcome: &str, error: &(dyn std::error::Error + 'static)| {
             self.metrics().count(Event::BotReplyFailure);
@@ -244,7 +234,10 @@ impl<T: ReplyTransport> Replies<T> {
                 return Err(Unconfirmed::Unknown);
             }
         };
-        let result = self.sender().send_text(&reply, latency).await;
+        let result = self
+            .sender()
+            .send_text(dispatch.attempt.handoff(&reply), dispatch.latency)
+            .await;
         let delivery = classify(&result);
         match (&result, delivery) {
             (Err(error), _) => failure(outcome_label(&result), error),
@@ -256,19 +249,10 @@ impl<T: ReplyTransport> Replies<T> {
 
     async fn deliver_artifact(
         &self,
-        meta: &MessageContext,
+        dispatch: Dispatch<'_>,
         reply: &Reply,
-        latency: Option<&Tracker>,
+        artifact: &Prepared,
     ) -> Delivery {
-        let Some(artifact) = reply
-            .content
-            .answer()
-            .and_then(|answer| answer.artifact.as_ref())
-        else {
-            return self
-                .deliver_answer(meta, reply, Outgoing::plain(latency))
-                .await;
-        };
         let companion = companion_notice(reply);
         let has_companion = !reply.reply_text.trim().is_empty();
         if has_companion && companion.client_request_id.is_empty() {
@@ -276,7 +260,7 @@ impl<T: ReplyTransport> Replies<T> {
             tracing::error!(room = %reply.room_id, "send_artifact_companion_identity_missing");
             return Err(Unconfirmed::Unknown);
         }
-        let result = self.send_artifact_file(reply, artifact, latency).await;
+        let result = self.send_artifact_file(dispatch, reply, artifact).await;
         let format = artifact_format(artifact.format());
         self.metrics()
             .observe_artifact_delivery(format, artifact_status(&result));
@@ -289,11 +273,6 @@ impl<T: ReplyTransport> Replies<T> {
                 delivery_outcome = outcome_label(&result),
                 "send_artifact_failed"
             );
-            if has_companion {
-                let _companion = self
-                    .deliver_answer(meta, &companion, Outgoing::plain(latency))
-                    .await;
-            }
             return Err(undelivered);
         }
         if !has_companion {
@@ -301,16 +280,17 @@ impl<T: ReplyTransport> Replies<T> {
             return file;
         }
         let text = self
-            .deliver_answer(meta, &companion, Outgoing::plain(latency))
-            .await?;
+            .deliver_answer(dispatch, &companion, false)
+            .await
+            .map_err(|_| Unconfirmed::Unknown)?;
         Ok(file.map_or(text, |file| file.either_fresh(text)))
     }
 
     async fn send_artifact_file(
         &self,
+        dispatch: Dispatch<'_>,
         reply: &Reply,
         artifact: &Prepared,
-        latency: Option<&Tracker>,
     ) -> Result<DeliveryOutcome, DeliveryError> {
         let (file_name, content_type) =
             deliverable_file(artifact.file_name(), artifact.content_type());
@@ -322,7 +302,9 @@ impl<T: ReplyTransport> Replies<T> {
             client_request_id: reply.client_request_id.clone(),
             thread_id: reply.thread_id.clone(),
         };
-        self.sender().send_file(command, latency).await
+        self.sender()
+            .send_file(dispatch.attempt.handoff(command), dispatch.latency)
+            .await
     }
 }
 

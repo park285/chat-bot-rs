@@ -33,12 +33,8 @@ async fn retryable_status_is_retried_after_retry_after() {
 }
 
 #[tokio::test]
-async fn stalled_attempt_is_hedged_and_canceled() {
-    let stub = Stub::start(vec![
-        Reply::stall("text/event-stream"),
-        Reply::events(stream_of(ANSWER)),
-    ])
-    .await;
+async fn waiting_for_headers_is_hedged_and_canceled() {
+    let stub = Stub::start(vec![Reply::Hang, Reply::events(stream_of(ANSWER))]).await;
     let (client, recorded) = recorded(&stub.url, 3, Some(Duration::from_millis(200)));
     let grounding = client
         .ground_until(QUERY, deadline())
@@ -55,6 +51,24 @@ async fn stalled_attempt_is_hedged_and_canceled() {
         .find(|observation| observation.outcome == Some(Outcome::Canceled))
         .expect("canceled observation");
     assert!(canceled.additional_cost_unknown);
+}
+
+#[tokio::test]
+async fn a_stalled_body_after_headers_does_not_launch_a_second_search() {
+    let stub = Stub::start(vec![
+        Reply::stall("text/event-stream"),
+        Reply::events(stream_of(ANSWER)),
+    ])
+    .await;
+    let (client, recorded) = recorded(&stub.url, 3, Some(Duration::from_millis(250)));
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+    let error = client
+        .ground_until(QUERY, deadline)
+        .await
+        .expect_err("body stalled");
+    assert!(is_deadline_exceeded(&error));
+    assert_eq!(stub.captured().len(), 1);
+    assert_eq!(recorded.outcomes(), [Outcome::Failed]);
 }
 
 #[tokio::test]

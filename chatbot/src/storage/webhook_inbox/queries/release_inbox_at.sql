@@ -8,3 +8,5 @@ WHERE scope = ?1
   AND id = ?2
   AND status = 'processing'
   AND claim_token = ?3
+  AND message_id = ?6
+  AND lease_until > ?5

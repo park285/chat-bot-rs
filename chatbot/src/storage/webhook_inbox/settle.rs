@@ -1,15 +1,14 @@
 use std::time::SystemTime;
 
+use super::queries::READ_COMMAND_EFFECT;
+use sqlitedb::rusqlite::OptionalExtension;
 use sqlitedb::{Priority, WriteOptions};
 use tokio::time::Instant;
 
 use super::recovery::{Candidates, RecoveryResult};
 use super::store::{self, Change, ClaimRef, Step};
-use super::{Error, Item, Repository};
+use super::{DeadReason, Error, Item, Repository};
 use crate::storage::statedb::unix_ms;
-
-pub const OUTCOME_UNKNOWN: &str = "outcome_unknown";
-pub const PERMANENT_FAILURE: &str = "permanent";
 
 const MAX_ERROR_CHARS: usize = 1000;
 const EXHAUSTED_REASON: &str = "max attempts exhausted";
@@ -36,25 +35,6 @@ pub enum Transition {
     Dead(DeadReason),
     Stale,
     Released,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DeadReason {
-    Permanent,
-    MaxAttempts,
-    DecodeFailure,
-    OutcomeUnknown,
-}
-
-impl DeadReason {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Permanent => PERMANENT_FAILURE,
-            Self::MaxAttempts => "max_attempts",
-            Self::DecodeFailure => "decode_failure",
-            Self::OutcomeUnknown => OUTCOME_UNKNOWN,
-        }
-    }
 }
 
 impl Repository {
@@ -94,11 +74,51 @@ impl Repository {
             }
         };
         self.db
-            .write(options, move |tx| store::transition(tx, &claim, &change))
+            .write(options, move |tx| {
+                let (change, transition) = command_decision(tx, claim.id, change, transition)?;
+                store::transition(tx, &claim, &change)?;
+                Ok(transition)
+            })
             .await
-            .map(|()| transition)
             .map_err(Error::from_write)
     }
+}
+
+fn command_decision(
+    tx: &crate::storage::statedb::Tx<'_>,
+    id: i64,
+    change: Change,
+    transition: Transition,
+) -> Result<(Change, Transition), Error> {
+    if matches!(transition, Transition::Dead(DeadReason::OutcomeUnknown)) {
+        return Ok((change, transition));
+    }
+    let decision: Option<String> = tx
+        .query_row(READ_COMMAND_EFFECT, [id], |row| row.get(0))
+        .optional()
+        .map_err(Error::sql("read command effect"))?
+        .flatten();
+    let reason = match (decision.as_deref(), transition) {
+        (Some("generating" | "summarizing"), _) => DeadReason::OutcomeUnknown,
+        (_, Transition::Dead(DeadReason::Permanent)) => return Ok((change, transition)),
+        (Some("permanent"), _) => DeadReason::Permanent,
+        (
+            Some("finished"),
+            Transition::Retry | Transition::Released | Transition::Dead(DeadReason::MaxAttempts),
+        ) => {
+            return Ok((
+                self::change(Step::Complete, Some(String::new()), false),
+                Transition::Succeeded,
+            ));
+        }
+        (Some("unknown"), _)
+        | (
+            Some("staged" | "delivered" | "cursor" | "finalize" | "finalize_permanent"),
+            Transition::Succeeded,
+        ) => DeadReason::OutcomeUnknown,
+        _ => return Ok((change, transition)),
+    };
+    Ok((dead_change(reason.as_str()), Transition::Dead(reason)))
 }
 
 const fn change(step: Step, detail: Option<String>, retry: bool) -> Change {
@@ -152,6 +172,8 @@ const fn stale_transition(recovered: RecoveryResult) -> Result<Transition, Error
         Err(Error::ClaimLost)
     } else if recovered.unknown > 0 {
         Ok(Transition::Dead(DeadReason::OutcomeUnknown))
+    } else if recovered.permanent > 0 {
+        Ok(Transition::Dead(DeadReason::Permanent))
     } else if recovered.completed > 0 {
         Ok(Transition::Succeeded)
     } else {

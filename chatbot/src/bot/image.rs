@@ -22,12 +22,13 @@ use crate::bot::answer::{Ask, ImagePreparation};
 use crate::bot::draw;
 use crate::bot::media::{Assembler, ChunkFetcher, ContentTypeError, DownloadError, DownloadLimit};
 use crate::bot::types::{
-    ImageDownloadResult, JobOutcome, JobRuntime, Locker, MessageContext, PolicyReplier, ReplyPolicy,
+    GuardReporter, ImageDownloadResult, JobOutcome, JobRuntime, Locker, MessageContext,
+    PolicyReplier, QueueNotifier, ReplyPolicy,
 };
 use crate::inbox::{Outcome, Processing};
 use crate::messages::Catalog;
 use crate::platform::observability::{Event, Metrics};
-use crate::platform::promptguard::{BlockingGuard, CheckError};
+use crate::platform::promptguard::BlockingGuard;
 
 pub const DEPENDENCY_TIMEOUT: Duration = Duration::from_secs(10);
 pub const JOB_KIND: &str = "image";
@@ -36,31 +37,7 @@ pub const QUEUE_FULL_LOG: &str = "send_image_queue_full_message_failed";
 
 pub type UrlDownload = Result<ImageDownloadResult, DownloadError<ContentTypeError>>;
 
-pub trait Runtime: PolicyReplier + JobRuntime + Locker + Send + Sync + 'static {
-    fn resolve_session(
-        &self,
-        context: &MessageContext,
-    ) -> impl Future<Output = Option<MessageContext>> + Send;
-
-    fn guard_failure(
-        &self,
-        context: &MessageContext,
-        error: &CheckError,
-    ) -> impl Future<Output = ()> + Send;
-
-    fn notify_queue_full(
-        &self,
-        context: &MessageContext,
-        message_key: &'static str,
-        failure_log: &'static str,
-    ) -> impl Future<Output = ()> + Send;
-
-    fn download_image(
-        &self,
-        url: &str,
-        limit: DownloadLimit,
-    ) -> impl Future<Output = UrlDownload> + Send;
-
+pub trait Commands: Send + Sync + 'static {
     fn ask_image<P>(&self, ask: Ask<'_>, prepare: P) -> impl Future<Output = ()> + Send
     where
         P: Future<Output = ImagePreparation> + Send;
@@ -76,6 +53,23 @@ pub trait Runtime: PolicyReplier + JobRuntime + Locker + Send + Sync + 'static {
         &self,
         context: &MessageContext,
     ) -> impl Future<Output = Result<bool, draw::StateError>> + Send;
+}
+
+pub trait Runtime:
+    GuardReporter + QueueNotifier + PolicyReplier + JobRuntime + Locker + Send + Sync + 'static
+{
+    type Commands: Commands;
+
+    fn resolve_session(
+        &self,
+        context: &MessageContext,
+    ) -> impl Future<Output = Option<MessageContext>> + Send;
+
+    fn download_image(
+        &self,
+        url: &str,
+        limit: DownloadLimit,
+    ) -> impl Future<Output = UrlDownload> + Send;
 
     fn settle_command(
         &self,
@@ -146,14 +140,20 @@ pub const DRAW_REFERENCE_UNAVAILABLE: Notice = Notice::new(
 );
 pub const FILE_ANALYSIS_UNSUPPORTED_KEY: &str = "bot.image.file_analysis_unsupported";
 
-pub struct Controller<R, F = iris_client::Client> {
+pub struct Controller<R: Runtime, F = iris_client::Client> {
+    commands: Arc<R::Commands>,
     parts: Parts<F>,
     settings: Settings,
     runtime: R,
 }
 
 impl<R: Runtime, F: ChunkFetcher + Send + Sync + 'static> Controller<R, F> {
-    pub fn new(parts: Parts<F>, settings: Settings, runtime: R) -> Result<Self, SetupError> {
+    pub fn new(
+        parts: Parts<F>,
+        settings: Settings,
+        runtime: R,
+        commands: Arc<R::Commands>,
+    ) -> Result<Self, SetupError> {
         for (name, value) in [
             ("job timeout", settings.job_timeout),
             ("queue age", settings.max_queue_age),
@@ -164,6 +164,7 @@ impl<R: Runtime, F: ChunkFetcher + Send + Sync + 'static> Controller<R, F> {
             }
         }
         Ok(Self {
+            commands,
             parts,
             settings,
             runtime,

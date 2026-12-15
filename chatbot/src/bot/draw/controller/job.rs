@@ -11,7 +11,8 @@ use crate::bot::draw::state::ImageState;
 use crate::bot::irisreply::draw_image_client_request_id;
 use crate::bot::quota::{self, DrawOperation};
 use crate::bot::types::{
-    ChildJob, ExecutionLane, ImageDownloadResult, ImageReplyCommand, MessageContext,
+    ChildJob, ExecutionLane, Handoff, HandoffGuard, ImageDownloadResult, ImageReplyCommand,
+    MessageContext,
 };
 use crate::platform::observability::{DrawOutcome, Event};
 
@@ -35,6 +36,26 @@ struct Attempt<'a> {
     meta: &'a MessageContext,
     operation: &'a DrawOperation,
     cell: &'a Cell,
+}
+
+struct DrawHandoff<'a> {
+    quota: &'a quota::Enforcer,
+    operation: &'a DrawOperation,
+}
+
+impl HandoffGuard for DrawHandoff<'_> {
+    fn permits(&self) -> std::pin::Pin<Box<dyn Future<Output = bool> + Send + '_>> {
+        Box::pin(async {
+            if let Err(error) = self.quota.check_draw(self.operation).await {
+                tracing::warn!(
+                    error = &error as &(dyn std::error::Error + 'static),
+                    "draw_operation_claim_lost"
+                );
+                return false;
+            }
+            true
+        })
+    }
 }
 
 struct Delivery {
@@ -116,7 +137,7 @@ impl<R: Runtime> Controller<R> {
         ) else {
             return Finish::refunded();
         };
-        let (prepared, lineage) = match self.call(request, deadline).await {
+        let (prepared, lineage) = match self.call(attempt.operation, request, deadline).await {
             Ok(prepared) => prepared,
             Err(finish) => return finish,
         };
@@ -138,22 +159,14 @@ impl<R: Runtime> Controller<R> {
 
     async fn call(
         &self,
+        operation: &DrawOperation,
         request: Request,
         deadline: Instant,
     ) -> Result<(Call, Option<Lineage>), Finish> {
         match request {
             Request::Generate { prompt } => {
-                match self.parts.creator.ground(&prompt, deadline).await {
-                    Ok(grounded) => Ok((Call::Generate(grounded), None)),
-                    Err(error) => {
-                        self.parts.metrics.count(Event::BotGenerationFailure);
-                        tracing::warn!(
-                            error = &error as &(dyn std::error::Error + 'static),
-                            "image_grounding_failed"
-                        );
-                        Err(Finish::refunded())
-                    }
-                }
+                let grounded = self.ground(operation, &prompt, deadline).await?;
+                Ok((Call::Generate(grounded), None))
             }
             Request::Edit {
                 prompt,
@@ -163,6 +176,32 @@ impl<R: Runtime> Controller<R> {
         }
     }
 
+    async fn ground(
+        &self,
+        operation: &DrawOperation,
+        prompt: &str,
+        deadline: Instant,
+    ) -> Result<Grounded, Finish> {
+        let creator = &self.parts.creator;
+        if creator.requires_grounding()
+            && let Err(error) = self.parts.quota.begin_grounding(operation, deadline).await
+        {
+            tracing::warn!(
+                error = &error as &(dyn std::error::Error + 'static),
+                "draw_grounding_not_started"
+            );
+            return Err(Finish::refunded());
+        }
+        creator.ground(prompt, deadline).await.map_err(|error| {
+            self.parts.metrics.count(Event::BotGenerationFailure);
+            tracing::warn!(
+                error = &error as &(dyn std::error::Error + 'static),
+                "image_grounding_failed"
+            );
+            Finish::refunded()
+        })
+    }
+
     async fn start(&self, attempt: &Attempt<'_>, deadline: Instant) -> Result<(), Finish> {
         let Attempt {
             operation, cell, ..
@@ -170,9 +209,11 @@ impl<R: Runtime> Controller<R> {
         if Instant::now() >= deadline {
             return Err(Finish::refunded());
         }
-        cell.set(Stage::ProviderRequested);
         match self.parts.quota.start_draw(operation, Some(deadline)).await {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                cell.set(Stage::ProviderRequested);
+                Ok(())
+            }
             Err(error @ quota::Error::CommitUnknown(_)) => {
                 tracing::error!(
                     error = &error as &(dyn std::error::Error + 'static),
@@ -231,35 +272,32 @@ impl<R: Runtime> Controller<R> {
             operation,
             cell,
         } = attempt;
-        if let Err(error) = self.parts.quota.check_draw(operation).await {
-            tracing::warn!(
-                error = &error as &(dyn std::error::Error + 'static),
-                "draw_operation_claim_lost"
-            );
+        let guard = DrawHandoff {
+            quota: &self.parts.quota,
+            operation,
+        };
+        if !guard.permits().await {
             return Finish::unknown();
         }
-        self.runtime.send_mention(meta).await;
-        let thread_id = meta
-            .outbound_thread()
-            .map_or("", |thread| thread.thread_id_str());
-        let command = ImageReplyCommand {
-            room_id: meta.room_id.clone(),
-            image_data: delivery.image.image.data.clone(),
-            mime_type: delivery.image.image.mime_type.clone(),
-            client_request_id: draw_image_client_request_id(meta, DELIVERY_REQUEST)
-                .unwrap_or_default(),
-            thread_id: thread_id.to_owned(),
+        self.runtime.send_guarded_mention(meta, &guard).await;
+        let handoff = Handoff {
+            command: image_command(meta, &delivery),
+            guard: Some(&guard),
         };
-        if let Err(error) = self.runtime.send_image_reply(command).await {
-            tracing::error!(error = &error as &(dyn std::error::Error + 'static), room = %meta.room_id, "draw_image_send_failed");
-            return Finish::unknown();
+        match self.runtime.send_guarded_image(handoff).await {
+            Some(Ok(())) => {}
+            Some(Err(error)) => {
+                tracing::error!(error = &error as &(dyn std::error::Error + 'static), room = %meta.room_id, "draw_image_send_failed");
+                return Finish::unknown();
+            }
+            None => return Finish::unknown(),
         }
         cell.set(Stage::Done(Finish::delivered()));
-        self.remember(meta, delivery).await;
+        self.remember(meta, operation, delivery).await;
         Finish::delivered()
     }
 
-    async fn remember(&self, meta: &MessageContext, delivery: Delivery) {
+    async fn remember(&self, meta: &MessageContext, operation: &DrawOperation, delivery: Delivery) {
         let lineage = delivery.lineage.as_ref();
         let answer = answer_text(&delivery.image.text, lineage);
         let (prompt, edit_count) = next_state(&delivery.prompt, lineage);
@@ -269,7 +307,8 @@ impl<R: Runtime> Controller<R> {
             edit_count,
             stored_at: UNIX_EPOCH,
         };
-        match timeout(DEPENDENCY_TIMEOUT, self.parts.states.store(state, meta)).await {
+        let write = self.parts.states.store_handoff(state, meta, operation);
+        match timeout(DEPENDENCY_TIMEOUT, write).await {
             Ok(Ok(())) => {}
             Ok(Err(error)) => tracing::warn!(
                 error = &error as &(dyn std::error::Error + 'static),
@@ -277,12 +316,27 @@ impl<R: Runtime> Controller<R> {
             ),
             Err(_) => tracing::warn!("draw_state_store_timed_out"),
         }
-        if !self
-            .runtime
-            .finalize_answer(meta, &delivery.prompt, &answer)
-            .await
-        {
+        let turn = super::DrawTurn {
+            context: meta.clone(),
+            operation: operation.clone(),
+            prompt: delivery.prompt,
+            answer,
+        };
+        if !self.runtime.finalize_draw(turn).await {
             tracing::warn!(room = %meta.room_id, "draw_session_finalize_failed");
         }
+    }
+}
+
+fn image_command(meta: &MessageContext, delivery: &Delivery) -> ImageReplyCommand {
+    let thread_id = meta
+        .outbound_thread()
+        .map_or("", |thread| thread.thread_id_str());
+    ImageReplyCommand {
+        room_id: meta.room_id.clone(),
+        image_data: delivery.image.image.data.clone(),
+        mime_type: delivery.image.image.mime_type.clone(),
+        client_request_id: draw_image_client_request_id(meta, DELIVERY_REQUEST).unwrap_or_default(),
+        thread_id: thread_id.to_owned(),
     }
 }

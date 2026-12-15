@@ -7,9 +7,23 @@ use super::failure::Failure;
 use super::summary::Summarizer;
 use super::volume::{member_stats_request, render_volume};
 use crate::bot::types::{JobRuntime, MessageContext, PolicyReplier, ReplyPolicy};
+use crate::inbox::Outcome;
 use crate::messages::Catalog;
 
 pub trait Runtime: PolicyReplier + JobRuntime {
+    fn begin_summary(
+        &self,
+        meta: &MessageContext,
+        deadline: tokio::time::Instant,
+    ) -> impl Future<Output = bool> + Send;
+
+    fn send_summary(
+        &self,
+        meta: &MessageContext,
+        reply: &str,
+        policy: ReplyPolicy,
+    ) -> impl Future<Output = Outcome> + Send;
+
     fn chat_analytics_failed(
         &self,
         meta: &MessageContext,
@@ -65,6 +79,10 @@ impl<R: Runtime, A: Analytics, L: Sync> Controller<R, A, L> {
     }
 
     pub(super) async fn fail(&self, meta: &MessageContext, failure: Failure) {
+        if matches!(&failure, Failure::Summary(super::failure::SummaryError::Generation(source)) if source.rejected())
+        {
+            crate::bot::types::Finalization::commit(meta.record_generation_rejection()).await;
+        }
         self.runtime.chat_analytics_failed(meta, &failure).await;
     }
 

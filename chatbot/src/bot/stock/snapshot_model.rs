@@ -4,7 +4,7 @@ use time::OffsetDateTime;
 use super::indicators::{CandlePoint, PeriodReturns};
 use super::market_state::MarketState;
 use super::snapshot::TARGET_CANDLES;
-use crate::integrations::tossinvest::{Currency, Market};
+use crate::market::{Currency, Market};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PriceChange {

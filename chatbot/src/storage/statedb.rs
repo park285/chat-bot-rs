@@ -1,14 +1,18 @@
-use std::ops::Deref;
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
+use sqlitedb::rusqlite::{self, OptionalExtension};
+use sqlitedb::{Attached, Db, DbPath, Migration, Options, Owner, Role, WriteError, WriteOptions};
 use thiserror::Error;
 
-use sqlitedb::rusqlite::{self, ErrorCode, OptionalExtension, Params, Row, Transaction, ffi};
-use sqlitedb::{Attached, Db, DbPath, Migration, Options, Owner, Role, WriteError, WriteOptions};
-use tokio_util::task::TaskTracker;
+pub use crate::platform::sqlite::{
+    StateDb, Tx, duration_ms, from_unix_ms, is_constraint, is_trigger_rejection, is_unique, unix_ms,
+};
 
+mod command_migration;
 mod draw_migration;
+mod rehearsal;
+pub(crate) use rehearsal::rehearse;
 
 #[cfg(test)]
 mod tests;
@@ -18,9 +22,8 @@ const CONNECTION_MAX_IDLE: Duration = Duration::from_secs(30);
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const JOURNAL_SIZE_LIMIT: i64 = 64 << 20;
 const CHECKPOINT_INTERVAL: Duration = Duration::from_mins(5);
-const WRITER_STATEMENT_CACHE_CAPACITY: usize = 256;
 
-const MIGRATIONS: [(&str, &str); 7] = [
+const MIGRATIONS: [(&str, &str); 12] = [
     (
         "0001_baseline.sql",
         include_str!("statedb/migrations/0001_baseline.sql"),
@@ -49,6 +52,26 @@ const MIGRATIONS: [(&str, &str); 7] = [
         "0007_emoticon_command_replies.sql",
         include_str!("statedb/migrations/0007_emoticon_command_replies.sql"),
     ),
+    (
+        "0008_summary_deliveries.sql",
+        include_str!("statedb/migrations/0008_summary_deliveries.sql"),
+    ),
+    (
+        "0009_inbox_command_effect.sql",
+        include_str!("statedb/migrations/0009_inbox_command_effect.sql"),
+    ),
+    (
+        "0010_mention_active_expiration.sql",
+        include_str!("statedb/migrations/0010_mention_active_expiration.sql"),
+    ),
+    (
+        "0011_session_activation_revision.sql",
+        include_str!("statedb/migrations/0011_session_activation_revision.sql"),
+    ),
+    (
+        "0012_session_pruning.sql",
+        include_str!("statedb/migrations/0012_session_pruning.sql"),
+    ),
 ];
 
 const RECORD_FRESH_ORIGIN_SQL: &str = include_str!("statedb/queries/record_fresh_origin.sql");
@@ -71,29 +94,16 @@ pub fn migrations() -> Vec<Migration> {
         .collect()
 }
 
-pub struct StateDb<R: Role = Owner> {
-    db: Db<R>,
-    reads: TaskTracker,
-}
-
 impl StateDb<Owner> {
     pub async fn open(path: PathBuf) -> Result<Self, sqlitedb::Error> {
         let path = DbPath::try_from(path)?;
         let db = Db::open(path, options()).await?;
-        let state = Self::tracking(db);
-        let migrated = async {
-            draw_migration::prepare(&state).await?;
-            state.db.migrate(&migrations()).await?;
-            draw_migration::restore(&state).await
-        }
-        .await;
-        if let Err(error) = migrated {
-            return Err(match state.close().await {
-                Ok(()) => error,
-                Err(closing) => sqlitedb::Error::Joined(vec![error, closing]),
-            });
-        }
-        Ok(state)
+        Self::tracking(db)
+            .upgrade(&migrations(), draw_migration::prepare, async |state| {
+                draw_migration::restore(state).await?;
+                command_migration::restore_notices(state).await
+            })
+            .await
     }
 }
 
@@ -107,55 +117,6 @@ impl StateDb<Attached> {
 }
 
 impl<R: Role> StateDb<R> {
-    fn tracking(db: Db<R>) -> Self {
-        Self {
-            db,
-            reads: TaskTracker::new(),
-        }
-    }
-
-    pub async fn write<T, E, F>(&self, options: WriteOptions, apply: F) -> Result<T, WriteError<E>>
-    where
-        F: FnOnce(&Tx<'_>) -> Result<T, E> + Send + 'static,
-        T: Send + 'static,
-        E: Send + 'static,
-    {
-        self.db
-            .write(options, move |transaction| {
-                transaction.set_prepared_statement_cache_capacity(WRITER_STATEMENT_CACHE_CAPACITY);
-                apply(&Tx {
-                    transaction,
-                    now: SystemTime::now(),
-                })
-            })
-            .await
-    }
-
-    pub async fn read<T, E, F>(&self, read: F) -> Result<T, E>
-    where
-        F: FnOnce(&rusqlite::Connection) -> Result<T, E> + Send + 'static,
-        T: Send + 'static,
-        E: From<sqlitedb::Error> + Send + 'static,
-    {
-        let running = self.reads.token();
-        if self.reads.is_closed() {
-            return Err(sqlitedb::Error::Closed.into());
-        }
-        self.db
-            .read(move |connection| {
-                let result = read(connection);
-                drop(running);
-                result
-            })
-            .await
-    }
-
-    pub async fn close(&self) -> Result<(), sqlitedb::Error> {
-        self.reads.close();
-        self.reads.wait().await;
-        self.db.close().await
-    }
-
     pub async fn record_fresh_origin(&self) -> Result<(), WriteError<rusqlite::Error>> {
         self.write(WriteOptions::default(), |tx| {
             tx.execute(RECORD_FRESH_ORIGIN_SQL, [tx.now_ms()]).map(drop)
@@ -164,75 +125,21 @@ impl<R: Role> StateDb<R> {
     }
 
     pub async fn read_origin(&self) -> Result<Origin, OriginError> {
-        self.read(|connection| {
-            connection
-                .query_row(READ_ORIGIN_SQL, [], |row| {
-                    Ok(Origin {
-                        disposition: row.get(0)?,
-                        source_target_id: row.get(1)?,
-                    })
-                })
-                .optional()
-                .map_err(|source| OriginError::Read(source.into()))?
-                .ok_or(OriginError::Missing)
+        self.read(read_origin).await
+    }
+}
+
+fn read_origin(connection: &rusqlite::Connection) -> Result<Origin, OriginError> {
+    connection
+        .query_row(READ_ORIGIN_SQL, [], |row| {
+            Ok(Origin {
+                disposition: row.get(0)?,
+                source_target_id: row.get(1)?,
+            })
         })
-        .await
-    }
-}
-
-pub struct Tx<'a> {
-    transaction: &'a Transaction<'a>,
-    now: SystemTime,
-}
-
-impl Tx<'_> {
-    pub const fn now(&self) -> SystemTime {
-        self.now
-    }
-
-    pub fn now_ms(&self) -> i64 {
-        unix_ms(self.now)
-    }
-
-    pub fn execute<P: Params>(&self, sql: &str, params: P) -> rusqlite::Result<usize> {
-        self.transaction.prepare_cached(sql)?.execute(params)
-    }
-
-    pub fn query_row<T, P, F>(&self, sql: &str, params: P, f: F) -> rusqlite::Result<T>
-    where
-        P: Params,
-        F: FnOnce(&Row<'_>) -> rusqlite::Result<T>,
-    {
-        self.transaction.prepare_cached(sql)?.query_row(params, f)
-    }
-}
-
-impl<'a> Deref for Tx<'a> {
-    type Target = Transaction<'a>;
-
-    fn deref(&self) -> &Self::Target {
-        self.transaction
-    }
-}
-
-pub fn from_unix_ms(ms: i64) -> SystemTime {
-    let offset = Duration::from_millis(ms.unsigned_abs());
-    if ms >= 0 {
-        UNIX_EPOCH + offset
-    } else {
-        UNIX_EPOCH - offset
-    }
-}
-
-pub fn duration_ms(duration: Duration) -> i64 {
-    i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
-}
-
-pub fn unix_ms(time: SystemTime) -> i64 {
-    match time.duration_since(UNIX_EPOCH) {
-        Ok(after) => i64::try_from(after.as_millis()).unwrap_or(i64::MAX),
-        Err(before) => i64::try_from(before.duration().as_millis()).map_or(i64::MIN, |ms| -ms),
-    }
+        .optional()
+        .map_err(|source| OriginError::Read(source.into()))?
+        .ok_or(OriginError::Missing)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -247,37 +154,4 @@ pub enum OriginError {
     Missing,
     #[error("statedb: read origin receipt")]
     Read(#[from] sqlitedb::Error),
-}
-
-fn extended_code(error: &rusqlite::Error) -> Option<(ErrorCode, i32)> {
-    error
-        .sqlite_error()
-        .map(|failure| (failure.code, failure.extended_code.get()))
-}
-
-pub fn is_constraint(error: &rusqlite::Error) -> bool {
-    matches!(
-        extended_code(error),
-        Some((ErrorCode::ConstraintViolation, _))
-    )
-}
-
-pub fn is_unique(error: &rusqlite::Error) -> bool {
-    matches!(
-        extended_code(error),
-        Some((
-            _,
-            ffi::SQLITE_CONSTRAINT_UNIQUE | ffi::SQLITE_CONSTRAINT_PRIMARYKEY
-        ))
-    )
-}
-
-pub fn is_trigger_rejection(error: &rusqlite::Error, code: &str) -> bool {
-    let rusqlite::Error::SqliteFailure(failure, Some(message)) = error else {
-        return false;
-    };
-    failure.extended_code.get() == ffi::SQLITE_CONSTRAINT_TRIGGER
-        && message
-            .strip_prefix(code)
-            .is_some_and(|rest| rest.starts_with(':'))
 }

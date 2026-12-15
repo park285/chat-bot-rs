@@ -6,7 +6,7 @@ use tokio::time::Instant;
 use super::{Inquiry, Plan};
 use crate::ai::{CompletionRequest, CompletionResult, InputImage, Message, TokenUsage, WebSearch};
 use crate::bot::answer::cache::prompt_cache_key;
-use crate::bot::answer::engine::{Engine, Generated, Steps};
+use crate::bot::answer::engine::{Composed, Engine, Generated, Steps};
 use crate::bot::answer::failure::GenerationFailure;
 use crate::bot::answer::memory::Memory;
 use crate::bot::answer::progress::Notices;
@@ -46,7 +46,7 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
         &self,
         inquiry: &Inquiry<'_>,
         plan: Plan,
-        messages: Vec<Message>,
+        composed: Composed,
     ) -> Option<Generated> {
         let question = inquiry.question;
         let timeout = self.generation_timeout(question.kind);
@@ -81,7 +81,7 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
         };
         let started = Instant::now();
         let generated = self
-            .with_progress(inquiry, engine.run(plan, messages))
+            .with_progress(inquiry, engine.run(plan, composed))
             .await;
         self.settle_generation(inquiry, started, generated).await
     }
@@ -118,6 +118,7 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
                 self.generation_succeeded(inquiry, started, &generated.answer);
                 Some(generated)
             }
+            Err(GenerationFailure::NotStarted) => None,
             Err(failure @ GenerationFailure::Unprotected(_))
                 if !matches!(
                     failure,
@@ -191,12 +192,12 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
     pub async fn run(
         &self,
         plan: Plan,
-        messages: Vec<Message>,
+        composed: Composed,
     ) -> Result<Generated, GenerationFailure> {
-        self.protect(&messages).await?;
+        self.protect(&composed.messages).await?;
         match plan {
-            Plan::Text => self.ask(messages).await,
-            Plan::Image(images) => self.image(messages, images).await,
+            Plan::Text => self.ask(composed).await,
+            Plan::Image(images) => self.image(composed, images).await,
         }
     }
 
@@ -210,29 +211,42 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
         }
     }
 
-    async fn ask(&self, messages: Vec<Message>) -> Result<Generated, GenerationFailure> {
+    async fn ask(&self, composed: Composed) -> Result<Generated, GenerationFailure> {
         let settings = &self.controller.settings;
-        let mut request = self.request(messages, &settings.chat_model);
+        let mut request = self.request(composed.messages, &settings.chat_model);
         if settings.native_web_search {
             request.web_search = WebSearch::Allowed;
             request.disable_retries = true;
         }
+        if self.controller.parts.grounder.is_some() {
+            self.begin_generation().await?;
+        }
         let grounded = self.ground().await;
         grounded.apply_to(&mut request);
         let steps = Steps {
+            revision: composed.revision,
             correct_promise: true,
             fill_input_tokens: true,
         };
         let mut generated = self
             .complete_question(&mut request, grounded.context_messages.clone(), steps)
-            .await?;
+            .await
+            .map_err(|mut failure| {
+                if let GenerationFailure::Provider(error) = &mut failure
+                    && grounded.status.is_some()
+                {
+                    grounded.overlay(&mut error.result);
+                    error.mark_prior_work();
+                }
+                failure
+            })?;
         grounded.overlay(&mut generated.answer);
         Ok(generated)
     }
 
     async fn image(
         &self,
-        messages: Vec<Message>,
+        composed: Composed,
         images: Vec<InputImage>,
     ) -> Result<Generated, GenerationFailure> {
         let settings = &self.controller.settings;
@@ -242,9 +256,16 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .unwrap_or(&settings.chat_model);
-        let mut request = self.request(messages, model);
+        let mut request = self.request(composed.messages, model);
         request.input_images = images;
-        self.complete_question(&mut request, Vec::new(), Steps::default())
-            .await
+        self.complete_question(
+            &mut request,
+            Vec::new(),
+            Steps {
+                revision: composed.revision,
+                ..Steps::default()
+            },
+        )
+        .await
     }
 }

@@ -9,8 +9,8 @@ use super::stage::ReplyStage;
 use crate::bot::irisreply::{
     answer_client_request_id, artifact_client_request_id, client_request_id,
 };
-use crate::bot::types::MessageContext;
-use crate::bot::usage::{self, Content, Reply, Repository, StoredReply};
+use crate::bot::types::{MessageContext, ReplyReceipt};
+use crate::bot::usage::{self, Content, QuestionSettlement, Reply, Repository, StoredReply};
 use crate::platform::digest::log_ref;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,7 +44,7 @@ impl Replies {
         Instant::now() + self.timeouts.lookup
     }
 
-    fn write_deadline(&self) -> Instant {
+    pub(crate) fn write_deadline(&self) -> Instant {
         Instant::now() + self.timeouts.write
     }
 
@@ -55,15 +55,14 @@ impl Replies {
         }
     }
 
-    pub async fn load_preparation_notice(
-        &self,
-        meta: &MessageContext,
-    ) -> Result<Option<StoredReply>, Error> {
-        if meta.canonical_message_id.trim().is_empty() {
-            return Ok(None);
-        }
-        let stored = self.load(meta, self.write_deadline()).await?;
-        Ok(stored.filter(is_notice))
+    pub async fn has_reply(&self, meta: &MessageContext) -> Result<bool, Error> {
+        let found = timeout_at(
+            self.write_deadline(),
+            self.repository.has_reply(&meta.canonical_message_id),
+        )
+        .await;
+        flatten(found)
+            .inspect_err(|error| record_failure(&meta.user_id, &meta.canonical_message_id, error))
     }
 
     pub async fn load_reply(&self, meta: &MessageContext) -> Result<Option<StoredReply>, Error> {
@@ -81,7 +80,9 @@ impl Replies {
                 .check_session_reply_allowed(&meta.active_session_id),
         )
         .await;
-        flatten(guarded).inspect_err(|error| record_failure(meta, error))?;
+        flatten(guarded).inspect_err(|error| {
+            record_failure(&meta.user_id, &meta.canonical_message_id, error);
+        })?;
         Ok(stored)
     }
 
@@ -95,7 +96,8 @@ impl Replies {
             self.repository.load_reply(&meta.canonical_message_id),
         )
         .await;
-        flatten(loaded).inspect_err(|error| record_failure(meta, error))
+        flatten(loaded)
+            .inspect_err(|error| record_failure(&meta.user_id, &meta.canonical_message_id, error))
     }
 
     pub async fn stage_reply(
@@ -112,52 +114,77 @@ impl Replies {
         if let Some(stage) = stage {
             stage.mark_started();
         }
+        let mut submission = match &meta.session_plan {
+            Some(plan) if reply.content.answer().is_some() => plan.clone().submission(reply),
+            _ => reply.into(),
+        };
+        submission.claim = meta.inbox_claim.clone();
         self.repository
-            .stage_reply(reply, options)
+            .stage_reply(submission, options)
             .await
             .map_err(Error::Usage)
             .inspect_err(|error| {
                 if !error.is_thread_binding_permanent() {
-                    record_failure(meta, error);
+                    record_failure(&meta.user_id, &meta.canonical_message_id, error);
                 }
             })
     }
 
     pub async fn mark_delivered(&self, meta: &MessageContext) -> Result<(), SettlementFailed> {
-        let outcome = self
-            .repository
-            .mark_reply_delivered(&meta.canonical_message_id, self.settlement_options())
-            .await;
-        settled(meta, outcome)
+        self.settle(
+            meta.into(),
+            QuestionSettlement::Delivered,
+            self.write_deadline(),
+        )
+        .await
     }
 
     pub async fn clear(&self, meta: &MessageContext) -> Result<(), SettlementFailed> {
-        let outcome = self
-            .repository
-            .clear_reply(&meta.canonical_message_id, self.settlement_options())
-            .await;
-        settled(meta, outcome)
+        self.settle(
+            meta.into(),
+            QuestionSettlement::Cleared,
+            self.write_deadline(),
+        )
+        .await
     }
 
     pub async fn block(&self, meta: &MessageContext) -> Result<(), SettlementFailed> {
-        let outcome = self
-            .repository
-            .block_reply(&meta.canonical_message_id, self.settlement_options())
-            .await;
-        settled(meta, outcome)?;
-        tracing::error!(
-            canonical_message_id = %meta.canonical_message_id,
-            user_id = %log_ref(&meta.user_id),
-            "question_reply_delivery_conflict"
-        );
-        Ok(())
+        self.settle(
+            meta.into(),
+            QuestionSettlement::Blocked,
+            self.write_deadline(),
+        )
+        .await
     }
 
-    fn settlement_options(&self) -> WriteOptions {
-        WriteOptions {
-            priority: Priority::High,
-            deadline: Some(self.write_deadline()),
+    pub(crate) async fn settle(
+        &self,
+        receipt: ReplyReceipt,
+        action: QuestionSettlement,
+        deadline: Instant,
+    ) -> Result<(), SettlementFailed> {
+        let options = usage::SettlementOptions {
+            claim: receipt.claim,
+            write: WriteOptions {
+                priority: Priority::High,
+                deadline: Some(deadline),
+            },
+        };
+        self.repository
+            .transition(&receipt.canonical_message_id, action, options)
+            .await
+            .map_err(|error| {
+                record_failure(&receipt.user_id, &receipt.canonical_message_id, &error);
+                SettlementFailed
+            })?;
+        if action == QuestionSettlement::Blocked {
+            tracing::error!(
+                canonical_message_id = %receipt.canonical_message_id,
+                user_id = %log_ref(&receipt.user_id),
+                "question_reply_delivery_conflict"
+            );
         }
+        Ok(())
     }
 }
 
@@ -207,21 +234,15 @@ fn flatten<T, E>(outcome: Result<Result<T, usage::Error>, E>) -> Result<T, Error
     }
 }
 
-fn settled(
-    meta: &MessageContext,
-    outcome: Result<(), usage::Error>,
-) -> Result<(), SettlementFailed> {
-    outcome.map_err(|error| {
-        record_failure(meta, &error);
-        SettlementFailed
-    })
-}
-
-fn record_failure(meta: &MessageContext, error: &(dyn std::error::Error + 'static)) {
+fn record_failure(
+    user_id: &str,
+    canonical_message_id: &str,
+    error: &(dyn std::error::Error + 'static),
+) {
     tracing::error!(
         error = error,
-        user_id = %log_ref(&meta.user_id),
-        canonical_message_id = %meta.canonical_message_id,
+        user_id = %log_ref(user_id),
+        canonical_message_id,
         "question_usage_record_failed"
     );
 }

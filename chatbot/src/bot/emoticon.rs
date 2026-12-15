@@ -37,57 +37,8 @@ pub const MAX_MANIFEST_BYTES: u64 = 1 << 20;
 pub const MAX_MANIFEST_ITEMS: usize = 4096;
 pub const MAX_MANIFEST_CATEGORIES: usize = 256;
 
-macro_rules! closed_label {
-    ($($label:ident { $($variant:ident => $value:literal),+ $(,)? })+) => {
-        $(
-            #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-            pub enum $label {
-                $($variant),+
-            }
-
-            impl $label {
-                pub const ALL: &'static [Self] = &[$(Self::$variant),+];
-
-                pub const fn as_str(self) -> &'static str {
-                    match self {
-                        $(Self::$variant => $value),+
-                    }
-                }
-            }
-        )+
-    };
-}
-
-closed_label! {
-    CachePath {
-        Request => "request",
-        Prewarm => "prewarm",
-    }
-    Lookup {
-        Hit => "hit",
-        Miss => "miss",
-    }
-    Eviction {
-        Count => "count",
-        Bytes => "bytes",
-    }
-    LoadOutcome {
-        Hit => "hit",
-        Loaded => "loaded",
-        Coalesced => "coalesced",
-        Error => "error",
-    }
-}
-
-pub trait Observer: Send + Sync {
-    fn observe_emoticon_lookup(&self, path: CachePath, result: Lookup);
-
-    fn observe_emoticon_eviction(&self, reason: Eviction);
-
-    fn observe_emoticon_cache_state(&self, entries: usize, bytes: usize);
-
-    fn observe_emoticon_load(&self, path: CachePath, outcome: LoadOutcome, elapsed: Duration);
-}
+pub use crate::platform::observability::emoticon::Observer;
+pub use crate::platform::observability::labels::{CachePath, Eviction, LoadOutcome, Lookup};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {

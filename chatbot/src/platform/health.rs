@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -7,7 +8,13 @@ use thiserror::Error;
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 
-use crate::app::{Dependency, ProbeError};
+pub type ProbeError = Box<dyn std::error::Error + Send + Sync>;
+pub type DependencyFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+pub trait Dependency: Send + Sync {
+    fn ping(&self) -> DependencyFuture<'_, Result<(), ProbeError>>;
+
+    fn close(&self) -> DependencyFuture<'_, ()>;
+}
 
 pub const VALKEY: &str = "valkey";
 pub const IRIS: &str = "iris";

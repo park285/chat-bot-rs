@@ -2,15 +2,15 @@ use std::time::Duration;
 
 use super::{assert_lines, has_line, render};
 use crate::ai::TokenUsage;
-use crate::bot::answer::deliverylatency::Observer;
-use crate::bot::mentioninbox::{
-    AdmissionMetrics, ClaimResult, PolicyPhase, PolicyScope, RecordResult, RepositoryMetrics,
-    Resolution, SendResult,
+use crate::mention_digest::{
+    AdmissionMetrics, ClaimResult, DeliveryMetrics, PolicyPhase, PolicyScope, RecordResult,
+    RepositoryMetrics, Resolution, SendResult,
 };
 use crate::platform::observability::answermetrics::{
     DeliveryPhase, FirstProgressObservation, FirstProgressOutcome, FirstProgressPhase,
     FirstProgressPhaseObservation, PromiseCorrectionObservation, PromiseCorrectionStatus,
 };
+use crate::platform::observability::deliverylatency::Observer;
 use crate::platform::observability::labels::{
     ArtifactFormat, ArtifactStatus, EscalationStage, FeedDegraded, GroundingStatus, GuardDecision,
     GuardEvaluation, GuardSource, ThreadBindingCode,
@@ -272,7 +272,12 @@ fn mention_metrics_ignore_empty_counts_and_out_of_range_items() {
     RepositoryMetrics::observe_mention_inbox_resolve(&metrics, Resolution::PermanentFailure, 1);
     metrics.observe_mention_digest_claim(ClaimResult::Created);
     metrics.observe_mention_digest_send(SendResult::Success);
-    metrics.observe_mention_inbox_policy_block(PolicyPhase::Admission, PolicyScope::User, 2);
+    AdmissionMetrics::observe_mention_inbox_policy_block(
+        &metrics,
+        PolicyPhase::Admission,
+        PolicyScope::User,
+        2,
+    );
     for items in [0, 1, 50, 51] {
         metrics.observe_mention_digest_items(items);
     }

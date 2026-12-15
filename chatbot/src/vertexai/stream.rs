@@ -117,18 +117,18 @@ pub struct PromptFeedback {
 #[derive(Deserialize, Default, Debug)]
 #[serde(default, rename_all = "camelCase")]
 pub struct UsageMetadata {
-    #[serde(deserialize_with = "int32")]
-    pub prompt_token_count: i32,
-    #[serde(deserialize_with = "int32")]
-    pub candidates_token_count: i32,
-    #[serde(deserialize_with = "int32")]
-    pub total_token_count: i32,
-    #[serde(deserialize_with = "int32")]
-    pub cached_content_token_count: i32,
-    #[serde(deserialize_with = "int32")]
-    pub thoughts_token_count: i32,
-    #[serde(deserialize_with = "int32")]
-    pub tool_use_prompt_token_count: i32,
+    #[serde(deserialize_with = "optional_int32")]
+    pub prompt_token_count: Option<i32>,
+    #[serde(deserialize_with = "optional_int32")]
+    pub candidates_token_count: Option<i32>,
+    #[serde(deserialize_with = "optional_int32")]
+    pub total_token_count: Option<i32>,
+    #[serde(deserialize_with = "optional_int32")]
+    pub cached_content_token_count: Option<i32>,
+    #[serde(deserialize_with = "optional_int32")]
+    pub thoughts_token_count: Option<i32>,
+    #[serde(deserialize_with = "optional_int32")]
+    pub tool_use_prompt_token_count: Option<i32>,
     #[serde(deserialize_with = "nullable")]
     pub prompt_tokens_details: Vec<Option<ModalityCount>>,
     #[serde(deserialize_with = "nullable")]
@@ -180,9 +180,64 @@ pub struct CountBody {
     pub total_tokens: i32,
 }
 
+impl UsageMetadata {
+    pub fn merge_counts(&mut self, next: &Self) {
+        for (current, reported) in [
+            (&mut self.prompt_token_count, next.prompt_token_count),
+            (
+                &mut self.candidates_token_count,
+                next.candidates_token_count,
+            ),
+            (&mut self.total_token_count, next.total_token_count),
+            (
+                &mut self.cached_content_token_count,
+                next.cached_content_token_count,
+            ),
+            (&mut self.thoughts_token_count, next.thoughts_token_count),
+            (
+                &mut self.tool_use_prompt_token_count,
+                next.tool_use_prompt_token_count,
+            ),
+        ] {
+            if let Some(count) = reported {
+                *current = Some(count);
+            }
+        }
+        if next.total_token_count.is_none()
+            && self
+                .total_token_count
+                .is_some_and(|total| i64::from(total) < self.component_total())
+        {
+            self.total_token_count = None;
+        }
+    }
+
+    pub(super) fn component_total(&self) -> i64 {
+        [
+            self.prompt_token_count,
+            self.candidates_token_count,
+            self.thoughts_token_count,
+            self.tool_use_prompt_token_count,
+        ]
+        .into_iter()
+        .flatten()
+        .map(i64::from)
+        .sum()
+    }
+
+    pub const fn reported(&self) -> bool {
+        matches!(self.prompt_token_count, Some(0..))
+            && matches!(self.candidates_token_count, Some(0..))
+    }
+}
+
 fn int32<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i32, D::Error> {
+    optional_int32(deserializer).map(Option::unwrap_or_default)
+}
+
+fn optional_int32<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<i32>, D::Error> {
     let Some(number) = Option::<Number>::deserialize(deserializer)? else {
-        return Ok(0);
+        return Ok(None);
     };
     let whole = match number.as_i64() {
         Some(integer) => i32::try_from(integer).ok(),
@@ -192,7 +247,9 @@ fn int32<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i32, D::Error> {
             .and_then(truncate_i64)
             .and_then(|integer| i32::try_from(integer).ok()),
     };
-    whole.ok_or_else(|| D::Error::custom(format_args!("{number} is not an int32 token count")))
+    whole
+        .map(Some)
+        .ok_or_else(|| D::Error::custom(format_args!("{number} is not an int32 token count")))
 }
 
 fn reported_error<'de, D: Deserializer<'de>>(

@@ -1,5 +1,6 @@
 mod aliases;
 mod catalog;
+mod data;
 mod decimal;
 mod error;
 mod filter;
@@ -17,8 +18,9 @@ mod snapshot_model;
 mod tests;
 
 pub use aliases::{AliasError, RuleError};
+pub use data::{DailyHistory, Instrument, Listing, TradingDay, TradingSession};
 pub use decimal::DecimalError;
-pub use error::{CandleError, Failure, GenerateError, SnapshotError};
+pub use error::{CandleError, DataError, Failure, GenerateError, SnapshotError};
 pub use generator::{CardGenerator, MAX_CONCURRENT_RENDERS};
 pub use indicators::{CandlePoint, PeriodReturns};
 pub use market_state::{MarketState, SessionError};
