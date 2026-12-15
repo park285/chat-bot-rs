@@ -15,7 +15,7 @@ use super::speaker_nicknames;
 use crate::bot::chatstats::analytics::Analytics;
 use crate::bot::chatstats::controller::{Controller, Runtime, policy};
 use crate::bot::chatstats::cursor::{
-    CursorUpdate, CursorWrite, Delivery, PendingDelivery, Receipt, Resume,
+    CursorUpdate, CursorWrite, Delivery, DeliveryChange, PendingDelivery, Receipt, Resume,
 };
 use crate::bot::chatstats::failure::{Failure, SummaryError, redacted};
 use crate::bot::chatstats::{Scope, chat_id};
@@ -171,8 +171,12 @@ impl<R: Runtime, A: Analytics, L: Sync> Controller<R, A, L> {
         let limit = Instant::now() + CURSOR_WRITE_TIMEOUT;
         let deadline = Finalization::deadline().map_or(limit, |deadline| deadline.min(limit));
         let cursors = &self.summarizer.cursors;
-        if let Err(error) =
-            Finalization::commit(cursors.record(&delivery.id, receipt, deadline)).await
+        if let Err(error) = Finalization::commit(cursors.settle(
+            delivery,
+            DeliveryChange::Record(delivery.id.clone(), receipt),
+            deadline,
+        ))
+        .await
         {
             tracing::warn!(%error, room = %meta.room_id, "chat_summary_confirmation_failed");
             if receipt == Receipt::Confirmed {
@@ -182,7 +186,13 @@ impl<R: Runtime, A: Analytics, L: Sync> Controller<R, A, L> {
         if receipt == Receipt::Rejected {
             return Err(Outcome::Permanent);
         }
-        if let Err(error) = Finalization::commit(cursors.apply(&delivery.id, deadline)).await {
+        if let Err(error) = Finalization::commit(cursors.settle(
+            delivery,
+            DeliveryChange::Apply(delivery.id.clone()),
+            deadline,
+        ))
+        .await
+        {
             tracing::warn!(%error, room = %meta.room_id, "chat_summary_cursor_store_failed");
             return Err(Outcome::Failed);
         }

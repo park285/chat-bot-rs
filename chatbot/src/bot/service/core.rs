@@ -4,7 +4,6 @@ use std::time::Duration;
 use tokio::time::Instant;
 use tokio_util::task::TaskTracker;
 
-use crate::admin::Probes;
 use crate::admin::audit::AuditLog;
 use crate::bot::abuse::StateTracker;
 use crate::bot::answer;
@@ -17,6 +16,7 @@ use crate::bot::usage;
 use crate::bot::userlock::InMemoryLocker;
 use crate::config::SUMMARY;
 use crate::messages::Catalog;
+use crate::platform::health::Probes;
 use crate::platform::observability::Metrics;
 use crate::platform::promptguard::BlockingGuard;
 use crate::session;

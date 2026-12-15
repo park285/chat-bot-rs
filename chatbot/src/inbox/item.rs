@@ -84,7 +84,10 @@ pub(super) async fn run<D: Dispatcher>(
         }
     };
     slot.dequeue();
-    let processing = Processing::for_claim(shared.repo.effect_claim(&item));
+    let processing = Processing::for_claim(
+        shared.repo.effect_claim(&item),
+        shared.settings.cleanup_timeout,
+    );
     let job = job(&item, processing.clone());
     let outcome = shared.attempt(dispatcher, job, permit).await;
     match processing.finish_parent(outcome) {

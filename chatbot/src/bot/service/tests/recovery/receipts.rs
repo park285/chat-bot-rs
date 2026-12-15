@@ -162,7 +162,7 @@ async fn record_turn(f: &Fixture, context: &MessageContext, valid_ledger: bool) 
     f.service
         .handle
         .memory
-        .commit_turn(&exchange, deadline)
+        .commit_turn(&exchange, deadline, |_, _| Ok(()))
         .await
         .expect("record");
     f.state.exec(

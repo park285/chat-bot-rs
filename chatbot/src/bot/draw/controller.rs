@@ -19,8 +19,8 @@ use super::state::{StateError, StateStore, has_reusable_scope};
 use crate::bot::media::ImageSource;
 use crate::bot::quota::{DrawOperation, Enforcer};
 use crate::bot::types::{
-    GuardReporter, ImageDownloadResult, JobRuntime, Locker, MessageContext, PolicyReplier,
-    QueueNotifier, ReplyPolicy, ReplySender,
+    GuardReporter, HandoffGuard, ImageDownloadResult, JobRuntime, Locker, MessageContext,
+    PolicyReplier, QueueNotifier, ReplyPolicy, ReplySender,
 };
 use crate::messages::Catalog;
 use crate::platform::observability::Metrics;
@@ -70,6 +70,18 @@ pub trait Runtime:
     ) -> impl Future<Output = Result<ImageDownloadResult, Self::LoadError>> + Send;
 
     fn send_mention(&self, context: &MessageContext) -> impl Future<Output = ()> + Send;
+
+    fn send_guarded_mention(
+        &self,
+        context: &MessageContext,
+        guard: &dyn HandoffGuard,
+    ) -> impl Future<Output = ()> + Send {
+        async move {
+            if guard.permits().await {
+                self.send_mention(context).await;
+            }
+        }
+    }
 
     fn finalize_draw(&self, turn: DrawTurn) -> impl Future<Output = bool> + Send;
 }

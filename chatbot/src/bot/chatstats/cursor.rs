@@ -1,6 +1,6 @@
 mod delivery;
 
-pub(super) use delivery::{Delivery, PendingDelivery, Receipt, Resume};
+pub(super) use delivery::{Delivery, DeliveryChange, PendingDelivery, Receipt, Resume};
 
 use std::fmt;
 use std::sync::Arc;

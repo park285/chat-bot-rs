@@ -11,7 +11,8 @@ use crate::bot::draw::state::ImageState;
 use crate::bot::irisreply::draw_image_client_request_id;
 use crate::bot::quota::{self, DrawOperation};
 use crate::bot::types::{
-    ChildJob, ExecutionLane, ImageDownloadResult, ImageReplyCommand, MessageContext,
+    ChildJob, ExecutionLane, Handoff, HandoffGuard, ImageDownloadResult, ImageReplyCommand,
+    MessageContext,
 };
 use crate::platform::observability::{DrawOutcome, Event};
 
@@ -35,6 +36,26 @@ struct Attempt<'a> {
     meta: &'a MessageContext,
     operation: &'a DrawOperation,
     cell: &'a Cell,
+}
+
+struct DrawHandoff<'a> {
+    quota: &'a quota::Enforcer,
+    operation: &'a DrawOperation,
+}
+
+impl HandoffGuard for DrawHandoff<'_> {
+    fn permits(&self) -> std::pin::Pin<Box<dyn Future<Output = bool> + Send + '_>> {
+        Box::pin(async {
+            if let Err(error) = self.quota.check_draw(self.operation).await {
+                tracing::warn!(
+                    error = &error as &(dyn std::error::Error + 'static),
+                    "draw_operation_claim_lost"
+                );
+                return false;
+            }
+            true
+        })
+    }
 }
 
 struct Delivery {
@@ -245,38 +266,31 @@ impl<R: Runtime> Controller<R> {
         }
     }
 
-    async fn delivery_permitted(&self, operation: &DrawOperation) -> bool {
-        if let Err(error) = self.parts.quota.check_draw(operation).await {
-            tracing::warn!(
-                error = &error as &(dyn std::error::Error + 'static),
-                "draw_operation_claim_lost"
-            );
-            return false;
-        }
-        true
-    }
-
-    async fn prepare_handoff(&self, meta: &MessageContext, operation: &DrawOperation) -> bool {
-        if !self.delivery_permitted(operation).await {
-            return false;
-        }
-        self.runtime.send_mention(meta).await;
-        self.delivery_permitted(operation).await
-    }
-
     async fn deliver(&self, attempt: &Attempt<'_>, delivery: Delivery) -> Finish {
         let Attempt {
             meta,
             operation,
             cell,
         } = attempt;
-        if !self.prepare_handoff(meta, operation).await {
+        let guard = DrawHandoff {
+            quota: &self.parts.quota,
+            operation,
+        };
+        if !guard.permits().await {
             return Finish::unknown();
         }
-        let command = image_command(meta, &delivery);
-        if let Err(error) = self.runtime.send_image_reply(command).await {
-            tracing::error!(error = &error as &(dyn std::error::Error + 'static), room = %meta.room_id, "draw_image_send_failed");
-            return Finish::unknown();
+        self.runtime.send_guarded_mention(meta, &guard).await;
+        let handoff = Handoff {
+            command: image_command(meta, &delivery),
+            guard: Some(&guard),
+        };
+        match self.runtime.send_guarded_image(handoff).await {
+            Some(Ok(())) => {}
+            Some(Err(error)) => {
+                tracing::error!(error = &error as &(dyn std::error::Error + 'static), room = %meta.room_id, "draw_image_send_failed");
+                return Finish::unknown();
+            }
+            None => return Finish::unknown(),
         }
         cell.set(Stage::Done(Finish::delivered()));
         self.remember(meta, operation, delivery).await;

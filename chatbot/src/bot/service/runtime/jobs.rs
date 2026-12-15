@@ -13,7 +13,8 @@ use crate::bot::service::queuefull::Notice;
 use crate::bot::service::reply::Replies;
 use crate::bot::service::scope::Attribution;
 use crate::bot::types::{
-    ChildJob, ExecutionLane, ImageDownloadResult, JobRuntime, MessageContext, PaidWork,
+    ChildJob, ExecutionLane, Handoff, HandoffGuard, ImageDownloadResult, JobRuntime,
+    MessageContext, PaidWork,
 };
 use crate::inbox::{Outcome, Processing};
 use crate::platform::promptguard::CheckError;
@@ -119,6 +120,20 @@ impl<P: Ports> draw::Runtime for Handle<P> {
 
     async fn send_mention(&self, context: &MessageContext) {
         self.send_sender_mention(context, "send_draw_mention_failed")
+            .await;
+    }
+
+    async fn send_guarded_mention(&self, context: &MessageContext, guard: &dyn HandoffGuard) {
+        let nickname = super::canonical_nickname(&self.lookup, context).await;
+        self.replies
+            .send_mention(
+                Handoff {
+                    command: context,
+                    guard: Some(guard),
+                },
+                &nickname,
+                "send_draw_mention_failed",
+            )
             .await;
     }
 

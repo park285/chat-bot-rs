@@ -22,6 +22,39 @@ impl<'a> OutboundThread<'a> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReplyTarget<'a> {
+    pub room_id: &'a str,
+    pub user_id: &'a str,
+    pub sender_name: &'a str,
+    pub canonical_message_id: &'a str,
+    pub thread_id: &'a str,
+}
+
+pub trait ReplyAddress: Sync {
+    fn reply_target(&self) -> ReplyTarget<'_>;
+}
+
+impl ReplyAddress for ReplyTarget<'_> {
+    fn reply_target(&self) -> ReplyTarget<'_> {
+        *self
+    }
+}
+
+impl ReplyAddress for MessageContext {
+    fn reply_target(&self) -> ReplyTarget<'_> {
+        ReplyTarget {
+            room_id: &self.room_id,
+            user_id: &self.user_id,
+            sender_name: &self.sender_name,
+            canonical_message_id: &self.canonical_message_id,
+            thread_id: self
+                .outbound_thread()
+                .map_or("", OutboundThread::thread_id_str),
+        }
+    }
+}
+
 #[cfg_attr(test, derive(Default))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MessageContext {
@@ -40,7 +73,7 @@ pub struct MessageContext {
     pub mentions: Vec<IncomingMentionTarget>,
     pub canonical_message_id: String,
     pub source_created_at_ms: Option<NonZeroU64>,
-    pub(crate) inbox_claim: Option<Arc<crate::storage::webhook_inbox::EffectClaim>>,
+    pub inbox_claim: Option<Arc<crate::storage::webhook_inbox::EffectClaim>>,
     pub inbox_admitted_at: Option<SystemTime>,
     pub processing_started_at: Option<SystemTime>,
     pub question_progress_eligible: bool,
@@ -162,5 +195,23 @@ impl MessageContext {
 
     pub fn is_open_chat(&self) -> bool {
         crate::platform::irisroute::is_open_chat(&self.room_type, self.room_link_id.as_deref())
+    }
+}
+
+pub struct ReplyReceipt {
+    pub(crate) canonical_message_id: String,
+    pub(crate) room_id: String,
+    pub(crate) user_id: String,
+    pub(crate) claim: Option<Arc<crate::storage::webhook_inbox::EffectClaim>>,
+}
+
+impl From<&MessageContext> for ReplyReceipt {
+    fn from(meta: &MessageContext) -> Self {
+        Self {
+            canonical_message_id: meta.canonical_message_id.clone(),
+            room_id: meta.room_id.clone(),
+            user_id: meta.user_id.clone(),
+            claim: meta.inbox_claim.clone(),
+        }
     }
 }

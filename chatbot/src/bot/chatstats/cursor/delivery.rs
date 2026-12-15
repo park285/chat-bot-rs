@@ -6,6 +6,7 @@ use tokio::time::Instant;
 use super::{CursorError, CursorUpdate, Scope, SummaryCursors, owned_key, write_options};
 use crate::bot::irisreply::client_request_id;
 use crate::bot::types::MessageContext;
+use crate::storage::statedb::Tx;
 use crate::storage::webhook_inbox::EffectClaim;
 
 const READ: &str = include_str!("../queries/read_deliveries.sql");
@@ -21,6 +22,17 @@ pub(in crate::bot::chatstats) struct Delivery {
 }
 
 impl Delivery {
+    fn current_inbox_id(&self, tx: &Tx<'_>) -> rusqlite::Result<Option<i64>> {
+        self.claim
+            .as_ref()
+            .map(|claim| {
+                claim
+                    .current_id(tx, &self.id, tx.now_ms())?
+                    .ok_or(rusqlite::Error::QueryReturnedNoRows)
+            })
+            .transpose()
+    }
+
     pub fn for_summary(meta: &MessageContext) -> Option<Self> {
         Some(Self {
             id: meta.canonical_message_id.trim().to_owned(),
@@ -47,6 +59,11 @@ pub(in crate::bot::chatstats) enum Resume {
 pub(in crate::bot::chatstats) enum Receipt {
     Confirmed,
     Rejected,
+}
+
+pub(in crate::bot::chatstats) enum DeliveryChange {
+    Record(String, Receipt),
+    Apply(String),
 }
 
 impl Receipt {
@@ -101,13 +118,19 @@ impl SummaryCursors {
                 return Ok(Resume::Unknown);
             }
             if state == "repair_rejection" {
-                self.record(&id, Receipt::Rejected, deadline).await?;
+                self.settle(
+                    delivery,
+                    DeliveryChange::Record(id.clone(), Receipt::Rejected),
+                    deadline,
+                )
+                .await?;
             }
             if state == "rejected" || state == "repair_rejection" && id == delivery.id {
                 return Ok(Resume::Rejected);
             }
             if state == "confirmed" {
-                self.apply(&id, deadline).await?;
+                self.settle(delivery, DeliveryChange::Apply(id.clone()), deadline)
+                    .await?;
             }
             if id == delivery.id {
                 resume = Resume::Complete;
@@ -148,14 +171,7 @@ impl SummaryCursors {
         let key = owned_key(&update.scope);
         self.db
             .write(write_options(deadline), move |tx| {
-                let inbox_id = match &delivery.claim {
-                    Some(claim) => Some(
-                        claim
-                            .current_id(tx, &delivery.id, tx.now_ms())?
-                            .ok_or(rusqlite::Error::QueryReturnedNoRows)?,
-                    ),
-                    None => None,
-                };
+                let inbox_id = delivery.current_inbox_id(tx)?;
                 changed(tx.execute(
                     PREPARE,
                     params![
@@ -177,30 +193,22 @@ impl SummaryCursors {
             .map_err(CursorError::Delivery)
     }
 
-    pub(in crate::bot::chatstats) async fn record(
+    pub(in crate::bot::chatstats) async fn settle(
         &self,
-        id: &str,
-        receipt: Receipt,
+        owner: &Delivery,
+        change: DeliveryChange,
         deadline: Instant,
     ) -> Result<(), CursorError> {
-        let id = id.to_owned();
+        let owner = owner.clone();
         self.db
             .write(write_options(deadline), move |tx| {
-                changed(tx.execute(RECORD, params![id, tx.now_ms(), receipt.as_str()])?)
-            })
-            .await
-            .map_err(CursorError::Delivery)
-    }
-
-    pub(in crate::bot::chatstats) async fn apply(
-        &self,
-        id: &str,
-        deadline: Instant,
-    ) -> Result<(), CursorError> {
-        let id = id.to_owned();
-        self.db
-            .write(write_options(deadline), move |tx| {
-                crate::storage::delivery::apply_summary(tx, &id)
+                owner.current_inbox_id(tx)?;
+                match change {
+                    DeliveryChange::Record(id, receipt) => {
+                        changed(tx.execute(RECORD, params![id, tx.now_ms(), receipt.as_str()])?)
+                    }
+                    DeliveryChange::Apply(id) => crate::storage::delivery::apply_summary(tx, &id),
+                }
             })
             .await
             .map_err(CursorError::Delivery)

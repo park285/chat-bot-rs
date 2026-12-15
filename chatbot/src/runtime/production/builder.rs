@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 
 use super::Bot;
 use super::loaded::Loaded;
-use crate::admin::{Probes, RuntimeSummary};
+use crate::admin::RuntimeSummary;
 use crate::app::{Dependency, Origin};
 use crate::bot::abuse::StateTracker;
 use crate::bot::adminchat;
@@ -31,6 +31,7 @@ use crate::bot::sessioncmd::{self, Limits};
 use crate::bot::types::normalize_string_set;
 use crate::bot::usage;
 use crate::config::{self, Config};
+use crate::platform::health::Probes;
 use crate::platform::promptguard::BlockingGuard;
 use crate::platform::ttlwindow::ValkeyStore;
 use crate::runtime::error::StageError;

@@ -526,3 +526,52 @@ async fn disabled_escalation_counts_but_never_mutes() {
     }
     assert_eq!(disabled.muted("room:user").await.ok(), Some(false));
 }
+
+#[tokio::test]
+async fn an_interrupted_receipt_waits_at_most_the_cleanup_budget_for_writer_admission() {
+    let state = TempState::open().await;
+    let (_, repository) = staged_notice(&state, "bounded").await;
+    let questions = Replies::new(
+        repository.clone(),
+        Timeouts {
+            lookup: Duration::from_secs(1),
+            write: Duration::from_secs(3600),
+        },
+    );
+    let tracker = TaskTracker::new();
+    let recorder = CommandStage::with_cleanup_timeout(Duration::from_secs(2));
+    let context = meta("bounded");
+    let release = state.hold_writer().await;
+    tokio::time::pause();
+    let mut job = Box::pin(Attribution::Job(recorder.clone()).scope(settle_detached(
+        &tracker,
+        &questions,
+        &context,
+        QuestionSettlement::Delivered,
+    )));
+    tokio::select! {
+        biased;
+        _ = &mut job => panic!("writer is held"),
+        () = std::future::ready(()) => {}
+    }
+    drop(job);
+    tokio::task::yield_now().await;
+    tokio::time::advance(Duration::from_secs(3)).await;
+    let joined = tokio::time::timeout(Duration::from_secs(1), recorder.join_receipts()).await;
+    tokio::time::resume();
+    release.send(()).expect("release");
+    joined.expect("the detached task exceeded cleanup");
+    assert_eq!(recorder.reported(), Outcome::Failed);
+    tracker.close();
+    tracker.wait().await;
+    assert_eq!(
+        repository
+            .load_reply("bounded")
+            .await
+            .expect("load")
+            .expect("notice")
+            .state,
+        ReplyState::Staged
+    );
+    state.close().await;
+}

@@ -153,7 +153,7 @@ impl Lane {
             run,
             settle,
         } = job;
-        let recorder = CommandStage::default();
+        let recorder = CommandStage::with_cleanup_timeout(self.0.cleanup_timeout);
         let child = Child {
             kind,
             meta: meta.clone(),
@@ -371,6 +371,7 @@ impl Shared {
         let settling = Settling { kind, outcome };
         let start = Instant::now();
         let deadline = start.checked_add(self.finalize_budget).unwrap_or(start);
+        recorder.join_receipts().await;
         let permit = match finalizer {
             Finalizer::Reserved => Some(self.acquire_finalizer(&settling, deadline).await),
             Finalizer::Caller => None,

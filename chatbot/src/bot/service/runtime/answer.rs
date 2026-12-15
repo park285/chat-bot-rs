@@ -17,25 +17,7 @@ use super::super::core::Handle;
 use super::super::mention::canonical_nickname;
 use super::super::ports::Ports;
 use super::super::reply::Replies;
-use super::GENERATION_FAILED_KEY;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum QuestionSettlement {
-    Delivered,
-    Cleared,
-    Blocked,
-}
-
-impl QuestionSettlement {
-    async fn apply(self, questions: &question::Replies, context: &MessageContext) -> bool {
-        let settled = match self {
-            Self::Delivered => questions.mark_delivered(context).await,
-            Self::Cleared => questions.clear(context).await,
-            Self::Blocked => questions.block(context).await,
-        };
-        settled.is_ok()
-    }
-}
+use super::{GENERATION_FAILED_KEY, QuestionSettlement};
 
 fn canceled_with_session(stored: &StoredReply) -> bool {
     stored.state == ReplyState::Canceled
@@ -53,9 +35,23 @@ pub async fn settle_detached(
     settlement: QuestionSettlement,
 ) -> bool {
     let questions = questions.clone();
-    let context = context.clone();
+    let receipt = crate::bot::types::ReplyReceipt::from(context);
+    let (deadline, pending) = Attribution::defer_receipt(questions.write_deadline());
     tracker
-        .spawn(async move { settlement.apply(&questions, &context).await })
+        .spawn(async move {
+            let applied = questions
+                .settle(receipt, settlement, deadline)
+                .await
+                .is_ok();
+            if let Some(sender) = pending {
+                let _ = sender.send(if applied {
+                    Outcome::Success
+                } else {
+                    Outcome::Failed
+                });
+            }
+            applied
+        })
         .await
         .unwrap_or(false)
 }
@@ -227,17 +223,22 @@ impl<P: Ports> answer::Runtime for Handle<P> {
     }
 
     async fn send_answer(&self, context: &MessageContext, outgoing: Outgoing<'_>) -> Delivery {
+        if !outgoing.reply.reply.matches_claim(context) {
+            return Err(Unconfirmed::NotSent);
+        }
         let options = staged::Outgoing {
             mention: outgoing.mention,
             latency: outgoing.latency,
         };
-        let attempt = ReplyAttempt::start();
         let partial = self.artifact_mention(context, &outgoing).await;
+        let attempt = partial.then(ReplyAttempt::start);
         let result = self
             .replies
             .deliver_staged(context, &outgoing.reply.reply, options)
             .await;
-        attempt.disarm();
+        if let Some(issued) = attempt {
+            issued.disarm();
+        }
         match result {
             Err(Unconfirmed::NotSent) if partial => Err(Unconfirmed::Unknown),
             other => other,

@@ -5,6 +5,8 @@ use tokio::time::Instant;
 
 use crate::session::{Exchange, PreGeneration, Session, SessionError, Store, StoreError};
 
+use crate::storage::webhook_inbox::EffectClaim;
+
 pub trait Memory: Send + Sync + 'static {
     fn load(&self, session_id: &str) -> impl Future<Output = Result<Session, StoreError>> + Send;
 
@@ -13,6 +15,15 @@ pub trait Memory: Send + Sync + 'static {
         exchange: &Exchange<'_>,
         deadline: Instant,
     ) -> impl Future<Output = Result<(), SessionError>> + Send;
+
+    fn apply_claimed_turn(
+        &self,
+        _exchange: &Exchange<'_>,
+        _deadline: Instant,
+        _claim: Arc<EffectClaim>,
+    ) -> impl Future<Output = Result<(), SessionError>> + Send {
+        std::future::ready(Err(SessionError::PublicationBlocked))
+    }
 
     fn compact(
         &self,
@@ -32,7 +43,23 @@ impl Memory for Store {
         exchange: &Exchange<'_>,
         deadline: Instant,
     ) -> Result<(), SessionError> {
-        self.commit_turn(exchange, deadline).await
+        self.commit_turn(exchange, deadline, |_, _| Ok(())).await
+    }
+
+    async fn apply_claimed_turn(
+        &self,
+        exchange: &Exchange<'_>,
+        deadline: Instant,
+        claim: Arc<EffectClaim>,
+    ) -> Result<(), SessionError> {
+        self.commit_turn(exchange, deadline, move |tx, id| {
+            claim
+                .current_id(tx, id, tx.now_ms())
+                .map_err(|error| SessionError::sql(&error))?
+                .map(drop)
+                .ok_or(SessionError::PublicationBlocked)
+        })
+        .await
     }
 
     async fn compact(&self, request: PreGeneration<'_>) -> Result<bool, StoreError> {
@@ -55,6 +82,15 @@ impl<M: Memory> Memory for Arc<M> {
         deadline: Instant,
     ) -> impl Future<Output = Result<(), SessionError>> + Send {
         M::apply_turn(self, exchange, deadline)
+    }
+
+    fn apply_claimed_turn(
+        &self,
+        exchange: &Exchange<'_>,
+        deadline: Instant,
+        claim: Arc<EffectClaim>,
+    ) -> impl Future<Output = Result<(), SessionError>> + Send {
+        M::apply_claimed_turn(self, exchange, deadline, claim)
     }
 
     fn compact(

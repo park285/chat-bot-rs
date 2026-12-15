@@ -1,8 +1,9 @@
 use std::future::Future;
+use std::sync::OnceLock;
 
 use tokio::time::Instant;
 
-use crate::bot::types::MessageContext;
+use crate::bot::types::{Handoff, HandoffGuard, MessageContext};
 use crate::storage::webhook_inbox::CommandEffect;
 
 use crate::inbox::{Outcome, Processing};
@@ -31,6 +32,27 @@ impl Attribution {
                 "processing_outcome_unattributed"
             );
         }
+    }
+
+    pub(super) fn defer_receipt(
+        deadline: Instant,
+    ) -> (Instant, Option<tokio::sync::oneshot::Sender<Outcome>>) {
+        CURRENT
+            .try_with(|current| {
+                let (send, receive) = tokio::sync::oneshot::channel();
+                let timeout = match current {
+                    Self::Message(processing) => {
+                        processing.defer(receive);
+                        processing.cleanup_timeout()
+                    }
+                    Self::Job(stage) => stage.defer_receipt(receive),
+                };
+                let deadline = timeout
+                    .and_then(|budget| Instant::now().checked_add(budget))
+                    .map_or(deadline, |until| deadline.min(until));
+                (deadline, Some(send))
+            })
+            .unwrap_or((deadline, None))
     }
 
     pub fn stage() -> Option<CommandStage> {
@@ -95,6 +117,62 @@ impl Drop for ReplyAttempt {
         if let Some(attribution) = self.0.take() {
             attribution.record(Outcome::Unknown);
         }
+    }
+}
+
+pub(super) struct ReplyGuard<'a> {
+    owner: Option<&'a dyn HandoffGuard>,
+    issued: OnceLock<ReplyAttempt>,
+}
+
+impl<'a> ReplyGuard<'a> {
+    pub(super) const fn pending(owner: Option<&'a dyn HandoffGuard>) -> Self {
+        Self {
+            owner,
+            issued: OnceLock::new(),
+        }
+    }
+
+    pub(super) fn committed(meta: &'a MessageContext) -> Self {
+        Self {
+            owner: Some(meta),
+            issued: OnceLock::from(ReplyAttempt::start()),
+        }
+    }
+
+    pub(super) fn handoff<T>(&self, command: T) -> Handoff<'_, T> {
+        Handoff {
+            command,
+            guard: Some(self),
+        }
+    }
+
+    pub(super) fn disarm(self) {
+        if let Some(attempt) = self.issued.into_inner() {
+            attempt.disarm();
+        }
+    }
+
+    pub(super) fn finish(self, outcome: Outcome) {
+        if let Some(attempt) = self.issued.into_inner() {
+            attempt.finish(outcome);
+        } else {
+            let _ = CURRENT.try_with(|current| current.record(outcome));
+        }
+    }
+}
+
+impl HandoffGuard for ReplyGuard<'_> {
+    fn permits(&self) -> std::pin::Pin<Box<dyn Future<Output = bool> + Send + '_>> {
+        Box::pin(async {
+            if let Some(owner) = self.owner
+                && !owner.permits().await
+            {
+                return false;
+            }
+            self.issued.get_or_init(ReplyAttempt::start);
+            true
+        })
     }
 }
 

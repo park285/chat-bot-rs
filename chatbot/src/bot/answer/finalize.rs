@@ -51,7 +51,7 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
             model: &answer.model,
             persona: Some(persona),
         };
-        if self.commit(&exchange).await {
+        if self.commit(&exchange, context.inbox_claim.as_ref()).await {
             stage!(info, context, question.kind, "session_applied");
             return true;
         }
@@ -59,13 +59,27 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
         false
     }
 
-    async fn commit(&self, exchange: &Exchange<'_>) -> bool {
+    async fn commit(
+        &self,
+        exchange: &Exchange<'_>,
+        claim: Option<&std::sync::Arc<crate::storage::webhook_inbox::EffectClaim>>,
+    ) -> bool {
         if exchange.idempotency_key.is_empty() {
             tracing::warn!(reason = "missing idempotency key", "session_append_failed");
             return false;
         }
         let deadline = Instant::now() + self.settings.append_timeout;
-        let pending = self.parts.memory.apply_turn(exchange, deadline);
+        let pending = async {
+            match claim {
+                Some(claim) => {
+                    self.parts
+                        .memory
+                        .apply_claimed_turn(exchange, deadline, claim.clone())
+                        .await
+                }
+                None => self.parts.memory.apply_turn(exchange, deadline).await,
+            }
+        };
         match tokio::time::timeout_at(deadline, pending).await {
             Ok(Ok(())) => true,
             Ok(Err(error)) => {

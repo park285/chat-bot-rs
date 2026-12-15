@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use thiserror::Error;
+use tokio::time::{Instant, timeout_at};
 
 use crate::bot::irisreply::ReplyTransport;
 use crate::bot::question::{self, Dashboard, Layout, STATUS_UNAVAILABLE, StatusSnapshot, on_off};
@@ -41,16 +42,36 @@ impl Preferences {
     }
 
     pub async fn lookup(&self, meta: &MessageContext) -> Option<userprefs::Preferences> {
-        let looked_up =
-            tokio::time::timeout(self.lookup_timeout, self.store.preferences(&meta.user_id)).await;
-        match looked_up {
+        self.lookup_by(
+            Instant::now() + self.lookup_timeout,
+            &meta.room_id,
+            &meta.user_id,
+        )
+        .await
+    }
+
+    async fn lookup_by(
+        &self,
+        deadline: Instant,
+        room_id: &str,
+        user_id: &str,
+    ) -> Option<userprefs::Preferences> {
+        match timeout_at(deadline, self.store.preferences(user_id)).await {
             Ok(Ok(preferences)) => Some(preferences),
             Ok(Err(error)) => {
-                tracing::warn!(room = %meta.room_id, error = &error as &(dyn std::error::Error + 'static), "user_preference_lookup_failed");
+                tracing::warn!(
+                    room = room_id,
+                    error = &error as &(dyn std::error::Error + 'static),
+                    "user_preference_lookup_failed"
+                );
                 None
             }
             Err(_) => {
-                tracing::warn!(room = %meta.room_id, error = "lookup deadline exceeded", "user_preference_lookup_failed");
+                tracing::warn!(
+                    room = room_id,
+                    error = "lookup deadline exceeded",
+                    "user_preference_lookup_failed"
+                );
                 None
             }
         }
@@ -134,22 +155,38 @@ pub struct StatusBoard<'a> {
     pub quota: ImageQuota<'a>,
 }
 
+struct StatusTarget<'a> {
+    room_id: &'a str,
+    user_id: &'a str,
+    sender_name: &'a str,
+    thread_replies: &'a mut Option<bool>,
+}
+
+impl<'a> From<&'a mut MessageContext> for StatusTarget<'a> {
+    fn from(meta: &'a mut MessageContext) -> Self {
+        Self {
+            room_id: &meta.room_id,
+            user_id: &meta.user_id,
+            sender_name: &meta.sender_name,
+            thread_replies: &mut meta.thread_replies,
+        }
+    }
+}
+
 impl StatusBoard<'_> {
     pub async fn render(&self, meta: &mut MessageContext, include_help: bool) -> String {
-        let deadline = tokio::time::Instant::now() + self.preferences.lookup_timeout;
+        let target = StatusTarget::from(meta);
+        let deadline = Instant::now() + self.preferences.lookup_timeout;
         let (preferences, image, usage) = tokio::join!(
-            tokio::time::timeout_at(deadline, self.preferences.lookup(meta)),
-            tokio::time::timeout_at(deadline, self.quota.status(meta)),
-            self.usage.usage_status(&meta.user_id, deadline),
+            self.preferences
+                .lookup_by(deadline, target.room_id, target.user_id),
+            timeout_at(deadline, self.quota.status(target.user_id)),
+            self.usage.usage_status(target.user_id, deadline),
         );
-        let unavailable = || STATUS_UNAVAILABLE.to_owned();
-        let thread = preferences.ok().flatten().map(|preferences| {
-            meta.thread_replies = Some(preferences.thread_replies_enabled);
-            on_off(preferences.thread_replies_enabled).to_owned()
-        });
+        let thread = preferences.map(|prefs| prefs.thread_replies_enabled);
         let snapshot = StatusSnapshot {
-            thread: thread.unwrap_or_else(unavailable),
-            image: image.unwrap_or_else(|_| unavailable()),
+            thread: thread.map_or(STATUS_UNAVAILABLE, on_off).to_owned(),
+            image: image.unwrap_or_else(|_| STATUS_UNAVAILABLE.to_owned()),
             usage,
         };
         let layout = if include_help {
@@ -157,19 +194,22 @@ impl StatusBoard<'_> {
         } else {
             Layout::Compact
         };
-        self.dashboard.render(&meta.sender_name, layout, &snapshot)
+        if thread.is_some() {
+            *target.thread_replies = thread;
+        }
+        self.dashboard.render(target.sender_name, layout, &snapshot)
     }
 }
 
 impl ImageQuota<'_> {
-    async fn status(&self, meta: &MessageContext) -> String {
+    async fn status(&self, user_id: &str) -> String {
         let Some(enforcer) = self.enforcer.filter(|enforcer| enforcer.limit() > 0) else {
             return IMAGE_DISABLED.to_owned();
         };
         if self.exempt {
             return IMAGE_EXEMPT.to_owned();
         }
-        enforcer.snapshot(&meta.user_id).await.map_or_else(
+        enforcer.snapshot(user_id).await.map_or_else(
             |_| STATUS_UNAVAILABLE.to_owned(),
             |snapshot| format!("{}/{}", snapshot.used, snapshot.limit),
         )

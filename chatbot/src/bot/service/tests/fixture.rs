@@ -19,7 +19,6 @@ use serde_json::{Map, Value, json};
 use tokio::time::Instant;
 
 use super::{Sent, Transport};
-use crate::admin::Probes;
 use crate::admin::audit::AuditLog;
 use crate::ai::{
     CompletionRequest, CompletionResult, ContextWindowResolver, Generation, Generator,
@@ -54,6 +53,7 @@ use crate::bot::types::IncomingMessage;
 use crate::bot::usage;
 use crate::config::{Command, Draw, GuardEscalation, Pool};
 use crate::messages::Catalog;
+use crate::platform::health::Probes;
 use crate::platform::observability::Metrics;
 use crate::platform::promptguard::{BlockingGuard, Config, Guard};
 use crate::prompt::Store;

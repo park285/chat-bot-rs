@@ -14,7 +14,8 @@ mod util;
 pub use crate::bot::mentions::IncomingMentionTarget;
 pub use crate::platform::identity::{RoomId, ThreadId, UserId};
 pub use crate::session::SessionPlan;
-pub use context::{MessageContext, OutboundThread};
+pub(crate) use context::ReplyReceipt;
+pub use context::{MessageContext, OutboundThread, ReplyAddress, ReplyTarget};
 pub use event_query::{event_cursor, event_limit};
 pub use execution_partition::{ExecutionLane, ExecutionPartition, ExecutionPartitionKey};
 pub(crate) use job::Finalization;
@@ -23,9 +24,9 @@ pub use kst::{KST, date_only, in_kst, kst_date};
 pub use lock_scope::{LockScope, Locker};
 pub use media::ImageDownloadResult;
 pub use reply::{
-    FileReplyCommand, GuardReporter, ImageReplyCommand, MarkdownReplyCommand, MentionTarget,
-    PolicyReplier, QueueNotifier, ReplyCommand, ReplyMetric, ReplyObserver, ReplyPolicy,
-    ReplySender,
+    FileReplyCommand, GuardReporter, GuardedImage, Handoff, HandoffGuard, ImageReplyCommand,
+    MarkdownReplyCommand, MentionTarget, PolicyReplier, QueueNotifier, ReplyCommand, ReplyMetric,
+    ReplyObserver, ReplyPolicy, ReplySender,
 };
 pub use transport::IncomingMessage;
 pub use util::{normalize_string_set, resolve_stored_model};

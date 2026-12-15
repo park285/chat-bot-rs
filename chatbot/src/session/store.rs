@@ -166,6 +166,7 @@ impl Store {
         &self,
         exchange: &Exchange<'_>,
         deadline: Instant,
+        authorize: impl FnOnce(&Tx<'_>, &str) -> Result<(), SessionError> + Send + 'static,
     ) -> Result<(), SessionError> {
         let params = self.shared.turn_params(exchange)?;
         let shared = Arc::clone(&self.shared);
@@ -176,7 +177,10 @@ impl Store {
         self.shared
             .repo
             .db
-            .write(options, move |tx| shared.apply_turn(tx, &params))
+            .write(options, move |tx| {
+                authorize(tx, &params.idempotency_key)?;
+                shared.apply_turn(tx, &params)
+            })
             .await
             .map_err(SessionError::from_write)?;
         self.schedule_compaction(exchange.session_id.trim());

@@ -140,6 +140,13 @@ pub struct StoredReply {
 }
 
 impl Reply {
+    pub(crate) fn matches_claim(&self, meta: &crate::bot::types::MessageContext) -> bool {
+        meta.inbox_claim.is_none()
+            || (self.canonical_message_id.trim() == meta.canonical_message_id.trim()
+                && self.user_id.trim() == meta.user_id.trim()
+                && self.room_id.trim() == meta.room_id.trim())
+    }
+
     pub(super) fn normalized(mut self) -> Result<Self, Error> {
         for field in [
             &mut self.canonical_message_id,

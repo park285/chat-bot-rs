@@ -24,6 +24,8 @@ enum Progress {
 struct Recorded {
     progress: Progress,
     reported: Outcome,
+    receipts: Vec<tokio::sync::oneshot::Receiver<Outcome>>,
+    cleanup_timeout: Option<Duration>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -36,6 +38,13 @@ pub enum Settlement {
 }
 
 impl CommandStage {
+    pub(super) fn with_cleanup_timeout(timeout: Duration) -> Self {
+        Self(Arc::new(Mutex::new(Recorded {
+            cleanup_timeout: Some(timeout),
+            ..Recorded::default()
+        })))
+    }
+
     fn recorded(&self) -> MutexGuard<'_, Recorded> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -56,6 +65,22 @@ impl CommandStage {
     pub fn report(&self, outcome: Outcome) {
         let mut recorded = self.recorded();
         recorded.reported = recorded.reported.combine(outcome);
+    }
+
+    pub(super) fn defer_receipt(
+        &self,
+        receipt: tokio::sync::oneshot::Receiver<Outcome>,
+    ) -> Option<Duration> {
+        let mut recorded = self.recorded();
+        recorded.receipts.push(receipt);
+        recorded.cleanup_timeout
+    }
+
+    pub(super) async fn join_receipts(&self) {
+        let receipts = std::mem::take(&mut self.recorded().receipts);
+        for receipt in receipts {
+            self.report(receipt.await.unwrap_or(Outcome::Unknown));
+        }
     }
 
     pub fn reported(&self) -> Outcome {

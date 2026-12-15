@@ -162,7 +162,9 @@ impl std::error::Error for DeliveryError {
 impl From<&DeliveryError> for Unconfirmed {
     fn from(error: &DeliveryError) -> Self {
         match error {
-            DeliveryError::Admission(error) if error.is_not_sent() && error.is_retryable() => {
+            DeliveryError::Admission(error)
+                if error.is_handoff_denied() || error.is_not_sent() && error.is_retryable() =>
+            {
                 Self::NotSent
             }
             DeliveryError::Conflict(error) if error.is_pre_handoff_conflict() => Self::NotSent,

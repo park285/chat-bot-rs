@@ -10,8 +10,8 @@ use crate::bot::irisreply::DeliveryError;
 use crate::bot::profile::MediaDownloader;
 use crate::bot::sessioncmd;
 use crate::bot::types::{
-    ImageDownloadResult, ImageReplyCommand, LockScope, Locker, MessageContext, PolicyReplier,
-    ReplyPolicy, ReplySender,
+    Handoff, ImageDownloadResult, ImageReplyCommand, LockScope, Locker, MessageContext,
+    PolicyReplier, ReplyPolicy, ReplySender,
 };
 use crate::bot::userlock::LockGuard;
 use crate::platform::digest::log_ref;
@@ -23,7 +23,8 @@ use super::core::Handle;
 use super::mention::canonical_nickname;
 use super::ports::Ports;
 
-pub use answer::{ErrorReply, QuestionSettlement, settle_detached};
+pub use crate::bot::usage::QuestionSettlement;
+pub use answer::{ErrorReply, settle_detached};
 pub use jobs::{admit_reported, refusal_outcome};
 
 const GENERATION_FAILED_KEY: &str = "bot.errors.generation_failed";
@@ -64,6 +65,24 @@ impl<P: Ports> ReplySender for Handle<P> {
             crate::inbox::Outcome::Success,
             super::reply::delivery_outcome,
         ));
+        result
+    }
+
+    async fn send_guarded_image(
+        &self,
+        handoff: Handoff<'_, ImageReplyCommand>,
+    ) -> Option<Result<(), DeliveryError>> {
+        let attempt = super::scope::ReplyGuard::pending(handoff.guard);
+        let result = self
+            .replies
+            .sender()
+            .send_guarded_image(attempt.handoff(handoff.command))
+            .await;
+        attempt.finish(match &result {
+            None => crate::inbox::Outcome::Failed,
+            Some(Err(error)) => super::reply::delivery_outcome(error),
+            Some(Ok(())) => crate::inbox::Outcome::Success,
+        });
         result
     }
 }

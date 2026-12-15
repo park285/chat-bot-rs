@@ -7,36 +7,32 @@ use crate::bot::irisreply::{
     Unconfirmed, client_request_id,
 };
 use crate::bot::types::{
-    ImageReplyCommand, MarkdownReplyCommand, MessageContext, PolicyReplier, ReplyCommand,
+    Handoff, ImageReplyCommand, MarkdownReplyCommand, MessageContext, PolicyReplier, ReplyCommand,
     ReplyMetric, ReplyObserver, ReplyPolicy,
 };
 use crate::messages::{Catalog, Param};
 use crate::platform::observability::{Event, Metrics};
 
 use super::mention::mention_reply_command;
-use super::scope::{Attribution, ReplyAttempt};
+use super::scope::{Attribution, ReplyGuard};
 use crate::inbox::Outcome;
 use crate::storage::webhook_inbox::CommandEffect;
 
 const DEFAULT_FAILURE_LOG: &str = "send_reply_failed";
 
-pub fn reply_command(meta: &MessageContext, message: &str) -> ReplyCommand {
+pub fn reply_command(meta: &impl crate::bot::types::ReplyAddress, message: &str) -> ReplyCommand {
+    let meta = meta.reply_target();
     ReplyCommand {
-        room_id: meta.room_id.clone(),
+        room_id: meta.room_id.to_owned(),
         message: message.to_owned(),
-        client_request_id: client_request_id(meta, "reply", 0).unwrap_or_default(),
-        thread_id: meta
-            .outbound_thread()
-            .map_or("", |thread| thread.thread_id_str())
-            .to_owned(),
+        client_request_id: client_request_id(&meta, "reply", 0).unwrap_or_default(),
+        thread_id: meta.thread_id.to_owned(),
         mention: None,
     }
 }
 
 #[derive(Debug, Error)]
 pub enum ReplyError {
-    #[error("validate inbox claim before reply")]
-    Claim(#[source] crate::storage::webhook_inbox::Error),
     #[error("send iris reply")]
     Delivery(#[source] DeliveryError),
     #[error("confirm reply delivery: iris reported {}", .0.as_str())]
@@ -49,7 +45,6 @@ impl ReplyError {
     pub fn outcome(&self) -> Outcome {
         match self {
             Self::Delivery(error) => delivery_outcome(error),
-            Self::Claim(_) => Outcome::Failed,
             Self::Unconfirmed(_) => Outcome::Unknown,
             Self::TooLarge(_) => Outcome::Permanent,
         }
@@ -58,7 +53,7 @@ impl ReplyError {
     pub const fn is_permanent(&self) -> bool {
         match self {
             Self::Delivery(error) => error.is_permanent(),
-            Self::Unconfirmed(_) | Self::Claim(_) => false,
+            Self::Unconfirmed(_) => false,
             Self::TooLarge(_) => true,
         }
     }
@@ -143,18 +138,6 @@ impl<T> Replies<T> {
     }
 }
 
-impl MessageContext {
-    pub(super) async fn check_reply(&self) -> Result<(), ReplyError> {
-        if let Some(claim) = &self.inbox_claim
-            && let Err(error) = claim.check(&self.canonical_message_id).await
-        {
-            Attribution::report(Outcome::Failed);
-            return Err(ReplyError::Claim(error));
-        }
-        Ok(())
-    }
-}
-
 impl<T: ReplyTransport> Replies<T> {
     pub async fn send_command_image(
         &self,
@@ -165,8 +148,8 @@ impl<T: ReplyTransport> Replies<T> {
             Attribution::report(Outcome::Failed);
             return Outcome::Failed;
         }
-        let attempt = ReplyAttempt::start();
-        let result = self.sender.send_image(command, None).await.map_err(|error| {
+        let attempt = ReplyGuard::committed(meta);
+        let result = self.sender.send_image(attempt.handoff(command), None).await.map_err(|error| {
             tracing::warn!(error = &error as &(dyn std::error::Error + 'static), room = %meta.room_id, "command_image_send_failed");
             delivery_outcome(&error)
         });
@@ -185,19 +168,22 @@ impl<T: ReplyTransport> Replies<T> {
         message: &str,
         phase: &str,
     ) -> Result<(), ReplyError> {
-        meta.check_reply().await?;
         let mut command = reply_command(meta, message);
         if !phase.is_empty() {
             command.client_request_id = client_request_id(meta, phase, 0).unwrap_or_default();
         }
-        self.send_command(&command).await
+        self.send_command(meta.handoff(&command)).await
     }
 
-    pub async fn send_command(&self, command: &ReplyCommand) -> Result<(), ReplyError> {
-        let attempt = ReplyAttempt::start();
+    pub async fn send_command<'a>(
+        &self,
+        handoff: impl Into<Handoff<'a, &'a ReplyCommand>>,
+    ) -> Result<(), ReplyError> {
+        let Handoff { command, guard } = handoff.into();
+        let attempt = ReplyGuard::pending(guard);
         let result = confirmed(
             self.sender
-                .send_text(&TextReply::plain(command), None)
+                .send_text(attempt.handoff(&TextReply::plain(command)), None)
                 .await,
         );
         attempt.finish(
@@ -214,7 +200,6 @@ impl<T: ReplyTransport> Replies<T> {
         meta: &MessageContext,
         markdown: &str,
     ) -> Result<(), ReplyError> {
-        meta.check_reply().await?;
         let open_chat = meta.is_open_chat();
         let command = MarkdownReplyCommand {
             room_id: meta.room_id.clone(),
@@ -228,9 +213,9 @@ impl<T: ReplyTransport> Replies<T> {
             open_chat,
             plaintext: !open_chat,
         };
-        let attempt = ReplyAttempt::start();
+        let attempt = ReplyGuard::pending(Some(meta));
         let result = match TextReply::render_markdown(&command) {
-            Ok(reply) => confirmed(self.sender.send_text(&reply, None).await),
+            Ok(reply) => confirmed(self.sender.send_text(attempt.handoff(&reply), None).await),
             Err(error) => Err(ReplyError::TooLarge(error)),
         };
         attempt.finish(
@@ -273,17 +258,24 @@ impl<T: ReplyTransport> Replies<T> {
         self.settle(result, meta, policy)
     }
 
-    pub async fn send_mention(
+    pub async fn send_mention<'a>(
         &self,
-        meta: &MessageContext,
+        target: impl Into<Handoff<'a, &'a MessageContext>>,
         canonical_nickname: &str,
         failure_log: &'static str,
     ) -> Option<Outcome> {
+        let Handoff {
+            command: meta,
+            guard,
+        } = target.into();
         let command = mention_reply_command(meta, canonical_nickname)?;
-        if let Err(error) = meta.check_reply().await {
-            return Some(error.outcome());
-        }
-        match self.send_command(&command).await {
+        match self
+            .send_command(Handoff {
+                command: &command,
+                guard: guard.or(Some(meta)),
+            })
+            .await
+        {
             Ok(()) => Some(Outcome::Success),
             Err(error) => {
                 tracing::warn!(error = &error as &(dyn std::error::Error + 'static), room = %meta.room_id, "{failure_log}");

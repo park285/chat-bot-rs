@@ -1,7 +1,7 @@
-use crate::bot::irisreply::ReplyTransport;
-use crate::bot::irisreply::client_request_id;
+use crate::bot::irisreply::{ReplyTransport, TextReply, client_request_id};
 use crate::bot::longtext::{EventReader, Resolver, is_candidate};
-use crate::bot::service::reply::Replies;
+use crate::bot::service::reply::{Replies, ReplyError, confirmed};
+use crate::bot::service::scope::ReplyGuard;
 use crate::bot::types::{IncomingMessage, MessageContext, ReplyCommand, ReplyPolicy};
 use crate::bot::usage::{Content, Reply, ReplyState, Repository, StoredReply};
 use crate::inbox::Outcome;
@@ -137,11 +137,15 @@ impl<T: ReplyTransport, E: EventReader> LongText<'_, T, E> {
         if !meta.begin_effect(CommandEffect::LongText, None).await {
             return Err(Outcome::Failed);
         }
-        let sent = self.replies.send_command(&command).await;
-        let outcome = sent
-            .as_ref()
-            .err()
-            .map(super::super::reply::ReplyError::outcome);
+        let attempt = ReplyGuard::committed(meta);
+        let sent = confirmed(
+            self.replies
+                .sender()
+                .send_text(attempt.handoff(&TextReply::plain(&command)), None)
+                .await,
+        );
+        let outcome = sent.as_ref().err().map(ReplyError::outcome);
+        attempt.finish(outcome.unwrap_or(Outcome::Success));
         self.replies
             .settle(sent, meta, ReplyPolicy::new("send_long_text_error_failed"));
         if outcome == Some(Outcome::Failed) {
@@ -152,7 +156,14 @@ impl<T: ReplyTransport, E: EventReader> LongText<'_, T, E> {
         }
         if self
             .ledger
-            .mark_reply_delivered(&meta.canonical_message_id, WriteOptions::default())
+            .transition(
+                &meta.canonical_message_id,
+                crate::bot::usage::QuestionSettlement::Delivered,
+                crate::bot::usage::SettlementOptions {
+                    claim: meta.inbox_claim.clone(),
+                    write: WriteOptions::default(),
+                },
+            )
             .await
             .is_err()
         {
@@ -174,7 +185,14 @@ impl<T: ReplyTransport, E: EventReader> LongText<'_, T, E> {
         }
         if self
             .ledger
-            .clear_reply(&meta.canonical_message_id, WriteOptions::default())
+            .transition(
+                &meta.canonical_message_id,
+                crate::bot::usage::QuestionSettlement::Cleared,
+                crate::bot::usage::SettlementOptions {
+                    claim: meta.inbox_claim.clone(),
+                    write: WriteOptions::default(),
+                },
+            )
             .await
             .is_err()
         {

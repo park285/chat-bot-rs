@@ -6,7 +6,7 @@ use crate::bot::irisreply::ReplyTransport;
 use crate::bot::parse::EmoticonCommand;
 use crate::bot::service::reply::Replies;
 use crate::bot::service::reply::delivery_outcome;
-use crate::bot::service::scope::{Attribution, ReplyAttempt};
+use crate::bot::service::scope::{Attribution, ReplyGuard};
 use crate::bot::types::{ImageReplyCommand, MessageContext, PolicyReplier, ReplyPolicy};
 use crate::inbox::Outcome;
 use crate::platform::digest::log_ref;
@@ -118,11 +118,11 @@ async fn send_prepared<T>(
 where
     T: ReplyTransport + Send + Sync,
 {
-    if meta.check_reply().await.is_err() {
-        return false;
-    }
-    let attempt = ReplyAttempt::start();
-    let result = replies.sender().send_image(command, None).await;
+    let attempt = ReplyGuard::pending(Some(meta));
+    let result = replies
+        .sender()
+        .send_image(attempt.handoff(command), None)
+        .await;
     let outcome = result
         .as_ref()
         .err()

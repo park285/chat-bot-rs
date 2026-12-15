@@ -8,7 +8,7 @@ use super::identity::batch_client_request_id;
 use super::policy::{PollPolicy, RetryPolicy};
 use super::reply::{TextReply, file_meta, image_options};
 use super::transport::{ReplyTransport, TransportError};
-use crate::bot::types::{FileReplyCommand, ImageReplyCommand, ReplySender};
+use crate::bot::types::{FileReplyCommand, Handoff, ImageReplyCommand, ReplySender};
 use crate::platform::observability::deliverylatency::Tracker;
 
 #[derive(Clone, Debug)]
@@ -57,11 +57,15 @@ impl<T> Sender<T> {
 }
 
 impl<T: ReplyTransport> Sender<T> {
-    pub async fn send_text(
+    pub async fn send_text<'a>(
         &self,
-        reply: &TextReply,
+        handoff: impl Into<Handoff<'a, &'a TextReply>>,
         tracker: Option<&Tracker>,
     ) -> Result<DeliveryOutcome, DeliveryError> {
+        let Handoff {
+            command: reply,
+            guard,
+        } = handoff.into();
         let options = reply.options();
         let payload = if reply.rich_text() {
             ReplyPayload::rich_text(reply.body(), &options.mentions)
@@ -70,6 +74,7 @@ impl<T: ReplyTransport> Sender<T> {
         };
         let delivery = Delivery {
             transport: &self.transport,
+            guard,
             room: reply.room_id(),
             payload,
             meta: &options.meta,
@@ -80,11 +85,12 @@ impl<T: ReplyTransport> Sender<T> {
         conflict_as_outcome(delivery.run(self.retry).await)
     }
 
-    pub async fn send_file(
+    pub async fn send_file<'a>(
         &self,
-        command: FileReplyCommand,
+        handoff: impl Into<Handoff<'a, FileReplyCommand>>,
         tracker: Option<&Tracker>,
     ) -> Result<DeliveryOutcome, DeliveryError> {
+        let Handoff { command, guard } = handoff.into();
         let meta = file_meta(&command.thread_id, &command.client_request_id);
         if meta.client_request_id.is_none() {
             return Err(DeliveryError::MissingClientRequestId);
@@ -93,6 +99,7 @@ impl<T: ReplyTransport> Sender<T> {
             .map_err(|error| DeliveryError::Admission(TransportError::from(error)))?;
         let delivery = Delivery {
             transport: &self.transport,
+            guard,
             room: &command.room_id,
             payload: ReplyPayload::file(&file),
             meta: &meta,
@@ -103,11 +110,12 @@ impl<T: ReplyTransport> Sender<T> {
         conflict_as_outcome(delivery.run(self.retry).await)
     }
 
-    pub async fn send_image(
+    pub async fn send_image<'a>(
         &self,
-        command: &ImageReplyCommand,
+        handoff: impl Into<Handoff<'a, &'a ImageReplyCommand>>,
         tracker: Option<&Tracker>,
     ) -> Result<(), DeliveryError> {
+        let Handoff { command, guard } = handoff.into();
         let options = image_options(
             &command.thread_id,
             &command.client_request_id,
@@ -116,6 +124,7 @@ impl<T: ReplyTransport> Sender<T> {
         .map_err(|error| DeliveryError::Admission(TransportError::from(error)))?;
         let delivery = Delivery {
             transport: &self.transport,
+            guard,
             room: &command.room_id,
             payload: ReplyPayload::image(command.image_data.clone(), options.content_type.clone()),
             meta: &options.meta,
@@ -126,14 +135,25 @@ impl<T: ReplyTransport> Sender<T> {
         delivery.run(self.retry).await.map(drop)
     }
 
-    pub async fn send_images(
+    pub async fn send_images<'a, C: AsRef<[ImageReplyCommand]> + ?Sized + 'a>(
         &self,
-        commands: &[ImageReplyCommand],
+        handoff: impl Into<Handoff<'a, &'a C>>,
         tracker: Option<&Tracker>,
     ) -> Result<(), DeliveryError> {
+        let Handoff {
+            command: commands,
+            guard,
+        } = handoff.into();
+        let commands = commands.as_ref();
         let (first, rest) = match commands {
             [] => return Ok(()),
-            [single] => return self.send_image(single, tracker).await,
+            [single] => {
+                let handoff = Handoff {
+                    command: single,
+                    guard,
+                };
+                return self.send_image(handoff, tracker).await;
+            }
             [first, rest @ ..] => (first, rest),
         };
         let same_target = |command: &ImageReplyCommand| {
@@ -156,6 +176,7 @@ impl<T: ReplyTransport> Sender<T> {
         .map_err(|error| DeliveryError::Admission(TransportError::from(error)))?;
         let delivery = Delivery {
             transport: &self.transport,
+            guard,
             room: &first.room_id,
             payload: ReplyPayload::multiple_images(&images),
             meta: &options.meta,
@@ -172,5 +193,24 @@ impl<T: ReplyTransport> ReplySender for Sender<T> {
 
     async fn send_image_reply(&self, command: ImageReplyCommand) -> Result<(), DeliveryError> {
         self.send_image(&command, None).await
+    }
+
+    async fn send_guarded_image(
+        &self,
+        handoff: Handoff<'_, ImageReplyCommand>,
+    ) -> Option<Result<(), DeliveryError>> {
+        let result = self
+            .send_image(
+                Handoff {
+                    command: &handoff.command,
+                    guard: handoff.guard,
+                },
+                None,
+            )
+            .await;
+        match result {
+            Err(DeliveryError::Admission(error)) if error.is_handoff_denied() => None,
+            outcome => Some(outcome),
+        }
     }
 }
