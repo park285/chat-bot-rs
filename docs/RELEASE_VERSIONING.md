@@ -31,10 +31,15 @@ ChatBotRs의 현재 릴리즈 버전 단일 기준은 저장소 루트의 `VERSI
    이 값이 없으면 문서 전용 경로로 끝납니다. 릴리즈 버전·CHANGELOG는 변경 검토에서 확인합니다.
 4. 검증된 릴리즈 commit을 `main`에 반영하고 반영된 `main` commit의 SHA를 기록합니다. squash 병합은 SHA가
    달라지므로 그 commit의 tree가 검증한 tree와 같은지 확인하고, 다르면 그 commit에서 2단계부터 다시 진행합니다.
-5. tag를 만들기 전에 그 commit의 깨끗한 checkout에서 `scripts/chatbotrs-redeploy.sh`의 `build_chatbotrs_candidate_image`와
-   같은 인자(`podman build --platform <대상 호스트 플랫폼> -f deploy/docker/Dockerfile --target bot`과 `VERSION`, 전체 commit SHA인
-   `REVISION`, `git show -s --format=%ct`를 UTC `%Y-%m-%dT%H:%M:%SZ`로 바꾼 `CREATED` build-arg)로 운영 이미지를 빌드합니다.
-   `podman create`로 만든 컨테이너에서 `/app/chat-bot`과 `/app/healthcheck`를 꺼내 각각
+5. tag를 만들기 전에 그 commit의 깨끗한 checkout에서 운영 이미지를 빌드합니다. 같은 버전을 다시 빌드할 때
+   Podman이 이전 commit의 라벨을 재사용할 수 있어 릴리즈 빌드에는 레이어 캐시를 쓰지 않습니다.
+   `scripts/chatbotrs-redeploy.sh`의 `build_chatbotrs_candidate_image`와 같은 방식으로
+   `podman build --no-cache --platform <대상 호스트 플랫폼> -f deploy/docker/Dockerfile --target bot`에
+   `VERSION`(루트 버전), `REVISION`(전체 commit SHA), `CREATED`(`git show -s --format=%ct`를 UTC
+   `%Y-%m-%dT%H:%M:%SZ`로 변환)를 각각 `--build-arg`로 넘깁니다.
+   `podman image inspect`로 이미지 ID를 기록하고 OS·아키텍처와 `org.opencontainers.image.*`의 `version`·`revision`·`created`
+   라벨이 대상 플랫폼·버전·전체 SHA·UTC 시각과 모두 일치하는지 확인합니다. 하나라도 다르면 tag 발행을 중단합니다.
+   그 이미지 ID로 `podman create`한 컨테이너에서 `/app/chat-bot`과 `/app/healthcheck`를 꺼내 각각
    `python3 -I scripts/lib/chatbotrs-binary-provenance.py <바이너리> Cargo.lock`으로 검사합니다. 바이너리에 내장된
    cargo-auditable 의존성 목록이 모두 `Cargo.lock`에 있고, 내장된 `Cargo.lock` SHA-256이 checkout과 같아야 합니다.
    실패하면 같은 `VERSION`에서 고친 뒤 2단계부터 다시 진행합니다.
