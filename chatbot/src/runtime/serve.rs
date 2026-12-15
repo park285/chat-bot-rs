@@ -234,8 +234,10 @@ fn admission(foundation: &Foundation) -> Result<Option<Recorder>, StageError> {
         claim_limit: MAX_CLAIM_ITEMS,
     };
     let metrics: Arc<dyn AdmissionMetrics> = foundation.metrics.clone();
-    let recorder =
-        crate::bot::mentioninbox::AdmissionRecorder::new(&policy, metrics).map_err(|error| {
+    let recorder = foundation
+        .mentions
+        .admission_recorder(&policy, metrics)
+        .map_err(|error| {
             StageError::wrap(
                 "build durable webhook inbox",
                 StageError::wrap("create mention inbox admission recorder", error),

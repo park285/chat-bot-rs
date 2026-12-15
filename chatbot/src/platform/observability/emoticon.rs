@@ -3,8 +3,18 @@ use std::time::Duration;
 
 use super::Metrics;
 use super::family::{CounterVec, HistogramVec};
+use super::labels::{CachePath, Eviction, LoadOutcome, Lookup};
 use super::text::{self, Family};
-use crate::bot::emoticon::{CachePath, Eviction, LoadOutcome, Lookup, Observer};
+
+pub trait Observer: Send + Sync {
+    fn observe_emoticon_lookup(&self, path: CachePath, result: Lookup);
+
+    fn observe_emoticon_eviction(&self, reason: Eviction);
+
+    fn observe_emoticon_cache_state(&self, entries: usize, bytes: usize);
+
+    fn observe_emoticon_load(&self, path: CachePath, outcome: LoadOutcome, elapsed: Duration);
+}
 
 const LOAD_BUCKETS: [f64; 13] = [
     0.00001, 0.00005, 0.0001, 0.0005, 0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0,

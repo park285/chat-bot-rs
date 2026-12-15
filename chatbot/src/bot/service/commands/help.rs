@@ -136,10 +136,12 @@ impl<T: ReplyTransport, G: CardGate> QuestionHelp<'_, T, G> {
             client_request_id: help_client_request_id(meta, part),
             ..reply_command(meta, text)
         };
+        meta.check_reply().await?;
         self.replies.send_command(&command).await
     }
 
     async fn send_cards(&self, meta: &MessageContext, cards: &[Card]) -> Result<(), ReplyError> {
+        meta.check_reply().await?;
         let commands: Vec<_> = cards
             .iter()
             .map(|card| crate::bot::types::ImageReplyCommand {

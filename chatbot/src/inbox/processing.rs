@@ -6,6 +6,7 @@ use iris_client::webhook::Message;
 use tokio::sync::oneshot::Receiver;
 
 use super::outcome::Outcome;
+use crate::storage::webhook_inbox::EffectClaim;
 
 pub trait Dispatcher: Send + Sync + 'static {
     fn dispatch(&self, job: Job) -> impl Future<Output = ()> + Send;
@@ -30,6 +31,7 @@ pub struct Processing(Arc<Mutex<Tracker>>);
 
 #[derive(Debug, Default)]
 struct Tracker {
+    claim: Option<Arc<EffectClaim>>,
     outcome: Outcome,
     children: Vec<Receiver<Outcome>>,
     sealed: bool,
@@ -43,6 +45,17 @@ pub(super) enum Finish {
 }
 
 impl Processing {
+    pub(super) fn for_claim(claim: Arc<EffectClaim>) -> Self {
+        Self(Arc::new(Mutex::new(Tracker {
+            claim: Some(claim),
+            ..Tracker::default()
+        })))
+    }
+
+    pub(crate) fn claim(&self) -> Option<Arc<EffectClaim>> {
+        self.lock().claim.clone()
+    }
+
     pub fn report(&self, outcome: Outcome) {
         let mut tracker = self.lock();
         if !tracker.completed {

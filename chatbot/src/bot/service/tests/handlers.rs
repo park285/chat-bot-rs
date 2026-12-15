@@ -51,7 +51,7 @@ impl StockCards for Cards {
 }
 
 #[tokio::test]
-async fn stock_card_delivery_failure_is_unknown_after_the_side_effect() {
+async fn stock_card_permanent_rejection_remains_permanent_during_settlement() {
     let replies = replies(Transport::default());
     let stage = CommandStage::default();
     let job = StockJob {
@@ -59,6 +59,7 @@ async fn stock_card_delivery_failure_is_unknown_after_the_side_effect() {
         cards: &Cards,
     };
     assert_eq!(job.run(&meta(), "삼성전자", &stage).await, Outcome::Success);
+    assert_eq!(stage.reported(), Outcome::Success);
     assert_eq!(sent(&replies)[0].kind, "image");
     let failing = super::replies(Transport::failing([true]));
     let stage = CommandStage::default();
@@ -66,10 +67,13 @@ async fn stock_card_delivery_failure_is_unknown_after_the_side_effect() {
         replies: &failing,
         cards: &Cards,
     };
-    assert_eq!(job.run(&meta(), "삼성전자", &stage).await, Outcome::Unknown);
+    assert_eq!(
+        job.run(&meta(), "삼성전자", &stage).await,
+        Outcome::Permanent
+    );
     assert_eq!(
         stage.settle(JobOutcome::Timeout),
-        Settlement::Settled(Outcome::Unknown)
+        Settlement::Settled(Outcome::Permanent)
     );
 }
 
@@ -254,6 +258,7 @@ fn answer(artifact: Option<crate::bot::artifact::Prepared>) -> Content {
         active_session_id: String::new(),
         session_thread_id: String::new(),
         persona: String::new(),
+        image_prompt: false,
     }))
 }
 

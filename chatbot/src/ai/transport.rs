@@ -16,6 +16,7 @@ pub fn client(
         .pool_idle_timeout(pool_idle_timeout)
         .pool_max_idle_per_host(max_idle_per_host)
         .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
         .build()
         .map_err(ClientError)
 }

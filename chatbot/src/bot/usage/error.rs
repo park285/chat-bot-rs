@@ -11,6 +11,7 @@ pub enum Error {
     Invalid(&'static str),
     SessionDeletionInProgress,
     SessionDeleted,
+    ClaimLost,
     Transition {
         action: &'static str,
         state: Option<ReplyState>,
@@ -20,6 +21,7 @@ pub enum Error {
     Corrupt(&'static str),
     Artifact(artifact::Error),
     Binding(SessionError),
+    Publication(Box<dyn std::error::Error + Send + Sync>),
     Sql(&'static str, rusqlite::Error),
     Store(sqlitedb::Error),
     Expired,
@@ -56,6 +58,7 @@ impl fmt::Display for Error {
             Self::SessionDeletionInProgress => {
                 formatter.write_str("managed session deletion is in progress")
             }
+            Self::ClaimLost => formatter.write_str("inbox claim lost before staging"),
             Self::SessionDeleted => formatter.write_str("managed session has been deleted"),
             Self::Transition {
                 action,
@@ -83,6 +86,7 @@ impl fmt::Display for Error {
             }
             Self::Artifact(_) => formatter.write_str("restore staged question artifact"),
             Self::Binding(_) => formatter.write_str("bind staged question reply thread"),
+            Self::Publication(_) => formatter.write_str("publish answer session"),
             Self::Sql(context, _) => write!(formatter, "{context}"),
             Self::Store(_) => formatter.write_str("usage store"),
             Self::Expired => formatter.write_str("usage write deadline expired"),
@@ -96,6 +100,7 @@ impl std::error::Error for Error {
         match self {
             Self::Artifact(source) => Some(source),
             Self::Binding(source) => Some(source),
+            Self::Publication(source) => Some(source.as_ref()),
             Self::Sql(_, source) | Self::CommitUnknown(source) => Some(source),
             Self::Store(source) => Some(source),
             _ => None,

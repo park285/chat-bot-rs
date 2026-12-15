@@ -59,6 +59,7 @@ pub struct Answer {
     pub active_session_id: String,
     pub session_thread_id: String,
     pub persona: String,
+    pub image_prompt: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -213,6 +214,7 @@ impl Reply {
                 .map_or_else(String::new, |answer| answer.active_session_id.clone()),
             session_thread_id: answer
                 .map_or_else(String::new, |answer| answer.session_thread_id.clone()),
+            image_prompt: answer.is_some_and(|answer| answer.image_prompt),
             persona: answer.map_or_else(String::new, |answer| answer.persona.clone()),
         })
     }
@@ -230,6 +232,7 @@ pub(super) struct Columns {
     pub active_session_id: String,
     pub session_thread_id: String,
     pub persona: String,
+    pub image_prompt: bool,
 }
 
 fn trim_in_place(field: &mut String) {
@@ -258,6 +261,7 @@ pub(super) struct StoredRow {
     state: String,
     rich_text: bool,
     persona: String,
+    image_prompt: bool,
 }
 
 impl StoredRow {
@@ -287,6 +291,7 @@ impl StoredRow {
             state: row.get(21)?,
             rich_text: row.get(22)?,
             persona: row.get(23)?,
+            image_prompt: row.get(24)?,
         })
     }
 
@@ -302,6 +307,7 @@ impl StoredRow {
                 active_session_id: self.active_session_id,
                 session_thread_id: self.session_thread_id,
                 persona: self.persona,
+                image_prompt: self.image_prompt,
             })),
             _ => return Err(Error::Corrupt("unknown reply kind")),
         };

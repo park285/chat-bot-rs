@@ -88,9 +88,7 @@ impl ReplyLedger for usage::Repository {
     type Error = usage::Error;
 
     async fn has_reply(&self, meta: &MessageContext) -> Result<bool, usage::Error> {
-        self.load_reply(&meta.canonical_message_id)
-            .await
-            .map(|stored| stored.is_some())
+        self.has_reply(&meta.canonical_message_id).await
     }
 }
 

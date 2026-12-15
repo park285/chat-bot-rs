@@ -5,7 +5,8 @@ use tokio::time::{Instant, sleep, sleep_until};
 
 use super::claims::{Claim, after};
 use super::error::StoreError;
-use super::{Shared, Store, required};
+use super::{CompactionTarget, Shared, Store, required};
+use crate::session::SessionRevision;
 
 const START_POLL: Duration = Duration::from_millis(20);
 
@@ -14,6 +15,7 @@ pub struct PreGeneration<'a> {
     pub session_id: &'a str,
     pub model: &'a str,
     pub input_tokens: i64,
+    pub revision: Option<SessionRevision>,
     pub require_budget: bool,
 }
 
@@ -90,16 +92,31 @@ impl Shared {
         request: PreGeneration<'_>,
         deadline: Instant,
     ) -> Result<bool, StoreError> {
-        let meta = self
-            .recent_meta(sid, deadline)
+        if Instant::now() >= deadline {
+            return Err(StoreError::Compact(super::CompactError::Timeout));
+        }
+        let (meta, summary_version) = self
+            .repo
+            .budget_metadata(sid)
             .await
-            .map_err(StoreError::Compact)?;
+            .map_err(|error| StoreError::Compact(super::CompactError::Storage(error)))?;
+        let revision = SessionRevision::new(&meta, summary_version);
+        if request
+            .revision
+            .is_some_and(|expected| expected != revision)
+        {
+            return Ok(true);
+        }
         let model = self.model(request.model);
         let decision =
             self.budget()
                 .should_compact_current_input(&meta, model, request.input_tokens);
+        let target = CompactionTarget {
+            sid,
+            revision: Some(revision),
+        };
         let compacted = self
-            .compact_with(sid, &decision, deadline)
+            .compact_with(target, &decision, deadline)
             .await
             .map_err(StoreError::Compact)?;
         let limit = decision.admission_limit;

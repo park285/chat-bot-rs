@@ -202,3 +202,44 @@ async fn claim_inbox_sql_rejects_non_pending_rows() {
     assert_eq!(stored, (1, item.claim_token));
     fixture.close().await;
 }
+
+#[tokio::test]
+async fn late_and_busy_partition_heads_cannot_hide_other_eligible_partitions() {
+    let f = Fixture::open().await;
+    f.admit_in("running", "a").await;
+    let running = f.claim_one().await;
+    for (id, thread) in [
+        ("late", "b"),
+        ("second-a", "a"),
+        ("second-b", "b"),
+        ("third-b", "b"),
+        ("c", "c"),
+        ("d", "d"),
+        ("e", "e"),
+        ("f", "f"),
+    ] {
+        f.admit_in(id, thread).await;
+    }
+    f.exec(
+        "UPDATE iris_webhook_inbox SET available_at = CASE message_id
+             WHEN 'message:late' THEN 9999999999999 WHEN 'message:c' THEN 3
+             WHEN 'message:d' THEN 2 WHEN 'message:e' THEN 2 WHEN 'message:f' THEN 2 ELSE 1 END,
+             created_at = iif(message_id='message:d', 8, 7) WHERE status='pending'",
+        vec![],
+    )
+    .await;
+    for expected in [["message:e", "message:f"], ["message:d", "message:c"]] {
+        let batch = f.claim(2).await;
+        let messages: Vec<_> = batch.items.iter().map(|i| i.message_id.as_str()).collect();
+        assert_eq!(messages, expected);
+        for item in &batch.items {
+            f.settle(item, Settlement::Succeeded).await;
+        }
+    }
+    let blocked = f.claim(2).await;
+    assert_eq!(blocked.items.len(), 0);
+    assert!(blocked.next_available_at.is_some());
+    f.settle(&running, Settlement::Succeeded).await;
+    assert_eq!(f.claim_one().await.message_id, "message:second-a");
+    f.close().await;
+}

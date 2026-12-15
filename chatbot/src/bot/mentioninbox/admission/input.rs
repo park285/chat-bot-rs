@@ -3,7 +3,7 @@ use iris_client::webhook::{EventPayload, Message};
 use serde::Deserialize;
 
 use super::super::identity::canonical_positive_id;
-use crate::bot::mentions::normalized_targets;
+use crate::bot::mentions::normalized_webhook;
 use crate::bot::types::IncomingMentionTarget;
 use crate::platform::irisroute::Role;
 use crate::platform::jsonstrict::{self, JsonObject};
@@ -48,7 +48,7 @@ impl Admission {
                 .sender
                 .as_deref()
                 .map_or_else(String::new, display_name),
-            mentions: normalized_targets(&webhook_mentions(message)),
+            mentions: normalized_webhook(&payload.mentions),
             is_mine: payload.is_mine.unwrap_or(false),
             valid_route: Role::classify(&payload.route).is_some(),
             system_profile_event: is_system_profile_event(
@@ -57,20 +57,6 @@ impl Admission {
             ),
         }
     }
-}
-
-fn webhook_mentions(message: &Message) -> Vec<IncomingMentionTarget> {
-    message
-        .json
-        .mentions
-        .iter()
-        .map(|mention| IncomingMentionTarget {
-            user_id: mention.user_id.clone(),
-            nickname: mention.nickname.clone(),
-            at: mention.at.clone(),
-            len: mention.len,
-        })
-        .collect()
 }
 
 fn source_thread_context(thread_id: Option<&str>, thread_scope: Option<i64>) -> (i64, String) {

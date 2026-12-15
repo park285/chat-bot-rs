@@ -12,3 +12,7 @@ pub(super) const TRANSITION_DRAW: &str = include_str!("queries/transition_draw.s
 pub(super) const RECLAIM_DRAW: &str = include_str!("queries/reclaim_draw.sql");
 pub(super) const PRUNE_DRAWS: &str = include_str!("queries/prune_draw_operations.sql");
 pub(super) const PRUNE_USAGE: &str = include_str!("queries/prune_usage_before.sql");
+
+pub(super) const CHECK_DRAW_TARGET: &str = include_str!("queries/check_draw_target.sql");
+pub(super) const CHECK_DRAW_SESSION: &str = include_str!("queries/check_draw_session.sql");
+pub(super) const DRAW_SESSION: &str = include_str!("queries/draw_session.sql");

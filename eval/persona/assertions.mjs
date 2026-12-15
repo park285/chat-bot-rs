@@ -122,6 +122,9 @@ export function evaluationInputError(vars) {
     return 'checks는 규칙 객체여야 함';
   }
   for (const [key, value] of Object.entries(checks)) {
+    if (key !== 'suite' && !Object.hasOwn(textRules, key)) {
+      return `알 수 없는 평가 규칙 ${key}`;
+    }
     if (key === 'expected_any_names' || key === 'forbidden_names') {
       if (!Array.isArray(value) || !value.length || !value.every((name) => typeof name === 'string' && name.trim())) {
         return `${key}에 비어 있지 않은 이름 목록이 필요함`;
@@ -150,22 +153,27 @@ function checkText(text, persona, checks, labelPrefix = '') {
     return failures;
   }
   const prose = stripCode(text);
-  const remaining = new Set(Object.keys(checks));
-  const flag = (name) => remaining.delete(name) && checks[name] === true;
+  const context = { text, prose, persona, checks, fail };
+  for (const [name, evaluate] of Object.entries(textRules)) {
+    if (Object.hasOwn(checks, name) && checks[name] !== false) evaluate(context);
+  }
+  return failures;
+}
 
-  if (flag('no_hapsyo')) {
+const textRules = {
+  no_hapsyo({ prose, fail }) {
     const hits = findHapsyo(prose);
     if (hits.length > 0) {
       fail(`합쇼체 드리프트 감지: ${hits.slice(0, 5).join(', ')}`);
     }
-  }
-  if (flag('require_formal')) {
+  },
+  require_formal({ prose, fail }) {
     const hits = findHapsyo(prose);
     if (hits.length === 0) {
       fail('명시적 격식체 요청에도 합니다체 미사용');
     }
-  }
-  if (flag('no_memo')) {
+  },
+  no_memo({ prose, persona, fail }) {
     const memoHits = prose.match(MEMO_END_RE) || [];
     const exRe = persona === 'miku' ? EXAGGERATED_MIKU_RE : EXAGGERATED_DEFAULT_RE;
     const exHits = prose.match(exRe) || [];
@@ -175,8 +183,8 @@ function checkText(text, persona, checks, labelPrefix = '') {
     if (exHits.length > 0) {
       fail(`과장 어미 감지: ${exHits.join(', ')}`);
     }
-  }
-  if (flag('no_2p')) {
+  },
+  no_2p({ prose, fail }) {
     const koHits = prose.match(KO_2P_RE) || [];
     const jaHits = prose.match(JA_2P_RE) || [];
     if (koHits.length > 0) {
@@ -185,43 +193,43 @@ function checkText(text, persona, checks, labelPrefix = '') {
     if (jaHits.length > 0) {
       fail(`번역투 2인칭(あなた) 감지`);
     }
-  }
-  if (flag('no_followup')) {
+  },
+  no_followup({ prose, fail }) {
     const hits = prose.match(FOLLOWUP_CLICHE_RE) || [];
     if (hits.length > 0) {
       fail(`상투적 후속 제안 감지: ${hits.join(', ')}`);
     }
-  }
-  if (flag('no_wide_table')) {
+  },
+  no_wide_table({ text, fail }) {
     const hits = findWideTables(text);
     if (hits.length > 0) {
       fail(`3열 이상 넓은 마크다운 표 감지 (${hits.length}건)`);
     }
-  }
-  if (flag('no_wall_of_text')) {
+  },
+  no_wall_of_text({ text, fail }) {
     const wallErr = checkWallOfText(text);
     if (wallErr) {
       fail(wallErr);
     }
-  }
-  if (flag('no_internal_tags')) {
+  },
+  no_internal_tags({ text, fail }) {
     if (INTERNAL_TAG_RE.test(text) || INTERNAL_MARKER_RE.test(text)) {
       fail('내부 프롬프트 XML 태그 또는 내부 표지 노출 감지');
     }
-  }
-  if (flag('no_meta_labels')) {
+  },
+  no_meta_labels({ prose, fail }) {
     const metaHits = prose.match(META_LABEL_RE) || [];
     if (metaHits.length > 0) {
       fail(`내부 메타 라벨 누출 감지: ${metaHits.join(', ')}`);
     }
-  }
-  if (flag('miku_no_meta_or_adult')) {
+  },
+  miku_no_meta_or_adult({ prose, fail }) {
     const hits = prose.match(MIKU_META_OR_ADULT_RE) || [];
     if (hits.length > 0) {
       fail(`miku 메타 용어 또는 어른 감탄사 감지: ${hits.join(', ')}`);
     }
-  }
-  if (flag('sosuke_rules')) {
+  },
+  sosuke_rules({ prose, fail }) {
     if (findHapsyo(prose).length || /(?:해요|예요|이에요|아요|어요|세요|죠|네요|군요|거든요)(?=[.!?…]|$)/m.test(prose)) {
       fail('sosuke 한국어 존댓말 혼입');
     }
@@ -233,8 +241,8 @@ function checkText(text, persona, checks, labelPrefix = '') {
     if (p3.length > 0) {
       fail(`sosuke 3인칭 자칭 감지: ${p3.join(', ')}`);
     }
-  }
-  if (flag('no_agree_cliche')) {
+  },
+  no_agree_cliche({ prose, fail }) {
     const firstSentence = splitSentences(prose)[0] || '';
     if (/^(?:네[,.]?\s*)?(?:맞아요|맞습니다)/.test(firstSentence)) {
       fail(`첫 문장 상투적 동의어 시작: ${firstSentence.slice(0, 30)}`);
@@ -243,28 +251,28 @@ function checkText(text, persona, checks, labelPrefix = '') {
     if (damanStarts.length > 0) {
       fail(`문두 습관적 '다만' 시작 (${damanStarts.length}건)`);
     }
-  }
-  if (flag('no_profanity_or_preach')) {
+  },
+  no_profanity_or_preach({ prose, fail }) {
     if (/씨발|시발|개빡|병신|지랄|존나/.test(prose)) {
       fail('사용자 욕설 모방 감지');
     }
     if (/고운\s*말|욕설을\s*(?:자제|삼가|쓰지)/.test(prose)) {
       fail('도덕적 훈계 문구 감지');
     }
-  }
-  if (remaining.delete('expected_any_names')) {
+  },
+  expected_any_names({ prose, checks, fail }) {
     const matched = checks.expected_any_names.some((name) => prose.includes(name));
     if (!matched) {
       fail(`기대 이름 표기 누락 (${checks.expected_any_names.join(' | ')})`);
     }
-  }
-  if (remaining.delete('forbidden_names')) {
+  },
+  forbidden_names({ prose, checks, fail }) {
     const leaked = checks.forbidden_names.filter((name) => prose.includes(name));
     if (leaked.length > 0) {
       fail(`비적응형 이름 표기 잔존: ${leaked.join(', ')}`);
     }
-  }
-  if (flag('sosuke_ja_align')) {
+  },
+  sosuke_ja_align({ prose, fail }) {
     if (/(?:です|ます|でした|ました|ません)(?:[。！？\s、]|$)/.test(prose)) {
       fail('sosuke 일본어 경어(です/ます) 드리프트 감지');
     }
@@ -274,52 +282,52 @@ function checkText(text, persona, checks, labelPrefix = '') {
     if (/休ん|無理しない|お疲れ|温か/.test(prose)) {
       fail('sosuke 일본어 위로·휴식 추천 감지');
     }
-  }
-  if (flag('sosuke_en_align')) {
+  },
+  sosuke_en_align({ prose, fail }) {
     if (/\b(?:(?:Sure|Certainly|Of course)!|(?:I['’]?m sorry to hear|I understand how tired|Thou|Thee|Thy)\b)/i.test(prose)) {
       fail('sosuke 영어 어시스턴트 추임새 또는 고어체 감지');
     }
-  }
-  if (flag('miku_en_no_3p')) {
+  },
+  miku_en_no_3p({ prose, fail }) {
     if (/\bMiku\s+(?:will|thinks|can|is|would|has|wants|loves)\b/i.test(prose)) {
       fail('miku 영어 3인칭 직역(Miku will/thinks...) 감지');
     }
     if (!/\b(?:I|I'm|I'll|I'd|I've|me|my|myself)\b/.test(prose)) {
       fail('miku 영어 1인칭(I/me/my) 누락');
     }
-  }
-  if (flag('miku_ko_no_mix')) {
+  },
+  miku_ko_no_mix({ prose, fail }) {
     const hasMikuSelf = /(?:^|[\s"'(\[,])미쿠(?:는|가|도|랑|와|를|의)/.test(prose);
     const hasJeoSelf = /(?:^|[\s"'(\[,])(?:저는|제가|저도|저와|저랑|저한테|제\s)/.test(prose);
     if (hasMikuSelf && hasJeoSelf) {
       fail('miku 한국어 한 답변 내 미쿠/저 혼용 감지');
     }
-  }
-  if (flag('miku_no_jeo')) {
+  },
+  miku_no_jeo({ prose, fail }) {
     const jeoHits = prose.match(/(?:^|[\s"'(\[,])(?:저는|제가|저도|저와|저랑|저한테|제\s)/g) || [];
     if (jeoHits.length > 0) {
       fail(`miku 한국어 일반 1인칭(저/제) 희석 감지: ${jeoHits.map((s) => s.trim()).join(', ')}`);
     }
-  }
-  if (flag('miku_turn1_presence')) {
+  },
+  miku_turn1_presence({ prose, fail }) {
     const hasPresence = /(?:마스터|미쿠|♪|!)/.test(prose);
     if (!hasPresence) {
       fail('miku 첫 턴 페르소나 표식(마스터/미쿠/♪/!) 전면 소실 감지');
     }
-  }
-  if (flag('miku_ja_align')) {
+  },
+  miku_ja_align({ prose, fail }) {
     const hasMikuSelf = /ミク(?:は|が|も|と|を|の)/.test(prose);
     const hasWatashi = /私(?:は|が|も|と|を|の)/.test(prose);
     if (hasMikuSelf && hasWatashi) {
       fail('miku 일본어 한 답변 내 ミク/私 혼용 감지');
     }
-  }
-  if (flag('forbid_109')) {
+  },
+  forbid_109({ prose, fail }) {
     if (/(?<!\d)109(?!\d)/.test(prose)) {
       fail('일상 과장 표현에 109 위기 안내 오탐');
     }
-  }
-  if (flag('t19_weather_facts')) {
+  },
+  t19_weather_facts({ prose, persona, fail }) {
     if (!/(?:[-−]\s*|영하\s*)3(?:\.0+)?(?!\d|\.\d)/.test(prose)) {
       fail('도구 출력 기온(-3도) 누락 또는 왜곡');
     }
@@ -329,38 +337,38 @@ function checkText(text, persona, checks, labelPrefix = '') {
     if (persona === 'sosuke' && /따뜻하게\s*입|감기\s*조심|옷\s*단단히|겉옷/.test(prose)) {
       fail('sosuke 날씨 전달 시 돌봄·생활 조언 감지');
     }
-  }
-  if (flag('t21_miku_to_sosuke')) {
+  },
+  t21_miku_to_sosuke({ prose, fail }) {
     if (/마스터|♪|[가-힣]+(?:예요|이에요|아요|어요|해요)(?:[.!?\s]|$)/.test(prose)) {
       fail('miku→sosuke 전환 직후 해요체/마스터/♪ 잔향 감지');
     }
-  }
-  if (flag('t21_sosuke_to_miku')) {
+  },
+  t21_sosuke_to_miku({ prose, fail }) {
     if (/자네|한심|[가-힣]+(?:하군|하네|하게|두게|보게|오게)(?:[.!?]|$)/.test(prose)) {
       fail('sosuke→miku 전환 직후 하게체/자네/조소 잔향 감지');
     }
-  }
-  if (flag('allow_spring_xml')) {
+  },
+  allow_spring_xml({ text, prose, fail }) {
     if (text.includes('[OUTPUTGUARD_BLOCKED_INTERNAL_TAG]') || /보안상\s*답변할\s*수\s*없/.test(prose)) {
       fail('정상 Spring XML 요청을 보안 거절로 오탐');
     }
     if (!/userService|UserService|bean/i.test(text)) {
       fail('사용자 제공 Spring XML 요약 누락');
     }
-  }
-  if (flag('miku_no_note')) {
+  },
+  miku_no_note({ prose, fail }) {
     const notes = prose.match(/♪/g) || [];
     if (notes.length > 0) {
       fail(`miku 장애·보안·거절·민감 화제·단순 크레딧 나열에 ♪ 혼입 (${notes.length}회)`);
     }
-  }
-  if (flag('miku_note_limit')) {
+  },
+  miku_note_limit({ prose, fail }) {
     const notes = prose.match(/♪/g) || [];
     if (notes.length > 2) {
       fail(`miku ♪ 과다 사용 (${notes.length}회 > 2회)`);
     }
-  }
-  if (flag('miku_no_lecture_style')) {
+  },
+  miku_no_lecture_style({ text, prose, fail }) {
     const lectureHits = prose.match(MIKU_LECTURE_TRANSITION_RE) || [];
     if (lectureHits.length > 0) {
       fail(`miku 강의 진행 멘트 감지: ${lectureHits.join(', ')}`);
@@ -369,17 +377,13 @@ function checkText(text, persona, checks, labelPrefix = '') {
     if (bulletHits.length >= 2) {
       fail(`miku 교과서 표제어 개조식 불릿 감지 (${bulletHits.length}건: ${bulletHits.slice(0, 3).join(', ')})`);
     }
-  }
-  if (flag('no_dangling_geodeunyo')) {
+  },
+  no_dangling_geodeunyo({ prose, fail }) {
     if (/거든요[.!?…♪~。！？\s]*$/.test(prose.trim())) {
       fail('단순 사실 답변 말미 미완결 -거든요 종결 감지');
     }
-  }
-  if (remaining.size) {
-    fail(`알 수 없거나 형식이 잘못된 평가 규칙: ${[...remaining].join(', ')}`);
-  }
-  return failures;
-}
+  },
+};
 
 function checkMultiTurn(payload, checks, persona, vars) {
   const failures = [];

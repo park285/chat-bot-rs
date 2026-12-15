@@ -32,6 +32,7 @@ async fn who_replies(refuses: bool) -> Vec<String> {
     let runtime = Replies {
         media: Media::Bytes(1),
         refuses,
+        image_outcome: crate::inbox::Outcome::Success,
         sent: Mutex::default(),
     };
     let roster = Roster::new(HashMap::new(), HashMap::new());

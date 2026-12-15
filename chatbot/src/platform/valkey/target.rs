@@ -10,7 +10,6 @@ use rustls::pki_types::pem::PemObject;
 use url::{Host, ParseError, Url};
 use zeroize::Zeroizing;
 
-use crate::config;
 use crate::platform::hostport;
 use crate::platform::weburl::{self, Authority, Rejection};
 
@@ -34,17 +33,6 @@ impl fmt::Debug for Settings<'_> {
             .field("password_configured", &!self.password.is_empty())
             .field("tls_ca_file", &self.tls_ca_file)
             .finish_non_exhaustive()
-    }
-}
-
-impl<'a> From<&'a config::Valkey> for Settings<'a> {
-    fn from(valkey: &'a config::Valkey) -> Self {
-        Self {
-            url: valkey.url.expose(),
-            username: &valkey.username,
-            password: valkey.password.expose(),
-            tls_ca_file: valkey.tls_ca_file.as_deref(),
-        }
     }
 }
 

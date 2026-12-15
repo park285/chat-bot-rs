@@ -5,8 +5,8 @@ use std::sync::{PoisonError, RwLock};
 use super::family::{self, Histogram};
 use super::labels::AttemptOutcome;
 use super::text::{self, Family};
-use crate::ai::attempt::{Attempt, Ended};
 use crate::platform::analytics::Provider;
+use crate::platform::analytics::attempt::{Attempt, Ended};
 
 pub const MAX_OPERATIONS: usize = 16;
 pub const MAX_OPERATION_BYTES: usize = 32;

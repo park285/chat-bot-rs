@@ -168,7 +168,7 @@ fn assert_corrected_answer_stored(harness: &Harness) {
     let memory = locked(&harness.memory.state);
     assert_eq!(memory.appended.len(), 1);
     assert_eq!(memory.appended[0].answer, "완결된 답변입니다.");
-    assert_eq!(memory.appended[0].input_tokens, 4321);
+    assert_eq!(memory.appended[0].input_tokens, 8642);
     drop(memory);
     let staged = harness.controller.runtime().stored().expect("staged reply");
     let tokens = staged.reply.content.answer().expect("answer").tokens;
@@ -253,14 +253,50 @@ async fn preflight_counts_once_and_skips_fallback_when_usage_present() {
 }
 
 #[tokio::test]
-async fn fallback_count_fills_missing_usage_or_keeps_result_on_failure() {
-    for (second, want) in [(Ok(77), 77), (Err("count failed".into()), 0)] {
-        let generator = FakeGenerator::answering(vec![Ok(answer("답변입니다."))])
-            .counting(vec![Ok(120), second]);
+async fn missing_usage_reuses_the_final_accepted_request_count() {
+    for total in [0, 888] {
+        let mut response = answer("답변입니다.");
+        response.usage.output = 7;
+        response.usage.total = total;
+        let generator = FakeGenerator::answering(vec![Ok(response)]).counting(vec![Ok(120)]);
         let harness = plain(generator);
         run(&harness, QUESTION).await;
-        assert_eq!(harness.generator.counted().len(), 2);
-        assert_eq!(locked(&harness.memory.state).appended[0].input_tokens, want);
+        assert_eq!(harness.generator.counted().len(), 1);
+        assert_eq!(locked(&harness.memory.state).appended[0].input_tokens, 120);
+        let stored = harness.controller.runtime().stored().expect("stored");
+        let tokens = stored.reply.content.answer().expect("answer").tokens;
+        assert_eq!(tokens.billable(), Some(if total == 0 { 127 } else { 888 }));
+    }
+}
+
+#[tokio::test]
+async fn corrections_complete_each_requests_usage_before_summing() {
+    for (input, other, expected) in [(12, 0, 32), (0, 8, 18), (0, 0, 30)] {
+        let mut first = answer("찾아볼게요.");
+        first.usage = TokenUsage {
+            input,
+            output: 2,
+            total: if input > 0 { 14 } else { 0 },
+            ..TokenUsage::default()
+        };
+        let mut second = answer("완결된 답변입니다.");
+        second.usage = TokenUsage {
+            input: other,
+            output: 3,
+            ..TokenUsage::default()
+        };
+        let generator =
+            FakeGenerator::answering(vec![Ok(first), Ok(second)]).counting(vec![Ok(10), Ok(20)]);
+        let harness = plain(generator);
+        run(&harness, QUESTION).await;
+        let stored = harness.controller.runtime().stored().expect("stored");
+        let tokens = stored.reply.content.answer().expect("answer").tokens;
+        assert_eq!(tokens.input, expected);
+        assert_eq!(tokens.billable(), Some(expected + 5));
+        assert_eq!(
+            harness.generator.counted().len(),
+            1 + usize::from(other == 0)
+        );
     }
 }
 
@@ -373,4 +409,55 @@ async fn stage_logs_preserve_error_cause_chains() {
             && error.contains("invalid JSON at byte offset 0"),
         "expected full cause chain in stage error field, got: {error:?}"
     );
+}
+
+async fn rejection_after_work(harness: &Harness) -> GenerationError {
+    use crate::bot::answer::engine::Engine;
+    use crate::bot::answer::failure::GenerationFailure;
+    let context = context();
+    let request = ask(&context, QUESTION);
+    let engine = Engine {
+        controller: &harness.controller,
+        question: crate::bot::answer::Question {
+            context: &context,
+            prompt: QUESTION,
+            kind: crate::bot::parse::CommandKind::Ask,
+        },
+        deadline: request.deadline,
+    };
+    let composed = engine.compose().await.expect("compose");
+    let plan = crate::bot::answer::pipeline::Plan::Text;
+    let Err(GenerationFailure::Provider(error)) = engine.run(plan, composed).await else {
+        panic!("expected provider refusal");
+    };
+    error
+}
+
+fn refused() -> GenerationError {
+    GenerationError::new(
+        CompletionResult::default(),
+        StatusError::new("generate", 400),
+    )
+}
+
+#[tokio::test]
+async fn rejection_is_not_proof_of_no_work_after_correction_or_grounding() {
+    use super::grounding::{FakeGrounder, Script, evidence, grounded};
+    let plain_rejection = plain(FakeGenerator::answering(vec![Err(refused())]));
+    assert!(rejection_after_work(&plain_rejection).await.rejected());
+    let first = CompletionResult {
+        text: "찾아볼게요.".to_owned(),
+        ..CompletionResult::default()
+    };
+    let corrected = plain(FakeGenerator::answering(vec![Ok(first), Err(refused())]));
+    let failure = rejection_after_work(&corrected).await;
+    assert_eq!(corrected.generator.requests().len(), 2);
+    assert!(!failure.rejected());
+    for script in [Script::Found(evidence()), Script::Failed(0)] {
+        let source = FakeGrounder::new(script);
+        let run = grounded(FakeGenerator::answering(vec![Err(refused())]), &source);
+        let failure = rejection_after_work(&run).await;
+        assert!(!failure.rejected());
+        assert!(failure.result.web_search_grounding_failed || failure.result.web_search_calls == 2);
+    }
 }

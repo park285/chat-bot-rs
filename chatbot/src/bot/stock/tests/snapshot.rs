@@ -1,7 +1,6 @@
+use std::future::ready;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration as StdDuration;
 
-use reqwest::StatusCode;
 use time::{Date, Duration, Month, OffsetDateTime, Time, UtcOffset};
 use tiny_skia::Pixmap;
 
@@ -14,11 +13,8 @@ use crate::bot::stock::{
     MarketState, Renderer, Resolution, ResolveError, SessionError, SnapshotBuilder, SnapshotError,
     SymbolResolver,
 };
-use crate::integrations::tossinvest::{
-    self, ApiError, Candle, CandlePage, CandleRequest, Code, Currency, ErrorKind, IntegratedHours,
-    KrMarketCalendar, KrMarketDay, Market, Price, SecurityType, Session, StockInfo, StockStatus,
-    Throttled, TransportError, UsMarketCalendar,
-};
+use crate::bot::stock::{DailyHistory, DataError, Instrument, TradingDay, TradingSession};
+use crate::market::{Candle, CandlePage, Code, Currency, Market, Price, SecurityType};
 
 fn kst() -> UtcOffset {
     UtcOffset::from_hms(9, 0, 0).expect("KST offset is valid")
@@ -31,11 +27,9 @@ fn now() -> OffsetDateTime {
         .assume_offset(kst())
 }
 
-fn session(start: OffsetDateTime, end: OffsetDateTime) -> Session {
-    Session {
+fn session(start: OffsetDateTime, end: OffsetDateTime) -> TradingSession {
+    TradingSession {
         start: Some(start),
-        auction_start: None,
-        auction_end: None,
         end: Some(end),
     }
 }
@@ -61,10 +55,10 @@ fn samsung() -> Fixed {
 }
 
 struct MarketStub {
-    stock: StockInfo,
+    stock: Instrument,
     price: Price,
     pages: Vec<CandlePage>,
-    requests: Mutex<Vec<CandleRequest>>,
+    requests: Mutex<Vec<DailyHistory>>,
 }
 
 impl MarketStub {
@@ -78,7 +72,7 @@ impl MarketStub {
         Self::listing(stock(), price, pages)
     }
 
-    fn listing(stock: StockInfo, price: Price, pages: Vec<CandlePage>) -> Arc<Self> {
+    fn listing(stock: Instrument, price: Price, pages: Vec<CandlePage>) -> Arc<Self> {
         Arc::new(Self {
             stock,
             price,
@@ -87,7 +81,7 @@ impl MarketStub {
         })
     }
 
-    fn requests(&self) -> Vec<CandleRequest> {
+    fn requests(&self) -> Vec<DailyHistory> {
         self.requests
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -95,76 +89,66 @@ impl MarketStub {
     }
 }
 
-fn stock() -> StockInfo {
-    StockInfo {
+fn stock() -> Instrument {
+    Instrument {
         symbol: "005930".to_owned(),
         name: "삼성전자".to_owned(),
         english_name: "Samsung Electronics".to_owned(),
-        isin_code: "KR7005930003".to_owned(),
         market: Code::Known(Market::Kospi),
-        security_type: Code::Known(SecurityType::Stock),
-        is_common_share: true,
-        status: Code::Known(StockStatus::Active),
         currency: Code::Known(Currency::Krw),
-        list_date: None,
-        delist_date: None,
         shares_outstanding: "5000000".to_owned(),
-        leverage_factor: None,
-        korean_market_detail: None,
     }
 }
 
-fn calendar() -> KrMarketCalendar {
+fn calendar() -> TradingDay {
     let at = now();
-    let hours = IntegratedHours {
+    TradingDay {
+        day: None,
         pre: Some(session(at - Duration::hours(4), at - Duration::hours(3))),
         regular: Some(session(at - Duration::hours(1), at + Duration::hours(1))),
         after: Some(session(at + Duration::hours(2), at + Duration::hours(3))),
-    };
-    KrMarketCalendar {
-        today: KrMarketDay {
-            date: "2026-08-28".to_owned(),
-            integrated: Some(hours),
-        },
-        ..KrMarketCalendar::default()
     }
 }
 
 impl MarketData for MarketStub {
-    fn stocks(
+    fn instrument(
         &self,
-        _symbol: &str,
-    ) -> impl Future<Output = Result<Vec<StockInfo>, tossinvest::Error>> + Send {
-        std::future::ready(Ok(vec![self.stock.clone()]))
+        symbol: &str,
+    ) -> impl Future<Output = Result<Option<Instrument>, DataError>> + Send {
+        ready(Ok(self
+            .stock
+            .symbol
+            .eq_ignore_ascii_case(symbol)
+            .then(|| self.stock.clone())))
     }
 
-    fn prices(
-        &self,
-        _symbol: &str,
-    ) -> impl Future<Output = Result<Vec<Price>, tossinvest::Error>> + Send {
-        std::future::ready(Ok(vec![self.price.clone()]))
+    fn price(&self, symbol: &str) -> impl Future<Output = Result<Option<Price>, DataError>> + Send {
+        ready(Ok(self
+            .price
+            .symbol
+            .eq_ignore_ascii_case(symbol)
+            .then(|| self.price.clone())))
     }
 
-    fn candles(
+    fn adjusted_daily(
         &self,
-        request: CandleRequest,
-    ) -> impl Future<Output = Result<CandlePage, tossinvest::Error>> + Send {
+        request: DailyHistory,
+    ) -> impl Future<Output = Result<CandlePage, DataError>> + Send {
         let mut requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
         let page = self.pages.get(requests.len()).cloned();
         requests.push(request);
-        async move { page.ok_or_else(catalog_failure) }
+        ready(page.ok_or_else(catalog_failure))
     }
 
-    fn kr_calendar(
+    fn trading_day(
         &self,
-    ) -> impl Future<Output = Result<KrMarketCalendar, tossinvest::Error>> + Send {
-        std::future::ready(Ok(calendar()))
-    }
-
-    fn us_calendar(
-        &self,
-    ) -> impl Future<Output = Result<UsMarketCalendar, tossinvest::Error>> + Send {
-        std::future::ready(Ok(UsMarketCalendar::default()))
+        market: Market,
+    ) -> impl Future<Output = Result<TradingDay, DataError>> + Send {
+        ready(Ok(if market.is_us() {
+            TradingDay::default()
+        } else {
+            calendar()
+        }))
     }
 }
 
@@ -239,11 +223,7 @@ async fn snapshot_spans_inclusive_pages_and_keeps_the_last_253_candles() {
     let requests = data.requests();
     assert_eq!(requests.len(), 2);
     assert_eq!((requests[0].before, requests[1].before), (None, Some(next)));
-    assert!(
-        requests
-            .iter()
-            .all(|request| request.count == 200 && request.adjusted)
-    );
+    assert!(requests.iter().all(|request| request.count == 200));
 }
 
 #[tokio::test]
@@ -344,7 +324,7 @@ fn base() -> OffsetDateTime {
         .assume_offset(kst())
 }
 
-fn hours(start: i64, end: i64) -> Session {
+fn hours(start: i64, end: i64) -> TradingSession {
     session(
         base() + Duration::hours(start),
         base() + Duration::hours(end),
@@ -431,73 +411,8 @@ fn decimals_reject_other_forms_and_oversized_text() {
     );
 }
 
-fn provider_class(kind: ErrorKind, status: StatusCode) -> (&'static str, &'static str) {
-    let api = ApiError {
-        operation: "stocks",
-        kind,
-        status,
-        code: None,
-        request_id: None,
-        retry_after: StdDuration::ZERO,
-    };
-    let failure = GenerateError::Snapshot(SnapshotError::Stock(tossinvest::Error::Api(api)));
-    let classified = failure.failure();
-    (classified.class(), classified.message_key())
-}
-
-#[test]
-fn provider_failures_map_to_classes_and_message_keys() {
-    let table = [
-        (
-            ErrorKind::Forbidden,
-            StatusCode::FORBIDDEN,
-            "ip_forbidden",
-            "bot.stock.ip_forbidden",
-        ),
-        (
-            ErrorKind::RateLimited,
-            StatusCode::TOO_MANY_REQUESTS,
-            "rate_limited",
-            "bot.stock.rate_limited",
-        ),
-        (
-            ErrorKind::BadRequest,
-            StatusCode::BAD_REQUEST,
-            "provider_bad_request",
-            "bot.stock.unavailable",
-        ),
-        (
-            ErrorKind::Unauthorized,
-            StatusCode::UNAUTHORIZED,
-            "provider_unauthorized",
-            "bot.stock.unavailable",
-        ),
-        (
-            ErrorKind::NotFound,
-            StatusCode::NOT_FOUND,
-            "provider_not_found",
-            "bot.stock.unavailable",
-        ),
-        (
-            ErrorKind::Provider,
-            StatusCode::BAD_GATEWAY,
-            "provider_provider_error",
-            "bot.stock.unavailable",
-        ),
-    ];
-    for (kind, status, class, key) in table {
-        assert_eq!(provider_class(kind, status), (class, key), "{kind:?}");
-    }
-}
-
 #[test]
 fn domain_failures_map_to_their_own_classes() {
-    let throttled = tossinvest::Error::Transport {
-        operation: "stocks",
-        source: TransportError::Throttled(Throttled {
-            wait: StdDuration::from_secs(120),
-        }),
-    };
     let ambiguous = AmbiguousError {
         query: "중복".to_owned(),
         candidates: Vec::new(),
@@ -514,7 +429,6 @@ fn domain_failures_map_to_their_own_classes() {
             SnapshotError::Resolve(ResolveError::Ambiguous(ambiguous)),
             "ambiguous",
         ),
-        (SnapshotError::Price(throttled), "rate_limited"),
         (
             SnapshotError::Stock(catalog_failure()),
             "provider_unavailable",
@@ -624,11 +538,10 @@ async fn incomplete_pagination_is_not_short_history() {
 }
 
 fn adr_market(pages: Vec<CandlePage>) -> Arc<MarketStub> {
-    let stock = StockInfo {
+    let stock = Instrument {
         symbol: "SKHY".to_owned(),
         name: "SK하이닉스 ADR".to_owned(),
         market: Code::Known(Market::Nasdaq),
-        security_type: Code::Known(SecurityType::DepositaryReceipt),
         currency: Code::Known(Currency::Usd),
         ..stock()
     };

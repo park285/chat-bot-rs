@@ -17,7 +17,7 @@ use workercontract::{
 };
 
 use crate::bot::types::{
-    ChildJob, JobFuture, JobOutcome, JobRun, JobSettle, MessageContext, PaidWork,
+    ChildJob, Finalization, JobOutcome, JobRun, JobSettle, MessageContext, PaidWork,
 };
 use crate::inbox::{Outcome, Processing};
 use crate::platform::workerbudget::{WorkerHandle, start_workers};
@@ -49,6 +49,7 @@ pub struct Lane(Arc<Shared>);
 struct Shared {
     name: &'static str,
     cleanup_timeout: Duration,
+    finalize_budget: Duration,
     workers: Arc<Semaphore>,
     finalizers: Arc<Semaphore>,
     board: Mutex<Board>,
@@ -90,7 +91,15 @@ enum Finalizer {
 struct Settling {
     kind: &'static str,
     outcome: JobOutcome,
-    permit: Option<OwnedSemaphorePermit>,
+}
+
+pub(super) fn finalization_budget(
+    timeout: Duration,
+    capacity: usize,
+    concurrency: usize,
+) -> Duration {
+    let batches = capacity.div_ceil(concurrency.max(1)).max(1);
+    timeout.saturating_mul(u32::try_from(batches).unwrap_or(u32::MAX))
 }
 
 impl Lane {
@@ -110,6 +119,11 @@ impl Lane {
         Self(Arc::new(Shared {
             name,
             cleanup_timeout: settings.cleanup_timeout,
+            finalize_budget: finalization_budget(
+                settings.cleanup_timeout,
+                settings.finalize_capacity,
+                settings.finalize_concurrency,
+            ),
             workers: Arc::new(Semaphore::new(settings.workers)),
             finalizers: Arc::new(Semaphore::new(settings.finalize_concurrency)),
             board: Mutex::new(Board::new(settings)),
@@ -325,6 +339,26 @@ impl Shared {
         outcome
     }
 
+    async fn acquire_finalizer(
+        &self,
+        settling: &Settling,
+        deadline: Instant,
+    ) -> OwnedSemaphorePermit {
+        let request = Arc::clone(&self.finalizers).acquire_owned();
+        tokio::pin!(request);
+        let permit = if let Ok(permit) = timeout_at(deadline, &mut request).await {
+            permit
+        } else {
+            tracing::warn!(
+                kind = settling.kind,
+                outcome = settling.outcome.as_str(),
+                "managed_worker_finalize_queue_timed_out"
+            );
+            request.await
+        };
+        permit.expect("finalizer semaphore is never closed")
+    }
+
     async fn finalize(&self, child: Child, outcome: JobOutcome, finalizer: Finalizer) {
         let Child {
             kind,
@@ -334,43 +368,39 @@ impl Shared {
             settled,
             recorder,
         } = child;
-        let future = Box::pin(Attribution::Job(recorder.clone()).scope(settle(meta, outcome)));
+        let settling = Settling { kind, outcome };
+        let start = Instant::now();
+        let deadline = start.checked_add(self.finalize_budget).unwrap_or(start);
         let permit = match finalizer {
-            Finalizer::Reserved => Arc::clone(&self.finalizers).acquire_owned().await.ok(),
+            Finalizer::Reserved => Some(self.acquire_finalizer(&settling, deadline).await),
             Finalizer::Caller => None,
         };
-        let settling = Settling {
-            kind,
-            outcome,
-            permit,
-        };
-        let reported = self
-            .settle(settling, future)
-            .await
-            .combine(recorder.reported());
-        drop(paid_work);
-        settled.send(reported).ok();
-    }
-
-    async fn settle(&self, settling: Settling, settle: JobFuture<Outcome>) -> Outcome {
-        let deadline = Instant::now() + self.cleanup_timeout;
-        let mut handle = tokio::spawn(settle);
-        match timeout_at(deadline, &mut handle).await {
-            Ok(Ok(settled)) => settled,
-            Ok(Err(error)) => {
+        let own_deadline = Instant::now()
+            .checked_add(self.cleanup_timeout)
+            .map_or(deadline, |own| own.min(deadline));
+        let stage = Attribution::Job(recorder.clone());
+        let task = tokio::spawn(async move {
+            let work = async move { settle(meta, outcome).await };
+            stage.scope(Finalization::run(own_deadline, work)).await
+        });
+        let result = match task.await {
+            Ok(Some(actual)) => actual,
+            Ok(None) => {
+                tracing::warn!(
+                    kind,
+                    outcome = outcome.as_str(),
+                    "managed_worker_finalize_timed_out"
+                );
+                Outcome::Unknown
+            }
+            Err(error) => {
                 report_failed_settle(&settling, error);
                 Outcome::Unknown
             }
-            Err(_) => {
-                tracing::warn!(
-                    kind = settling.kind,
-                    outcome = settling.outcome.as_str(),
-                    "managed_worker_finalize_timed_out"
-                );
-                self.tasks.spawn(finish_late(settling, handle));
-                Outcome::Unknown
-            }
-        }
+        };
+        drop(permit);
+        drop(paid_work);
+        settled.send(result.combine(recorder.reported())).ok();
     }
 }
 
@@ -386,19 +416,8 @@ fn report_failed_settle(settling: &Settling, error: tokio::task::JoinError) {
     }
 }
 
-async fn finish_late(settling: Settling, handle: JoinHandle<Outcome>) {
-    if handle.await.is_ok() {
-        tracing::warn!(
-            kind = settling.kind,
-            outcome = settling.outcome.as_str(),
-            "managed_worker_finalize_completed_late"
-        );
-    }
-    drop(settling.permit);
-}
-
 fn attributed(run: JobRun, recorder: CommandStage) -> JobRun {
-    Box::new(move |meta| Box::pin(Attribution::Job(recorder).scope(run(meta))))
+    Box::new(move |meta| Box::pin(Attribution::Job(recorder).scope(async move { run(meta).await })))
 }
 
 fn spawn_run(run: JobRun, meta: MessageContext) -> JoinHandle<()> {

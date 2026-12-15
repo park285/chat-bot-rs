@@ -197,6 +197,17 @@ pub struct Valkey {
     pub tls_ca_file: Option<PathBuf>,
 }
 
+impl<'a> From<&'a Valkey> for crate::platform::valkey::Settings<'a> {
+    fn from(valkey: &'a Valkey) -> Self {
+        Self {
+            url: valkey.url.expose(),
+            username: &valkey.username,
+            password: valkey.password.expose(),
+            tls_ca_file: valkey.tls_ca_file.as_deref(),
+        }
+    }
+}
+
 impl Valkey {
     pub(super) fn read(reader: &mut Reader<'_>) -> Self {
         let url = reader.secret("VALKEY_URL");

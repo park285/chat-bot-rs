@@ -13,7 +13,7 @@ use crate::ai::{
     GenerationError, Generator, InputTokenCounter, VideoEstimator,
 };
 use crate::bot::answer::{Controller, Memory, Outgoing, Parts, Runtime, Settings, Staging};
-use crate::bot::irisreply::DeliveryOutcome;
+use crate::bot::irisreply::{Confirmed, Delivery, DeliveryOutcome, Unconfirmed};
 use crate::bot::promptcomposer::Composer;
 use crate::bot::response::{LabelCatalog, Renderer};
 use crate::bot::types::{MessageContext, PolicyReplier, ReplyPolicy};
@@ -22,10 +22,7 @@ use crate::messages::Catalog;
 use crate::platform::observability::{Metrics, Moment, Scrape};
 use crate::platform::promptguard::CheckError;
 use crate::prompt::Store;
-use crate::session::{
-    Exchange, PreGeneration, Session, SessionError, StoreError, TurnApplication,
-    TurnCountApplyResult,
-};
+use crate::session::{Exchange, PreGeneration, Session, SessionError, StoreError};
 use crate::tests::support::guard;
 
 pub const PROMPTS: &str = include_str!("../../../../../configs/prompts.ko.yml");
@@ -71,10 +68,9 @@ pub enum Checkpoint {
     Stage,
     Send,
     Mark,
-    Append,
-    Count,
+    BeforeTurn,
+    AfterTurn,
     Clear,
-    Cleanup,
 }
 
 #[derive(Default)]
@@ -114,7 +110,6 @@ pub enum Fault {
     Append,
     Count,
     SessionMissing,
-    Remove,
     Compact,
 }
 
@@ -204,6 +199,18 @@ impl PolicyReplier for FakeRuntime {
 impl Runtime for FakeRuntime {
     type OutboxError = String;
 
+    fn begin_generation(
+        &self,
+        _context: &MessageContext,
+        _deadline: Instant,
+    ) -> impl Future<Output = bool> + Send {
+        ready(true)
+    }
+
+    fn begin_delivery(&self, _context: &MessageContext) -> impl Future<Output = bool> + Send {
+        ready(true)
+    }
+
     fn load_reply(
         &self,
         _context: &MessageContext,
@@ -253,11 +260,7 @@ impl Runtime for FakeRuntime {
         ok
     }
 
-    async fn send_answer(
-        &self,
-        _context: &MessageContext,
-        outgoing: Outgoing<'_>,
-    ) -> Option<DeliveryOutcome> {
+    async fn send_answer(&self, _context: &MessageContext, outgoing: Outgoing<'_>) -> Delivery {
         self.record("send");
         let outcome = locked(&self.script).send;
         let request_id = outgoing.reply.reply.client_request_id.clone();
@@ -270,7 +273,10 @@ impl Runtime for FakeRuntime {
             }
         }
         self.park.check(Checkpoint::Send).await;
-        outcome
+        match outcome {
+            Some(o) => Confirmed::of(o).ok_or(Unconfirmed::Conflict),
+            None => Err(Unconfirmed::Unknown),
+        }
     }
 
     async fn outbox_failure(&self, _context: &MessageContext, _error: &String) {
@@ -281,8 +287,13 @@ impl Runtime for FakeRuntime {
         self.record("usage_failure");
     }
 
-    async fn report_delivery_conflict(&self, _context: &MessageContext) {
-        self.record("conflict");
+    async fn report_unconfirmed(&self, _context: &MessageContext, failure: Unconfirmed) {
+        self.record(match failure {
+            Unconfirmed::Conflict => "conflict",
+            Unconfirmed::NotSent => "not_sent",
+            Unconfirmed::Permanent => "permanent",
+            Unconfirmed::Unknown => "unknown",
+        });
     }
 
     fn mention_answer(
@@ -292,15 +303,6 @@ impl Runtime for FakeRuntime {
     ) -> impl Future<Output = String> + Send {
         self.record("mention_answer");
         ready(format!("@tester\n\n{answer}"))
-    }
-
-    async fn send_mention(&self, _context: &MessageContext) {
-        self.record("send_mention");
-    }
-
-    async fn guard_failure(&self, _context: &MessageContext, error: &CheckError) {
-        self.record("guard_failure");
-        locked(&self.state).guard_failures.push(error.clone());
     }
 }
 
@@ -321,9 +323,7 @@ pub struct MemoryState {
     pub loads: usize,
     pub appended: Vec<Appended>,
     pub applied: HashSet<String>,
-    pub turn_keys: HashSet<String>,
     pub turn_count: i64,
-    pub removed: Vec<String>,
     pub compactions: Vec<i64>,
     pub compact_script: VecDeque<bool>,
     pub admission_limit: i64,
@@ -346,38 +346,34 @@ impl Memory for FakeMemory {
         ready(Ok(state.session.clone()))
     }
 
-    async fn append(&self, exchange: &Exchange<'_>, _deadline: Instant) -> Result<(), StoreError> {
-        self.park.check(Checkpoint::Append).await;
-        let mut state = locked(&self.state);
-        if state.faults.contains(&Fault::Append) {
-            return Err(StoreError::Closed);
-        }
-        if state.applied.insert(exchange.idempotency_key.to_owned()) {
-            state.appended.push(Appended {
-                session_id: exchange.session_id.to_owned(),
-                prompt: exchange.prompt.to_owned(),
-                answer: exchange.answer.to_owned(),
-                model: exchange.model.to_owned(),
-                key: exchange.idempotency_key.to_owned(),
-                input_tokens: exchange.usage.input,
-                persona: exchange.persona.map(str::to_owned),
-            });
-        }
-        Ok(())
-    }
-
-    async fn remove_applied(
+    async fn apply_turn(
         &self,
-        _session_id: &str,
-        key: &str,
+        exchange: &Exchange<'_>,
         _deadline: Instant,
-    ) -> Result<(), StoreError> {
-        self.park.check(Checkpoint::Cleanup).await;
-        let mut state = locked(&self.state);
-        if state.faults.contains(&Fault::Remove) {
-            return Err(StoreError::Closed);
+    ) -> Result<(), SessionError> {
+        self.park.check(Checkpoint::BeforeTurn).await;
+        {
+            let mut state = locked(&self.state);
+            if state.faults.contains(&Fault::Append) || state.faults.contains(&Fault::Count) {
+                return Err(SessionError::IdentityRequired);
+            }
+            if state.faults.contains(&Fault::SessionMissing) {
+                return Err(SessionError::MetadataNotFound);
+            }
+            if state.applied.insert(exchange.idempotency_key.to_owned()) {
+                state.appended.push(Appended {
+                    session_id: exchange.session_id.to_owned(),
+                    prompt: exchange.prompt.to_owned(),
+                    answer: exchange.answer.to_owned(),
+                    model: exchange.model.to_owned(),
+                    key: exchange.idempotency_key.to_owned(),
+                    input_tokens: exchange.usage.input,
+                    persona: exchange.persona.map(str::to_owned),
+                });
+                state.turn_count += 1;
+            }
         }
-        state.removed.push(key.to_owned());
+        self.park.check(Checkpoint::AfterTurn).await;
         Ok(())
     }
 
@@ -395,31 +391,6 @@ impl Memory for FakeMemory {
 
     fn admission_limit(&self, _model: &str) -> i64 {
         locked(&self.state).admission_limit
-    }
-
-    async fn count_turn(
-        &self,
-        application: TurnApplication<'_>,
-        _deadline: Instant,
-    ) -> Result<TurnCountApplyResult, SessionError> {
-        self.park.check(Checkpoint::Count).await;
-        let mut state = locked(&self.state);
-        if state.faults.contains(&Fault::Count) {
-            return Err(SessionError::IdentityRequired);
-        }
-        if state.faults.contains(&Fault::SessionMissing) {
-            return Ok(TurnCountApplyResult::default());
-        }
-        let applied = state
-            .turn_keys
-            .insert(application.canonical_message_id.to_owned());
-        if applied {
-            state.turn_count += 1;
-        }
-        Ok(TurnCountApplyResult {
-            session_found: true,
-            applied,
-        })
     }
 }
 
@@ -440,6 +411,7 @@ pub struct FakeGenerator {
     pub requests: Mutex<Vec<CompletionRequest>>,
     pub counts: Option<Counts>,
     pub counted: Mutex<Vec<CompletionRequest>>,
+    pub first_count: Option<(Notify, Notify)>,
     pub estimates: Option<Estimates>,
     pub hang: bool,
     pub stall: Option<Stall>,
@@ -516,7 +488,15 @@ impl InputTokenCounter for FakeGenerator {
         _deadline: Instant,
     ) -> Counting<'a> {
         Box::pin(async move {
-            locked(&self.counted).push(request.clone());
+            let first = {
+                let mut counted = locked(&self.counted);
+                counted.push(request.clone());
+                counted.len() == 1
+            };
+            if first && let Some((reached, release)) = &self.first_count {
+                reached.notify_one();
+                release.notified().await;
+            }
             if self.stall == Some(Stall::Count) {
                 std::future::pending::<()>().await;
             }
@@ -661,4 +641,11 @@ pub fn metric_line(metrics: &Metrics, prefix: &str) -> Option<String> {
         .lines()
         .find(|line| line.starts_with(prefix))
         .map(str::to_owned)
+}
+
+impl crate::bot::types::GuardReporter for FakeRuntime {
+    async fn guard_failure(&self, _context: &MessageContext, error: &CheckError) {
+        self.record("guard_failure");
+        locked(&self.state).guard_failures.push(error.clone());
+    }
 }

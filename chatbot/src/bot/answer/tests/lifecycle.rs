@@ -138,7 +138,7 @@ async fn request_deadline_caps_generation_and_image_preparation() {
 async fn interrupt(harness: &Harness, checkpoint: Checkpoint) {
     let runtime = harness.controller.runtime();
     let park = match checkpoint {
-        Checkpoint::Append | Checkpoint::Count | Checkpoint::Cleanup => &harness.memory.park,
+        Checkpoint::BeforeTurn | Checkpoint::AfterTurn => &harness.memory.park,
         Checkpoint::Stage | Checkpoint::Send | Checkpoint::Mark | Checkpoint::Clear => {
             &runtime.park
         }
@@ -160,10 +160,9 @@ async fn cancellation_at_every_checkpoint_delivers_and_finalizes_exactly_once() 
         Checkpoint::Stage,
         Checkpoint::Send,
         Checkpoint::Mark,
-        Checkpoint::Append,
-        Checkpoint::Count,
+        Checkpoint::BeforeTurn,
+        Checkpoint::AfterTurn,
         Checkpoint::Clear,
-        Checkpoint::Cleanup,
     ] {
         let harness = Build::default().harness();
         interrupt(&harness, checkpoint).await;
@@ -177,7 +176,7 @@ async fn cancellation_at_every_checkpoint_delivers_and_finalizes_exactly_once() 
         let memory = locked(&harness.memory.state);
         assert_eq!(memory.appended.len(), 1, "{checkpoint:?}");
         assert_eq!(memory.turn_count, 1, "{checkpoint:?}");
-        assert!(!memory.removed.is_empty(), "{checkpoint:?}");
+        assert_eq!(memory.applied.len(), 1, "{checkpoint:?}");
         let generations = if checkpoint == Checkpoint::Stage {
             2
         } else {

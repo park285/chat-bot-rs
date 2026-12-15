@@ -12,7 +12,7 @@ use crate::platform::analytics::observation::{Billing, Provider, Usage};
 use crate::platform::analytics::pricing::TokenPrice;
 use crate::platform::analytics::repository::{MillisRange, Repository};
 use crate::platform::analytics::snapshot::{Aggregate, Window};
-use crate::storage::statedb::from_unix_ms;
+use crate::platform::sqlite::from_unix_ms;
 use crate::tests::support::{TempState, text};
 
 async fn open() -> (TempState, Repository) {

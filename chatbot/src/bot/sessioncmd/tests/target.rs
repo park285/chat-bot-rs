@@ -50,6 +50,12 @@ async fn reset_clears_memory_and_turns_of_the_resolved_session() {
         LockScope::Image,
     ];
     assert_eq!(scopes, want);
+    assert!(
+        fixture
+            .locks()
+            .iter()
+            .all(|(_, session)| session.is_empty())
+    );
     fixture.state.close().await;
 }
 
@@ -79,7 +85,7 @@ async fn reset_without_a_session_changes_nothing() {
     let fixture = Fixture::open(LIMITS).await;
     fixture.controller.reset(&context("")).await;
     assert_eq!(fixture.replies(), ["reset_done"]);
-    assert_eq!(fixture.locks().len(), 1);
+    assert_eq!(fixture.locks().len(), 4);
     assert_eq!(fixture.metadata_rows().await, 0);
     fixture.state.close().await;
 }
@@ -191,4 +197,17 @@ async fn audited_reset_rolls_back_memory_when_the_audit_insert_fails() {
         1
     );
     fixture.state.close().await;
+}
+
+#[tokio::test]
+async fn reset_checks_for_in_flight_work_before_the_first_session_is_published() {
+    for scope in [LockScope::Ask, LockScope::Draw, LockScope::Image] {
+        let fixture = Fixture::open(LIMITS).await;
+        fixture.refuse(scope);
+        let result = fixture.controller.reset_target(&context(""), None).await;
+        assert!(matches!(result, Err(Error::TargetBusy(held)) if held == scope));
+        assert_eq!(fixture.metadata_rows().await, 0);
+        assert_eq!(fixture.replies().len(), 0);
+        fixture.state.close().await;
+    }
 }

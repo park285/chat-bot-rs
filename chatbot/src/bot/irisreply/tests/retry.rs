@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use super::{BASE_ID, FakeTransport, accepted, retryable};
-use crate::bot::irisreply::{DeliveryError, DeliveryOutcome, RetryPolicy, Sender, TextReply};
+use super::{BASE_ID, FakeTransport, accepted, not_sent, retryable};
+use crate::bot::irisreply::{DeliveryError, RetryPolicy, Sender, TextReply};
 use crate::bot::types::ReplyCommand;
 
 fn reply() -> TextReply {
@@ -56,10 +56,7 @@ fn policy_normalizes_degenerate_bounds() {
 
 #[tokio::test(start_paused = true)]
 async fn transient_failures_stop_after_the_attempt_budget() {
-    let sender = Sender::new(FakeTransport::with(
-        (0..10).map(|_| Err(retryable(Duration::ZERO))),
-        [],
-    ));
+    let sender = Sender::new(FakeTransport::with((0..10).map(|_| Err(not_sent())), []));
     let started = Instant::now();
     let error = sender
         .send_text(&reply(), None)
@@ -72,7 +69,7 @@ async fn transient_failures_stop_after_the_attempt_budget() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn retry_after_paces_the_next_attempt() {
+async fn transient_error_without_proof_of_non_delivery_is_not_retried() {
     let sender = Sender::new(FakeTransport::with(
         [
             Err(retryable(Duration::from_secs(4))),
@@ -80,10 +77,9 @@ async fn retry_after_paces_the_next_attempt() {
         ],
         [],
     ));
-    let started = Instant::now();
-    let outcome = sender.send_text(&reply(), None).await.expect("delivered");
-    assert_eq!(outcome, DeliveryOutcome::Fresh);
-    assert_eq!(started.elapsed(), Duration::from_secs(4));
+    let error = sender.send_text(&reply(), None).await.expect_err("unknown");
+    assert!(!error.is_retryable());
+    assert_eq!(sender.transport().sent().len(), 1);
 }
 
 #[tokio::test(start_paused = true)]

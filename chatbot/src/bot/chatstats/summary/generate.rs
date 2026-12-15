@@ -10,11 +10,18 @@ use crate::bot::chatstats::Scope;
 use crate::bot::chatstats::display::summary_text;
 use crate::bot::chatstats::failure::SummaryError;
 use crate::platform::observability::Event;
-use crate::platform::promptguard::{CheckError, Enforcement, Source};
+use crate::platform::promptguard::{Enforcement, Source};
 
+const MESSAGES_PER_BATCH: usize = 32;
 const SYSTEM_KEY: &str = "chat_summary.system";
 const DEVELOPER_KEY: &str = "chat_summary.developer";
 const USER_KEY: &str = "chat_summary.user";
+
+pub(super) struct Prepared {
+    request: CompletionRequest,
+    protection: std::sync::Arc<crate::prompt::GenerationProtection>,
+    messages: usize,
+}
 
 pub(super) struct Summary {
     pub(super) generated: String,
@@ -39,44 +46,52 @@ async fn within_deadline<T>(
         .map_err(|_| SummaryError::Deadline)
 }
 
+fn speaker_index<'a>(
+    speakers: &mut HashMap<&'a str, usize>,
+    name: &'a str,
+    fields: &mut Vec<String>,
+    offset: usize,
+) -> usize {
+    *speakers.entry(name).or_insert_with(|| {
+        let index = offset + fields.len();
+        fields.push(name.to_owned());
+        index
+    })
+}
+
 impl Summarizer {
-    async fn blocks(&self, text: &str) -> Result<bool, SummaryError> {
-        match self
-            .guard
-            .check(text.to_owned(), Source::ChatLog, Enforcement::Persistent)
-            .await
-        {
-            Ok(_) => Ok(false),
-            Err(CheckError::Blocked(_)) => Ok(true),
-            Err(CheckError::GuardUnavailable) => Err(SummaryError::GuardUnavailable),
-        }
-    }
-
-    async fn blocks_speaker(
+    async fn screen(
         &self,
-        verdicts: &mut HashMap<String, bool>,
-        speaker: &str,
-    ) -> Result<bool, SummaryError> {
-        if let Some(blocked) = verdicts.get(speaker) {
-            return Ok(*blocked);
+        candidates: &mut [Candidate],
+        deadline: Instant,
+    ) -> Result<usize, SummaryError> {
+        let mut speakers = HashMap::new();
+        let mut blocked = Vec::with_capacity(2 * candidates.len());
+        let mut indices = Vec::with_capacity(candidates.len());
+        for batch in candidates.chunks(MESSAGES_PER_BATCH) {
+            let mut fields = Vec::with_capacity(2 * batch.len());
+            for candidate in batch {
+                let name = candidate.source.speaker();
+                let speaker = speaker_index(&mut speakers, name, &mut fields, blocked.len());
+                indices.push((speaker, blocked.len() + fields.len()));
+                fields.push(candidate.source.message().to_owned());
+            }
+            let results = within_deadline(
+                deadline,
+                self.guard
+                    .blocked_fields(fields, Source::ChatLog, Enforcement::Persistent),
+            )
+            .await?
+            .map_err(|_| SummaryError::GuardUnavailable)?;
+            blocked.extend(results);
         }
-        let blocked = self.blocks(speaker).await?;
-        verdicts.insert(speaker.to_owned(), blocked);
-        Ok(blocked)
-    }
-
-    async fn screen(&self, candidates: &mut [Candidate]) -> Result<usize, SummaryError> {
-        let mut verdicts = HashMap::new();
-        let mut rejected = 0_usize;
-        for candidate in candidates {
-            if self
-                .blocks_speaker(&mut verdicts, candidate.source.speaker())
-                .await?
-            {
+        let mut rejected = 0;
+        for (candidate, (speaker, message)) in candidates.iter_mut().zip(indices) {
+            if blocked[speaker] {
                 OMITTED_CONTENT.clone_into(&mut candidate.entry.speaker);
                 rejected += 1;
             }
-            if self.blocks(candidate.source.message()).await? {
+            if blocked[message] {
                 OMITTED_CONTENT.clone_into(&mut candidate.entry.message);
                 rejected += 1;
             }
@@ -123,13 +138,13 @@ impl Summarizer {
         })
     }
 
-    pub(super) async fn summarize(
+    pub(super) async fn prepare(
         &self,
         scope: &Scope,
         mut candidates: Vec<Candidate>,
         deadlines: Deadlines,
-    ) -> Result<Summary, SummaryError> {
-        let rejected = self.screen(&mut candidates).await?;
+    ) -> Result<Prepared, SummaryError> {
+        let rejected = self.screen(&mut candidates, deadlines.generation).await?;
         if rejected > 0 {
             tracing::warn!(rejected_fields = rejected, "chat_summary_content_omitted");
         }
@@ -141,6 +156,23 @@ impl Summarizer {
         let protection = within_deadline(deadlines.generation, guarded::protect(&request.messages))
             .await?
             .map_err(SummaryError::Protection)?;
+        Ok(Prepared {
+            request,
+            protection,
+            messages: entries.len(),
+        })
+    }
+
+    pub(super) async fn summarize(
+        &self,
+        prepared: Prepared,
+        deadlines: Deadlines,
+    ) -> Result<Summary, SummaryError> {
+        let Prepared {
+            request,
+            protection,
+            messages,
+        } = prepared;
         let result = self
             .generator
             .generate(&request, deadlines.generation, None)
@@ -161,7 +193,7 @@ impl Summarizer {
         .map_err(SummaryError::Restricted)?;
         Ok(Summary {
             generated,
-            messages: entries.len(),
+            messages,
         })
     }
 }
@@ -235,9 +267,7 @@ mod tests {
             generation: expired,
             finish: expired + Duration::from_secs(30),
         };
-        let result = summarizer
-            .summarize(&scope, one_candidate(), deadlines)
-            .await;
+        let result = summarizer.prepare(&scope, one_candidate(), deadlines).await;
         assert!(matches!(result, Err(SummaryError::Deadline)));
     }
 
@@ -251,8 +281,12 @@ mod tests {
             generation: started + Duration::from_secs(10),
             finish: started + Duration::from_secs(40),
         };
+        let prepared = summarizer
+            .prepare(&scope, one_candidate(), deadlines)
+            .await
+            .expect("prepare");
         let summary = summarizer
-            .summarize(&scope, one_candidate(), deadlines)
+            .summarize(prepared, deadlines)
             .await
             .expect("finish reserve allows post-generation validation");
         assert_eq!(summary.generated, "요약 결과입니다.");
@@ -269,9 +303,11 @@ mod tests {
             generation: started + Duration::from_secs(10),
             finish: started + Duration::from_secs(40),
         };
-        let result = summarizer
-            .summarize(&scope, one_candidate(), deadlines)
-            .await;
+        let prepared = summarizer
+            .prepare(&scope, one_candidate(), deadlines)
+            .await
+            .expect("prepare");
+        let result = summarizer.summarize(prepared, deadlines).await;
         assert!(matches!(result, Err(SummaryError::Deadline)));
     }
 }

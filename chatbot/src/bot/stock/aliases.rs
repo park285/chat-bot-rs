@@ -7,7 +7,7 @@ use thiserror::Error;
 
 use super::Resolution;
 use super::normalize::{MAX_QUERY_CHARS, MAX_SYMBOL_BYTES, is_symbol, normalize_name, search_key};
-use crate::integrations::tossinvest::Market;
+use crate::market::Market;
 use crate::platform::jsonstrict::{self, JsonObject};
 
 const SCHEMA_VERSION: i64 = 2;

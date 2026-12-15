@@ -3,9 +3,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use super::Metrics;
 use super::family::{CounterVec, Histogram};
 use super::text::{self, Family};
-use crate::bot::mentioninbox::{
-    AdmissionMetrics, ClaimResult, MAX_CLAIM_ITEMS, PolicyPhase, PolicyScope, RecordResult,
-    RepositoryMetrics, Resolution, SendResult,
+use crate::mention_digest::{
+    AdmissionMetrics, ClaimResult, DeliveryMetrics, MAX_CLAIM_ITEMS, PolicyPhase, PolicyScope,
+    RecordResult, RepositoryMetrics, Resolution, SendResult,
 };
 
 const ITEM_BUCKETS: [f64; 6] = [1.0, 2.0, 5.0, 10.0, 20.0, 50.0];
@@ -65,17 +65,6 @@ impl Mention {
         }
     }
 
-    pub fn send(&self, result: SendResult) {
-        self.send.add((result,), 1);
-    }
-
-    pub fn items(&self, count: usize) {
-        if (1..=MAX_CLAIM_ITEMS).contains(&count) {
-            self.items
-                .observe(f64::from(u32::try_from(count).unwrap_or(u32::MAX)));
-        }
-    }
-
     pub fn write(&self, out: &mut String) {
         self.record.write(out);
         self.resolve.write(out);
@@ -127,5 +116,28 @@ impl RepositoryMetrics for Metrics {
     fn set_mention_digest_pending(&self, count: usize) {
         let count = u64::try_from(count).unwrap_or(u64::MAX);
         self.mention.pending.store(count, Ordering::Relaxed);
+    }
+}
+
+impl DeliveryMetrics for Metrics {
+    fn observe_mention_digest_send(&self, result: SendResult) {
+        self.mention.send.add((result,), 1);
+    }
+
+    fn observe_mention_digest_items(&self, count: usize) {
+        if (1..=MAX_CLAIM_ITEMS).contains(&count) {
+            self.mention
+                .items
+                .observe(f64::from(u32::try_from(count).unwrap_or(u32::MAX)));
+        }
+    }
+
+    fn observe_mention_inbox_policy_block(
+        &self,
+        phase: PolicyPhase,
+        scope: PolicyScope,
+        count: usize,
+    ) {
+        AdmissionMetrics::observe_mention_inbox_policy_block(self, phase, scope, count);
     }
 }

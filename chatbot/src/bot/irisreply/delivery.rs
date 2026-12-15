@@ -9,11 +9,11 @@ use tokio::time::{Instant, MissedTickBehavior};
 
 use super::failure::{DeliveryError, ReplyKind};
 use super::policy::{PollPolicy, RetryPolicy};
-use super::transport::{ReplyTransport, TransportError};
+use super::transport::{ConflictCode, ReplyTransport, TransportError};
 use super::{DeliveryOutcome, FailureClass, QUESTION_REPLY};
-use crate::bot::answer::deliverylatency::Tracker;
 use crate::platform::digest::log_ref;
 use crate::platform::observability::answermetrics::DeliveryPhase;
+use crate::platform::observability::deliverylatency::Tracker;
 
 struct PhaseTimer<'a> {
     tracker: Option<&'a Tracker>,
@@ -95,13 +95,19 @@ impl<T: ReplyTransport> Delivery<'_, T> {
                 }
                 accepted
             }
-            None => self.admit(base).await.map_err(|error| {
-                if error.conflict().is_some() {
-                    DeliveryError::Conflict(error)
-                } else {
-                    DeliveryError::Admission(error)
-                }
-            })?,
+            None => self
+                .admit(base)
+                .await
+                .map_err(|error| match error.conflict() {
+                    Some(ConflictCode::OutcomeUnknown) => DeliveryError::OutcomeUnknown {
+                        kind: self.kind,
+                        state: "outcome_unknown".to_owned(),
+                        detail: ConflictCode::OutcomeUnknown.as_str().to_owned(),
+                    },
+                    Some(ConflictCode::PreHandoffFailed) => DeliveryError::ReissueExhausted(error),
+                    Some(_) => DeliveryError::Conflict(error),
+                    None => DeliveryError::Admission(error),
+                })?,
         };
         let outcome = DeliveryOutcome::of(&accepted);
         let confirmed = self.confirm(&accepted).await;

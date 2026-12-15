@@ -2,28 +2,25 @@ mod prune;
 mod rows;
 mod transition;
 
+pub(super) use transition::{expire_claim, replay_cutoff_ms};
+
 use std::sync::Arc;
 use std::time::SystemTime;
 
 use sqlitedb::WriteOptions;
 use sqlitedb::rusqlite::{OptionalExtension, params};
 
+use super::delivery::ClaimLocks;
 use super::error::{Error, Invalid, Permanent};
 use super::identity::markdown_sha256;
 use super::queries::{
     LOAD_ACTIVE_CLAIM, LOAD_CLAIM, LOAD_CLAIM_ITEMS, PREPARE_CLAIM, RECORD_DELIVERY_START,
 };
-use super::{Claim, ClaimState, Item, MAX_CLAIM_ITEMS, MAX_MARKDOWN_CHARS, Resolution};
+use super::{Claim, ClaimState, Item, MAX_CLAIM_ITEMS, MAX_MARKDOWN_CHARS, RepositoryMetrics};
 use crate::storage::statedb::{StateDb, Tx, unix_ms};
 
 pub use prune::PruneSettings;
 use rows::{claim_row, item_row};
-
-pub trait RepositoryMetrics: Send + Sync {
-    fn observe_mention_inbox_resolve(&self, reason: Resolution, count: usize);
-
-    fn set_mention_digest_pending(&self, count: usize);
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Digest {
@@ -56,6 +53,7 @@ impl Digest {
 
 #[derive(Clone)]
 pub struct StateRepository {
+    pub(super) locks: ClaimLocks,
     db: Arc<StateDb>,
     metrics: Arc<dyn RepositoryMetrics>,
 }
@@ -71,7 +69,21 @@ fn claim_key(claim_id: &str) -> Result<String, Error> {
 
 impl StateRepository {
     pub fn new(db: Arc<StateDb>, metrics: Arc<dyn RepositoryMetrics>) -> Self {
-        Self { db, metrics }
+        Self {
+            db,
+            metrics,
+            locks: ClaimLocks::default(),
+        }
+    }
+
+    pub fn admission_recorder(
+        &self,
+        policy: &super::Policy,
+        metrics: Arc<dyn super::AdmissionMetrics>,
+    ) -> Result<super::AdmissionRecorder, Error> {
+        let mut recorder = super::AdmissionRecorder::new(policy, metrics)?;
+        recorder.locks = self.locks.clone();
+        Ok(recorder)
     }
 
     async fn write<T, F>(&self, apply: F) -> Result<T, Error>

@@ -86,17 +86,18 @@ async fn batch_without_complete_identities_is_rejected() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn missing_request_id_readmits_within_the_retry_budget() {
+async fn missing_image_receipt_stops_after_admission() {
     let sender = Sender::new(FakeTransport::with(
         [Ok(accepted("queued", "")), Ok(accepted("queued", "req-2"))],
         [Ok(status("req-2", "handoff_completed"))],
     ));
-    sender
+    let error = sender
         .send_image_reply(image("chatbotrs:img:0001", "a"))
         .await
-        .expect("delivered");
-    assert_eq!(sender.transport().sent().len(), 2);
-    assert_eq!(sender.transport().polled(), 1);
+        .expect_err("ambiguous handoff");
+    assert!(matches!(error, DeliveryError::MissingRequestId { .. }));
+    assert_eq!(sender.transport().sent().len(), 1);
+    assert_eq!(sender.transport().polled(), 0);
 }
 
 #[tokio::test(start_paused = true)]

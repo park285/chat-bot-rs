@@ -3,6 +3,7 @@ use std::future::Future;
 use tokio_util::bytes::Bytes;
 
 use super::MessageContext;
+use crate::platform::promptguard::CheckError;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MentionTarget {
@@ -109,4 +110,21 @@ pub trait PolicyReplier: Sync {
         message: &str,
         policy: ReplyPolicy,
     ) -> impl Future<Output = bool> + Send;
+}
+
+pub trait GuardReporter: Sync {
+    fn guard_failure(
+        &self,
+        context: &MessageContext,
+        error: &CheckError,
+    ) -> impl Future<Output = ()> + Send;
+}
+
+pub trait QueueNotifier: Sync {
+    fn notify_queue_full(
+        &self,
+        context: &MessageContext,
+        message_key: &'static str,
+        failure_log: &'static str,
+    ) -> impl Future<Output = ()> + Send;
 }

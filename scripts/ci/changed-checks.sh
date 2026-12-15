@@ -39,7 +39,12 @@ select_chatbot_checks() {
       verification/* | scripts/ci/verify-tools.sh | scripts/ci/lean-axiom-audit.lean | scripts/ci/pre-push-gate.sh)
         checks[formal]=true
         ;;
-      eval/persona/* | scripts/verify/* | scripts/http3-control-smoke.sh) ;;
+      eval/persona/*) checks[persona]=true ;;
+      configs/personas.yml | configs/prompts.ko.yml | configs/schemas/bot.json)
+        checks[persona]=true
+        checks[rust_packages]=all
+        ;;
+      scripts/verify/* | scripts/http3-control-smoke.sh) ;;
       scripts/ci/rust-gate.sh | scripts/ci/cargo-clippy-gate.py | scripts/ci/lib/*)
         checks[rust_packages]=all
         ;;

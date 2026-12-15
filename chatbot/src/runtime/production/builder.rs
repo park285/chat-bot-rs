@@ -10,7 +10,7 @@ use crate::admin::{Probes, RuntimeSummary};
 use crate::app::{Dependency, Origin};
 use crate::bot::abuse::StateTracker;
 use crate::bot::adminchat;
-use crate::bot::answer::{self, SessionMemory};
+use crate::bot::answer;
 use crate::bot::chatstats::{JobLimits, Summarizer, SummaryCursors};
 use crate::bot::draw::{self, Creator};
 use crate::bot::emoticon::{self, Emoticons};
@@ -30,7 +30,7 @@ use crate::bot::service::options::{Attached, Exempt, Options};
 use crate::bot::sessioncmd::{self, Limits};
 use crate::bot::types::normalize_string_set;
 use crate::bot::usage;
-use crate::config::{self, Config, WebSearch as SearchMode};
+use crate::config::{self, Config};
 use crate::platform::promptguard::BlockingGuard;
 use crate::platform::ttlwindow::ValkeyStore;
 use crate::runtime::error::StageError;
@@ -127,11 +127,7 @@ impl<'a> Builder<'a> {
         let metadata = Arc::new(MetadataRepo::new(self.db()));
         let quota = self.quota();
         let wiring = self.wiring(self.stores(memory, &metadata, quota.clone()))?;
-        let memory = SessionMemory {
-            store: memory.clone(),
-            metadata,
-        };
-        let parts = self.parts(loaded, memory, quota.as_ref())?;
+        let parts = self.parts(loaded, memory.clone(), quota.as_ref())?;
         Service::start(wiring, parts, options).map_err(created)
     }
 
@@ -152,14 +148,10 @@ impl<'a> Builder<'a> {
 
     fn answer_settings(&self, schema: Map<String, Value>) -> answer::Settings {
         let config = self.config();
-        let grounding_timeout = match &config.web_search {
-            SearchMode::AnthropicMessages(search) => search.grounding_timeout,
-            SearchMode::Disabled | SearchMode::Native => Duration::ZERO,
-        };
         answer::Settings {
             generation_timeout: config.ai.stream_timeout,
             vision_timeout: config.image.vision_timeout,
-            grounding_timeout,
+            grounding_timeout: config.web_search.grounding_budget(),
             first_notice_delay: config.stream.first_delay,
             second_notice_delay: config.stream.second_delay,
             append_timeout: config.session.append_timeout,
@@ -269,7 +261,7 @@ impl<'a> Builder<'a> {
     fn parts(
         &self,
         loaded: Loaded,
-        memory: SessionMemory,
+        memory: session::Store,
         quota: Option<&Arc<Enforcer>>,
     ) -> Result<Parts<Bot>, StageError> {
         Ok(Parts {
@@ -290,8 +282,8 @@ impl<'a> Builder<'a> {
         &self,
         composer: Arc<crate::bot::promptcomposer::Composer>,
         renderer: Arc<crate::bot::response::Renderer>,
-        memory: SessionMemory,
-    ) -> answer::Parts<SessionMemory> {
+        memory: session::Store,
+    ) -> answer::Parts<session::Store> {
         answer::Parts {
             generator: Arc::clone(&self.clients.generator),
             composer,

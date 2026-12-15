@@ -139,9 +139,12 @@ struct Draw<'a> {
 fn request(message_id: &str) -> DrawRequest {
     DrawRequest {
         message_id: message_id.to_owned(),
+        inbox_claim: None,
         room_id: RoomId::parse(ROOM),
         user_id: UserId::parse(USER),
         session_id: String::new(),
+        requires_existing: false,
+        session_thread: None,
         thread_id: None,
         thread_scope: 0,
         exempt: false,

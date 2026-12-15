@@ -11,6 +11,8 @@ pub enum Error {
     Audit(#[from] crate::admin::audit::Error),
     #[error("managed session")]
     Session(#[from] SessionError),
+    #[error("check draw ownership")]
+    Draw(#[from] crate::bot::quota::Error),
     #[error("session reply guard")]
     Replies(#[from] usage::Error),
     #[error("create session id")]
@@ -29,8 +31,10 @@ pub enum Error {
     TargetUserRequired,
     #[error("session target busy: {0} lock")]
     TargetBusy(LockScope),
+    #[error("encode session prune candidates")]
+    Candidates(#[source] serde_json::Error),
     #[error("session write")]
-    Database(#[source] sqlitedb::Error),
+    Database(#[from] sqlitedb::Error),
     #[error("session write deadline expired")]
     Expired,
     #[error("session commit outcome unknown")]

@@ -1,4 +1,4 @@
-use super::memoryv2::memtypes::{Role, Timestamp};
+use super::memoryv2::memtypes::{RecentMeta, Role, Snapshot, Timestamp};
 use crate::ai::{self, Message};
 use crate::prompt::{ContextTitle, untrusted_context_message};
 
@@ -10,8 +10,31 @@ pub struct Turn {
     pub persona: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SessionRevision {
+    summary_version: i64,
+    turn_seq: i64,
+    recent_turns: i64,
+    updated_at: Timestamp,
+}
+
+impl SessionRevision {
+    pub(super) const fn from_snapshot(snapshot: &Snapshot) -> Self {
+        Self::new(&snapshot.recent_meta, snapshot.state_meta.summary_version)
+    }
+    pub(super) const fn new(meta: &RecentMeta, summary_version: i64) -> Self {
+        Self {
+            summary_version,
+            turn_seq: meta.turn_seq,
+            recent_turns: meta.recent_turns_exact,
+            updated_at: meta.updated_at,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Session {
+    pub revision: SessionRevision,
     pub summary: String,
     pub turns: Vec<Turn>,
 }

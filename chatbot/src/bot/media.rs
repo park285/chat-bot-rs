@@ -11,7 +11,7 @@ pub(crate) mod tests;
 
 use std::time::Duration;
 
-use crate::bot::service::offload::Offload;
+use crate::platform::offload::Offload;
 
 pub use broker::{Assembler, BatchBudget, ChunkFetcher, Media, Reservation};
 pub use download::{
@@ -32,7 +32,7 @@ pub use source::{ImageSource, InvalidImageSource, validate_image_source_set};
 
 pub const MEDIA_REF_VERSION: i64 = 1;
 pub const MAX_CHUNK_BYTES: usize = 512 * 1024;
-pub const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+pub use crate::platform::mediatype::MAX_IMAGE_BYTES;
 pub const MAX_FILE_BYTES: usize = 30 * 1024 * 1024;
 pub const MAX_MEDIA_COUNT: usize = 10;
 pub const BROKER_TIMEOUT: Duration = Duration::from_secs(30);

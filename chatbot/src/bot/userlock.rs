@@ -9,7 +9,7 @@ use std::time::Duration;
 use thiserror::Error;
 use tokio::time::Instant;
 
-use crate::bot::image::observed::escape_key_part;
+pub use crate::platform::key::escape_key_part as escape_lock_key_part;
 
 const MIN_SWEEP_LEN: usize = 64;
 
@@ -26,10 +26,6 @@ pub fn normalize_lock_key_part(raw: &str, fallback: &str) -> String {
     } else {
         trimmed
     })
-}
-
-pub fn escape_lock_key_part(raw: &str) -> String {
-    escape_key_part(raw)
 }
 
 struct Held {

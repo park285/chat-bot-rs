@@ -1,7 +1,6 @@
 use std::fmt;
 use std::str::FromStr;
 
-use sqlitedb::rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use thiserror::Error;
 
 macro_rules! labels {
@@ -24,15 +23,6 @@ macro_rules! labels {
         impl fmt::Display for $name {
             fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
                 formatter.write_str(self.as_str())
-            }
-        }
-
-        impl FromSql for $name {
-            fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-                value
-                    .as_str()?
-                    .parse()
-                    .map_err(|error: UnknownLabel| FromSqlError::Other(Box::new(error)))
             }
         }
 
@@ -103,3 +93,39 @@ labels!(PolicyScope {
     Room => "room",
     User => "user",
 });
+
+pub const MAX_CLAIM_ITEMS: usize = 50;
+
+pub trait AdmissionMetrics: Send + Sync {
+    fn observe_mention_inbox_record(&self, result: RecordResult, count: usize);
+
+    fn observe_mention_inbox_resolve(&self, reason: Resolution, count: usize);
+
+    fn observe_mention_digest_claim(&self, result: ClaimResult);
+
+    fn observe_mention_inbox_policy_block(
+        &self,
+        phase: PolicyPhase,
+        scope: PolicyScope,
+        count: usize,
+    );
+}
+
+pub trait RepositoryMetrics: Send + Sync {
+    fn observe_mention_inbox_resolve(&self, reason: Resolution, count: usize);
+
+    fn set_mention_digest_pending(&self, count: usize);
+}
+
+pub trait DeliveryMetrics: Send + Sync {
+    fn observe_mention_digest_send(&self, result: SendResult);
+
+    fn observe_mention_digest_items(&self, count: usize);
+
+    fn observe_mention_inbox_policy_block(
+        &self,
+        phase: PolicyPhase,
+        scope: PolicyScope,
+        count: usize,
+    );
+}

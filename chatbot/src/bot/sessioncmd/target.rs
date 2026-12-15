@@ -19,6 +19,7 @@ fn session_target(context: &MessageContext) -> Result<MessageContext, Error> {
         room_id: room_id.to_owned(),
         user_id: user_id.to_owned(),
         active_session_id: String::new(),
+        session_plan: None,
         session_origin_thread_id: None,
         ..context.clone()
     })
@@ -38,16 +39,12 @@ impl<R: Runtime> Controller<R> {
     ) -> Result<(), Error> {
         let mut target = session_target(context)?;
         let _owner = self.target_lock(&target, LockScope::Session).await?;
+        let _locks = (
+            self.target_lock(&target, LockScope::Ask).await?,
+            self.target_lock(&target, LockScope::Draw).await?,
+            self.target_lock(&target, LockScope::Image).await?,
+        );
         self.resolve(&mut target, Mode::Inspect).await?;
-        let _locks = if target.active_session_id.is_empty() {
-            None
-        } else {
-            Some((
-                self.target_lock(&target, LockScope::Ask).await?,
-                self.target_lock(&target, LockScope::Draw).await?,
-                self.target_lock(&target, LockScope::Image).await?,
-            ))
-        };
         self.reset_session(&target, audit).await
     }
 

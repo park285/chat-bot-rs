@@ -96,9 +96,10 @@ impl Servers {
         })
     }
 
-    pub(super) fn listener_step(servers: &Arc<Self>) -> Step {
+    pub(super) fn listener_step(servers: &Arc<Self>, timeout: std::time::Duration) -> Step {
         let servers = Arc::clone(servers);
         Step::new("metrics server", move |deadline| {
+            let deadline = super::close::budget(deadline, timeout);
             let servers = Arc::clone(&servers);
             Box::pin(async move { Ok(servers.stop_listener(deadline).await?) })
         })

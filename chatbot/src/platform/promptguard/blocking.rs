@@ -75,9 +75,35 @@ impl BlockingGuard {
         .await
     }
 
-    async fn run_check<F>(&self, source: Source, work: F) -> Result<Evaluation, CheckError>
+    pub(crate) async fn blocked_fields(
+        &self,
+        fields: Vec<String>,
+        source: Source,
+        enforcement: Enforcement,
+    ) -> Result<Vec<bool>, CheckError> {
+        self.run_check(source, move |guard| {
+            fields
+                .iter()
+                .map(|text| {
+                    match guard.check(CheckRequest {
+                        text,
+                        source,
+                        enforcement,
+                    }) {
+                        Ok(_) => Ok(false),
+                        Err(CheckError::Blocked(_)) => Ok(true),
+                        Err(error) => Err(error),
+                    }
+                })
+                .collect()
+        })
+        .await
+    }
+
+    async fn run_check<T, F>(&self, source: Source, work: F) -> Result<T, CheckError>
     where
-        F: FnOnce(&Guard) -> Result<Evaluation, CheckError> + Send + 'static,
+        T: Send + 'static,
+        F: FnOnce(&Guard) -> Result<T, CheckError> + Send + 'static,
     {
         let Ok(Ok(permit)) =
             timeout(self.permit_wait, Arc::clone(&self.permits).acquire_owned()).await

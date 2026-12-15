@@ -2,8 +2,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use tokio::task::JoinHandle;
-
 use super::catalog::is_reserved;
 use super::ratelimit::{Admission, RateLimiter};
 use super::reply::{
@@ -11,6 +9,7 @@ use super::reply::{
 };
 use super::store::{SelectedImage, Settings, Store};
 use super::{Error, Observer, PACK_PACKCON};
+use crate::platform::background::Task;
 use crate::storage::statedb::StateDb;
 
 const NOT_READY: &str = "이모티콘 데이터가 아직 준비되지 않았습니다.";
@@ -160,7 +159,7 @@ impl Emoticons {
         let stop = Arc::new(AtomicBool::new(false));
         let emoticons = Arc::clone(self);
         let flag = Arc::clone(&stop);
-        let task = tokio::spawn(async move { emoticons.warm(&flag).await });
+        let task = Task::start(async move { emoticons.warm(&flag).await });
         Warmup { stop, task }
     }
 
@@ -192,7 +191,7 @@ impl Emoticons {
 
 pub struct Warmup {
     stop: Arc<AtomicBool>,
-    task: JoinHandle<()>,
+    task: Task,
 }
 
 impl Warmup {
@@ -200,8 +199,20 @@ impl Warmup {
         self.task.is_finished()
     }
 
-    pub async fn stop(self, deadline: tokio::time::Instant) -> bool {
+    pub async fn stop(&self, deadline: tokio::time::Instant) -> bool {
         self.stop.store(true, Ordering::Release);
-        tokio::time::timeout_at(deadline, self.task).await.is_ok()
+        let Ok(result) = self.task.join(deadline).await else {
+            return false;
+        };
+        if let Err(error) = result {
+            tracing::error!(%error, "emoticon_warmup_task_failed");
+        }
+        true
+    }
+}
+
+impl Drop for Warmup {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
     }
 }

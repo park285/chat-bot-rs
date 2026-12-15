@@ -120,6 +120,17 @@ pub(super) fn claim(tx: &Tx<'_>, batch: &ClaimBatch) -> Result<ClaimResult, Erro
         .collect::<Result<Vec<_>, _>>()?;
     require_metadata(tx, &claimed.iter().map(|row| row.id).collect::<Vec<_>>())?;
     let mut result = ClaimResult::default();
+    if claimed.len() < batch.limit {
+        result.next_available_at = tx
+            .query_row(
+                include_str!("queries/next_available.sql"),
+                params![SCOPE, now],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(Error::sql("read next scheduled inbox retry"))?
+            .map(from_unix_ms);
+    }
     for row in claimed {
         if let Ok(message) = decode_message(row.payload.as_bytes()) {
             result.items.push(row.into_item(message));
@@ -177,6 +188,7 @@ fn require_metadata(tx: &Tx<'_>, ids: &[i64]) -> Result<(), Error> {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct ClaimRef {
     pub(super) id: i64,
     pub(super) message_id: String,
@@ -214,14 +226,17 @@ pub(super) fn transition(tx: &Tx<'_>, claim: &ClaimRef, change: &Change) -> Resu
             COMPLETE_INBOX,
             params![SCOPE, id, token, "", message_id, now],
         ),
-        Step::ReleaseAt(at) => tx.execute(RELEASE_INBOX_AT, params![SCOPE, id, token, at, now]),
+        Step::ReleaseAt(at) => tx.execute(
+            RELEASE_INBOX_AT,
+            params![SCOPE, id, token, at, now, message_id],
+        ),
         Step::DeferUntil(at) => tx.execute(
             DEFER_INBOX_UNTIL,
             params![SCOPE, id, token, message_id, at, now],
         ),
         Step::ManualReview(reason) => tx.execute(
             MANUAL_REVIEW_INBOX,
-            params![SCOPE, id, token, reason, true, now],
+            params![SCOPE, id, token, reason, message_id, now],
         ),
     }
     .map_err(Error::sql("settle inbox claim"))?;

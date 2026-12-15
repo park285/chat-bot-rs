@@ -118,6 +118,9 @@ async fn send_prepared<T>(
 where
     T: ReplyTransport + Send + Sync,
 {
+    if meta.check_reply().await.is_err() {
+        return false;
+    }
     let attempt = ReplyAttempt::start();
     let result = replies.sender().send_image(command, None).await;
     let outcome = result
@@ -151,14 +154,18 @@ where
     replies
         .send_reply_with_policy(
             meta,
-            if outcome == Outcome::Unknown {
-                SEND_UNKNOWN
-            } else {
-                SEND_FAILED
-            },
+            failure_notice(outcome),
             policy("send_emoticon_send_error_failed"),
         )
         .await
+}
+
+fn failure_notice(outcome: Outcome) -> &'static str {
+    if outcome == Outcome::Unknown {
+        SEND_UNKNOWN
+    } else {
+        SEND_FAILED
+    }
 }
 
 async fn record_send(

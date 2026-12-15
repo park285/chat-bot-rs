@@ -330,3 +330,34 @@ async fn abandoned_stage_replays_to_a_single_reservation() {
     assert_eq!(fixture.daily_tokens().await, 5);
     fixture.state.close().await;
 }
+
+#[tokio::test]
+async fn delivery_and_clear_require_matching_ownership_and_token_evidence() {
+    for mismatch in [
+        "UPDATE ai_usage_ledger SET token_count = 38",
+        "UPDATE ai_usage_ledger SET user_id='other'",
+    ] {
+        let fixture = Fixture::open().await;
+        fixture
+            .stage(answer_reply("guarded", 37))
+            .await
+            .expect("stage");
+        fixture.exec(mismatch, vec![]).await;
+        assert!(matches!(
+            fixture.deliver("guarded").await,
+            Err(Error::ReservationMissing)
+        ));
+        assert_eq!(fixture.load("guarded").await.state, ReplyState::Staged);
+        fixture
+            .exec(
+                "UPDATE ai_usage_ledger SET token_count=37, user_id='user-1'",
+                vec![],
+            )
+            .await;
+        fixture.deliver("guarded").await.expect("consistent");
+        fixture.exec(mismatch, vec![]).await;
+        assert!(fixture.clear("guarded").await.is_err());
+        assert_eq!(fixture.load("guarded").await.state, ReplyState::Delivered);
+        fixture.state.close().await;
+    }
+}

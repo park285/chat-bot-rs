@@ -33,12 +33,13 @@ use request::{Built, Kind};
 use response::{StreamFailure, Streamed};
 use stream::{ApiError, Chunk, CountBody, ScanError, Scanner};
 
+pub use crate::config::ImageThinkingLevel;
 pub use auth::{Credentials, CredentialsError, TokenError, Tokens};
 pub use error::{
     ClientError, CompleteError, CompleteFailure, CountError, DurationError, Invalid, ProviderError,
     RequestFailure, VideoCountError,
 };
-pub use image::{ImageError, ImageRequest, ImageThinkingLevel};
+pub use image::{ImageError, ImageRequest};
 pub use request::{BuildError, ThinkingLevel};
 pub use stream::ChunkFailure;
 
@@ -337,24 +338,15 @@ impl Client {
             },
         );
         let read = self.stream(call, &probe, &mut progress).await;
-        let Progress {
-            mut meter,
-            streamed,
-        } = DropGuard::dismiss(progress);
-        let usage_reported = streamed.usage_reported;
-        let settled = response::settle(call.request, &call.built.videos, streamed, read);
-        let result = match &settled {
-            Ok(result) => result,
-            Err(error) => error.result.as_ref(),
-        };
-        meter.observe(|observation| {
-            observation.search_requests = result.web_search_calls;
-            observation.additional_cost_unknown = result.additional_cost_unknown;
-            observation.billing = result.billing.clone();
-        });
-        meter.set_usage(response::analytics_usage(&result.usage, usage_reported));
-        trace_attempt(self.provider(), result, usage_reported);
-        meter.finish(outcome(&settled));
+        let Progress { meter, streamed } = DropGuard::dismiss(progress);
+        let mut settled = response::settle(call.request, &call.built.videos, streamed, read);
+        if let Err(error) = &mut settled
+            && crate::ai::provider_status(error).is_some_and(crate::ai::StatusError::rejected)
+            && !probe.refused(error)
+        {
+            error.result.additional_cost_unknown = true;
+        }
+        record_attempt(self.provider(), meter, &settled);
         settled
     }
 
@@ -544,6 +536,7 @@ fn api_failure(mut error: crate::ai::StatusError, api: Option<&ApiError>) -> Pro
     let Some(api) = api else {
         return ProviderError::Status(Box::new(error));
     };
+    let http_rejected = error.status == 400;
     if let Some(code) = u16::try_from(api.code)
         .ok()
         .filter(|code| (100..=599).contains(code))
@@ -551,7 +544,8 @@ fn api_failure(mut error: crate::ai::StatusError, api: Option<&ApiError>) -> Pro
         error.status = code;
     }
     error.error_type = canonical_status(&api.status);
-    if api.code == 400
+    if http_rejected
+        && api.code == 400
         && api.status == "INVALID_ARGUMENT"
         && api.message.contains(AGENTIC_REJECTION)
     {
@@ -586,11 +580,28 @@ fn scan_failure(error: ScanError) -> ProviderError {
     }
 }
 
-fn trace_attempt(provider: Provider, result: &CompletionResult, usage_reported: bool) {
+fn record_attempt(
+    provider: Provider,
+    mut meter: Meter,
+    settled: &Result<CompletionResult, CompleteError>,
+) {
+    let result = match settled {
+        Ok(result) => result,
+        Err(error) => error.result.as_ref(),
+    };
+    meter.observe(|observation| {
+        observation.search_requests = result.web_search_calls;
+        observation.additional_cost_unknown = result.additional_cost_unknown;
+        observation.billing = result.billing.clone();
+    });
+    meter.set_usage(response::analytics_usage(
+        &result.usage,
+        result.usage_reported,
+    ));
     tracing::info!(
         provider = provider.as_str(),
         model = %result.model,
-        usage_reported,
+        usage_reported = result.usage_reported,
         prompt_tokens = result.usage.input,
         candidates_tokens = result.usage.output,
         thoughts_tokens = result.usage.reasoning_output,
@@ -600,6 +611,7 @@ fn trace_attempt(provider: Provider, result: &CompletionResult, usage_reported: 
         web_search_calls = result.web_search_calls,
         "llm_attempt_usage"
     );
+    meter.finish(outcome(settled));
 }
 
 impl Generator for Client {

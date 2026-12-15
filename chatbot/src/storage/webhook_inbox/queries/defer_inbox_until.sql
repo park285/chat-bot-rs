@@ -10,3 +10,4 @@ WHERE scope = ?1
   AND status = 'processing'
   AND claim_token = ?3
   AND message_id = ?4
+  AND lease_until > ?6

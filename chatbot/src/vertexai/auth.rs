@@ -197,7 +197,7 @@ impl Tokens {
         match outcome {
             Err(_) => {
                 tracing::warn!(elapsed_ms, transient = true, "vertex_token_fetch_timed_out");
-                Err(TokenError::Transient(TransportError::new(
+                Err(TokenError::Transient(TransportError::before_submission(
                     TOKEN_OPERATION,
                     true,
                 )))
@@ -206,7 +206,7 @@ impl Tokens {
                 let transient = error.is_transient();
                 tracing::warn!(elapsed_ms, transient, "vertex_token_fetch_failed");
                 if transient {
-                    Err(TokenError::Transient(TransportError::new(
+                    Err(TokenError::Transient(TransportError::before_submission(
                         TOKEN_OPERATION,
                         false,
                     )))

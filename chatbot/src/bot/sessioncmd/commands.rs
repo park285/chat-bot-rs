@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use sqlitedb::WriteOptions;
 
+use super::planning::Change;
 use super::transaction::{self, NewSession};
 use super::{COMMAND_LOCK_TIMEOUT, Controller, Error, MAX_COUNT_KEY, Runtime, owner, with_session};
 use crate::bot::types::{LockScope, MessageContext};
@@ -81,6 +82,15 @@ impl<R: Runtime> Controller<R> {
 
     async fn activate(&self, context: &MessageContext, metadata: &SessionMetadata) -> Activation {
         let session_id = &metadata.session_id;
+        if let Some(draw) = self
+            .pending
+            .get(owner(context), crate::session::planning::Work::Draw)
+            && !draw.scope.is_empty()
+            && draw.scope == context.thread_id.trim()
+            && draw.id != *session_id
+        {
+            return Activation::Failed;
+        }
         if let Err(error) = self
             .stores
             .replies
@@ -103,7 +113,7 @@ impl<R: Runtime> Controller<R> {
             thread_id: context.thread_id.clone(),
             session_id: session_id.clone(),
         };
-        match self.stores.catalog.load_session(&binding, None).await {
+        match self.change_session(binding, Change::Load).await {
             Ok(()) => Activation::Done,
             Err(error) => {
                 tracing::warn!(%session_id, error = &error as &(dyn std::error::Error + 'static), "session_load_set_active_failed");
@@ -130,7 +140,13 @@ impl<R: Runtime> Controller<R> {
     }
 
     async fn persist_pin(&self, context: &MessageContext, session_id: &str, seq: i64) {
-        if let Err(error) = self.stores.catalog.pin_session(session_id, None).await {
+        let binding = ThreadBinding {
+            room_id: context.room_id.clone(),
+            user_id: context.user_id.clone(),
+            thread_id: String::new(),
+            session_id: session_id.to_owned(),
+        };
+        if let Err(error) = self.change_session(binding, Change::Pin).await {
             tracing::warn!(%session_id, error = &error as &(dyn std::error::Error + 'static), "session_pin_failed");
             let failure_log = "send_session_pin_error_message_failed";
             return self.reply_key(context, UNAVAILABLE, failure_log).await;
@@ -250,7 +266,9 @@ impl<R: Runtime> Controller<R> {
             .stores
             .db
             .write(WriteOptions::default(), move |tx| {
-                transaction::create(tx, &catalog, &new).map(|created| (created, new))
+                let created = transaction::create(tx, &new, &[])?;
+                catalog.publish_new(tx, new.owner(), &new.session_id)?;
+                Ok((created, new))
             })
             .await
             .map_err(Error::from_write)?;

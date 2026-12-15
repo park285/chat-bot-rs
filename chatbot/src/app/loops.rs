@@ -19,6 +19,10 @@ use crate::storage::webhook_inbox::prune_nonce;
 
 pub(super) const EXPIRY_INTERVAL: Duration = Duration::from_mins(1);
 const EXPIRY_BATCH: usize = 512;
+const SESSION_PRUNE: sessioncmd::PruneLimits = sessioncmd::PruneLimits {
+    total: EXPIRY_BATCH,
+    per_write: std::num::NonZeroUsize::new(16).expect("positive session write batch"),
+};
 const EXPIRY_DOMAIN_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Error)]
@@ -27,16 +31,31 @@ pub(super) struct PruneError(pub Box<dyn std::error::Error + Send + Sync>);
 
 pub(super) type Prune = Arc<dyn Fn(&Tx<'_>, usize) -> Result<usize, PruneError> + Send + Sync>;
 
-pub(super) struct Domain {
-    pub name: &'static str,
-    pub prune: Prune,
+pub(super) enum Domain {
+    Write {
+        name: &'static str,
+        prune: Prune,
+    },
+    Sessions {
+        policy: sessioncmd::PrunePolicy,
+        locker: Option<InMemoryLocker>,
+    },
+}
+
+impl Domain {
+    pub(super) const fn name(&self) -> &'static str {
+        match self {
+            Self::Write { name, .. } => name,
+            Self::Sessions { .. } => "session",
+        }
+    }
 }
 
 fn domain<E: std::error::Error + Send + Sync + 'static>(
     name: &'static str,
     prune: impl Fn(&Tx<'_>, usize) -> Result<usize, E> + Send + Sync + 'static,
 ) -> Domain {
-    Domain {
+    Domain::Write {
         name,
         prune: Arc::new(move |tx: &Tx<'_>, limit: usize| {
             prune(tx, limit).map_err(|error| PruneError(Box::new(error)))
@@ -57,13 +76,10 @@ pub(super) fn expiry_domains(
         domain("nonce", prune_nonce),
         domain("catalog", session::prune_expired),
         domain("context", memoryv2::prune_expired),
-        domain("session", move |tx: &Tx<'_>, limit: usize| {
-            sessioncmd::prune_sessions(tx, policy, limit, |room_id, user_id| {
-                session_locker
-                    .as_ref()
-                    .is_some_and(|locker| owner_has_active_lock(locker, room_id, user_id))
-            })
-        }),
+        Domain::Sessions {
+            policy,
+            locker: session_locker,
+        },
         domain("draw", draw::prune_expired),
         domain("observed", observed::prune_expired),
         domain("abuse", abuse::prune_expired),
@@ -112,7 +128,7 @@ async fn prune_domains(db: &StateDb, domains: &[Domain], cancel: &CancellationTo
         };
         if let Err(error) = pruned {
             tracing::warn!(
-                domain = domain.name,
+                domain = domain.name(),
                 error = &error as &(dyn std::error::Error + 'static),
                 "state_expiry_failed"
             );
@@ -120,14 +136,58 @@ async fn prune_domains(db: &StateDb, domains: &[Domain], cancel: &CancellationTo
     }
 }
 
-async fn prune_domain(db: &StateDb, domain: &Domain) -> Result<usize, WriteError<PruneError>> {
+pub(super) async fn prune_domain(
+    db: &StateDb,
+    domain: &Domain,
+) -> Result<usize, WriteError<PruneError>> {
     let deadline = Instant::now() + EXPIRY_DOMAIN_TIMEOUT;
-    let prune = Arc::clone(&domain.prune);
     let options = WriteOptions {
         deadline: Some(deadline),
         ..WriteOptions::default()
     };
-    db.write(options, move |tx| prune(tx, EXPIRY_BATCH)).await
+    match domain {
+        Domain::Write { prune, .. } => {
+            let prune = Arc::clone(prune);
+            db.write(options, move |tx| prune(tx, EXPIRY_BATCH)).await
+        }
+        Domain::Sessions { policy, locker } => {
+            prune_session_batches(db, *policy, locker.clone(), deadline).await
+        }
+    }
+}
+
+async fn prune_session_batches(
+    db: &StateDb,
+    policy: sessioncmd::PrunePolicy,
+    locker: Option<InMemoryLocker>,
+    deadline: Instant,
+) -> Result<usize, WriteError<PruneError>> {
+    let skip = move |room: &str, user: &str| {
+        locker
+            .as_ref()
+            .is_some_and(|value| owner_has_active_lock(value, room, user))
+    };
+    let screen = skip.clone();
+    let read = db.read(move |conn| policy.plan(conn, SESSION_PRUNE, screen));
+    let batches = tokio::time::timeout_at(deadline, read)
+        .await
+        .map_err(|_| WriteError::Expired)?
+        .map_err(|error| WriteError::Aborted(PruneError(Box::new(error))))?;
+    let mut pruned = 0;
+    for plan in batches {
+        let skip = skip.clone();
+        let options = WriteOptions {
+            deadline: Some(deadline),
+            ..WriteOptions::default()
+        };
+        pruned += db
+            .write(options, move |tx| {
+                sessioncmd::prune_sessions(tx, plan, SESSION_PRUNE.per_write.get(), skip)
+                    .map_err(|error| PruneError(Box::new(error)))
+            })
+            .await?;
+    }
+    Ok(pruned)
 }
 
 pub(super) struct Pruning {

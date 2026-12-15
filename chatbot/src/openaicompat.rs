@@ -18,6 +18,7 @@ use std::future::Future;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use hyper::body::Bytes;
 use reqwest::header::HeaderValue;
 use tokio::time::Instant;
 use zeroize::Zeroizing;
@@ -159,7 +160,7 @@ impl Client {
         label: Option<&str>,
         request: &CompletionRequest,
         deadline: Instant,
-    ) -> (Result<CompletionResult, Error>, Receipt) {
+    ) -> (Result<CompletionResult, Error>, Option<Receipt>) {
         let spent = Mutex::default();
         let result = match self.completion_call(label, request, deadline) {
             Ok((exchange, call)) => {
@@ -236,7 +237,7 @@ impl Client {
             exempt_bad_request: request.input_fidelity.is_some(),
         };
         let call = Call {
-            policy: self.policy.without_hedge(),
+            policy: self.policy.single(),
             deadline,
             operation: "image_generation",
             route: Route::Image,
@@ -257,7 +258,7 @@ impl Client {
         let multipart = edit::multipart(request, edit::validate(request)?)?;
         let exchange = Exchange {
             route: Route::Edit,
-            body: multipart.body,
+            body: multipart.body.into(),
             content_type: &multipart.content_type,
             model: request.model.as_deref().unwrap_or_default(),
             operation: "image_edit",
@@ -267,7 +268,7 @@ impl Client {
         };
         let policy = Policy {
             header_timeout: deadline.saturating_duration_since(Instant::now()),
-            ..self.policy.without_hedge()
+            ..self.policy.single()
         };
         let call = Call {
             policy,
@@ -353,8 +354,10 @@ fn bearer(api_key: &str) -> Result<HeaderValue, SettingsError> {
     Ok(value)
 }
 
-fn encode(body: &serde_json::Value) -> Result<Vec<u8>, Error> {
-    serde_json::to_vec(body).map_err(|_| Error::InvalidRequest(InvalidRequest::Body))
+fn encode(body: &serde_json::Value) -> Result<Bytes, Error> {
+    serde_json::to_vec(body)
+        .map(Bytes::from)
+        .map_err(|_| Error::InvalidRequest(InvalidRequest::Body))
 }
 
 impl Generator for Client {
@@ -366,7 +369,10 @@ impl Generator for Client {
     ) -> Generation<'a> {
         Box::pin(async move {
             let (result, spent) = self.complete_metered(operation, request, deadline).await;
-            result.map_err(|error| GenerationError::new(spent.completion(), error))
+            result.map_err(|error| {
+                let partial = spent.as_ref().map_or_default(Receipt::completion);
+                GenerationError::new(partial, error)
+            })
         })
     }
 

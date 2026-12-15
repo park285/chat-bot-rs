@@ -1,17 +1,17 @@
 use tokio_util::task::TaskTracker;
 
 use crate::bot::answer::{self, Outgoing, Staging};
-use crate::bot::irisreply::{DeliveryOutcome, ReplyTransport};
+use crate::bot::irisreply::{Delivery, ReplyTransport, Unconfirmed};
 use crate::bot::question::{self, Draft};
 use crate::bot::service::mention::prepare_mentioned_answer;
-use crate::bot::service::scope::Attribution;
-use crate::bot::service::staged::{self, Confirmed, Unconfirmed};
+use crate::bot::service::scope::{Attribution, ReplyAttempt};
+use crate::bot::service::staged;
 use crate::bot::types::MessageContext;
 use crate::bot::usage::{self, Content, ReplyState, StoredReply};
 use crate::inbox::Outcome;
 use crate::platform::digest::log_ref;
 use crate::platform::observability::labels::ThreadBindingCode;
-use crate::platform::promptguard::CheckError;
+use crate::storage::webhook_inbox::CommandEffect;
 
 use super::super::core::Handle;
 use super::super::mention::canonical_nickname;
@@ -34,15 +34,6 @@ impl QuestionSettlement {
             Self::Blocked => questions.block(context).await,
         };
         settled.is_ok()
-    }
-}
-
-const fn delivery_outcome(delivery: staged::Delivery) -> Option<DeliveryOutcome> {
-    match delivery {
-        Ok(Confirmed::Fresh) => Some(DeliveryOutcome::Fresh),
-        Ok(Confirmed::Duplicate) => Some(DeliveryOutcome::Duplicate),
-        Err(Unconfirmed::Conflict) => Some(DeliveryOutcome::Conflict),
-        Err(Unconfirmed::Unknown) => None,
     }
 }
 
@@ -115,6 +106,24 @@ const fn sent_outcome(sent: bool) -> Outcome {
 }
 
 impl<P: Ports> Handle<P> {
+    async fn artifact_mention(&self, context: &MessageContext, outgoing: &Outgoing<'_>) -> bool {
+        if !outgoing.mention
+            || outgoing
+                .reply
+                .reply
+                .content
+                .answer()
+                .is_none_or(|answer| answer.artifact.is_none())
+        {
+            return false;
+        }
+        matches!(
+            self.send_sender_mention(context, "send_answer_mention_failed")
+                .await,
+            Some(Outcome::Success | Outcome::Unknown)
+        )
+    }
+
     pub async fn settle_question(
         &self,
         context: &MessageContext,
@@ -149,6 +158,28 @@ impl<T: ReplyTransport> Replies<T> {
 
 impl<P: Ports> answer::Runtime for Handle<P> {
     type OutboxError = question::Error;
+
+    async fn begin_generation(
+        &self,
+        context: &MessageContext,
+        deadline: tokio::time::Instant,
+    ) -> bool {
+        let started = context
+            .begin_effect(CommandEffect::Generation, Some(deadline))
+            .await;
+        if started {
+            Attribution::side_effect_started();
+        } else {
+            Attribution::report(Outcome::Failed);
+        }
+        started
+    }
+
+    async fn begin_delivery(&self, context: &MessageContext) -> bool {
+        context
+            .begin_effect(CommandEffect::Answer, Some(self.questions.write_deadline()))
+            .await
+    }
 
     async fn load_reply(
         &self,
@@ -195,20 +226,22 @@ impl<P: Ports> answer::Runtime for Handle<P> {
             .await
     }
 
-    async fn send_answer(
-        &self,
-        context: &MessageContext,
-        outgoing: Outgoing<'_>,
-    ) -> Option<DeliveryOutcome> {
+    async fn send_answer(&self, context: &MessageContext, outgoing: Outgoing<'_>) -> Delivery {
         let options = staged::Outgoing {
             mention: outgoing.mention,
             latency: outgoing.latency,
         };
-        let delivery = self
+        let attempt = ReplyAttempt::start();
+        let partial = self.artifact_mention(context, &outgoing).await;
+        let result = self
             .replies
             .deliver_staged(context, &outgoing.reply.reply, options)
             .await;
-        delivery_outcome(delivery)
+        attempt.disarm();
+        match result {
+            Err(Unconfirmed::NotSent) if partial => Err(Unconfirmed::Unknown),
+            other => other,
+        }
     }
 
     async fn outbox_failure(&self, context: &MessageContext, error: &question::Error) {
@@ -219,26 +252,27 @@ impl<P: Ports> answer::Runtime for Handle<P> {
         Attribution::report(Outcome::Failed);
     }
 
-    async fn report_delivery_conflict(&self, context: &MessageContext) {
-        let blocked = self
-            .settle_question(context, QuestionSettlement::Blocked)
-            .await;
-        Attribution::report(sent_outcome(blocked));
+    async fn report_unconfirmed(&self, context: &MessageContext, failure: Unconfirmed) {
+        let outcome = match failure {
+            Unconfirmed::NotSent => context.not_sent(CommandEffect::Answer).await,
+            Unconfirmed::Permanent => Outcome::Permanent,
+            Unconfirmed::Unknown => Outcome::Unknown,
+            Unconfirmed::Conflict => {
+                let blocked = self
+                    .settle_question(context, QuestionSettlement::Blocked)
+                    .await;
+                if blocked {
+                    Outcome::Permanent
+                } else {
+                    Outcome::Unknown
+                }
+            }
+        };
+        Attribution::report(outcome);
     }
 
     async fn mention_answer(&self, context: &MessageContext, answer: String) -> String {
         let nickname = canonical_nickname(&self.lookup, context).await;
         prepare_mentioned_answer(context, &nickname, &answer)
-    }
-
-    async fn send_mention(&self, context: &MessageContext) {
-        self.send_sender_mention(context, "send_answer_mention_failed")
-            .await;
-    }
-
-    async fn guard_failure(&self, context: &MessageContext, error: &CheckError) {
-        self.escalation
-            .handle_guard_failure(&self.replies, context, error)
-            .await;
     }
 }

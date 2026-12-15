@@ -1,32 +1,22 @@
-mod error;
-mod keys;
-pub mod migration;
-mod record;
 mod store;
 
 use std::time::{Duration, SystemTime};
 
-pub use error::StateError;
-pub use keys::{has_reusable_scope, scope_keys};
+use crate::storage::draw_context::{Scope, record::RecordMeta};
+pub use crate::storage::draw_context::{StateError, check_image_size, scope_keys, truncate_prompt};
 pub use store::{StateStore, prune_expired};
 
 #[cfg(test)]
 mod tests;
 
-use crate::bot::media::MAX_IMAGE_BYTES;
-use crate::bot::types::ImageDownloadResult;
+use crate::bot::types::{ImageDownloadResult, MessageContext};
 
 pub const STATE_TTL: Duration = Duration::from_hours(24);
-const MAX_METADATA_BYTES: usize = 64 << 10;
 const MAX_STORE_KEYS: usize = 2;
 const MAX_USER_RECORDS: usize = 8;
 const MAX_USER_ENCODED_BYTES: usize = 112 << 20;
 const MAX_RECORDS: usize = 2000;
 const MAX_TOTAL_ENCODED_BYTES: usize = 256 << 20;
-const MAX_COORDINATION_FIELD_BYTES: usize = 1024;
-const MAX_MIME_TYPE_BYTES: usize = 128;
-const MAX_FUTURE_SKEW: Duration = Duration::from_mins(2);
-const MAX_PROMPT_CHARS: usize = 4000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImageState {
@@ -36,36 +26,36 @@ pub struct ImageState {
     pub stored_at: SystemTime,
 }
 
-pub fn truncate_prompt(prompt: &str) -> String {
-    match prompt.char_indices().nth(MAX_PROMPT_CHARS) {
-        Some((end, _)) => prompt[..end].trim().to_owned(),
-        None => prompt.trim().to_owned(),
+pub fn has_reusable_scope(meta: &MessageContext) -> bool {
+    !meta.observed_thread_id.trim().is_empty()
+        || !meta.thread_id.trim().is_empty()
+        || (meta.is_open_chat() && !meta.chat_log_id.trim().is_empty())
+}
+
+impl From<&MessageContext> for RecordMeta {
+    fn from(meta: &MessageContext) -> Self {
+        Self {
+            room_id: meta.room_id.clone(),
+            thread_id: meta.thread_id.clone(),
+            thread_scope: meta.thread_scope,
+            observed_thread_id: meta.observed_thread_id.clone(),
+            chat_log_id: meta.chat_log_id.clone(),
+            room_type: meta.room_type.clone(),
+            room_link_id: meta.room_link_id.clone().unwrap_or_default(),
+            user_id: meta.user_id.clone(),
+        }
     }
 }
 
-pub const fn check_image_size(bytes: usize) -> Result<(), StateError> {
-    limit("image bytes", bytes, MAX_IMAGE_BYTES)
-}
-
-const fn limit(kind: &'static str, actual: usize, max: usize) -> Result<(), StateError> {
-    if actual > max {
-        return Err(StateError::Limit {
-            kind,
-            actual,
-            limit: max,
-        });
+impl<'a> From<&'a MessageContext> for Scope<'a> {
+    fn from(meta: &'a MessageContext) -> Self {
+        Self {
+            room_id: &meta.room_id,
+            user_id: &meta.user_id,
+            observed_thread_id: &meta.observed_thread_id,
+            thread_id: &meta.thread_id,
+            chat_log_id: &meta.chat_log_id,
+            open: meta.is_open_chat(),
+        }
     }
-    Ok(())
-}
-
-fn check_image(image: &ImageDownloadResult) -> Result<(), StateError> {
-    if image.data.is_empty() {
-        return Err(StateError::Invalid("image data is empty"));
-    }
-    check_image_size(image.data.len())?;
-    limit(
-        "MIME type bytes",
-        image.mime_type.trim().len(),
-        MAX_MIME_TYPE_BYTES,
-    )
 }

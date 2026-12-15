@@ -91,6 +91,9 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
     ) {
         let question = inquiry.question;
         let context = question.context;
+        if matches!(failure,GenerationFailure::Provider(error) if error.rejected()) {
+            context.record_generation_rejection().await;
+        }
         let reason = failure.reason();
         self.parts.metrics.count(Event::BotGenerationFailure);
         self.parts.metrics.observe_llm_generation_failure(reason);

@@ -342,6 +342,7 @@ fn turn_messages_skip_blank_content_and_label_the_summary() {
         persona: None,
     };
     let session = Session {
+        revision: crate::session::SessionRevision::default(),
         summary: "  요약  ".into(),
         turns: vec![
             turn(Role::User, "질문"),
@@ -367,6 +368,7 @@ fn turn_messages_skip_blank_content_and_label_the_summary() {
     ));
     assert_eq!(messages, [summary, turns[0].clone(), turns[1].clone()]);
     let empty = Session {
+        revision: crate::session::SessionRevision::default(),
         summary: " ".into(),
         turns: Vec::new(),
     };
@@ -398,6 +400,14 @@ async fn plan(fixture: &Fixture, sql: &str, args: Vec<Value>) -> Vec<String> {
 }
 
 fn assert_prune_plan(label: &str, details: &[String]) {
+    if label == "stale_unindexed" {
+        assert!(
+            details
+                .iter()
+                .any(|detail| detail.contains("session_metadata_age")),
+            "{details:?}"
+        );
+    }
     assert!(
         details
             .iter()
@@ -407,7 +417,7 @@ fn assert_prune_plan(label: &str, details: &[String]) {
     assert!(
         details
             .iter()
-            .any(|detail| detail.contains("draw_operations_expired")),
+            .any(|detail| detail.contains("draw_operations_active_session")),
         "{label}: {details:?}"
     );
     assert!(
@@ -418,7 +428,8 @@ fn assert_prune_plan(label: &str, details: &[String]) {
     );
     assert!(
         !details.iter().any(|detail| {
-            detail.contains("SCAN draw_operations") && !detail.contains("draw_operations_expired")
+            detail.contains("SCAN draw_operations")
+                && !detail.contains("draw_operations_active_session")
         }),
         "{label}: {details:?}"
     );
@@ -427,35 +438,44 @@ fn assert_prune_plan(label: &str, details: &[String]) {
 #[tokio::test]
 async fn prune_queries_search_the_outbox_active_session_index() {
     let fixture = Fixture::open().await;
+    let evictions = plan(
+        &fixture,
+        super::super::queries::LIST_EVICTABLE_OWNER_SESSIONS,
+        vec![
+            text(ROOM),
+            text(USER),
+            Value::Integer(1_000),
+            Value::Integer(5),
+        ],
+    )
+    .await;
+    assert_prune_plan("evictable", &evictions);
     let queries = [
-        (
-            "evictable",
-            super::super::queries::LIST_EVICTABLE_OWNER_SESSIONS,
-            vec![
-                text(ROOM),
-                text(USER),
-                Value::Integer(1_000),
-                Value::Integer(5),
-            ],
-        ),
         (
             "overflow",
             super::super::queries::LIST_OVERFLOW_SESSIONS,
-            vec![Value::Integer(20), Value::Integer(1_000), Value::Integer(5)],
+            20,
         ),
         (
             "stale_unindexed",
             super::super::queries::LIST_STALE_UNINDEXED_SESSIONS,
-            vec![
-                Value::Integer(500),
-                Value::Integer(1_000),
-                Value::Integer(5),
-            ],
+            500,
         ),
     ];
-    for (label, sql, args) in queries {
-        let details = plan(&fixture, sql, args).await;
-        assert_prune_plan(label, &details);
+    for (label, sql, boundary) in queries {
+        for proposed in [
+            Value::Null,
+            text(r#"[["r","u","01234567890123456789012345"]]"#),
+        ] {
+            let args = vec![
+                Value::Integer(boundary),
+                Value::Integer(1_000),
+                proposed,
+                Value::Integer(640),
+            ];
+            let details = plan(&fixture, sql, args).await;
+            assert_prune_plan(label, &details);
+        }
     }
     fixture.close().await;
 }

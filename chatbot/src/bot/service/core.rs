@@ -1,4 +1,4 @@
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::time::Instant;
@@ -7,7 +7,7 @@ use tokio_util::task::TaskTracker;
 use crate::admin::Probes;
 use crate::admin::audit::AuditLog;
 use crate::bot::abuse::StateTracker;
-use crate::bot::answer::{self, SessionMemory};
+use crate::bot::answer;
 use crate::bot::media::{Assembler, ImageDownloader};
 use crate::bot::profile::{IrisLookup, NicknameProjection};
 use crate::bot::question;
@@ -22,7 +22,6 @@ use crate::platform::promptguard::BlockingGuard;
 use crate::session;
 
 use super::access::AccessLists;
-use super::assembly::Draws;
 use super::commands::preferences::Preferences;
 use super::escalation::Escalation;
 use super::lane::{CloseError, Lane};
@@ -70,11 +69,9 @@ pub struct Shared<P: Ports> {
     pub settlements: TaskTracker,
     pub lookup: IrisLookup<P::Iris>,
     pub assembler: Arc<Assembler<P::Iris>>,
-    pub answer: OnceLock<Weak<AnswerController<P>>>,
-    pub draw: OnceLock<Weak<Draws<P>>>,
 }
 
-pub type AnswerController<P> = answer::Controller<Handle<P>, SessionMemory>;
+pub type AnswerController<P> = answer::Controller<Handle<P>>;
 
 pub struct Handle<P: Ports>(Arc<Shared<P>>);
 
@@ -185,8 +182,6 @@ impl<P: Ports> Handle<P> {
             settlements: TaskTracker::new(),
             lookup,
             assembler,
-            answer: OnceLock::new(),
-            draw: OnceLock::new(),
             replies,
         })))
     }
@@ -203,26 +198,6 @@ impl<P: Ports> Handle<P> {
             });
         }
         failures
-    }
-
-    pub fn attach_answer(&self, controller: &Arc<AnswerController<P>>) {
-        if self.answer.set(Arc::downgrade(controller)).is_err() {
-            tracing::error!("answer_controller_already_attached");
-        }
-    }
-
-    pub fn answer_controller(&self) -> Option<Arc<AnswerController<P>>> {
-        self.answer.get().and_then(Weak::upgrade)
-    }
-
-    pub fn attach_draw(&self, controller: &Arc<Draws<P>>) {
-        if self.draw.set(Arc::downgrade(controller)).is_err() {
-            tracing::error!("draw_controller_already_attached");
-        }
-    }
-
-    pub fn draw_controller(&self) -> Option<Arc<Draws<P>>> {
-        self.draw.get().and_then(Weak::upgrade)
     }
 }
 

@@ -14,7 +14,9 @@ use tokio::time::Instant;
 use crate::bot::answer::{Ask, ImagePreparation};
 use crate::bot::draw;
 use crate::bot::image::observed::StateStore;
-use crate::bot::image::{Controller, Incoming, Origin, Parts, Runtime, Settings, UrlDownload};
+use crate::bot::image::{
+    Commands, Controller, Incoming, Origin, Parts, Runtime, Settings, UrlDownload,
+};
 use crate::bot::media::{
     Assembler, ChunkFetcher, DownloadError, DownloadLimit, FetchError, ImageSource, MediaRef,
     MediaRefParts,
@@ -105,7 +107,7 @@ pub struct Fake {
     pub settled: Mutex<Vec<JobOutcome>>,
 }
 
-impl PolicyReplier for Fake {
+impl PolicyReplier for Arc<Fake> {
     fn send_reply_with_policy(
         &self,
         _context: &MessageContext,
@@ -118,7 +120,7 @@ impl PolicyReplier for Fake {
     }
 }
 
-impl JobRuntime for Fake {
+impl JobRuntime for Arc<Fake> {
     fn acquire_paid_work(
         &self,
         _meta: &MessageContext,
@@ -141,7 +143,7 @@ impl JobRuntime for Fake {
     }
 }
 
-impl Locker for Fake {
+impl Locker for Arc<Fake> {
     type Guard = Held;
 
     fn acquire_lock(
@@ -181,7 +183,9 @@ impl Fake {
     }
 }
 
-impl Runtime for Fake {
+impl Runtime for Arc<Fake> {
+    type Commands = Fake;
+
     fn resolve_session(
         &self,
         context: &MessageContext,
@@ -195,27 +199,6 @@ impl Runtime for Fake {
         ready(resolved)
     }
 
-    fn guard_failure(
-        &self,
-        _context: &MessageContext,
-        _error: &CheckError,
-    ) -> impl Future<Output = ()> + Send {
-        self.guard_failures.fetch_add(1, Ordering::SeqCst);
-        locked(&self.replies).push(SAFETY_BLOCKED.to_owned());
-        ready(())
-    }
-
-    fn notify_queue_full(
-        &self,
-        _context: &MessageContext,
-        message_key: &'static str,
-        failure_log: &'static str,
-    ) -> impl Future<Output = ()> + Send {
-        locked(&self.replies).push(message_key.to_owned());
-        locked(&self.failure_logs).push(failure_log);
-        ready(())
-    }
-
     async fn download_image(&self, url: &str, limit: DownloadLimit) -> UrlDownload {
         let served = self.served(url, limit);
         if self.stall_downloads.load(Ordering::SeqCst) {
@@ -224,6 +207,18 @@ impl Runtime for Fake {
         served
     }
 
+    fn settle_command(
+        &self,
+        _context: &MessageContext,
+        _kind: &'static str,
+        outcome: JobOutcome,
+    ) -> impl Future<Output = Outcome> + Send {
+        locked(&self.settled).push(outcome);
+        ready(Outcome::from(outcome))
+    }
+}
+
+impl Commands for Fake {
     async fn ask_image<P>(&self, ask: Ask<'_>, prepare: P)
     where
         P: Future<Output = ImagePreparation> + Send,
@@ -258,16 +253,6 @@ impl Runtime for Fake {
             Previous::Broken => Err(draw::StateError::Invalid("draw state")),
             Previous::Stalled => pending().await,
         }
-    }
-
-    fn settle_command(
-        &self,
-        _context: &MessageContext,
-        _kind: &'static str,
-        outcome: JobOutcome,
-    ) -> impl Future<Output = Outcome> + Send {
-        locked(&self.settled).push(outcome);
-        ready(Outcome::from(outcome))
     }
 }
 
@@ -436,9 +421,11 @@ pub fn counter(metrics: &Metrics, name: &str) -> u64 {
         .sum()
 }
 
+type ImageController = Controller<Arc<Fake>, Gallery>;
+
 pub struct Harness {
     pub state: TempState,
-    pub controller: Arc<Controller<Fake, Gallery>>,
+    pub controller: Arc<ImageController>,
     pub metrics: Arc<Metrics>,
     pub assembler: Arc<Assembler<Gallery>>,
 }
@@ -463,7 +450,9 @@ impl Harness {
             messages: Arc::new(Catalog::default()),
             metrics: Arc::clone(&metrics),
         };
-        let controller = Controller::new(parts, settings, fake).expect("controller");
+        let fake = Arc::new(fake);
+        let controller =
+            Controller::new(parts, settings, Arc::clone(&fake), fake).expect("controller");
         Self {
             state,
             controller: Arc::new(controller),
@@ -529,5 +518,30 @@ impl Harness {
     pub async fn close(self) {
         drop(self.controller);
         self.state.close().await;
+    }
+}
+
+impl crate::bot::types::GuardReporter for Arc<Fake> {
+    fn guard_failure(
+        &self,
+        _context: &MessageContext,
+        _error: &CheckError,
+    ) -> impl Future<Output = ()> + Send {
+        self.guard_failures.fetch_add(1, Ordering::SeqCst);
+        locked(&self.replies).push(SAFETY_BLOCKED.to_owned());
+        ready(())
+    }
+}
+
+impl crate::bot::types::QueueNotifier for Arc<Fake> {
+    fn notify_queue_full(
+        &self,
+        _context: &MessageContext,
+        message_key: &'static str,
+        failure_log: &'static str,
+    ) -> impl Future<Output = ()> + Send {
+        locked(&self.replies).push(message_key.to_owned());
+        locked(&self.failure_logs).push(failure_log);
+        ready(())
     }
 }

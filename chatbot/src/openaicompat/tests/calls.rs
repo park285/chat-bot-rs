@@ -77,7 +77,7 @@ async fn hedge_loser_does_not_count_against_breaker() {
         policy(2, Some(Duration::from_millis(80))),
         Some(breaker()),
         vec![
-            Reply::Stall(stream_headers()),
+            Reply::Stall(Vec::new()),
             Reply::Full(answer()),
             Reply::Full(answer()),
         ],
@@ -665,4 +665,99 @@ async fn generation_failure_before_any_attempt_runs_carries_no_earlier_receipt()
         .expect_err("breaker open");
     assert!(Chain(&error).to_string().contains("breaker"), "{error}");
     assert_eq!(*error.result, CompletionResult::default());
+}
+
+fn interrupted(event: &str, data: &str) -> Reply {
+    let body = events(&[(event, data)]);
+    Reply::Full(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 4096\r\nConnection: close\r\n\r\n{body}").into_bytes())
+}
+
+#[tokio::test]
+async fn partial_response_never_starts_a_second_generation() {
+    let fixture = Fixture::new(
+        policy(3, None),
+        vec![
+            interrupted(
+                "response.output_text.delta",
+                r#"{"type":"response.output_text.delta","delta":"partial"}"#,
+            ),
+            Reply::Full(answer()),
+        ],
+    )
+    .await;
+    let result = fixture.client.complete(&request(), deadline()).await;
+    assert!(matches!(result, Err(Error::Transport(_))));
+    assert_eq!(fixture.server.seen(), 1);
+}
+
+#[tokio::test]
+async fn images_have_a_single_post_even_on_status_or_body_failure() {
+    let image = ImageGenerationRequest {
+        prompt: "cat".to_owned(),
+        ..ImageGenerationRequest::default()
+    };
+    for edit in [true, false] {
+        let first = if edit {
+            interrupted(
+                "image_edit.partial_image",
+                r#"{"type":"image_edit.partial_image","partial_image_index":0,"b64_json":"aGVsbG8="}"#,
+            )
+        } else {
+            interrupted(
+                "response.output_item.done",
+                r#"{"type":"response.output_item.done","item":{"type":"image_generation_call","status":"completed","result":"aGVsbG8="}}"#,
+            )
+        };
+        for reply in [first, Reply::Full(json(503, "{}"))] {
+            assert_single_image_post(&image, edit, reply).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn partial_token_fields_do_not_produce_complete_costs() {
+    for (fields, reported) in [
+        (r#"{"total_tokens":15}"#, false),
+        (r#"{"output_tokens":5}"#, false),
+        (r#"{"input_tokens":0,"output_tokens":0}"#, true),
+    ] {
+        let completed = format!(
+            r#"{{"type":"response.completed","response":{{"model":"gpt-5.6-terra","status":"completed","usage":{fields},"output":[{{"type":"message","status":"completed","content":[{{"type":"output_text","text":"fine"}}]}}]}}}}"#
+        );
+        let fixture = Fixture::new(
+            policy(1, None),
+            vec![Reply::Full(stream(&events(&[(
+                "response.completed",
+                &completed,
+            )])))],
+        )
+        .await;
+        let result = fixture
+            .client
+            .complete(&request(), deadline())
+            .await
+            .expect("completion");
+        let mut observation = fixture.observed.taken().pop().expect("recorded");
+        observation.started_at = std::time::UNIX_EPOCH + Duration::from_hours(499_236);
+        assert_eq!(result.usage_reported, reported);
+        assert_eq!(observation.usage.reported, reported);
+        assert_eq!(observation.estimate().complete, reported);
+    }
+}
+
+async fn assert_single_image_post(image: &ImageGenerationRequest, edit: bool, reply: Reply) {
+    let fixture = Fixture::new(policy(3, None), vec![reply, Reply::Full(answer())]).await;
+    let result = if edit {
+        fixture
+            .client
+            .generate_image_edit(&edit_request(), deadline())
+            .await
+    } else {
+        fixture.client.generate_image(image, deadline()).await
+    };
+    assert!(
+        matches!(result, Err(Error::Transport(_) | Error::Status(_))),
+        "{result:?}"
+    );
+    assert_eq!(fixture.server.seen(), 1);
 }

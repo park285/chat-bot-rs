@@ -220,13 +220,14 @@ impl Handler for EditStream<'_> {
             {
                 return Err(Error::Malformed(Malformed::Image));
             }
+            self.receipt.usage_reported = matches!(usage.input_tokens, Checked::Valid(_))
+                && matches!(usage.output_tokens, Checked::Valid(_));
             self.receipt.usage = TokenUsage {
                 input: usage.input_tokens.into_option().unwrap_or_default(),
                 output: usage.output_tokens.into_option().unwrap_or_default(),
                 total: usage.total_tokens.into_option().unwrap_or_default(),
                 ..TokenUsage::default()
             };
-            self.receipt.usage_reported = true;
             self.receipt.billing = image_billing(usage.input_tokens_details.as_ref());
             self.receipt.additional_cost_unknown = self.receipt.billing.image.is_none();
         }

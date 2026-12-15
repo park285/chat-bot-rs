@@ -159,3 +159,15 @@ async fn busy_session_is_kept_for_a_later_retry() {
     assert!(fixture.locks().contains(&(LockScope::Ask, session)));
     fixture.state.close().await;
 }
+
+#[tokio::test]
+async fn delete_waits_for_draw_ownership_to_end() {
+    let fixture = Fixture::open(LIMITS).await;
+    let session = fixture.seed(1, "", "").await;
+    fixture.refuse(LockScope::Draw);
+    fixture.controller.delete(&context(""), "1").await;
+    assert_eq!(fixture.replies(), ["delete_retry_required"]);
+    assert_eq!(fixture.metadata_rows().await, 1);
+    assert!(fixture.locks().contains(&(LockScope::Draw, session)));
+    fixture.state.close().await;
+}

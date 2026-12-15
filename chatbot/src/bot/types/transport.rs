@@ -1,14 +1,6 @@
 use std::time::SystemTime;
 
-use super::ExecutionPartition;
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct IncomingMentionTarget {
-    pub user_id: String,
-    pub nickname: String,
-    pub at: Vec<i64>,
-    pub len: i64,
-}
+use super::{ExecutionPartition, IncomingMentionTarget};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct IncomingMessage {

@@ -5,14 +5,14 @@ use std::time::{Duration, SystemTime};
 
 use super::fixture::{ANSWER, Fixture, ROOM, Setup, gif, message, photo};
 use crate::bot::draw::{self, Base, Creator, ImageSettings, ImageState};
-use crate::bot::image::Runtime as _;
+use crate::bot::image::{Commands as _, Runtime as _};
 use crate::bot::media::{DownloadError, UrlError};
 use crate::bot::media::{DownloadLimit, ImageSource, MediaRef, MediaRefParts};
 use crate::bot::service::access::AccessLists;
 use crate::bot::service::command::CommandStage;
 use crate::bot::service::images::{Attachment, parse_off_runtime};
 use crate::bot::service::scope::Attribution;
-use crate::bot::types::ImageDownloadResult;
+use crate::bot::types::{GuardReporter as _, ImageDownloadResult, QueueNotifier as _};
 use crate::bot::types::{IncomingMessage, JobOutcome, MessageContext};
 use crate::inbox::{Dispatcher, Job, ProcessingTiming};
 use crate::inbox::{Outcome, Processing};
@@ -233,12 +233,25 @@ async fn runtime_notices_reach_the_room_and_draw_falls_back_without_a_controller
             "send_image_queue_full_message_failed",
         )
         .await;
-    assert!(matches!(handle.has_previous_draw(&meta).await, Ok(false)));
+    assert!(matches!(
+        fixture
+            .service
+            .controllers
+            .generation
+            .has_previous_draw(&meta)
+            .await,
+        Ok(false)
+    ));
     let command = draw::Command {
         prompt: "고양이".to_owned(),
         base: Base::Previous,
     };
-    crate::bot::image::Runtime::draw(handle, &Processing::default(), &meta, command).await;
+    fixture
+        .service
+        .controllers
+        .generation
+        .draw(&Processing::default(), &meta, command)
+        .await;
     assert_eq!(
         fixture.bodies(),
         vec![text("bot.errors.queue_full"), text("bot.draw.unavailable")]
@@ -386,13 +399,13 @@ async fn drawing() -> (Fixture, Server) {
 #[tokio::test]
 async fn draws_and_previous_draw_lookups_reach_the_draw_controller() {
     let (fixture, server) = drawing().await;
-    let handle = &fixture.service.handle;
+    let commands = &fixture.service.controllers.generation;
     let meta = MessageContext {
         thread_id: "8310".to_owned(),
         thread_scope: 2,
         ..context("831")
     };
-    assert!(matches!(handle.has_previous_draw(&meta).await, Ok(false)));
+    assert!(matches!(commands.has_previous_draw(&meta).await, Ok(false)));
     let state = ImageState {
         prompt: "고양이".to_owned(),
         image: ImageDownloadResult {
@@ -406,13 +419,13 @@ async fn draws_and_previous_draw_lookups_reach_the_draw_controller() {
         .store(state, &meta)
         .await
         .expect("previous draw stored");
-    assert!(matches!(handle.has_previous_draw(&meta).await, Ok(true)));
+    assert!(matches!(commands.has_previous_draw(&meta).await, Ok(true)));
     let fresh = context("832");
     let command = draw::Command {
         prompt: "보라색 고양이".to_owned(),
         base: Base::Previous,
     };
-    crate::bot::image::Runtime::draw(handle, &Processing::default(), &fresh, command).await;
+    commands.draw(&Processing::default(), &fresh, command).await;
     fixture
         .until(|fixture| {
             server.seen() > 0 && fixture.iris.sent().iter().any(|sent| sent.kind != "text")

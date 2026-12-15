@@ -6,6 +6,7 @@ mod golden;
 mod handlers;
 mod imagegolden;
 mod images;
+mod recovery;
 mod referenced;
 mod replies;
 mod routes;
@@ -43,6 +44,8 @@ struct Script {
     responses: VecDeque<Result<ReplyAcceptedResponse, TransportError>>,
     sent: Vec<Sent>,
     hang: bool,
+    wait_for_status: bool,
+    status_started: bool,
 }
 
 #[derive(Default)]
@@ -134,11 +137,16 @@ impl ReplyTransport for Transport {
         }
     }
 
-    fn reply_status(
-        &self,
-        _request_id: &str,
-    ) -> impl Future<Output = Result<ReplyStatusSnapshot, TransportError>> + Send {
-        std::future::ready(Err(rejection()))
+    async fn reply_status(&self, _request_id: &str) -> Result<ReplyStatusSnapshot, TransportError> {
+        let wait = {
+            let mut script = self.script();
+            script.status_started = true;
+            script.wait_for_status
+        };
+        if wait {
+            pending::<()>().await;
+        }
+        Err(rejection())
     }
 }
 

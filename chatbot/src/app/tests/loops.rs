@@ -97,7 +97,7 @@ fn recording(name: &'static str, journal: &Arc<Mutex<Vec<&'static str>>>, fails:
             Ok(0)
         }
     });
-    Domain { name, prune }
+    Domain::Write { name, prune }
 }
 
 #[tokio::test]
@@ -228,7 +228,7 @@ async fn state_expiry_removes_expired_nonces_on_its_first_pass() {
     let session = test_session();
     let names: Vec<&str> = expiry_domains(audit.clone(), session, None)
         .iter()
-        .map(|domain| domain.name)
+        .map(Domain::name)
         .collect();
     assert_eq!(
         names,
@@ -314,5 +314,22 @@ async fn state_expiry_session_domain_prunes_stale_rows_and_skips_locked_owner() 
     task.await.expect("expiry loop");
     assert_eq!(count(&state.db, SESSION_ROWS).await, 1);
     drop(guard);
+    state.close().await;
+}
+
+#[tokio::test]
+async fn session_expiry_with_no_candidates_finishes_while_the_writer_is_occupied() {
+    let state = TempState::open().await;
+    let (holder, release) = hold_writer(Arc::clone(&state.db)).await;
+    let audit = AuditLog::new(Arc::clone(&state.db), 500, Duration::from_hours(720));
+    let domains = expiry_domains(audit, test_session(), None);
+    let session = domains
+        .iter()
+        .find(|domain| domain.name() == "session")
+        .expect("session");
+    let result = super::super::loops::prune_domain(&state.db, session).await;
+    release.send(()).expect("release writer");
+    assert!(holder.await.expect("writer"));
+    assert_eq!(result.expect("session scan"), 0);
     state.close().await;
 }

@@ -8,7 +8,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use super::super::{StateDb, draw_migration, migrations, options, unix_ms};
-use crate::bot::draw::{StateStore, scope_keys};
+use crate::bot::draw::StateStore;
 use crate::bot::types::MessageContext;
 use crate::platform::digest::sha256;
 
@@ -43,12 +43,14 @@ impl Legacy {
             room_type: "O".into(),
             ..MessageContext::default()
         };
-        let keys = scope_keys(&meta).expect("keys");
-        assert_eq!(keys.len(), 2);
+        let keys = [
+            b"bot:draw:state:{room:user}:thread:anchor:user",
+            b"bot:draw:state:{room:user}:anchor:anchor:user",
+        ];
         let payload = serde_json::to_vec(&serde_json::json!({"prompt":"old image", "image":{"data": if invalid { "?".to_owned() } else { Base64::encode_string(b"old image bytes") }, "mimeType":"image/png"}, "editCount":2, "meta":{"roomId":"room","userId":"user","observedThreadId":"anchor","roomType":"O"}, "storedAt":stamp})).expect("payload");
         db.write(WriteOptions::default(), move |tx| {
             for key in keys {
-                tx.execute("INSERT INTO draw_image_context (scope_id, owner_id, payload, stored_at, expires_at, valid_until) VALUES (?1, ?2, ?3, ?4, ?5, ?5)", params![sha256(key.as_bytes()), sha256(b"user"), payload, stored, expires])?;
+                tx.execute("INSERT INTO draw_image_context (scope_id, owner_id, payload, stored_at, expires_at, valid_until) VALUES (?1, ?2, ?3, ?4, ?5, ?5)", params![sha256(key), sha256(b"user"), payload, stored, expires])?;
             }
             tx.execute("INSERT INTO draw_image_context (scope_id, owner_id, payload, stored_at, expires_at, valid_until) VALUES (?1, ?2, x'00', ?3, ?4, ?4)", params![[9_u8;32], sha256(b"user"), stored, stored - 1])?;
             Ok::<_, sqlitedb::Error>(())
@@ -132,11 +134,45 @@ async fn malformed_live_legacy_payload_keeps_original_rows_and_migration_ledger(
 
 #[tokio::test]
 async fn startup_resumes_the_preserved_images_after_migration_committed_before_restore() {
-    let legacy = Legacy::open(false).await;
-    draw_migration::prepare(&legacy.db).await.expect("preserve");
-    legacy.db.db.migrate(&migrations()).await.expect("migrate");
+    let mut legacy = Legacy::open(false).await;
+    legacy.db = legacy
+        .db
+        .upgrade(&migrations(), draw_migration::prepare, async |_| Ok(()))
+        .await
+        .expect("preserve and migrate");
     legacy.db.close().await.expect("interrupt before restore");
     legacy
         .verify(StateDb::open(legacy.path.clone()).await.expect("resume"))
         .await;
+}
+
+#[tokio::test]
+async fn changed_preserved_bytes_do_not_partially_restore_images_or_drop_staging() {
+    let mut legacy = Legacy::open(false).await;
+    legacy.db = legacy
+        .db
+        .upgrade(&migrations(), draw_migration::prepare, async |_| Ok(()))
+        .await
+        .expect("preserve and migrate");
+    legacy.db.write(WriteOptions::default(), |tx| {
+        tx.execute("UPDATE chatbot_draw_context_0004 SET image_data=x'1234' WHERE rowid=(SELECT max(rowid) FROM chatbot_draw_context_0004)", [])
+    }).await.expect("change image");
+    let failure = draw_migration::restore(&legacy.db)
+        .await
+        .expect_err("changed payload");
+    assert!(
+        failure
+            .to_string()
+            .contains("preserved blob identity differs"),
+        "{failure}"
+    );
+    legacy.db.read(|connection| {
+        let counts: (i64, i64, i64) = connection.query_row(
+            "SELECT (SELECT count(*) FROM chatbot_draw_context_0004), (SELECT count(*) FROM draw_image_scopes), (SELECT count(*) FROM draw_image_blobs)",
+            [], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))
+        )?;
+        assert_eq!(counts,(2,0,0));
+        Ok::<_,sqlitedb::Error>(())
+    }).await.expect("no partial restore");
+    legacy.db.close().await.expect("close");
 }

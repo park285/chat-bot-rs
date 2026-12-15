@@ -7,14 +7,15 @@ use time::Date;
 
 use super::error::Error;
 use super::queries::{
-    BLOCK_REPLY, CANCEL_SESSION_REPLIES, CLEAR_REPLY, COMMIT_SESSION_DELETION, DAILY_USAGE,
-    DELETION_STATE, FINALIZE_STAGED_USAGE, LOAD_REPLY, MARK_REPLY_DELIVERED,
-    PREPARE_SESSION_DELETION, RESERVE_USAGE, STAGE_REPLY,
+    BLOCK_REPLY, CANCEL_SESSION_REPLIES, COMMIT_SESSION_DELETION, DAILY_USAGE, DELETION_STATE,
+    FINALIZE_STAGED_USAGE, HAS_REPLY, LOAD_REPLY, MARK_REPLY_DELIVERED, PREPARE_SESSION_DELETION,
+    RESERVE_USAGE, STAGE_REPLY,
 };
 use super::reply::{Columns, Reply, StoredReply, StoredRow, Tokens};
 use crate::bot::quota::kst_today;
 use crate::bot::types::date_only;
 use crate::session::{ThreadBinding, bind_reply_thread};
+use crate::storage::delivery::CLEAR_REPLY;
 use crate::storage::statedb::{StateDb, Tx};
 
 const DELETING: &str = "deleting";
@@ -24,6 +25,24 @@ const DELETED: &str = "deleted";
 pub struct DailyUsage {
     pub used_date: Date,
     pub tokens: u64,
+}
+
+type Publication = Box<dyn FnOnce(&Tx<'_>, &Reply) -> Result<(), Error> + Send>;
+
+pub struct Submission {
+    pub(crate) claim: Option<Arc<crate::storage::webhook_inbox::EffectClaim>>,
+    pub(crate) reply: Reply,
+    pub(crate) publish: Option<Publication>,
+}
+
+impl From<Reply> for Submission {
+    fn from(reply: Reply) -> Self {
+        Self {
+            reply,
+            publish: None,
+            claim: None,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -48,16 +67,33 @@ impl Repository {
 
     pub async fn stage_reply(
         &self,
-        reply: Reply,
+        submission: impl Into<Submission>,
         options: WriteOptions,
     ) -> Result<StoredReply, Error> {
-        let reply = reply.normalized()?;
-        let columns = reply.columns()?;
+        let mut submission = submission.into();
+        submission.reply = submission.reply.normalized()?;
+        let columns = submission.reply.columns()?;
         let used_date = date_only(kst_today((self.clock)()));
         self.db
-            .write(options, move |tx| stage(tx, &reply, &columns, &used_date))
+            .write(options, move |tx| {
+                stage(tx, submission, &columns, &used_date)
+            })
             .await
             .map_err(Error::from_write)
+    }
+
+    pub async fn has_reply(&self, canonical_message_id: &str) -> Result<bool, Error> {
+        let id = canonical_message_id.trim().to_owned();
+        if id.is_empty() {
+            return Ok(false);
+        }
+        self.db
+            .read(move |connection| {
+                connection
+                    .query_row(HAS_REPLY, [id], |row| row.get(0))
+                    .map_err(Error::sql("check question reply"))
+            })
+            .await
     }
 
     pub async fn load_reply(
@@ -160,15 +196,33 @@ fn required(value: &str, missing: &'static str) -> Result<String, Error> {
 
 fn stage(
     tx: &Tx<'_>,
-    reply: &Reply,
+    submission: Submission,
     columns: &Columns,
     used_date: &str,
 ) -> Result<StoredReply, Error> {
+    let Submission {
+        reply,
+        publish,
+        claim,
+    } = submission;
+    if let Some(claim) = claim
+        && claim
+            .current_id(tx, &reply.canonical_message_id, tx.now_ms())
+            .map_err(Error::sql("check inbox claim for reply"))?
+            .is_none()
+    {
+        return Err(Error::ClaimLost);
+    }
     guard_stage(tx, &columns.active_session_id)?;
-    let inserted = insert(tx, reply, columns)? == 1;
+    let inserted = insert(tx, &reply, columns)? == 1;
     let stored = load(tx, &reply.canonical_message_id)?
         .ok_or(Error::Corrupt("staged reply is not readable after insert"))?;
-    if inserted {
+    if inserted && !stored.state.is_terminal() {
+        if let Some(publish) = publish
+            && stored.reply.content.answer().is_some()
+        {
+            publish(tx, &stored.reply)?;
+        }
         bind_thread(tx, &stored)?;
     }
     reserve(tx, &stored, used_date)?;
@@ -218,6 +272,7 @@ fn insert(tx: &Tx<'_>, reply: &Reply, columns: &Columns) -> Result<usize, Error>
             reply.rich_text,
             tx.now_ms(),
             columns.persona,
+            columns.image_prompt,
         ],
     )
     .map_err(Error::sql("stage question reply"))

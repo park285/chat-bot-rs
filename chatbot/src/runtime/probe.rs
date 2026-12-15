@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
 use super::cli::Invocation;
-use super::flags::FlagSet;
 use super::report;
 use crate::admin::{Authorizer, HEADER_ADMIN_TOKEN, HEADER_ADMIN_USER_ID};
 use crate::config::{Config, Secret};
@@ -244,22 +243,8 @@ impl BoundedBody {
 }
 
 pub(super) async fn run(args: &[String], invocation: &mut Invocation<'_>) -> u8 {
-    let set = FlagSet {
-        name: COMMAND,
-        specs: &[],
-    };
-    match set.parse(args) {
-        Ok(parsed) if parsed.rest.is_empty() => {}
-        Ok(_) => {
-            let _ = invocation.stderr.write_all(set.usage().as_bytes());
-            return 2;
-        }
-        Err(rejection) => {
-            let _ = invocation
-                .stderr
-                .write_all(set.report(&rejection).as_bytes());
-            return 2;
-        }
+    if invocation.subcommand(COMMAND, &[], args).is_none() {
+        return 2;
     }
     let loaded = match invocation.environment.load() {
         Ok(loaded) => loaded,
@@ -298,11 +283,18 @@ fn emit(outcome: Result<Report, String>, invocation: &mut Invocation<'_>) -> u8 
             return 1;
         }
     };
-    let mut line = serde_json::to_vec(&report).unwrap_or_default();
-    line.push(b'\n');
-    if let Err(error) = invocation.stdout.write_all(&line) {
-        report::stage(invocation.stderr, "write ready runtime report", &error);
-        return 1;
+    match serde_json::to_vec(&report) {
+        Ok(mut line) => {
+            line.push(b'\n');
+            invocation.write_report(
+                "write ready runtime report",
+                &line,
+                u8::from(!report.ready()),
+            )
+        }
+        Err(error) => {
+            report::stage(invocation.stderr, "encode ready runtime report", &error);
+            1
+        }
     }
-    u8::from(!report.ready())
 }

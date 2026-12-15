@@ -199,3 +199,44 @@ async fn terminal_prune_runs_first_and_then_waits_for_its_interval() {
     assert_eq!(pruned, ["2", "1"]);
     fixture.close().await;
 }
+
+#[tokio::test]
+async fn blocked_draw_pages_use_the_batch_budget_without_inflating_transition_counts() {
+    for cleaner in [Cleaner::LeaseRecovery, Cleaner::StaleSweep] {
+        let fixture = Fixture::open().await;
+        let label = if cleaner == Cleaner::LeaseRecovery {
+            expired_claims(&fixture, "work", 3).await;
+            TransitionLabel::Retry
+        } else {
+            stale_page(&fixture).await;
+            TransitionLabel::Stale
+        };
+        super::lock(&fixture.draws.evidence).blocked =
+            vec!["message:work-0".to_owned(), "message:work-1".to_owned()];
+        let shared = fixture.shared(Settings {
+            prune_batch_size: 1,
+            ..batches()
+        });
+        shared
+            .clean(cleaner, SystemTime::now(), Duration::from_secs(5))
+            .await;
+        assert_eq!(shared.diagnostics().transition(label), 1);
+        let (blocked, ordinary) = if cleaner == Cleaner::LeaseRecovery {
+            ("processing", "pending")
+        } else {
+            ("pending", "completed")
+        };
+        assert_eq!(fixture.row("work-0").await.status, blocked);
+        assert_eq!(fixture.row("work-1").await.status, blocked);
+        assert_eq!(fixture.row("work-2").await.status, ordinary);
+        fixture.close().await;
+    }
+}
+
+async fn stale_page(fixture: &Fixture) {
+    let past = SystemTime::now() - Duration::from_hours(1);
+    for id in ["work-0", "work-1", "work-2"] {
+        fixture.admit(id, id).await;
+        fixture.stamp(id, "created_at", past).await;
+    }
+}

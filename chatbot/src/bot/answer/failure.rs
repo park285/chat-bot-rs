@@ -84,6 +84,7 @@ pub fn status_reason(status: u16, code: &str) -> InputTokenPreflightReason {
 
 #[derive(Debug)]
 pub enum GenerationFailure {
+    NotStarted,
     Budget {
         remaining: Duration,
         minimum: Duration,
@@ -165,6 +166,7 @@ impl fmt::Display for GenerationFailure {
                 formatter,
                 "insufficient image vision budget: remaining={remaining:?} min={minimum:?}"
             ),
+            Self::NotStarted => formatter.write_str("generation admission failed"),
             Self::Deadline => formatter.write_str("generate answer"),
             Self::Provider(_) => formatter.write_str("complete answer"),
             Self::Count { step, .. } => write!(formatter, "{step}"),
@@ -195,7 +197,7 @@ impl Error for GenerationFailure {
             Self::Restricted(source) => Some(source),
             Self::Protection(source) | Self::Unprotected(source) => Some(source),
             Self::Compose(source) => Some(source),
-            Self::Budget { .. } | Self::NotConverged | Self::PromiseOnly => None,
+            Self::NotStarted | Self::Budget { .. } | Self::NotConverged | Self::PromiseOnly => None,
         }
     }
 }

@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use super::{Controller, FAILED, Notice, Runtime};
 use crate::bot::profile::log_ref;
 use crate::bot::quota::{DrawOperation, DrawOutcome};
-use crate::bot::types::{JobOutcome, MessageContext};
+use crate::bot::types::{Finalization, JobOutcome, MessageContext};
 use crate::inbox::Outcome;
 use crate::platform::observability::{self, Event};
 
@@ -105,10 +105,12 @@ impl<R: Runtime> Controller<R> {
         let unknown = landed == DrawOutcome::Unknown;
         let (notice, remaining) =
             settlement_feedback(stage, finish, landed, ticket.operation.remaining);
-        if let Some(notice) = notice {
-            self.say(meta, notice).await;
+        if Finalization::deadline().is_none_or(|deadline| tokio::time::Instant::now() < deadline) {
+            if let Some(notice) = notice {
+                self.say(meta, notice).await;
+            }
+            self.remaining(meta, remaining).await;
         }
-        self.remaining(meta, remaining).await;
         match stage {
             _ if unknown => Outcome::Unknown,
             Stage::Done(_) => Outcome::Success,
@@ -133,7 +135,11 @@ impl<R: Runtime> Controller<R> {
         operation: &DrawOperation,
         outcome: DrawOutcome,
     ) -> DrawOutcome {
-        match self.parts.quota.finish_draw(operation, outcome, None).await {
+        let write = self
+            .parts
+            .quota
+            .finish_draw(operation, outcome, Finalization::deadline());
+        match Finalization::commit(write).await {
             Ok(()) => outcome,
             Err(error) => {
                 tracing::error!(

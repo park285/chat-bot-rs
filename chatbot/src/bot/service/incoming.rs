@@ -62,12 +62,7 @@ fn mention_targets(mentions: &[WebhookMention]) -> Vec<IncomingMentionTarget> {
     mentions
         .iter()
         .filter(|mention| !mention.user_id.trim().is_empty())
-        .map(|mention| IncomingMentionTarget {
-            user_id: mention.user_id.trim().to_owned(),
-            nickname: mention.nickname.trim().to_owned(),
-            at: mention.at.clone(),
-            len: mention.len,
-        })
+        .map(IncomingMentionTarget::from)
         .collect()
 }
 

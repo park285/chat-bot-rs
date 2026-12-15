@@ -23,7 +23,7 @@ impl Recorder for Discard {
     fn record(&self, _observation: Observation) {}
 }
 
-fn fixture() -> Fixture {
+pub(in crate::runtime) fn fixture() -> Fixture {
     let mut fixture = Fixture::new();
     let identity = cert::localhost(fixture.directory.path());
     fixture.set("IRIS_BASE_URL", "https://127.0.0.1:9").set(
@@ -33,11 +33,14 @@ fn fixture() -> Fixture {
     fixture
 }
 
-fn load(fixture: &Fixture) -> Config {
+pub(in crate::runtime) fn load(fixture: &Fixture) -> Config {
     fixture.load().unwrap_or_else(|error| panic!("{error:?}"))
 }
 
-async fn build(config: &Config, metrics: &Arc<Metrics>) -> Result<Clients, String> {
+pub(in crate::runtime) async fn build(
+    config: &Config,
+    metrics: &Arc<Metrics>,
+) -> Result<Clients, String> {
     Clients::build(Inputs {
         config,
         metrics,

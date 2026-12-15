@@ -1,18 +1,19 @@
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use sqlitedb::WriteOptions;
 use sqlitedb::rusqlite::{Connection, Row, params};
 use tokio_util::bytes::Bytes;
 
-use super::keys::{check_coordinates, scope_keys};
-use super::record::{Decoded, decode, encode_metadata};
 use super::{
     ImageState, MAX_RECORDS, MAX_STORE_KEYS, MAX_TOTAL_ENCODED_BYTES, MAX_USER_ENCODED_BYTES,
-    MAX_USER_RECORDS, STATE_TTL, StateError, check_image, limit,
+    MAX_USER_RECORDS, STATE_TTL, StateError,
 };
-use crate::bot::types::MessageContext;
+use crate::bot::quota::DrawOperation;
+use crate::bot::types::{ImageDownloadResult, MessageContext};
 use crate::platform::digest::{sha256, sha256_hex, sha256_parts};
+use crate::storage::draw_context::record::{Decoded, RecordMeta, decode, encode_metadata};
+use crate::storage::draw_context::{check_coordinates, check_image, limit, scope_keys};
 use crate::storage::statedb::{StateDb, Tx, duration_ms, unix_ms};
 
 const INSERT_BLOB: &str = include_str!("queries/insert_draw_blob.sql");
@@ -21,6 +22,7 @@ const PRUNE_ORPHANS: &str = include_str!("queries/prune_orphan_draw_blobs.sql");
 const RECENT_EXISTS: &str = include_str!("queries/recent_draw_state_exists.sql");
 const USAGE: &str = include_str!("queries/draw_state_usage.sql");
 const GET: &str = include_str!("queries/get_draw_state.sql");
+const READ_IMAGE: &str = include_str!("queries/read_draw_image.sql");
 const PRUNE: &str = include_str!("queries/prune_draw_state.sql");
 
 pub struct StateStore {
@@ -38,6 +40,17 @@ struct Prepared {
 }
 
 impl Prepared {
+    async fn encode(
+        state: ImageState,
+        meta: &MessageContext,
+        now: SystemTime,
+    ) -> Result<Self, StateError> {
+        let meta = RecordMeta::from(meta);
+        tokio::task::spawn_blocking(move || prepare(state, meta, now))
+            .await
+            .map_err(|_| StateError::Encoding)?
+    }
+
     const fn stored_bytes(&self) -> usize {
         self.image_data
             .len()
@@ -69,13 +82,38 @@ impl StateStore {
 
     pub async fn store(&self, state: ImageState, meta: &MessageContext) -> Result<(), StateError> {
         let now = (self.clock)();
-        let meta = meta.clone();
-        let prepared = tokio::task::spawn_blocking(move || prepare(state, &meta, now))
-            .await
-            .map_err(|_| StateError::Encoding)??;
+        let prepared = Prepared::encode(state, meta, now).await?;
         let clock = self.clock;
         self.db
             .write(WriteOptions::default(), move |tx| {
+                upsert(tx, &prepared, now, clock())
+            })
+            .await
+            .map_err(StateError::from_write)
+    }
+
+    pub(in crate::bot::draw) async fn store_handoff(
+        &self,
+        state: ImageState,
+        meta: &MessageContext,
+        operation: &DrawOperation,
+    ) -> Result<(), StateError> {
+        let now = (self.clock)();
+        let deadline = tokio::time::Instant::now() + super::super::DEPENDENCY_TIMEOUT;
+        let prepared = Prepared::encode(state, meta, now).await?;
+        let (meta, operation, clock) = (meta.clone(), operation.clone(), self.clock);
+        let options = WriteOptions {
+            deadline: Some(deadline),
+            ..WriteOptions::default()
+        };
+        self.db
+            .write(options, move |tx| {
+                if !operation
+                    .owns_session(tx, &meta)
+                    .map_err(|error| StateError::Claim(Box::new(error)))?
+                {
+                    return Err(StateError::Invalid("draw operation no longer owns session"));
+                }
                 upsert(tx, &prepared, now, clock())
             })
             .await
@@ -92,14 +130,10 @@ impl StateStore {
     }
 }
 
-fn prepare(
-    state: ImageState,
-    meta: &MessageContext,
-    now: SystemTime,
-) -> Result<Prepared, StateError> {
-    check_image(&state.image)?;
-    check_coordinates(meta)?;
-    let keys = scope_keys(meta)?;
+fn prepare(state: ImageState, meta: RecordMeta, now: SystemTime) -> Result<Prepared, StateError> {
+    check_image(state.image.data.len(), &state.image.mime_type)?;
+    check_coordinates(&meta)?;
+    let keys = scope_keys(&meta)?;
     limit("store key count", keys.len(), MAX_STORE_KEYS)?;
     let scopes = scope_ids(&keys);
     let owner = sha256(meta.user_id.trim().as_bytes());
@@ -224,36 +258,99 @@ fn select(
     keys: &[String],
     now: SystemTime,
 ) -> Result<Option<ImageState>, StateError> {
-    let mut statement = connection
-        .prepare(GET)
-        .map_err(StateError::sql("read draw state"))?;
-    let mut rows = statement
-        .query(params![scopes, unix_ms(now)])
-        .map_err(StateError::sql("read draw state"))?;
-    let mut candidates = Candidates::default();
-    while let Some(row) = rows.next().map_err(StateError::sql("read draw state"))? {
-        let ordinal: i64 = row.get(0).map_err(StateError::sql("read draw state"))?;
-        let key = usize::try_from(ordinal - 1)
-            .ok()
-            .and_then(|index| keys.get(index));
-        match key {
-            Some(key) => candidates.consider_row(row, key, now)?,
-            None => candidates.invalid += 1,
-        }
-    }
-    candidates.finish()
+    let snapshot = connection
+        .unchecked_transaction()
+        .map_err(StateError::sql("begin draw state snapshot"))?;
+    let candidates = Candidates::read(&snapshot, scopes, keys, now)?;
+    let image = candidates.finish(&snapshot)?;
+    snapshot
+        .commit()
+        .map_err(StateError::sql("finish draw state snapshot"))?;
+    Ok(image)
 }
 
-type CachedScopeRow = (Vec<u8>, Option<Decoded>);
+struct Candidate {
+    record: Decoded,
+    mime_type: String,
+    keys: Vec<String>,
+}
+
+impl Candidate {
+    fn read(row: &Row<'_>, now: SystemTime) -> Result<Option<Self>, StateError> {
+        let length: i64 = row.get(2).map_err(StateError::sql("read draw state"))?;
+        let mime_type: String = row.get(3).map_err(StateError::sql("read draw state"))?;
+        let metadata_json: Vec<u8> = row.get(4).map_err(StateError::sql("read draw state"))?;
+        let Ok(length) = usize::try_from(length) else {
+            return Ok(None);
+        };
+        let Ok(record) = decode(length, &mime_type, &metadata_json, now) else {
+            return Ok(None);
+        };
+        let Ok(keys) = scope_keys(&record.meta) else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            record,
+            mime_type,
+            keys,
+        }))
+    }
+
+    fn image(self, connection: &Connection, id: &[u8]) -> Result<ImageState, StateError> {
+        let data: Vec<u8> = connection
+            .query_row(READ_IMAGE, [id], |row| row.get(0))
+            .map_err(StateError::sql("read draw image"))?;
+        Ok(ImageState {
+            prompt: self.record.prompt,
+            edit_count: self.record.edit_count,
+            stored_at: self.record.stored_at,
+            image: ImageDownloadResult {
+                data: Bytes::from(data),
+                mime_type: self.mime_type.trim().to_owned(),
+            },
+        })
+    }
+}
+
+struct Cached {
+    id: Vec<u8>,
+    candidate: Option<Candidate>,
+}
 
 #[derive(Default)]
-struct Candidates {
-    found: Option<(SystemTime, ImageState)>,
-    cached: Vec<CachedScopeRow>,
+pub(super) struct Candidates {
+    found: Option<(SystemTime, usize)>,
+    cached: Vec<Cached>,
     invalid: usize,
 }
 
 impl Candidates {
+    pub(super) fn read(
+        snapshot: &sqlitedb::rusqlite::Transaction<'_>,
+        scopes: &str,
+        keys: &[String],
+        now: SystemTime,
+    ) -> Result<Self, StateError> {
+        let mut statement = snapshot
+            .prepare_cached(GET)
+            .map_err(StateError::sql("read draw state"))?;
+        let mut rows = statement
+            .query(params![scopes, unix_ms(now)])
+            .map_err(StateError::sql("read draw state"))?;
+        let mut candidates = Self::default();
+        while let Some(row) = rows.next().map_err(StateError::sql("read draw state"))? {
+            let ordinal: i64 = row.get(0).map_err(StateError::sql("read draw state"))?;
+            match usize::try_from(ordinal - 1)
+                .ok()
+                .and_then(|index| keys.get(index))
+            {
+                Some(key) => candidates.consider_row(row, key, now)?,
+                None => candidates.invalid += 1,
+            }
+        }
+        Ok(candidates)
+    }
+
     fn consider_row(
         &mut self,
         row: &Row<'_>,
@@ -261,55 +358,54 @@ impl Candidates {
         now: SystemTime,
     ) -> Result<(), StateError> {
         let blob_id: Vec<u8> = row.get(1).map_err(StateError::sql("read draw state"))?;
-        if let Some((_, outcome)) = self.cached.iter().find(|(seen, _)| seen == &blob_id) {
-            let cloned = outcome.clone();
-            self.accept_decoded(cloned.as_ref(), key, now);
+        let index = if let Some(index) = self.cached.iter().position(|entry| entry.id == blob_id) {
+            index
+        } else {
+            self.cached.push(Cached {
+                id: blob_id,
+                candidate: Candidate::read(row, now)?,
+            });
+            self.cached.len() - 1
+        };
+        let Some(candidate) = &self.cached[index].candidate else {
+            self.invalid += 1;
+            return Ok(());
+        };
+        let stored = candidate.record.stored_at;
+        if now.duration_since(stored).unwrap_or_default() > STATE_TTL {
             return Ok(());
         }
-        let image_data: Vec<u8> = row.get(2).map_err(StateError::sql("read draw state"))?;
-        let mime_type: String = row.get(3).map_err(StateError::sql("read draw state"))?;
-        let metadata_json: Vec<u8> = row.get(4).map_err(StateError::sql("read draw state"))?;
-        let outcome = decode(image_data, &mime_type, &metadata_json, now).ok();
-        self.accept_decoded(outcome.as_ref(), key, now);
-        self.cached.push((blob_id, outcome));
+        if !candidate.keys.iter().any(|scope| scope == key) {
+            self.invalid += 1;
+            return Ok(());
+        }
+        let at = stored.min(now);
+        if self.found.is_none_or(|(found, _)| at > found) {
+            self.found = Some((at, index));
+        }
         Ok(())
     }
 
-    fn accept_decoded(&mut self, decoded: Option<&Decoded>, key: &str, now: SystemTime) {
-        let Some(decoded) = decoded else {
-            self.invalid += 1;
-            return;
+    pub(super) fn finish(
+        mut self,
+        connection: &sqlitedb::rusqlite::Transaction<'_>,
+    ) -> Result<Option<ImageState>, StateError> {
+        let Some((_, index)) = self.found else {
+            return if self.invalid > 0 {
+                Err(StateError::NoValidCandidate(self.invalid))
+            } else {
+                Ok(None)
+            };
         };
-        let age = now
-            .duration_since(decoded.state.stored_at)
-            .unwrap_or(Duration::ZERO);
-        if age > STATE_TTL {
-            return;
+        if self.invalid > 0 {
+            tracing::warn!(
+                count = self.invalid,
+                "draw_state_invalid_candidates_ignored"
+            );
         }
-        if !scope_keys(&decoded.meta).is_ok_and(|scopes| scopes.iter().any(|scope| scope == key)) {
-            self.invalid += 1;
-            return;
-        }
-        let at = decoded.state.stored_at.min(now);
-        if self.found.as_ref().is_none_or(|(found, _)| at > *found) {
-            self.found = Some((at, decoded.state.clone()));
-        }
-    }
-
-    fn finish(self) -> Result<Option<ImageState>, StateError> {
-        match self.found {
-            Some((_, state)) => {
-                if self.invalid > 0 {
-                    tracing::warn!(
-                        count = self.invalid,
-                        "draw_state_invalid_candidates_ignored"
-                    );
-                }
-                Ok(Some(state))
-            }
-            None if self.invalid > 0 => Err(StateError::NoValidCandidate(self.invalid)),
-            None => Ok(None),
-        }
+        let Cached { id, candidate } = self.cached.swap_remove(index);
+        let candidate = candidate.ok_or(StateError::NoValidCandidate(self.invalid))?;
+        candidate.image(connection, &id).map(Some)
     }
 }
 

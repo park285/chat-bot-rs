@@ -195,27 +195,35 @@ impl Options {
         })
     }
 
-    pub const fn command_lock_timeout(&self, job_timeout: Duration) -> Duration {
+    pub fn command_lock_timeout(&self, job_timeout: Duration) -> Duration {
         self.command
             .max_queue_age
             .saturating_add(job_timeout)
-            .saturating_add(self.command.cleanup_timeout)
+            .saturating_add(super::lane::finalization_budget(
+                self.command.cleanup_timeout,
+                self.command.finalize_capacity,
+                self.command.finalize_concurrency,
+            ))
             .saturating_add(USER_LOCK_SLACK)
     }
 
-    pub const fn ask_lock_timeout(&self) -> Duration {
+    pub fn ask_lock_timeout(&self) -> Duration {
         self.command_lock_timeout(self.command.ask_timeout)
     }
 
-    pub const fn image_lock_timeout(&self) -> Duration {
+    pub fn image_lock_timeout(&self) -> Duration {
         self.command_lock_timeout(self.command.image_timeout)
     }
 
-    pub const fn summary_lock_timeout(&self) -> Duration {
+    pub fn summary_lock_timeout(&self) -> Duration {
         self.summary
             .max_queue_age
             .saturating_add(self.summary.attempt_timeout)
-            .saturating_add(self.summary.cleanup_timeout)
+            .saturating_add(super::lane::finalization_budget(
+                self.summary.cleanup_timeout,
+                self.summary.finalize_capacity,
+                self.summary.finalize_concurrency,
+            ))
             .saturating_add(USER_LOCK_SLACK)
     }
 
@@ -227,7 +235,11 @@ impl Options {
             quota_lease: pool
                 .max_queue_age
                 .saturating_add(pool.attempt_timeout)
-                .saturating_add(pool.cleanup_timeout)
+                .saturating_add(super::lane::finalization_budget(
+                    pool.cleanup_timeout,
+                    pool.finalize_capacity,
+                    pool.finalize_concurrency,
+                ))
                 .saturating_add(USER_LOCK_SLACK),
             ask_lock_timeout: self.ask_lock_timeout(),
             image_lock_timeout: self.image_lock_timeout(),

@@ -5,7 +5,9 @@ use sqlitedb::rusqlite::types::Value;
 
 use super::{Fixture, Row, message_id, now_ms};
 use crate::platform::errorchain::Chain;
-use crate::storage::webhook_inbox::{ExpiredClaims, RecoveryResult};
+use crate::storage::webhook_inbox::{
+    CommandEffect, DeadReason, ExpiredClaims, RecoveryResult, Settlement, Transition,
+};
 
 const LEASE_EXPIRED: &str = "processing lease expired";
 const EXHAUSTED: &str = "processing lease expired; max attempts exhausted";
@@ -87,7 +89,13 @@ async fn live_and_blocked_claims_are_left_alone() {
     assert_eq!(fixture.claim(10).await.items.len(), 2);
     expire(&fixture, "blocked").await;
     fixture.draws.block("blocked");
-    assert_eq!(recover(&fixture, 5, 10).await, RecoveryResult::default());
+    assert_eq!(
+        recover(&fixture, 5, 10).await,
+        RecoveryResult {
+            blocked: 1,
+            ..RecoveryResult::default()
+        }
+    );
     let statuses = (
         fixture.row("live").await.status,
         fixture.row("blocked").await.status,
@@ -211,6 +219,8 @@ async fn emoticon_receipts_preserve_prepared_delivered_unknown_and_permanent_res
             completed: 1,
             dead: 2,
             unknown: 1,
+            permanent: 1,
+            blocked: 0,
             stale: 0
         }
     );
@@ -265,5 +275,256 @@ async fn deleting_an_inbox_row_only_releases_its_own_emoticon_receipt() {
             .await,
         0
     );
+    fixture.close().await;
+}
+
+fn retry() -> Settlement<'static> {
+    Settlement::Retry {
+        detail: "failed",
+        available_at: SystemTime::now(),
+        max_attempts: 4,
+        terminal: None,
+    }
+}
+
+#[tokio::test]
+async fn unfinished_generation_stops_both_normal_and_crash_retries() {
+    let fixture = Fixture::open().await;
+    for id in ["failed", "crash"] {
+        fixture.admit_in(id, id).await;
+        let item = fixture.claim_one().await;
+        let claim = fixture.repo.effect_claim(&item);
+        assert!(
+            claim
+                .begin("message:wrong", CommandEffect::Generation, None)
+                .await
+                .is_err()
+        );
+        claim
+            .begin(&item.message_id, CommandEffect::Generation, None)
+            .await
+            .expect("begin");
+        assert!(
+            claim
+                .begin(&item.message_id, CommandEffect::Generation, None)
+                .await
+                .is_err()
+        );
+        if id == "failed" {
+            assert_eq!(
+                fixture.settle(&item, retry()).await,
+                Transition::Dead(DeadReason::OutcomeUnknown)
+            );
+        } else {
+            expire(&fixture, id).await;
+            assert_eq!(recover(&fixture, 5, 1).await.unknown, 1);
+        }
+        let row = fixture.row(id).await;
+        assert_eq!(
+            row,
+            Row::terminal(
+                "manual_review",
+                Some("outcome_unknown"),
+                1,
+                "outcome_unknown"
+            )
+        );
+    }
+    assert_eq!(fixture.claim(10).await.items.len(), 0);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn only_the_current_lease_can_begin_and_release_an_unsent_command() {
+    let fixture = Fixture::open().await;
+    fixture.admit_in("claim", "claim").await;
+    let first = fixture.claim_one().await;
+    let previous = fixture.repo.effect_claim(&first);
+    expire(&fixture, "claim").await;
+    assert!(
+        previous
+            .begin(&first.message_id, CommandEffect::Image, None)
+            .await
+            .is_err()
+    );
+    assert_eq!(recover(&fixture, 5, 1).await.retried, 1);
+    let second = fixture.claim_one().await;
+    let claim = fixture.repo.effect_claim(&second);
+    assert!(
+        previous
+            .begin(&first.message_id, CommandEffect::Image, None)
+            .await
+            .is_err()
+    );
+    claim
+        .begin(&second.message_id, CommandEffect::Image, None)
+        .await
+        .expect("begin");
+    assert!(previous.not_sent(CommandEffect::Image).await.is_err());
+    assert!(claim.not_sent(CommandEffect::Answer).await.is_err());
+    claim.not_sent(CommandEffect::Image).await.expect("release");
+    assert_eq!(fixture.settle(&second, retry()).await, Transition::Retry);
+    let last = fixture.claim_one().await;
+    fixture
+        .repo
+        .effect_claim(&last)
+        .begin(&last.message_id, CommandEffect::Image, None)
+        .await
+        .expect("retry");
+    fixture
+        .repo
+        .effect_claim(&last)
+        .confirm_image()
+        .await
+        .expect("receipt");
+    assert_eq!(
+        fixture.settle(&last, Settlement::Succeeded).await,
+        Transition::Succeeded
+    );
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn failed_emoticon_is_permanent_on_stale_claim() {
+    let fixture = Fixture::open().await;
+    admit_emoticon_receipts(&fixture).await;
+    let rejected = fixture
+        .claim(10)
+        .await
+        .items
+        .into_iter()
+        .find(|item| item.message_id == "message:rejected")
+        .expect("rejected");
+    assert_eq!(
+        fixture.settle(&rejected, Settlement::StaleClaim).await,
+        Transition::Dead(DeadReason::Permanent)
+    );
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn a_full_page_of_live_draws_cannot_starve_later_expired_or_stale_items() {
+    for (expired, ordinary, blocked) in [
+        (false, "completed", "pending"),
+        (true, "pending", "processing"),
+    ] {
+        let fixture = blocked_page(expired).await;
+        assert_eq!(scan_pages(&fixture, expired).await, 1);
+        assert_eq!(fixture.row("ordinary").await.status, ordinary);
+        assert_eq!(fixture.row("blocked1").await.status, blocked);
+        fixture.close().await;
+    }
+}
+
+async fn blocked_page(expired: bool) -> Fixture {
+    let fixture = Fixture::open().await;
+    for id in ["blocked1", "blocked2", "ordinary"] {
+        fixture.admit_in(id, id).await;
+    }
+    fixture.draws.block("blocked1");
+    fixture.draws.block("blocked2");
+    if expired {
+        assert_eq!(fixture.claim(3).await.items.len(), 3);
+        fixture
+            .exec(
+                "UPDATE iris_webhook_inbox SET lease_until=created_at-1000",
+                vec![],
+            )
+            .await;
+    }
+    fixture
+}
+
+async fn scan_pages(fixture: &Fixture, expired: bool) -> usize {
+    let cutoff = SystemTime::now() + Duration::from_secs(5);
+    let mut count = 0;
+    for _ in 0..3 {
+        let result = if expired {
+            recover(fixture, 5, 1).await
+        } else {
+            fixture
+                .repo
+                .mark_stale_before(cutoff, 1, None)
+                .await
+                .expect("sweep")
+        };
+        count += result.count();
+    }
+    count
+}
+
+#[tokio::test]
+async fn every_settlement_checks_the_lease_before_changing_the_payload() {
+    let fixture = Fixture::open().await;
+    fixture.admit_in("same-token", "").await;
+    let claim = fixture.claim_one().await;
+    let now = SystemTime::now();
+    let mut wrong = claim.clone();
+    wrong.message_id = "message:different".to_owned();
+    assert_cannot_settle(&fixture, &wrong, now).await;
+    expire(&fixture, "same-token").await;
+    assert_cannot_settle(&fixture, &claim, now).await;
+    assert_eq!(fixture.row("same-token").await.status, "processing");
+    assert_eq!(recover(&fixture, 5, 1).await.retried, 1);
+    fixture.close().await;
+}
+
+async fn assert_cannot_settle(
+    fixture: &Fixture,
+    item: &crate::storage::webhook_inbox::Item,
+    now: SystemTime,
+) {
+    let dead = Settlement::Retry {
+        detail: "rejected",
+        available_at: now,
+        max_attempts: 5,
+        terminal: Some(DeadReason::Permanent),
+    };
+    for settlement in [
+        Settlement::Succeeded,
+        retry(),
+        dead,
+        Settlement::Unattempted { available_at: now },
+        Settlement::StaleClaim,
+    ] {
+        let error = fixture
+            .repo
+            .settle(item, settlement, None)
+            .await
+            .expect_err("lost ownership");
+        assert!(
+            matches!(error, crate::storage::webhook_inbox::Error::ClaimLost),
+            "{error}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn new_stale_rows_cannot_delay_revisiting_a_previously_live_draw_forever() {
+    let fixture = Fixture::open().await;
+    fixture.admit_in("held", "held").await;
+    fixture.draws.block("held");
+    let first = SystemTime::now() + Duration::from_secs(5);
+    let scan = |before| fixture.repo.mark_stale_before(before, 1, None);
+    assert_eq!(scan(first).await.expect("blocked").count(), 0);
+    fixture
+        .draws
+        .evidence
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .blocked
+        .clear();
+    for seq in 1..=4 {
+        let id = format!("new{seq}");
+        fixture.admit_in(&id, &id).await;
+        fixture
+            .exec(
+                "UPDATE iris_webhook_inbox SET created_at=created_at+10000 WHERE message_id=?1",
+                vec![message_id(&id)],
+            )
+            .await;
+        scan(first + Duration::from_secs(30)).await.expect("sweep");
+    }
+    assert_eq!(fixture.row("held").await.status, "completed");
     fixture.close().await;
 }

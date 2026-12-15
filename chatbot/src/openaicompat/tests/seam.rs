@@ -82,7 +82,7 @@ async fn retries_after_unavailable() {
 async fn hedge_replaces_silent_attempt() {
     let fixture = Fixture::new(
         policy(3, Some(HEDGE_AFTER)),
-        vec![Reply::Stall(stream_headers()), Reply::Full(success())],
+        vec![Reply::Stall(Vec::new()), Reply::Full(success())],
     )
     .await;
     let result = fixture

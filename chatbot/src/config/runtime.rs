@@ -183,7 +183,42 @@ pub struct Image {
     pub vision_min_budget: Duration,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ImageThinkingLevel {
+    Minimal,
+    #[default]
+    Medium,
+    High,
+}
+
+impl ImageThinkingLevel {
+    pub fn parse(value: &str) -> Option<Self> {
+        match crate::platform::plaintext::lower(value.trim()).as_str() {
+            "minimal" => Some(Self::Minimal),
+            "" | "medium" => Some(Self::Medium),
+            "high" => Some(Self::High),
+            _ => None,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Minimal => "MINIMAL",
+            Self::Medium => "MEDIUM",
+            Self::High => "HIGH",
+        }
+    }
+}
+
 impl Image {
+    pub fn generation_thinking_level(&self) -> Option<ImageThinkingLevel> {
+        match self.provider {
+            ImageProvider::OpenAi => Some(ImageThinkingLevel::default()),
+            ImageProvider::Gemini | ImageProvider::Vertex => {
+                ImageThinkingLevel::parse(&self.thinking_level)
+            }
+        }
+    }
     pub(super) fn read(reader: &mut Reader<'_>) -> Self {
         let provider = read_image_provider(reader);
         let (generation_model, edit_model) = read_image_models(reader, provider);
@@ -341,7 +376,7 @@ impl Image {
                 "IMAGE_GENERATION_ASPECT_RATIO cannot be combined with custom WxH IMAGE_GENERATION_SIZE",
             ),
             (
-                matches!(self.thinking_level.as_str(), "minimal" | "medium" | "high"),
+                self.generation_thinking_level().is_some(),
                 "IMAGE_GENERATION_THINKING_LEVEL must be minimal, medium, or high",
             ),
         ])

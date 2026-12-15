@@ -2,7 +2,7 @@ use tokio::time::timeout;
 
 use super::observed::ObservedError;
 use super::route::{self, Action, Intent, Sources};
-use super::{Controller, DEPENDENCY_TIMEOUT, DOWNLOAD_FAILED, Runtime};
+use super::{Commands, Controller, DEPENDENCY_TIMEOUT, DOWNLOAD_FAILED, Runtime};
 use crate::bot::draw::Base;
 use crate::bot::media::{ChunkFetcher, ImageSource};
 use crate::bot::types::MessageContext;
@@ -60,7 +60,7 @@ impl<R: Runtime, F: ChunkFetcher + Send + Sync + 'static> Controller<R, F> {
     }
 
     async fn observed_draw(&self, context: &MessageContext, sources: &Sources) -> Action<'static> {
-        let previous = timeout(DEPENDENCY_TIMEOUT, self.runtime.has_previous_draw(context)).await;
+        let previous = timeout(DEPENDENCY_TIMEOUT, self.commands.has_previous_draw(context)).await;
         match previous {
             Ok(Ok(true)) => Action::Draw(Base::Previous),
             Ok(Ok(false)) => route::uploaded(sources),

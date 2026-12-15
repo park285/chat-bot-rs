@@ -29,7 +29,11 @@ pub fn status_error(operation: &str, response: &Response) -> StatusError {
 }
 
 pub fn transport_error(operation: &str, error: &reqwest::Error) -> TransportError {
-    TransportError::new(operation, error.is_timeout())
+    if error.is_connect() {
+        TransportError::before_submission(operation, error.is_timeout())
+    } else {
+        TransportError::new(operation, error.is_timeout())
+    }
 }
 
 pub fn nullable<'de, D, T>(deserializer: D) -> Result<T, D::Error>

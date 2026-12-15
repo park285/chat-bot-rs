@@ -331,7 +331,14 @@ async fn fallback_window_logs_carry_only_a_session_reference() {
     let shared = &fixture.store.shared;
     assert_eq!(
         shared
-            .compact_with(SID, &decision, StoreFixture::deadline())
+            .compact_with(
+                crate::session::store::CompactionTarget {
+                    sid: SID,
+                    revision: None
+                },
+                &decision,
+                StoreFixture::deadline()
+            )
             .await,
         Ok(false)
     );
@@ -373,6 +380,7 @@ const fn pre<'a>(
     require_budget: bool,
 ) -> PreGeneration<'a> {
     PreGeneration {
+        revision: None,
         session_id: sid,
         model,
         input_tokens,

@@ -110,7 +110,7 @@ pub(super) struct Failed {
     pub(super) failure: Failure,
 }
 
-struct Batch<'c, R, F> {
+struct Batch<'c, R: Runtime, F> {
     controller: &'c Controller<R, F>,
     budget: Option<BatchBudget>,
     deadline: Instant,

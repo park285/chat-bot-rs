@@ -9,7 +9,7 @@ use crate::bot::stock::render::{Op, Rgba, TextRun, Weight, plot};
 use crate::bot::stock::{
     InvalidSnapshot, MarketState, PeriodReturns, PriceChange, Renderer, Snapshot, SnapshotParts,
 };
-use crate::integrations::tossinvest::{Currency, Market};
+use crate::market::{Currency, Market};
 
 const BADGE: Rgba = Rgba {
     red: 0xf2,

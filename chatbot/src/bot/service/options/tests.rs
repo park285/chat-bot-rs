@@ -345,11 +345,11 @@ fn several_invalid_durations_report_the_first_in_a_fixed_order() {
 }
 
 #[test]
-fn lock_timeouts_cover_queue_age_work_cleanup_and_slack() {
+fn lock_timeouts_cover_all_reserved_finalizer_batches_and_slack() {
     let options = baseline();
-    assert_eq!(options.ask_lock_timeout(), secs(30 + 195 + 15 + 15));
-    assert_eq!(options.image_lock_timeout(), secs(30 + 135 + 15 + 15));
-    assert_eq!(options.summary_lock_timeout(), secs(30 + 60 + 15 + 15));
+    assert_eq!(options.ask_lock_timeout(), secs(30 + 195 + 33 * 15 + 15));
+    assert_eq!(options.image_lock_timeout(), secs(30 + 135 + 33 * 15 + 15));
+    assert_eq!(options.summary_lock_timeout(), secs(30 + 60 + 33 * 15 + 15));
     let draw = options.draw_settings(super::Exempt::default());
-    assert_eq!(draw.quota_lease, secs(30 + 60 + 15 + 15));
+    assert_eq!(draw.quota_lease, secs(30 + 60 + 33 * 15 + 15));
 }

@@ -124,7 +124,9 @@ async fn expired_draw_evidence_decides_inbox_recovery() {
         retried: 2,
         dead: 1,
         unknown: 1,
+        permanent: 0,
         completed: 1,
+        blocked: 0,
         stale: 0,
     };
     assert_eq!(inbox.recover().await, recovered);
@@ -163,7 +165,13 @@ async fn live_draw_or_live_inbox_claim_is_left_alone() {
         .fixture
         .insert_draw(&expired(&live_inbox, "provider_started", false))
         .await;
-    assert_eq!(inbox.recover().await, RecoveryResult::default());
+    assert_eq!(
+        inbox.recover().await,
+        RecoveryResult {
+            blocked: 1,
+            ..RecoveryResult::default()
+        }
+    );
     let untouched = ("processing".to_owned(), "provider_started".to_owned());
     assert_eq!(inbox.status(&live_draw).await, untouched);
     assert_eq!(inbox.status(&live_inbox).await, untouched);

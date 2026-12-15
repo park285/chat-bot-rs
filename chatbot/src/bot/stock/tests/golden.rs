@@ -2,7 +2,7 @@ use crate::bot::stock::filter::{Filter, parse};
 use crate::bot::stock::format::{format_change, format_market_cap, format_price, format_return};
 use crate::bot::stock::normalize::{is_direct_symbol_query, normalize_name, search_key};
 use crate::bot::stock::validate_query;
-use crate::integrations::tossinvest::Currency;
+use crate::market::Currency;
 
 #[test]
 fn stock_query_validation_and_normalization_hold() {

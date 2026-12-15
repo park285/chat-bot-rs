@@ -6,9 +6,10 @@ use http::StatusCode;
 use tokio::time::Instant;
 
 use super::super::readiness::{
-    Checks, Dependency, IrisState, Readiness, ReadyCache, respond, status_text, warm_interval,
+    Checks, IrisState, Readiness, ReadyCache, respond, status_text, warm_interval,
 };
 use super::support::Probe;
+use crate::platform::health::Dependency;
 
 struct Fixture {
     readiness: Readiness,

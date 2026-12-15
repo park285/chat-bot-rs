@@ -1,9 +1,8 @@
 use std::num::NonZeroU64;
+use std::sync::Arc;
 use std::time::SystemTime;
 
-use iris_client::webhook::OPEN_CHAT_ROOM_TYPE_PREFIX;
-
-use super::{ExecutionPartition, IncomingMentionTarget, IncomingMessage};
+use super::{ExecutionPartition, IncomingMentionTarget, IncomingMessage, SessionPlan};
 use crate::bot::mentions;
 
 const GRAFTED_THREAD_SCOPE: i64 = 2;
@@ -29,6 +28,7 @@ pub struct MessageContext {
     pub room_id: String,
     pub thread_id: String,
     pub active_session_id: String,
+    pub session_plan: Option<SessionPlan>,
     pub session_origin_thread_id: Option<String>,
     pub thread_scope: i64,
     pub observed_thread_id: String,
@@ -40,6 +40,7 @@ pub struct MessageContext {
     pub mentions: Vec<IncomingMentionTarget>,
     pub canonical_message_id: String,
     pub source_created_at_ms: Option<NonZeroU64>,
+    pub(crate) inbox_claim: Option<Arc<crate::storage::webhook_inbox::EffectClaim>>,
     pub inbox_admitted_at: Option<SystemTime>,
     pub processing_started_at: Option<SystemTime>,
     pub question_progress_eligible: bool,
@@ -52,6 +53,19 @@ pub struct MessageContext {
 }
 
 impl MessageContext {
+    pub(crate) async fn record_generation_rejection(&self) {
+        if let Some(claim) = &self.inbox_claim
+            && let Err(error) = claim
+                .provider_rejected(super::Finalization::deadline())
+                .await
+        {
+            tracing::warn!(
+                error = &error as &(dyn std::error::Error + 'static),
+                "provider_rejection_unconfirmed"
+            );
+        }
+    }
+
     pub fn trimmed_non_empty(value: &str) -> Option<String> {
         let trimmed = value.trim();
         (!trimmed.is_empty()).then(|| trimmed.to_owned())
@@ -69,6 +83,7 @@ impl MessageContext {
             room_id: room_id.trim().to_owned(),
             thread_id: thread_id.trim().to_owned(),
             active_session_id: String::new(),
+            session_plan: None,
             session_origin_thread_id: None,
             thread_scope: 0,
             observed_thread_id: String::new(),
@@ -80,6 +95,7 @@ impl MessageContext {
             mentions: Vec::new(),
             canonical_message_id: String::new(),
             source_created_at_ms: None,
+            inbox_claim: None,
             inbox_admitted_at: None,
             processing_started_at: None,
             question_progress_eligible: false,
@@ -145,14 +161,6 @@ impl MessageContext {
     }
 
     pub fn is_open_chat(&self) -> bool {
-        let room_type = self.room_type.trim();
-        let open_room_type = room_type.chars().next().is_some_and(|first| {
-            OPEN_CHAT_ROOM_TYPE_PREFIX.starts_with(first.to_ascii_uppercase())
-        });
-        open_room_type
-            || self
-                .room_link_id
-                .as_deref()
-                .is_some_and(|link| !link.trim().is_empty())
+        crate::platform::irisroute::is_open_chat(&self.room_type, self.room_link_id.as_deref())
     }
 }

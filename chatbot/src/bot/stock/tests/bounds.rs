@@ -1,9 +1,9 @@
 use std::time::{Duration, Instant};
 
-use super::support::{CatalogStub, Listing, common, resolver};
+use super::support::{CatalogStub, MarketListings, common, resolver};
 use crate::bot::stock::normalize::Key;
 use crate::bot::stock::{MAX_AMBIGUOUS_CANDIDATES, ResolveError};
-use crate::integrations::tossinvest::Market;
+use crate::market::Market;
 
 const ALPHABET: [&str; 9] = ["1", "2", ".", "x", "배", "+", "-", "a", "2x"];
 const ENTRIES_PER_MARKET: usize = 1_500;
@@ -76,7 +76,7 @@ fn leverage_term_matching_is_linear_in_name_factors() {
     );
 }
 
-fn adversarial_catalog() -> Vec<Listing> {
+fn adversarial_catalog() -> Vec<MarketListings> {
     let dense: String = "12x".repeat(66);
     let doubled: String = "2x".repeat(100);
     [

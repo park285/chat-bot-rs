@@ -1,6 +1,5 @@
 use thiserror::Error;
 
-use crate::bot::answer::Turn;
 use crate::bot::chatstats::{self, Failure};
 use crate::bot::draw;
 use crate::bot::irisreply::ReplyTransport;
@@ -19,10 +18,10 @@ use crate::bot::types::{
 use crate::inbox::{Outcome, Processing};
 use crate::platform::promptguard::CheckError;
 use crate::session::Session;
+use tokio::time::Instant;
 
 use super::super::core::Handle;
 use super::super::ports::Ports;
-use super::GENERATION_FAILED_KEY;
 
 pub const fn refusal_outcome(refusal: Refusal) -> Option<Outcome> {
     match refusal {
@@ -92,13 +91,7 @@ impl<P: Ports> draw::Runtime for Handle<P> {
     type SessionError = crate::session::StoreError;
 
     async fn resolve_session(&self, context: &MessageContext) -> Option<MessageContext> {
-        self.resolve_active_session(context).await
-    }
-
-    async fn guard_failure(&self, context: &MessageContext, error: &CheckError) {
-        self.escalation
-            .handle_guard_failure(&self.replies, context, error)
-            .await;
+        self.plan_draw(context).await
     }
 
     async fn session(&self, session_id: &str) -> Result<Option<Session>, Self::SessionError> {
@@ -129,43 +122,58 @@ impl<P: Ports> draw::Runtime for Handle<P> {
             .await;
     }
 
-    async fn finalize_answer(&self, context: &MessageContext, prompt: &str, answer: &str) -> bool {
-        let Some(controller) = self.answer_controller() else {
-            return false;
-        };
-        let turn = Turn {
-            prompt,
-            answer,
-            usage: crate::ai::TokenUsage::default(),
-            model: "",
-            persona: None,
-        };
-        controller.finalize(context, turn).await
-    }
-
-    async fn notify_queue_full(
-        &self,
-        context: &MessageContext,
-        message_key: &'static str,
-        failure_log: &'static str,
-    ) {
-        let notice = Notice {
-            message_key,
-            failure_log,
-        };
-        self.notices.notify(&self.replies, context, notice).await;
+    async fn finalize_draw(&self, turn: draw::DrawTurn) -> bool {
+        let deadline = Instant::now() + self.options.answer.append_timeout;
+        match self
+            .sessions
+            .record_draw(&self.memory, turn, deadline)
+            .await
+        {
+            Ok(()) => true,
+            Err(error) => {
+                self.replies
+                    .metrics()
+                    .count(crate::platform::observability::Event::BotSessionAppendFailure);
+                tracing::warn!(
+                    error = &error as &(dyn std::error::Error + 'static),
+                    "draw_session_record_failed"
+                );
+                false
+            }
+        }
     }
 }
 
 impl<P: Ports> chatstats::Runtime for Handle<P> {
+    async fn begin_summary(&self, meta: &MessageContext, deadline: Instant) -> bool {
+        use crate::storage::webhook_inbox::CommandEffect;
+        meta.begin_effect(CommandEffect::Summary, Some(deadline))
+            .await
+    }
+
+    async fn send_summary(
+        &self,
+        meta: &MessageContext,
+        reply: &str,
+        policy: crate::bot::types::ReplyPolicy,
+    ) -> Outcome {
+        let result = self
+            .replies
+            .send_reply(meta, reply, policy.request_phase)
+            .await;
+        let outcome = result.as_ref().err().map_or(
+            Outcome::Success,
+            crate::bot::service::reply::ReplyError::outcome,
+        );
+        self.replies.settle(result, meta, policy);
+        outcome
+    }
+
     async fn chat_analytics_failed(&self, meta: &MessageContext, failure: &Failure) {
         tracing::warn!(error = failure as &(dyn std::error::Error + 'static), room = %meta.room_id, "chat_analytics_failed");
+        let key = failure.message_key(self.replies.messages());
         self.replies
-            .send_message(
-                meta,
-                GENERATION_FAILED_KEY,
-                "send_chat_analytics_error_failed",
-            )
+            .send_message(meta, key, "send_chat_analytics_error_failed")
             .await;
     }
 }
@@ -184,5 +192,28 @@ pub async fn admit_reported<T: ReplyTransport>(
             }
             None
         }
+    }
+}
+
+impl<P: Ports> crate::bot::types::GuardReporter for Handle<P> {
+    async fn guard_failure(&self, context: &MessageContext, error: &CheckError) {
+        self.escalation
+            .handle_guard_failure(&self.replies, context, error)
+            .await;
+    }
+}
+
+impl<P: Ports> crate::bot::types::QueueNotifier for Handle<P> {
+    async fn notify_queue_full(
+        &self,
+        context: &MessageContext,
+        message_key: &'static str,
+        failure_log: &'static str,
+    ) {
+        let notice = Notice {
+            message_key,
+            failure_log,
+        };
+        self.notices.notify(&self.replies, context, notice).await;
     }
 }

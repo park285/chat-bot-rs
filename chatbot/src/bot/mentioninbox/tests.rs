@@ -155,13 +155,14 @@ impl Fixture {
     async fn open(policy: &Policy) -> Self {
         let state = TempState::open().await;
         let metrics = Arc::new(Metrics::default());
-        let recorder = Arc::new(
-            AdmissionRecorder::new(policy, Arc::clone(&metrics) as Arc<dyn AdmissionMetrics>)
-                .expect("recorder"),
-        );
         let repository = StateRepository::new(
             Arc::clone(&state.db),
             Arc::clone(&metrics) as Arc<dyn RepositoryMetrics>,
+        );
+        let recorder = Arc::new(
+            repository
+                .admission_recorder(policy, Arc::clone(&metrics) as Arc<dyn AdmissionMetrics>)
+                .expect("recorder"),
         );
         Self {
             state,

@@ -7,6 +7,7 @@ use crate::bot::media::json::{
     Members, decode_bool, decode_integer_or_zero, decode_string, field, struct_members,
 };
 use crate::bot::types::MessageContext;
+use crate::platform::key::escape_key_part;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 #[error("observed image anchor key unavailable")]
@@ -109,30 +110,6 @@ impl MessageSnapshot {
                 .then_some(flag(&members, "threadRepliesEnabled")?),
         })
     }
-}
-
-const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
-
-fn query_escape(text: &str) -> String {
-    let mut escaped = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                escaped.push(char::from(byte));
-            }
-            b' ' => escaped.push('+'),
-            _ => {
-                escaped.push('%');
-                escaped.push(char::from(HEX_UPPER[usize::from(byte >> 4)]));
-                escaped.push(char::from(HEX_UPPER[usize::from(byte & 0x0f)]));
-            }
-        }
-    }
-    escaped
-}
-
-pub fn escape_key_part(raw: &str) -> String {
-    query_escape(raw.trim())
 }
 
 pub fn key(meta: &MessageContext, anchor: &str) -> Result<String, AnchorKeyUnavailable> {

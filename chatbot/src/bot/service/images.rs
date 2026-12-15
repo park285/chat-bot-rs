@@ -7,10 +7,10 @@ use crate::inbox::{Outcome, Processing};
 
 use super::assembly::Service;
 use super::observation::{AttachedImages, store_outcome};
-use super::offload::{Canceled, Offload};
 use super::ports::Ports;
 use super::referenced::{Reference, ReferencedReply, SourceType};
 use super::scope::Attribution;
+use crate::platform::offload::{Canceled, Offload};
 
 static ATTACHMENT_PARSES: Offload = Offload::new(4 << 10, 2);
 

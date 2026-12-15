@@ -23,6 +23,11 @@ impl Cleaner {
     }
 }
 
+struct Batch {
+    changed: usize,
+    full: bool,
+}
+
 #[derive(Debug)]
 enum Sweep {
     Done(usize),
@@ -86,12 +91,13 @@ impl Shared {
             if self.loops.is_cancelled() {
                 return Sweep::Stopped;
             }
-            match self.batch(cleaner, now, deadline).await {
-                Ok(rows) if rows < self.settings.prune_batch_size => {
-                    return Sweep::Done(total.saturating_add(rows));
-                }
-                Ok(rows) => total = total.saturating_add(rows),
+            let page = match self.batch(cleaner, now, deadline).await {
+                Ok(page) => page,
                 Err(error) => return Sweep::Failed(total, error),
+            };
+            total = total.saturating_add(page.changed);
+            if !page.full {
+                return Sweep::Done(total);
             }
         }
         Sweep::Capped(total)
@@ -102,7 +108,7 @@ impl Shared {
         cleaner: Cleaner,
         now: SystemTime,
         deadline: Instant,
-    ) -> Result<usize, Error> {
+    ) -> Result<Batch, Error> {
         let limit = self.settings.prune_batch_size;
         let deadline = Some(deadline);
         let recovery = match cleaner {
@@ -120,14 +126,24 @@ impl Shared {
             }
             Cleaner::TerminalPrune => {
                 let before = earlier(now, self.policy.terminal_retention);
-                return self
+                let changed = self
                     .repo
                     .prune_terminal_before(before, limit, deadline)
-                    .await;
+                    .await?;
+                return Ok(Batch {
+                    changed,
+                    full: changed == limit,
+                });
             }
         };
         self.record_recovery(recovery, cleaner.name());
-        Ok(recovery.count())
+        if recovery.count() > 0 {
+            self.wake.notify_one();
+        }
+        Ok(Batch {
+            changed: recovery.count(),
+            full: recovery.count() + recovery.blocked == limit,
+        })
     }
 
     fn report(&self, cleaner: Cleaner, sweep: Sweep) {

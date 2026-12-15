@@ -1,10 +1,10 @@
 use super::{PNG, image_state, open_chat_meta, probe_time};
-use crate::bot::draw::state::keys::{query_escape, scope_keys};
-use crate::bot::draw::state::record::{decode, encode_metadata};
+use crate::bot::draw::state::scope_keys;
 use crate::bot::draw::state::store::scope_ids;
 use crate::bot::draw::state::{StateError, StateStore};
 use crate::bot::types::MessageContext;
 use crate::platform::digest::{hex, sha256};
+use crate::storage::draw_context::record::{RecordMeta, decode, encode_metadata};
 use crate::tests::support::TempState;
 
 fn meta(
@@ -22,27 +22,6 @@ fn meta(
         room_type: room_type.to_owned(),
         room_link_id: MessageContext::trimmed_non_empty(room_link_id),
         ..MessageContext::default()
-    }
-}
-
-#[test]
-fn query_escape_encodes_reserved_and_control_bytes() {
-    for (input, want) in [
-        ("0", "0"),
-        ("A", "A"),
-        ("-", "-"),
-        (".", "."),
-        ("_", "_"),
-        ("~", "~"),
-        (" ", "+"),
-        ("/", "%2F"),
-        ("+", "%2B"),
-        ("=", "%3D"),
-        ("\0", "%00"),
-        ("\n", "%0A"),
-        ("고양이", "%EA%B3%A0%EC%96%91%EC%9D%B4"),
-    ] {
-        assert_eq!(query_escape(input), want, "{input:?}");
     }
 }
 
@@ -73,6 +52,8 @@ fn scope_ids_are_deterministic_and_sha256_is_64_hex() {
     ];
     for context in &samples {
         let keys = scope_keys(context).expect("keys");
+        let durable = RecordMeta::from(context);
+        assert_eq!(scope_keys(&durable).expect("record keys"), keys);
         let ids = scope_ids(&keys);
         assert_ne!(ids, "");
         assert_eq!(ids, scope_ids(&keys));
@@ -86,22 +67,33 @@ fn records_are_read_and_written_without_base64_image_duplication() {
     let raw = encode_metadata(
         &state.prompt,
         state.edit_count,
-        &open_chat_meta(),
+        RecordMeta::from(&open_chat_meta()),
         probe_time(),
     )
     .expect("encode metadata");
     let json = String::from_utf8(raw.clone()).expect("utf-8");
-    assert!(!json.contains("iVBORw0KGgo"), "{json}");
+    assert_eq!(
+        json,
+        concat!(
+            r#"{"prompt":"고양이 그림\nEdit request: 모자 추가","editCount":1,"meta":{"roomId":"18 47*~ä","#,
+            r#""threadId":"thr ead","threadScope":2,"observedThreadId":"thr ead","chatLogId":"9001","#,
+            r#""roomType":"OM","roomLinkId":"","userId":"user/1+2"},"storedAt":"2026-07-18T23:09:00.123456789Z"}"#
+        )
+    );
     assert!(
         json.contains("\"storedAt\":\"2026-07-18T23:09:00.123456789Z\""),
         "{json}"
     );
     let later = probe_time() + std::time::Duration::from_mins(1);
-    let decoded = decode(PNG.to_vec(), "image/png", &raw, later).expect("decode");
-    assert_eq!(decoded.state.stored_at, probe_time());
-    assert_eq!(decoded.state.image.data, &PNG[..]);
-    assert_eq!(decoded.state.image.mime_type, "image/png");
-    assert_eq!(decoded.meta, open_chat_meta());
+    let decoded = decode(PNG.len(), "image/png", &raw, later).expect("decode");
+    assert_eq!(decoded.stored_at, probe_time());
+    assert_eq!(decoded.prompt, state.prompt.trim());
+    assert_eq!(decoded.edit_count, state.edit_count);
+    assert_eq!(decoded.meta, RecordMeta::from(&open_chat_meta()));
+    assert_eq!(
+        scope_keys(&decoded.meta).expect("stored"),
+        scope_keys(&open_chat_meta()).expect("incoming")
+    );
 }
 
 const SCOPE_ROWS: &str = "SELECT typeof(scope_id), length(scope_id), typeof(owner_id), length(owner_id), typeof(blob_id), stored_at, expires_at, valid_until FROM draw_image_scopes ORDER BY hex(scope_id)";

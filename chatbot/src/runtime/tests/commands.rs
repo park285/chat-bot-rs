@@ -1,6 +1,12 @@
+use std::io::{BufWriter, Cursor};
+
+use sqlitedb::WriteOptions;
+use tokio_util::sync::CancellationToken;
+
 use super::super::cli::FLAGS;
 use super::super::flags::FlagSet;
 use super::super::resolve::{DECISIVE_IDS, parse_ids};
+use super::super::{Environment, Invocation, Logging, Production, execute};
 use super::support::{Fixture, command};
 use crate::storage::statedb::StateDb;
 
@@ -304,4 +310,120 @@ async fn sync_emoticons_imports_idempotently_with_migrate_and_attached_modes() {
         second.stdout
     );
     running.close().await.expect("close state");
+}
+
+async fn with_output(
+    fixture: &Fixture,
+    args: &[&str],
+    stdout: &mut (dyn std::io::Write + Send),
+) -> (u8, String) {
+    let mut stderr = Vec::new();
+    let invocation = Invocation {
+        args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        environment: Environment::Fixed(fixture.env()),
+        stdout,
+        stderr: &mut stderr,
+        shutdown: CancellationToken::new(),
+        logging: Logging::Inherit,
+    };
+    let code = execute(invocation, Production).await;
+    (code, String::from_utf8(stderr).expect("utf-8 stderr"))
+}
+
+#[tokio::test]
+async fn help_requires_a_flushed_usage_message() {
+    let fixture = Fixture::new();
+    let mut stderr = BufWriter::new(&mut [][..]);
+    let invocation = Invocation {
+        args: vec!["chat-bot".to_owned(), "--help".to_owned()],
+        environment: Environment::Fixed(fixture.env()),
+        stdout: &mut std::io::sink(),
+        stderr: &mut stderr,
+        shutdown: CancellationToken::new(),
+        logging: Logging::Inherit,
+    };
+    assert_eq!(execute(invocation, Production).await, 1);
+}
+
+#[tokio::test]
+async fn profile_check_requires_a_complete_flushed_report() {
+    let fixture = Fixture::new();
+    let args = ["chat-bot", "--check-worker-profile"];
+    let (code, error) = with_output(&fixture, &args, &mut Cursor::new([0_u8; 3])).await;
+    assert_eq!(code, 1, "{error}");
+    assert!(error.contains("write worker profile"), "{error}");
+    let mut buffered = BufWriter::new(&mut [][..]);
+    let (code, error) = with_output(&fixture, &args, &mut buffered).await;
+    assert_eq!(code, 1, "{error}");
+    assert!(error.contains("write worker profile"), "{error}");
+}
+
+#[tokio::test]
+async fn resolution_output_failure_reports_the_commit_and_allows_an_idempotent_check() {
+    let fixture = Fixture::new();
+    let db = StateDb::open(fixture.state_db_path().into())
+        .await
+        .expect("open state");
+    db.write(WriteOptions::default(), |tx| {
+        tx.execute_batch(
+            "INSERT INTO iris_webhook_inbox
+                (scope, id, message_id, ordering_key, payload, status, attempts, terminal_at,
+                 terminal_reason, available_at, created_at, updated_at)
+             VALUES ('chatbotrs', 11, 'case', 'room', '{}', 'manual_review', 1, 10,
+                     'outcome_unknown', 1, 1, 10);
+             INSERT INTO chatbot_webhook_inbox_metadata (inbox_id, last_error)
+             VALUES (11, 'outcome_unknown');
+             INSERT INTO question_reply_outbox
+                (canonical_message_id, user_id, room_id, thread_id, thread_scope,
+                 client_request_id, reply_text, storage_text, input_tokens, output_tokens,
+                 total_tokens, cached_input_tokens, reasoning_output_tokens, model, created_at)
+             VALUES ('case', 'u', 'r', '', 0, 'request', 'retained text', 'original', 1, 2,
+                     3, 0, 0, 'model', 2);",
+        )
+    })
+    .await
+    .expect("seed manual review");
+    let args = [
+        "chat-bot",
+        "resolve-webhook-inbox-dead",
+        "-ids=11",
+        "-operator=fixture",
+    ];
+    let (code, error) = with_output(&fixture, &args, &mut Cursor::new([])).await;
+    assert_eq!(code, 1, "{error}");
+    assert!(error.contains("dead resolution committed"), "{error}");
+    assert!(error.contains("write resolution report"), "{error}");
+    assert!(!error.contains("retained text"), "{error}");
+    let mut buffered = BufWriter::new(&mut [][..]);
+    let (code, error) = with_output(&fixture, &args, &mut buffered).await;
+    assert_eq!(code, 1, "{error}");
+    assert!(error.contains("dead resolution committed"), "{error}");
+    let check = command(fixture.env(), &args).await;
+    assert_eq!(check.code, 0, "{}", check.stderr);
+    assert_eq!(
+        check.stdout,
+        "dead resolution checked: target_rows=1, newly_resolved_rows=0, newly_blocked_rows=0\n"
+    );
+    db.close().await.expect("close state");
+}
+
+#[tokio::test]
+async fn pack_sync_flush_failure_keeps_the_committed_revision() {
+    let fixture = Fixture::new();
+    let source = tempfile::tempdir().expect("temporary directory");
+    crate::bot::emoticon::tests::support::sample_pack().write(source.path());
+    let dir = format!("-dir={}", source.path().display());
+    let db = StateDb::open(fixture.state_db_path().into())
+        .await
+        .expect("open state");
+    let args = ["chat-bot", "sync-emoticons", &dir];
+    let mut buffered = BufWriter::new(&mut [][..]);
+    let (code, error) = with_output(&fixture, &args, &mut buffered).await;
+    assert_eq!(code, 1, "{error}");
+    assert!(error.contains("write sync summary"), "{error}");
+    let check = command(fixture.env(), &args).await;
+    assert_eq!(check.code, 0, "{}", check.stderr);
+    assert!(check.stdout.contains("\"status\": \"unchanged\""));
+    assert!(check.stdout.contains("\"revision\": 1"));
+    db.close().await.expect("close state");
 }

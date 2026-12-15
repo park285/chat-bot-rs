@@ -10,27 +10,12 @@ use sqlitedb::rusqlite::params;
 use super::error::{Error, Invalid};
 use super::policy::{Normalized, Policy};
 use super::queries::CAPTURE_ITEM;
-use super::{ClaimResult, PolicyPhase, PolicyScope, RecordResult, Resolution};
+use super::{AdmissionMetrics, ClaimResult, PolicyPhase, PolicyScope, RecordResult, Resolution};
 use crate::storage::statedb::{Tx, unix_ms};
 use crate::storage::webhook_inbox::{self, AdmissionWrite, AfterCommit, BoxError};
 
 use input::Admission;
 use window::ReturnWindow;
-
-pub trait AdmissionMetrics: Send + Sync {
-    fn observe_mention_inbox_record(&self, result: RecordResult, count: usize);
-
-    fn observe_mention_inbox_resolve(&self, reason: Resolution, count: usize);
-
-    fn observe_mention_digest_claim(&self, result: ClaimResult);
-
-    fn observe_mention_inbox_policy_block(
-        &self,
-        phase: PolicyPhase,
-        scope: PolicyScope,
-        count: usize,
-    );
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Observation {
@@ -39,6 +24,7 @@ struct Observation {
     skipped: usize,
     recent: usize,
     expired: usize,
+    failed: usize,
     policy_room_blocks: usize,
     policy_user_blocks: usize,
     claim: Option<ClaimResult>,
@@ -58,6 +44,7 @@ impl Observation {
         let resolutions = [
             (Resolution::RecentReturn, self.recent),
             (Resolution::Expired, self.expired),
+            (Resolution::PermanentFailure, self.failed),
         ];
         for (result, count) in records.into_iter().filter(|(_, count)| *count > 0) {
             metrics.observe_mention_inbox_record(result, count);
@@ -79,6 +66,7 @@ impl Observation {
 }
 
 pub struct AdmissionRecorder {
+    pub(super) locks: super::delivery::ClaimLocks,
     policy: Normalized,
     metrics: Arc<dyn AdmissionMetrics>,
 }
@@ -90,6 +78,7 @@ impl AdmissionRecorder {
         }
         Ok(Self {
             policy: Normalized::new(policy),
+            locks: super::delivery::ClaimLocks::default(),
             metrics,
         })
     }
@@ -113,6 +102,7 @@ impl AdmissionRecorder {
             return Ok(observation.commit_hook(Arc::clone(&self.metrics)));
         };
         let capture = Capture {
+            locks: &self.locks,
             tx,
             input,
             source_message,
@@ -218,6 +208,7 @@ impl webhook_inbox::AdmissionRecorder for AdmissionRecorder {
 }
 
 struct Capture<'a> {
+    locks: &'a super::delivery::ClaimLocks,
     tx: &'a Tx<'a>,
     input: &'a Admission,
     source_message: &'a str,

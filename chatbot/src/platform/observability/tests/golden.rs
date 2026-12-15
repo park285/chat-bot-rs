@@ -7,18 +7,18 @@ use iris_client::webhook::{Metrics as _, SignatureVersionDiagnostics};
 use super::assert_lines;
 use crate::ai::TokenUsage;
 use crate::ai::attempt::{Attempt, Ended, Label, Observer as _};
-use crate::bot::answer::deliverylatency::Observer as _;
 use crate::bot::emoticon::{CachePath, Eviction, LoadOutcome, Lookup, Observer as _};
-use crate::bot::mentioninbox::{
-    AdmissionMetrics, ClaimResult, PolicyPhase, PolicyScope, RecordResult, RepositoryMetrics,
-    Resolution, SendResult,
-};
 use crate::inbox::{Diagnostics, TransitionLabel};
+use crate::mention_digest::{
+    AdmissionMetrics, ClaimResult, DeliveryMetrics, PolicyPhase, PolicyScope, RecordResult,
+    RepositoryMetrics, Resolution, SendResult,
+};
 use crate::platform::analytics::Provider;
 use crate::platform::observability::answermetrics::{
     DeliveryPhase, FirstProgressObservation, FirstProgressOutcome, FirstProgressPhase,
     FirstProgressPhaseObservation, PromiseCorrectionObservation, PromiseCorrectionStatus,
 };
+use crate::platform::observability::deliverylatency::Observer as _;
 use crate::platform::observability::labels::{
     ArtifactFormat, ArtifactStatus, EscalationStage, FeedDegraded, GroundingStatus, GuardDecision,
     GuardEvaluation, GuardSource, ThreadBindingCode,
@@ -122,7 +122,12 @@ fn observe_mentions_and_emoticon(metrics: &Metrics) {
     RepositoryMetrics::observe_mention_inbox_resolve(metrics, Resolution::PermanentFailure, 1);
     metrics.observe_mention_digest_claim(ClaimResult::Created);
     metrics.observe_mention_digest_send(SendResult::Success);
-    metrics.observe_mention_inbox_policy_block(PolicyPhase::Delivery, PolicyScope::Room, 1);
+    DeliveryMetrics::observe_mention_inbox_policy_block(
+        metrics,
+        PolicyPhase::Delivery,
+        PolicyScope::Room,
+        1,
+    );
     metrics.observe_mention_digest_items(3);
     metrics.set_mention_digest_pending(2);
 }

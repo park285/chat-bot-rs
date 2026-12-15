@@ -1,6 +1,6 @@
 use crate::bot::irisreply::client_request_id;
+use crate::bot::irisreply::{Confirmed, Unconfirmed};
 use crate::bot::service::staged::Outgoing;
-use crate::bot::service::staged::{Confirmed, Unconfirmed};
 use crate::bot::types::MessageContext;
 use crate::bot::usage::{Answer, Content, Reply, Tokens};
 use crate::tests::support::logs::Logs;
@@ -30,6 +30,7 @@ fn answer() -> Content {
         active_session_id: String::new(),
         session_thread_id: String::new(),
         persona: String::new(),
+        image_prompt: false,
     }))
 }
 

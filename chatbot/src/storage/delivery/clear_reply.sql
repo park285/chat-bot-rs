@@ -9,4 +9,8 @@ SET state = 'finalized',
     model = '',
     persona = '',
     terminal_at = coalesce(terminal_at, ?2)
-WHERE canonical_message_id = ?1 AND state IN ('delivered', 'finalized')
+WHERE canonical_message_id = ?1
+  AND (state = 'finalized' OR (state = 'delivered' AND (
+      reply_kind = 'notice'
+      OR EXISTS (SELECT 1 FROM chatbot_reconciled_usage WHERE canonical_message_id = ?1)
+  )))

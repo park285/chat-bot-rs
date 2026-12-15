@@ -5,7 +5,7 @@ use sqlitedb::rusqlite::types::Value;
 
 use super::delete::stage;
 use super::{Fixture, LIMITS, ROOM, USER, context, fail_trigger};
-use crate::bot::sessioncmd::{Error, Limits, PrunePolicy, prune_sessions};
+use crate::bot::sessioncmd::{Error, Limits, PruneLimits, PrunePlan, PrunePolicy, prune_sessions};
 use crate::bot::usage::{Answer, Content, Reply, Tokens};
 use crate::session::{SessionId, SessionMetadata, SessionOwner};
 use crate::storage::statedb::unix_ms;
@@ -60,11 +60,40 @@ async fn seed_unindexed(fixture: &Fixture, seq: i64, updated_at: i64, pinned: bo
 }
 
 async fn run_prune(fixture: &Fixture, policy: PrunePolicy, limit: usize) -> usize {
+    let Some(plan) = plan_prune(fixture, policy, limit).await else {
+        return 0;
+    };
+    apply_prune(fixture, plan, limit, |_, _| false).await
+}
+
+fn single_write(total: usize) -> PruneLimits {
+    PruneLimits {
+        total,
+        per_write: std::num::NonZeroUsize::MAX,
+    }
+}
+
+async fn plan_prune(fixture: &Fixture, policy: PrunePolicy, limit: usize) -> Option<PrunePlan> {
+    fixture
+        .state
+        .db
+        .read(move |connection| policy.plan(connection, single_write(limit), |_, _| false))
+        .await
+        .expect("select candidates")
+        .pop()
+}
+
+async fn apply_prune(
+    fixture: &Fixture,
+    plan: PrunePlan,
+    limit: usize,
+    skip: impl Fn(&str, &str) -> bool + Send + 'static,
+) -> usize {
     fixture
         .state
         .db
         .write(WriteOptions::default(), move |tx| {
-            prune_sessions(tx, policy, limit, |_, _| false)
+            prune_sessions(tx, plan, limit, skip)
         })
         .await
         .expect("prune sessions")
@@ -98,8 +127,8 @@ async fn mark_delivered(fixture: &Fixture, session_id: &str) {
         .await;
 }
 
-async fn stage_for_thread(fixture: &Fixture, session_id: &str, thread_id: &str) {
-    let reply = Reply {
+fn reply_for_thread(session_id: &str, thread_id: &str) -> Reply {
+    Reply {
         canonical_message_id: format!("message:{session_id}"),
         user_id: USER.to_owned(),
         room_id: ROOM.to_owned(),
@@ -117,7 +146,11 @@ async fn stage_for_thread(fixture: &Fixture, session_id: &str, thread_id: &str) 
             active_session_id: session_id.to_owned(),
             ..Answer::default()
         })),
-    };
+    }
+}
+
+async fn stage_for_thread(fixture: &Fixture, session_id: &str, thread_id: &str) {
+    let reply = reply_for_thread(session_id, thread_id);
     fixture
         .controller
         .stores
@@ -179,7 +212,7 @@ async fn create_prefers_evicting_expired_shell_over_live_context_session() {
 }
 
 #[tokio::test]
-async fn resolve_question_prunes_excess_and_blocks_when_pending_replies_fill_cap() {
+async fn only_staging_the_first_answer_prunes_and_publishes_the_selection() {
     let limits = Limits {
         max_count: 2,
         ..LIMITS
@@ -195,7 +228,18 @@ async fn resolve_question_prunes_excess_and_blocks_when_pending_replies_fill_cap
         .controller
         .resolve_question_session(&mut next)
         .await
-        .expect("prune excess and create");
+        .expect("plan selection");
+    assert_eq!(fixture.metadata_rows().await, 4);
+    assert_eq!(fixture.active().await.as_deref(), Some(seeded[3].as_str()));
+    let plan = next.session_plan.clone().expect("planned session");
+    let submission = plan.submission(reply_for_thread(&next.active_session_id, "root-5"));
+    fixture
+        .controller
+        .stores
+        .replies
+        .stage_reply(submission, WriteOptions::default())
+        .await
+        .expect("publish with answer");
     assert_eq!(fixture.metadata_rows().await, 2);
     for removed in &seeded[..3] {
         assert!(!fixture.scalar::<bool>(EXISTS, removed).await);
@@ -211,16 +255,11 @@ async fn resolve_question_prunes_excess_and_blocks_when_pending_replies_fill_cap
             .await
     );
     stage_for_thread(&fixture, &seeded[3], "root-4").await;
-    stage_for_thread(&fixture, &next.active_session_id, "root-5").await;
-    let mut blocked = context("");
-    blocked.chat_log_id = "root-6".to_owned();
-    let error = fixture
-        .controller
-        .resolve_question_session(&mut blocked)
-        .await
-        .expect_err("pending replies block eviction");
-    assert!(matches!(error, Error::MaxCount(2)), "{error}");
-    assert_eq!(fixture.metadata_rows().await, 2);
+    assert_eq!(
+        fixture.active().await.as_deref(),
+        Some(next.active_session_id.as_str())
+    );
+    assert_pending_blocks_eviction(&fixture).await;
     fixture.state.close().await;
 }
 
@@ -495,7 +534,7 @@ async fn periodic_prune_skips_busy_owner_and_prunes_idle_owner() {
     let idle = SessionId::generate().expect("session id").into_inner();
     fixture
         .exec(
-            "INSERT INTO session_metadata(session_id, room_id, user_id, thread_id, seq, preview, turn_count, pinned, created_at, updated_at) VALUES (?1, ?2, 'idle-user', '', 1, '', 0, 0, 1000, 1000)",
+            "INSERT INTO session_metadata(session_id, room_id, user_id, thread_id, seq, preview, turn_count, pinned, created_at, updated_at) VALUES (?1, ?2, 'idle-user', '', 1, '', 0, 0, 2000, 2000)",
             vec![text(&idle), text(ROOM)],
         )
         .await;
@@ -507,12 +546,310 @@ async fn periodic_prune_skips_busy_owner_and_prunes_idle_owner() {
         .state
         .db
         .write(WriteOptions::default(), move |tx| {
-            prune_sessions(tx, policy, 10, |_, user| user == USER)
+            prune_sessions(tx, policy, 1, |_, user| user == USER)
         })
         .await
         .expect("prune");
     assert_eq!(pruned, 1);
     assert!(fixture.scalar::<bool>(EXISTS, &busy).await);
     assert!(!fixture.scalar::<bool>(EXISTS, &idle).await);
+    fixture.state.close().await;
+}
+
+#[tokio::test]
+async fn planned_eviction_rechecks_pins_and_rolls_back_when_the_usage_write_fails() {
+    for pin in [false, true] {
+        let fixture = Fixture::open(Limits {
+            max_count: 1,
+            ..LIMITS
+        })
+        .await;
+        let original = fixture.seed(1, "original", "first").await;
+        let mut next = context("new");
+        fixture
+            .controller
+            .resolve_question_session(&mut next)
+            .await
+            .expect("prepare");
+        interrupt_publication(&fixture, pin).await;
+        let reply = reply_for_thread(&next.active_session_id, "new");
+        let key = reply.canonical_message_id.clone();
+        let submission = next.session_plan.expect("selection").submission(reply);
+        let replies = &fixture.controller.stores.replies;
+        assert!(
+            replies
+                .stage_reply(submission, WriteOptions::default())
+                .await
+                .is_err()
+        );
+        assert!(replies.load_reply(&key).await.expect("lookup").is_none());
+        assert_eq!(fixture.metadata_rows().await, 1);
+        assert_eq!(fixture.active().await, Some(original.clone()));
+        assert!(fixture.scalar::<bool>(EXISTS, &original).await);
+        assert!(
+            !fixture
+                .scalar::<bool>(EXISTS, &next.active_session_id)
+                .await
+        );
+        assert!(
+            !fixture
+                .scalar::<bool>(
+                    "SELECT EXISTS (SELECT 1 FROM session_deletion_tombstones WHERE session_id=?1)",
+                    &original
+                )
+                .await
+        );
+        fixture.state.close().await;
+    }
+}
+
+#[tokio::test]
+async fn restaging_never_changes_the_active_session_or_repeats_eviction() {
+    let fixture = Fixture::open(LIMITS).await;
+    let selected = fixture.seed(1, "first", "first").await;
+    let mut next = context("first");
+    let current = fixture.seed(2, "second", "second").await;
+    fixture
+        .controller
+        .resolve_question_session(&mut next)
+        .await
+        .expect("select");
+    assert_eq!(next.active_session_id, selected);
+    assert_eq!(fixture.active().await, Some(current.clone()));
+    let mut reply = reply_for_thread(&selected, "first");
+    let originals = &fixture.controller.stores.replies;
+    originals
+        .stage_reply(reply.clone(), WriteOptions::default())
+        .await
+        .expect("stage");
+    reply.reply_text = "unexpected replacement".into();
+    let submission = next.session_plan.expect("selection").submission(reply);
+    let stored = originals
+        .stage_reply(submission, WriteOptions::default())
+        .await
+        .expect("duplicate");
+    assert_eq!(stored.reply.reply_text, "private answer");
+    assert_eq!(fixture.active().await, Some(current));
+    fixture.state.close().await;
+}
+
+async fn assert_pending_blocks_eviction(fixture: &Fixture) {
+    let mut blocked = context("");
+    blocked.chat_log_id = "root-6".to_owned();
+    let error = fixture
+        .controller
+        .resolve_question_session(&mut blocked)
+        .await
+        .expect_err("pending replies block eviction");
+    assert!(matches!(error, Error::MaxCount(2)), "{error}");
+    assert_eq!(fixture.metadata_rows().await, 2);
+}
+
+async fn interrupt_publication(fixture: &Fixture, pin: bool) {
+    if pin {
+        let active = fixture.active().await.expect("active");
+        fixture
+            .controller
+            .stores
+            .catalog
+            .pin_session(&active, None)
+            .await
+            .expect("concurrent pin outside command");
+    } else {
+        fixture
+            .exec(
+                &fail_trigger("reject_usage", "BEFORE INSERT ON ai_usage_ledger"),
+                vec![],
+            )
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn a_busy_owners_overflow_does_not_consume_the_deletion_limit() {
+    let fixture = Fixture::open(LIMITS).await;
+    let owner = SessionOwner::new(ROOM, USER);
+    let busy = seed_for(&fixture, owner, 1).await;
+    seed_for(&fixture, owner, 2).await;
+    let idle = SessionOwner::new(ROOM, "idle");
+    let old = seed_for(&fixture, idle, 1).await;
+    let active = seed_for(&fixture, idle, 2).await;
+    fixture
+        .exec(
+            "UPDATE session_catalog_index SET score=1 WHERE session_id=?1",
+            vec![text(&busy)],
+        )
+        .await;
+    let policy = PrunePolicy {
+        max_count: 1,
+        stale_ttl: Duration::from_hours(24),
+    };
+    let changed = fixture
+        .state
+        .db
+        .write(WriteOptions::default(), move |tx| {
+            prune_sessions(tx, policy, 1, |_, user| user == USER)
+        })
+        .await
+        .expect("prune");
+    assert_eq!(changed, 1);
+    assert!(fixture.scalar::<bool>(EXISTS, &busy).await);
+    assert!(!fixture.scalar::<bool>(EXISTS, &old).await);
+    assert!(fixture.scalar::<bool>(EXISTS, &active).await);
+    fixture.state.close().await;
+}
+
+const RETENTION: PrunePolicy = PrunePolicy {
+    max_count: 2,
+    stale_ttl: Duration::from_hours(24),
+};
+
+#[tokio::test]
+async fn pruning_reranks_all_owner_sessions_without_substituting_an_unplanned_victim() {
+    let fixture = Fixture::open(LIMITS).await;
+    let owner = SessionOwner::new(ROOM, USER);
+    let first = seed_for(&fixture, owner, 1).await;
+    let second = seed_for(&fixture, owner, 2).await;
+    let current = seed_for(&fixture, owner, 3).await;
+    fixture
+        .exec(
+            "UPDATE session_catalog_index SET score=1 WHERE session_id=?1",
+            vec![text(&first)],
+        )
+        .await;
+    let plan = plan_prune(&fixture, RETENTION, 1).await.expect("overflow");
+    fixture
+        .exec(
+            "UPDATE session_catalog_index SET score=9223372036854775807 WHERE session_id=?1",
+            vec![text(&first)],
+        )
+        .await;
+    assert_eq!(apply_prune(&fixture, plan, 1, |_, _| false).await, 0);
+    assert_eq!(fixture.metadata_rows().await, 3);
+    assert_eq!(run_prune(&fixture, RETENTION, 1).await, 1);
+    assert!(fixture.scalar::<bool>(EXISTS, &first).await);
+    assert!(!fixture.scalar::<bool>(EXISTS, &second).await);
+    assert!(fixture.scalar::<bool>(EXISTS, &current).await);
+    fixture.state.close().await;
+}
+
+#[tokio::test]
+async fn pruning_respects_newly_pinned_updated_reactivated_and_busy_rows() {
+    let fixture = Fixture::open(LIMITS).await;
+    let pinned = seed_unindexed(&fixture, 1, 1000, false).await;
+    let touched = seed_unindexed(&fixture, 2, 1000, false).await;
+    let active = seed_unindexed(&fixture, 3, 1000, false).await;
+    let idle = seed_unindexed(&fixture, 4, 1000, false).await;
+    let plan = plan_prune(&fixture, RETENTION, 4).await.expect("stale");
+    assert_eq!(
+        apply_prune(&fixture, plan, 4, |_, user| user == USER).await,
+        0
+    );
+    let plan = plan_prune(&fixture, RETENTION, 4)
+        .await
+        .expect("still stale");
+    fixture
+        .controller
+        .stores
+        .catalog
+        .pin_session(&pinned, None)
+        .await
+        .expect("pin");
+    fixture
+        .exec(
+            "UPDATE session_metadata SET updated_at=?2 WHERE session_id=?1",
+            vec![text(&touched), Value::Integer(unix_ms(SystemTime::now()))],
+        )
+        .await;
+    fixture
+        .controller
+        .stores
+        .catalog
+        .set_active_session(SessionOwner::new(ROOM, USER), &active, None)
+        .await
+        .expect("reactivate");
+    assert_eq!(apply_prune(&fixture, plan, 4, |_, _| false).await, 1);
+    assert!(!fixture.scalar::<bool>(EXISTS, &idle).await);
+    assert_eq!(fixture.metadata_rows().await, 3);
+    assert!(plan_prune(&fixture, RETENTION, 4).await.is_none());
+    fixture.state.close().await;
+}
+
+#[tokio::test]
+async fn a_full_page_of_locked_sessions_cannot_hide_an_idle_owner() {
+    let fixture = Fixture::open(LIMITS).await;
+    fixture
+        .exec(
+            "WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<140)
+         INSERT INTO session_metadata(session_id,room_id,user_id,seq,created_at,updated_at)
+         SELECT printf('%026d',n),?1,?2,n,n,n FROM ids",
+            vec![text(ROOM), text(USER)],
+        )
+        .await;
+    let idle = SessionId::generate().expect("id").into_inner();
+    fixture
+        .exec(
+            "INSERT INTO session_metadata(session_id,room_id,user_id,seq,created_at,updated_at)
+         VALUES(?1, ?2, 'idle', 1, 141, 141)",
+            vec![text(&idle), text(ROOM)],
+        )
+        .await;
+    let selected = fixture
+        .state
+        .db
+        .read(move |conn| RETENTION.plan(conn, single_write(1), |_, user| user == USER))
+        .await
+        .expect("scan")
+        .pop()
+        .expect("idle owner");
+    assert_eq!(
+        apply_prune(&fixture, selected, 1, |_, user| user == USER).await,
+        1
+    );
+    assert!(!fixture.scalar::<bool>(EXISTS, &idle).await);
+    assert_eq!(fixture.metadata_rows().await, 140);
+    fixture.state.close().await;
+}
+
+#[tokio::test]
+async fn a_pin_between_batches_protects_the_last_planned_session_without_replacement() {
+    let fixture = Fixture::open(LIMITS).await;
+    let owner = SessionOwner::new(ROOM, USER);
+    let mut ids = Vec::new();
+    for seq in 1..=19 {
+        ids.push(seed_for(&fixture, owner, seq).await);
+    }
+    fixture.exec("UPDATE session_catalog_index SET score=(SELECT seq FROM session_metadata AS m WHERE m.session_id=session_catalog_index.session_id)",vec![]).await;
+    let limits = PruneLimits {
+        total: 512,
+        per_write: std::num::NonZeroUsize::new(16).expect("batch"),
+    };
+    let plans = fixture
+        .state
+        .db
+        .read(move |conn| RETENTION.plan(conn, limits, |_, _| false))
+        .await
+        .expect("plan");
+    assert_eq!(plans.len(), 2);
+    let mut plans = plans.into_iter();
+    assert_eq!(
+        apply_prune(&fixture, plans.next().expect("first"), 16, |_, _| false).await,
+        16
+    );
+    fixture
+        .controller
+        .stores
+        .catalog
+        .pin_session(&ids[16], None)
+        .await
+        .expect("pin");
+    assert_eq!(
+        apply_prune(&fixture, plans.next().expect("last"), 16, |_, _| false).await,
+        0
+    );
+    assert_eq!(fixture.metadata_rows().await, 3);
+    for id in &ids[16..] {
+        assert!(fixture.scalar::<bool>(EXISTS, id).await);
+    }
     fixture.state.close().await;
 }

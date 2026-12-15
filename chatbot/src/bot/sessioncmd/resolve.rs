@@ -9,21 +9,30 @@ pub(super) enum Mode {
 }
 
 impl<R: Runtime> Controller<R> {
-    pub async fn resolve_question_session(
+    pub(crate) async fn restore_reply_session(
         &self,
         context: &mut MessageContext,
+        session_id: &str,
     ) -> Result<(), Error> {
-        let thread_id = [
-            context.observed_thread_id.trim(),
-            context.session_thread_key().unwrap_or_default(),
-            context.chat_log_id.trim(),
-        ]
-        .into_iter()
-        .find(|candidate| !candidate.is_empty())
-        .map(str::to_owned)
-        .ok_or(Error::MissingThreadIdentity)?;
-        self.resolve_thread(context, &thread_id, Mode::Publish)
-            .await
+        if session_id.trim().is_empty() {
+            return Err(Error::ScopeMismatch);
+        }
+        let rows = self
+            .stores
+            .metadata
+            .get_by_session_ids(&[session_id.to_owned()])
+            .await?;
+        let [metadata] =
+            <[SessionMetadata; 1]>::try_from(rows).map_err(|_| Error::ScopeMismatch)?;
+        if metadata.session_id != session_id || !owned_by(&metadata, context) {
+            return Err(Error::ScopeMismatch);
+        }
+        self.stores
+            .replies
+            .check_session_reply_allowed(session_id)
+            .await?;
+        adopt(context, metadata);
+        Ok(())
     }
 
     pub async fn resolve_active_session(&self, context: &mut MessageContext) -> Result<(), Error> {
@@ -64,7 +73,8 @@ impl<R: Runtime> Controller<R> {
         if exact && resolution.metadata.thread_id.trim() != thread_id {
             return Err(Error::ExactThreadMismatch);
         }
-        self.adopt_thread(context, resolution, mode).await
+        self.adopt_thread(context, resolution, mode).await?;
+        Ok(())
     }
 
     async fn adopt_thread(
@@ -149,6 +159,7 @@ fn owned_by(metadata: &SessionMetadata, context: &MessageContext) -> bool {
 }
 
 fn adopt(context: &mut MessageContext, metadata: SessionMetadata) {
+    context.session_plan = None;
     context.active_session_id = metadata.session_id;
     context.session_origin_thread_id = MessageContext::trimmed_non_empty(&metadata.thread_id);
 }

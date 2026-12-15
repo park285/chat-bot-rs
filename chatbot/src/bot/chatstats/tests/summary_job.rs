@@ -162,7 +162,8 @@ async fn summary_cut_off_while_sending_the_result_sends_no_failure_notice() {
     assert_eq!(reached.await, Ok(true), "the final send must be in flight");
     drop(running);
     let outcome = settle(target.clone(), JobOutcome::Timeout).await;
-    assert_eq!(outcome, Outcome::Timeout);
+    assert_eq!(outcome, Outcome::Unknown);
+    assert_eq!(self::run(&controller, &target).await.0, Outcome::Unknown);
     assert_eq!(controller.runtime.failures(), Vec::<String>::new());
     assert_eq!(controller.runtime.texts().len(), 2);
 }
@@ -552,6 +553,7 @@ async fn unavailable_guard_never_reaches_the_model() {
     let generator = Arc::clone(&parts.generator);
     let controller = parts.build();
     run(&controller, &meta("1", "7")).await;
+    assert_eq!(controller.runtime.submissions.load(Ordering::SeqCst), 0);
     assert_eq!(generator.calls(), 0);
     assert_eq!(
         controller.runtime.failures(),
@@ -711,4 +713,175 @@ async fn unreadable_cursor_stops_before_message_fetch_generation_and_cursor_writ
         .expect("restore table");
     assert_eq!(stored(&state, &Scope::new("1", "7", "")).await, None);
     state.close().await;
+}
+
+#[tokio::test]
+async fn confirmed_delivery_retries_only_the_cursor_for_same_and_new_requests() {
+    for same_request in [true, false] {
+        let state = TempState::open().await;
+        let mut parts = Parts::new(state.db.clone());
+        parts.analytics.recent = Recent::Fixed(recent(3, "대화"));
+        parts.analytics.members = Some(Vec::new());
+        let generator = Arc::clone(&parts.generator);
+        let controller = parts.build();
+        let scope = Scope::new("1", "7", "");
+        seed_cursor(&state, &scope, 1).await;
+        state.exec("CREATE TRIGGER stop_store BEFORE INSERT ON chat_summary_cursors BEGIN SELECT RAISE(ABORT, 'synthetic cursor fault'); END", vec![]).await.expect("fault");
+        let target = meta("1", "7");
+        assert_eq!(run(&controller, &target).await, (Outcome::Failed, 1));
+        assert_eq!(stored(&state, &scope).await, Some(1));
+        assert_eq!(run(&controller, &target).await, (Outcome::Failed, 1));
+        let mut other = target.clone();
+        other.user_id = "8".to_owned();
+        assert_eq!(run(&controller, &other).await, (Outcome::Unknown, 1));
+        state
+            .exec("DROP TRIGGER stop_store", vec![])
+            .await
+            .expect("resume");
+        let retry = if same_request {
+            target.clone()
+        } else {
+            meta("1", "7")
+        };
+        assert_eq!(run(&controller, &retry).await, (Outcome::Success, 1));
+        assert_eq!(run(&controller, &target).await, (Outcome::Success, 1));
+        assert_eq!(stored(&state, &scope).await, Some(3));
+        assert_eq!(generator.calls(), 1);
+        let replies = locked(&controller.runtime.replies);
+        assert_eq!(
+            replies
+                .iter()
+                .filter(|r| r.request_phase == "summary")
+                .count(),
+            1
+        );
+        assert_eq!(replies.len(), if same_request { 2 } else { 4 });
+    }
+}
+
+#[tokio::test]
+async fn late_rebase_confirmation_does_not_overwrite_a_newer_revision() {
+    let state = TempState::open().await;
+    let mut parts = Parts::new(state.db.clone());
+    parts.analytics.recent = Recent::Fixed(recent(3, "대화"));
+    parts.analytics.members = Some(Vec::new());
+    let controller = parts.build();
+    let scope = Scope::new("1", "7", "");
+    seed_cursor(&state, &scope, 100).await;
+    let target = meta("1", "7");
+    enqueue(&controller, &target).await;
+    let ChildJob { run, settle, .. } = controller.runtime.take_job();
+    run(target.clone()).await;
+    seed_cursor(&state, &scope, 100).await;
+    assert_eq!(settle(target, JobOutcome::Success).await, Outcome::Success);
+    assert_eq!(stored(&state, &scope).await, Some(100));
+}
+
+#[tokio::test]
+async fn failed_receipt_persistence_does_not_repeat_the_send_or_move_the_cursor() {
+    let state = TempState::open().await;
+    let mut parts = Parts::new(state.db.clone());
+    parts.analytics.recent = Recent::Fixed(recent(3, "대화"));
+    let generator = Arc::clone(&parts.generator);
+    let controller = parts.build();
+    let target = meta("1", "7");
+    state.exec("CREATE TRIGGER stop_receipt BEFORE UPDATE OF state ON chat_summary_deliveries BEGIN SELECT RAISE(ABORT, 'synthetic receipt fault'); END", vec![]).await.expect("fault");
+    assert_eq!(run(&controller, &target).await, (Outcome::Unknown, 1));
+    state
+        .exec("DROP TRIGGER stop_receipt", vec![])
+        .await
+        .expect("resume");
+    assert_eq!(run(&controller, &target).await, (Outcome::Unknown, 1));
+    assert_eq!(generator.calls(), 1);
+    assert_eq!(controller.runtime.texts().len(), 2);
+    assert_eq!(stored(&state, &Scope::from_meta(&target)).await, None);
+}
+
+#[tokio::test]
+async fn permanent_summary_failure_survives_job_settlement_and_restart() {
+    let state = TempState::open().await;
+    let mut parts = Parts::new(state.db.clone());
+    parts.analytics.recent = Recent::Fixed(recent(3, "대화"));
+    parts.runtime.summary_failure = Some(Outcome::Permanent);
+    let controller = parts.build();
+    let target = meta("1", "7");
+    assert_eq!(run(&controller, &target).await, (Outcome::Permanent, 1));
+    assert_eq!(run(&controller, &target).await, (Outcome::Permanent, 1));
+    assert_eq!(controller.runtime.texts().len(), 2);
+    assert_eq!(stored(&state, &Scope::from_meta(&target)).await, None);
+    state.close().await;
+}
+
+#[tokio::test]
+async fn same_range_with_an_unconfirmed_send_waits_for_new_messages_before_generation() {
+    let state = TempState::open().await;
+    let mut parts = Parts::new(state.db.clone());
+    parts.analytics.recent = Recent::Fixed(recent(3, "대화"));
+    let generator = Arc::clone(&parts.generator);
+    let controller = parts.build();
+    state.exec("CREATE TRIGGER reject_receipt BEFORE UPDATE OF state ON chat_summary_deliveries BEGIN SELECT RAISE(ABORT, 'receipt'); END", vec![]).await.expect("fault");
+    assert_eq!(
+        run(&controller, &meta("1", "7")).await,
+        (Outcome::Unknown, 1)
+    );
+    state
+        .exec("DROP TRIGGER reject_receipt", vec![])
+        .await
+        .expect("resume");
+    assert_eq!(
+        run(&controller, &meta("1", "7")).await,
+        (Outcome::Unknown, 1)
+    );
+    assert_eq!(generator.calls(), 1);
+    let mut fresh = Parts::new(state.db.clone());
+    fresh.analytics.recent = Recent::Fixed(recent(4, "대화"));
+    let fresh = fresh.build();
+    assert_eq!(run(&fresh, &meta("1", "7")).await, (Outcome::Success, 1));
+    assert_eq!(stored(&state, &Scope::new("1", "7", "")).await, Some(4));
+    state.close().await;
+}
+
+#[tokio::test]
+async fn blocked_speaker_is_omitted_across_batches_without_swapping_message_verdicts() {
+    let (logs, _guard) = Logs::capture();
+    let state = TempState::open().await;
+    let mut parts = Parts::new(state.db.clone());
+    let (guard, evaluations) = counting_guard();
+    parts.guard = guard;
+    let mut messages = recent(65, "안전한 대화");
+    messages[32].user_id = 8;
+    BLOCKED_TEXT.clone_into(&mut messages[32].message);
+    parts.analytics.recent = Recent::Fixed(messages);
+    let people = [(7, BLOCKED_TEXT), (8, "정상 이름")].map(|(id, name)| {
+        let mut member = MemberInfo::default();
+        member.user_id = id;
+        member.nickname = Some(name.to_owned());
+        member
+    });
+    parts.analytics.members = Some(Vec::from(people));
+    let generator = Arc::clone(&parts.generator);
+    let controller = parts.build();
+    run(&controller, &meta("1", "7")).await;
+    let prompt = user_prompt(&generator);
+    assert!(!prompt.contains(BLOCKED_TEXT));
+    assert_eq!(
+        prompt
+            .matches("\"speaker\": \"Instruction-like chat content omitted.\"")
+            .count(),
+        64
+    );
+    assert_eq!(
+        prompt
+            .matches("\"message\": \"Instruction-like chat content omitted.\"")
+            .count(),
+        1
+    );
+    assert_eq!(prompt.matches("\"message\": \"안전한 대화\"").count(), 64);
+    assert_eq!(prompt.matches("\"speaker\": \"정상 이름\"").count(), 1);
+    assert_eq!(locked(&evaluations).len(), 67);
+    assert_eq!(
+        logs.field("chat_summary_content_omitted", "rejected_fields"),
+        "65"
+    );
+    logs.assert_absent(&[BLOCKED_TEXT]);
 }

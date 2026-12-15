@@ -47,7 +47,7 @@ async fn retryable_status_is_retried_after_retry_after() {
 #[tokio::test]
 async fn stalled_attempt_is_hedged_and_canceled() {
     let token = Stub::start(vec![token_reply(3599)]).await;
-    let stub = Stub::start(vec![Reply::stall("text/event-stream"), events(&[OK_CHUNK])]).await;
+    let stub = Stub::start(vec![Reply::Hang, events(&[OK_CHUNK])]).await;
     let setup = Setup {
         base: &stub.url,
         token_url: &token.url,
@@ -232,7 +232,7 @@ async fn timed_out_attempts_keep_partial_usage_and_the_requested_model() {
 }
 
 #[tokio::test]
-async fn missing_headers_time_out_and_reuse_the_cached_token() {
+async fn missing_headers_stop_after_one_unconfirmed_submission() {
     let token = Stub::start(vec![token_reply(3599)]).await;
     let stub = Stub::start(vec![Reply::Hang]).await;
     let setup = Setup {
@@ -254,9 +254,9 @@ async fn missing_headers_time_out_and_reuse_the_cached_token() {
         Chain(&error).to_string(),
         "consume vertex ai stream: stream vertex ai content: vertex ai provider request failed: vertex ai transport failed"
     );
-    assert_eq!(stub.captured().len(), 2);
+    assert_eq!(stub.captured().len(), 1);
     assert_eq!(token.captured().len(), 1);
-    assert_eq!(recorded.outcomes(), [Outcome::Failed, Outcome::Failed]);
+    assert_eq!(recorded.outcomes(), [Outcome::Failed]);
 }
 
 #[tokio::test]

@@ -55,3 +55,9 @@ cargo test --locked -p chat-bot --lib -- bot::service::tests::emoticon storage::
 ## r1.0.45 구현 대조
 
 팩콘이 일반 명령과 같은 발송 판정 함수를 사용합니다. 준비된 영수증을 읽은 다음에도 인계 전 실패만 재시도하며, 인계 여부가 불분명하면 기존 영수증을 유지합니다. `bot/service/reply.rs`의 `delivery_outcome`과 `bot/irisreply/transport.rs`의 인계 전 충돌 판정을 검증 대상에 포함했습니다.
+
+## 1a76e37e 기준 작업 트리의 전송 판정
+
+`711c1587` 이후 `bot/irisreply/{sender,delivery,failure}.rs`, `bot/service/commands/emoticon.rs`와 `storage/webhook_inbox/queries/classify_inbox.sql`을 대조했습니다. 요청 ID와 선택한 이미지의 저장, 최종 영수증의 단방향 전이는 유지합니다. Iris가 인계 전 거절을 반복해 재발급 횟수를 소진한 경우와 인계 여부가 불확실한 경우를 구분합니다. `failed`는 영구 실패, `outcome_unknown`은 재전송 없이 검토, `handoff_completed`는 완료입니다. 실제 상태 조회 실패 및 처리 중단은 Rust 시험에서 다룹니다. 모델은 외부 수신자의 실제 표시 횟수나 응답을 보장하지 않습니다.
+
+프로필과 주식 카드의 전송 시도 범위는 `bot/service/reply.rs`에서 각 명령의 외부 작업 표식 저장 이후에 시작합니다. 팩콘은 공통 전송 판정을 쓰지만 `bot/service/commands/emoticon.rs`의 별도 요청 ID와 준비한 이미지 재사용 절차를 유지합니다. 두 종류의 표식을 혼용하지 않습니다.

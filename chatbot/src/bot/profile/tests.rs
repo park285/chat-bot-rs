@@ -19,7 +19,7 @@ use super::{
     RoomDirectory, Roster,
 };
 use crate::bot::types::{
-    ImageDownloadResult, ImageReplyCommand, MessageContext, PolicyReplier, ReplyPolicy, ReplySender,
+    ImageDownloadResult, ImageReplyCommand, MessageContext, PolicyReplier, ReplyPolicy,
 };
 use crate::messages::Catalog;
 use crate::tests::support::logs::Logs;
@@ -130,6 +130,7 @@ struct Sent {
 struct Replies {
     media: Media,
     refuses: bool,
+    image_outcome: crate::inbox::Outcome,
     sent: Mutex<Sent>,
 }
 
@@ -159,15 +160,14 @@ impl PolicyReplier for Replies {
     }
 }
 
-impl ReplySender for Replies {
-    type Error = io::Error;
-
-    fn send_image_reply(
+impl super::Runtime for Replies {
+    fn send_profile_image(
         &self,
+        _: &MessageContext,
         _: ImageReplyCommand,
-    ) -> impl Future<Output = Result<(), Self::Error>> + Send {
+    ) -> impl Future<Output = crate::inbox::Outcome> + Send {
         guard(&self.sent).images += 1;
-        ready(Ok(()))
+        ready(self.image_outcome)
     }
 }
 
@@ -246,6 +246,7 @@ fn controller(media: Media, lookup: Canned) -> Controller<Replies, Canned> {
     let runtime = Replies {
         media,
         refuses: false,
+        image_outcome: crate::inbox::Outcome::Success,
         sent: Mutex::default(),
     };
     let roster = Roster::new(HashMap::new(), HashMap::new());

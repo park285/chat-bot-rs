@@ -7,13 +7,17 @@ use tokio::time::Instant;
 
 use super::ledger::{expire_draw, refund_usage, reserve_usage};
 use super::queries::{
-    CHECK_DRAW, INSERT_DRAW, READ_DRAW, RECLAIM_DRAW, SET_DRAW_REMAINING, TRANSITION_DRAW,
+    CHECK_DRAW, CHECK_DRAW_SESSION, CHECK_DRAW_TARGET, DRAW_SESSION, INSERT_DRAW, READ_DRAW,
+    RECLAIM_DRAW, SET_DRAW_REMAINING, TRANSITION_DRAW,
 };
 use super::{
     DrawOperation, DrawOutcome, DrawRequest, DrawState, Enforcer, Error, date_only, kst_today,
 };
+use crate::bot::types::MessageContext;
 use crate::platform::workerbudget::QUOTA_RELEASE_TIMEOUT;
 use crate::storage::statedb::{Tx, duration_ms, unix_ms};
+use crate::storage::webhook_inbox::EffectClaim;
+use sqlitedb::rusqlite::Connection;
 
 const TOKEN_ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const TOKEN_LEN: usize = 26;
@@ -89,6 +93,28 @@ impl Enforcer {
             .map_err(Error::from_write)
     }
 
+    pub(crate) async fn begin_grounding(
+        &self,
+        operation: &DrawOperation,
+        deadline: Instant,
+    ) -> Result<(), Error> {
+        let operation = operation.clone();
+        let options = WriteOptions {
+            deadline: Some(deadline),
+            priority: Priority::High,
+        };
+        self.db
+            .write(options, move |tx| {
+                operation.require_state(tx, DrawState::Reserved, tx.now_ms())?;
+                if let Some(claim) = &operation.inbox_claim {
+                    claim.begin_grounding(tx).map_err(Error::Grounding)?;
+                }
+                Ok(())
+            })
+            .await
+            .map_err(Error::from_write)
+    }
+
     pub async fn start_draw(
         &self,
         operation: &DrawOperation,
@@ -117,19 +143,16 @@ impl Enforcer {
     }
 
     pub async fn check_draw(&self, operation: &DrawOperation) -> Result<(), Error> {
-        let (message_id, token) = (operation.message_id.clone(), operation.claim_token.clone());
-        let now = unix_ms(SystemTime::now());
-        let valid: bool = self
-            .db
+        let operation = operation.clone();
+        self.db
             .read(move |connection| {
-                connection
-                    .query_row(CHECK_DRAW, params![message_id, token, now], |row| {
-                        row.get(0)
-                    })
-                    .map_err(Error::sql("check draw operation claim"))
+                operation.require_state(
+                    connection,
+                    DrawState::ProviderStarted,
+                    unix_ms(SystemTime::now()),
+                )
             })
-            .await?;
-        if valid { Ok(()) } else { Err(Error::ClaimLost) }
+            .await
     }
 
     async fn transition(
@@ -139,9 +162,13 @@ impl Enforcer {
         options: WriteOptions,
     ) -> Result<(), Error> {
         let (message_id, token) = (operation.message_id.clone(), operation.claim_token.clone());
+        let inbox_claim = operation.inbox_claim.clone();
         let applied = self
             .db
             .write(options, move |tx| {
+                if state == DrawState::ProviderStarted {
+                    require_owner(tx, inbox_claim.as_deref(), &message_id, tx.now_ms())?;
+                }
                 transition(tx, &message_id, &token, state)
             })
             .await
@@ -154,35 +181,35 @@ impl Enforcer {
     }
 }
 
+fn require_owner(
+    db: &Connection,
+    claim: Option<&EffectClaim>,
+    id: &str,
+    now: i64,
+) -> Result<(), Error> {
+    if let Some(claim) = claim
+        && claim
+            .current_id(db, id, now)
+            .map_err(Error::sql("check inbox claim for draw"))?
+            .is_none()
+    {
+        return Err(Error::ClaimLost);
+    }
+    Ok(())
+}
+
 fn reserve(tx: &Tx<'_>, plan: &Plan) -> Result<DrawOperation, Error> {
     let request = &plan.request;
+    require_owner(
+        tx,
+        request.inbox_claim.as_deref(),
+        &request.message_id,
+        tx.now_ms(),
+    )?;
     let token = claim_token()?;
-    let now = tx.now_ms();
-    let inserted = tx
-        .execute(
-            INSERT_DRAW,
-            params![
-                request.message_id,
-                request
-                    .room_id
-                    .as_ref()
-                    .map_or("", crate::bot::types::RoomId::as_str),
-                request
-                    .user_id
-                    .as_ref()
-                    .map_or("", crate::bot::types::UserId::as_str),
-                request.session_id,
-                request.thread_id_str(),
-                request.thread_scope,
-                plan.date,
-                !plan.exempt,
-                token,
-                now + duration_ms(request.lease),
-                now
-            ],
-        )
-        .map_err(Error::sql("insert draw operation"))?;
+    let inserted = insert_reservation(tx, plan, &token)?;
     let mut operation = DrawOperation {
+        inbox_claim: request.inbox_claim.clone(),
         message_id: request.message_id.clone(),
         claim_token: token,
         state: DrawState::Reserved,
@@ -194,10 +221,73 @@ fn reserve(tx: &Tx<'_>, plan: &Plan) -> Result<DrawOperation, Error> {
     } else {
         replay(tx, plan, &mut operation)?
     };
-    if operation.new && !uncharged {
-        charge(tx, plan, &mut operation)?;
+    if operation.new {
+        validate_target(tx, request)?;
+        if !uncharged {
+            charge(tx, plan, &mut operation)?;
+        }
     }
     Ok(operation)
+}
+
+fn insert_reservation(tx: &Tx<'_>, plan: &Plan, token: &str) -> Result<usize, Error> {
+    let request = &plan.request;
+    let now = tx.now_ms();
+    tx.execute(
+        INSERT_DRAW,
+        params![
+            request.message_id,
+            request
+                .room_id
+                .as_ref()
+                .ok_or(Error::MissingIdentity)?
+                .as_str(),
+            request
+                .user_id
+                .as_ref()
+                .ok_or(Error::MissingIdentity)?
+                .as_str(),
+            request.session_id,
+            request.thread_id_str(),
+            request.thread_scope,
+            plan.date,
+            !plan.exempt,
+            token,
+            now + duration_ms(request.lease),
+            now
+        ],
+    )
+    .map_err(Error::sql("insert draw operation"))
+}
+
+fn validate_target(tx: &Tx<'_>, request: &DrawRequest) -> Result<(), Error> {
+    let room = request.room_id.as_ref().ok_or(Error::MissingIdentity)?;
+    let user = request.user_id.as_ref().ok_or(Error::MissingIdentity)?;
+    let allowed: bool = tx
+        .query_row(
+            CHECK_DRAW_TARGET,
+            params![
+                request.session_id,
+                room.as_str(),
+                user.as_str(),
+                request.requires_existing
+            ],
+            |row| row.get(0),
+        )
+        .map_err(Error::sql("validate draw session before reservation"))?;
+    if !allowed {
+        return Err(Error::TargetChanged);
+    }
+    let Some(thread) = &request.session_thread else {
+        return Ok(());
+    };
+    let owner = crate::session::SessionOwner::new(room.as_str(), user.as_str());
+    match crate::session::resolve_thread(tx, owner, thread, tx.now_ms()) {
+        Ok(resolved) if resolved.metadata.session_id == request.session_id => Ok(()),
+        Err(crate::session::SessionError::MetadataNotFound) if !request.requires_existing => Ok(()),
+        Ok(_) | Err(crate::session::SessionError::MetadataNotFound) => Err(Error::TargetChanged),
+        Err(error) => Err(Error::Session(error)),
+    }
 }
 
 fn replay(tx: &Tx<'_>, plan: &Plan, operation: &mut DrawOperation) -> Result<bool, Error> {
@@ -300,4 +390,57 @@ fn claim_token() -> Result<String, Error> {
         .iter()
         .map(|byte| char::from(TOKEN_ALPHABET[usize::from(byte % 32)]))
         .collect())
+}
+
+pub fn reserved_session(
+    connection: &Connection,
+    message_id: &str,
+    room: &str,
+    user: &str,
+) -> Result<Option<String>, Error> {
+    connection
+        .query_row(DRAW_SESSION, params![message_id, room, user], |row| {
+            row.get(0)
+        })
+        .optional()
+        .map_err(Error::sql("read reserved draw session"))
+}
+
+impl DrawOperation {
+    fn require_state(&self, db: &Connection, state: DrawState, now: i64) -> Result<(), Error> {
+        require_owner(db, self.inbox_claim.as_deref(), &self.message_id, now)?;
+        let valid: bool = db
+            .prepare_cached(CHECK_DRAW)
+            .and_then(|mut query| {
+                query.query_row(
+                    params![self.message_id, self.claim_token, now, state.as_str()],
+                    |row| row.get(0),
+                )
+            })
+            .map_err(Error::sql("check draw operation claim"))?;
+        if valid { Ok(()) } else { Err(Error::ClaimLost) }
+    }
+
+    pub(crate) fn owns_session(
+        &self,
+        tx: &Tx<'_>,
+        context: &MessageContext,
+    ) -> Result<bool, Error> {
+        if self.message_id != context.canonical_message_id {
+            return Ok(false);
+        }
+        tx.query_row(
+            CHECK_DRAW_SESSION,
+            params![
+                self.message_id,
+                self.claim_token,
+                tx.now_ms(),
+                context.room_id,
+                context.user_id,
+                context.active_session_id
+            ],
+            |row| row.get(0),
+        )
+        .map_err(Error::sql("check draw session ownership"))
+    }
 }

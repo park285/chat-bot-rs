@@ -1,3 +1,7 @@
+mod delivery;
+
+pub(super) use delivery::{Delivery, PendingDelivery, Receipt, Resume};
+
 use std::fmt;
 use std::sync::Arc;
 
@@ -6,11 +10,10 @@ use sqlitedb::{WriteError, WriteOptions};
 use tokio::time::Instant;
 
 use super::Scope;
+use crate::storage::delivery::{REBASE_CURSOR, STORE_CURSOR};
 use crate::storage::statedb::StateDb;
 
 const LOAD_SQL: &str = include_str!("queries/load_cursor.sql");
-const STORE_SQL: &str = include_str!("queries/store_cursor.sql");
-const REBASE_SQL: &str = include_str!("queries/rebase_cursor.sql");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CursorWrite {
@@ -28,8 +31,8 @@ impl CursorWrite {
 
     const fn sql(self) -> &'static str {
         match self {
-            Self::Advance => STORE_SQL,
-            Self::Rebase => REBASE_SQL,
+            Self::Advance => STORE_CURSOR,
+            Self::Rebase => REBASE_CURSOR,
         }
     }
 }
@@ -46,6 +49,7 @@ pub enum CursorError {
     Read(sqlitedb::Error),
     Select(rusqlite::Error),
     Write(CursorWrite, WriteError<rusqlite::Error>),
+    Delivery(WriteError<rusqlite::Error>),
 }
 
 impl From<sqlitedb::Error> for CursorError {
@@ -58,6 +62,7 @@ impl fmt::Display for CursorError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Read(_) | Self::Select(_) => formatter.write_str("select chat_summary_cursors"),
+            Self::Delivery(_) => formatter.write_str("persist chat summary delivery"),
             Self::Write(CursorWrite::Advance, _) => {
                 formatter.write_str("store cursor: upsert chat_summary_cursors")
             }
@@ -73,9 +78,15 @@ impl std::error::Error for CursorError {
         match self {
             Self::Read(source) => Some(source),
             Self::Select(source) => Some(source),
-            Self::Write(_, source) => Some(source),
+            Self::Write(_, source) | Self::Delivery(source) => Some(source),
         }
     }
+}
+
+#[derive(Default)]
+pub(super) struct Snapshot {
+    pub cursor: i64,
+    pub revision: i64,
 }
 
 #[derive(Clone)]
@@ -89,6 +100,10 @@ impl SummaryCursors {
     }
 
     pub async fn load(&self, scope: &Scope) -> Result<Option<i64>, CursorError> {
+        Ok(self.snapshot(scope).await?.map(|value| value.cursor))
+    }
+
+    pub(super) async fn snapshot(&self, scope: &Scope) -> Result<Option<Snapshot>, CursorError> {
         if !scope.is_addressable() {
             return Ok(None);
         }
@@ -96,7 +111,12 @@ impl SummaryCursors {
         self.db
             .read(move |connection| {
                 connection
-                    .query_row(LOAD_SQL, params![key.0, key.1, key.2], |row| row.get(0))
+                    .query_row(LOAD_SQL, params![key.0, key.1, key.2], |row| {
+                        Ok(Snapshot {
+                            cursor: row.get(0)?,
+                            revision: row.get(1)?,
+                        })
+                    })
                     .optional()
                     .map_err(CursorError::Select)
             })
@@ -109,12 +129,8 @@ impl SummaryCursors {
             return Ok(());
         }
         let key = owned_key(&update.scope);
-        let options = WriteOptions {
-            deadline: Some(deadline),
-            ..WriteOptions::default()
-        };
         self.db
-            .write(options, move |tx| {
+            .write(write_options(deadline), move |tx| {
                 tx.execute(
                     kind.sql(),
                     params![key.0, key.1, key.2, cursor, tx.now_ms()],
@@ -132,4 +148,11 @@ fn owned_key(scope: &Scope) -> (String, String, String) {
         scope.user_id().to_owned(),
         scope.thread_id().to_owned(),
     )
+}
+
+fn write_options(deadline: Instant) -> WriteOptions {
+    WriteOptions {
+        deadline: Some(deadline),
+        ..WriteOptions::default()
+    }
 }

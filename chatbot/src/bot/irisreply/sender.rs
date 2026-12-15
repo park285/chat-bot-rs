@@ -8,8 +8,8 @@ use super::identity::batch_client_request_id;
 use super::policy::{PollPolicy, RetryPolicy};
 use super::reply::{TextReply, file_meta, image_options};
 use super::transport::{ReplyTransport, TransportError};
-use crate::bot::answer::deliverylatency::Tracker;
 use crate::bot::types::{FileReplyCommand, ImageReplyCommand, ReplySender};
+use crate::platform::observability::deliverylatency::Tracker;
 
 #[derive(Clone, Debug)]
 pub struct Sender<T> {

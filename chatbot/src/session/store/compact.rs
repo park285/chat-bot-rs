@@ -6,12 +6,13 @@ use super::super::memoryv2::memtypes::{RecentMeta, Snapshot};
 use super::super::memoryv2::{
     ContextError, PrefixTargets, TriggerDecision, choose_prefix_to_compact,
 };
-use super::Shared;
 use super::claims::CommitHold;
 use super::error::CompactError;
 use super::stages::{self, Batch, Finished, Omitted};
+use super::{CompactionTarget, Shared};
 use crate::ai::CompletionRequest;
 use crate::platform::digest::log_ref;
+use crate::session::SessionRevision;
 
 impl Shared {
     pub(in crate::session) async fn maybe_compact(
@@ -24,7 +25,11 @@ impl Shared {
         for _ in 0..runs {
             let meta = self.recent_meta(sid, deadline).await?;
             let decision = self.budget().should_compact(&meta, &self.default_model);
-            if !self.compact_with(sid, &decision, deadline).await? {
+            let target = CompactionTarget {
+                sid,
+                revision: None,
+            };
+            if !self.compact_with(target, &decision, deadline).await? {
                 return Ok(compacted);
             }
             compacted = true;
@@ -48,10 +53,11 @@ impl Shared {
 
     pub(in crate::session) async fn compact_with(
         self: &Arc<Self>,
-        sid: &str,
+        target: CompactionTarget<'_>,
         decision: &TriggerDecision,
         deadline: Instant,
     ) -> Result<bool, CompactError> {
+        let CompactionTarget { sid, revision } = target;
         if decision.used_fallback_window {
             tracing::warn!(
                 sid_ref = %log_ref(sid),
@@ -65,6 +71,9 @@ impl Shared {
             return Ok(false);
         }
         let snapshot = self.repo.load(sid).await.map_err(CompactError::Storage)?;
+        if revision.is_some_and(|expected| expected != SessionRevision::from_snapshot(&snapshot)) {
+            return Ok(true);
+        }
         self.compact_snapshot(sid, snapshot, deadline).await
     }
 

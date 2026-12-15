@@ -15,11 +15,10 @@ use time::OffsetDateTime;
 
 pub use self::error::ObservedError;
 pub use self::record::Record;
-pub use self::snapshot::{
-    AnchorKeyUnavailable, MessageSnapshot, escape_key_part, key, lookup_key, store_key,
-};
+pub use self::snapshot::{AnchorKeyUnavailable, MessageSnapshot, key, lookup_key, store_key};
 use crate::bot::media::ImageSource;
 use crate::bot::types::MessageContext;
+pub use crate::platform::key::escape_key_part;
 use crate::storage::statedb::{StateDb, Tx, unix_ms};
 
 pub const TTL: Duration = Duration::from_hours(72);

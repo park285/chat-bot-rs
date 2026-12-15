@@ -99,7 +99,7 @@ struct Call<'a> {
 }
 
 enum Step {
-    Done(Box<CompletionResult>),
+    Done(Box<CompletionResult>, Option<i64>),
     Paused(Message),
 }
 
@@ -175,7 +175,7 @@ impl Client {
                 operation,
                 abandoned: &abandoned,
             };
-            let step = attempt::run(
+            let mut step = attempt::run(
                 request.attempt_policy(self.policy),
                 deadline,
                 label,
@@ -183,8 +183,12 @@ impl Client {
             )
             .await
             .map_err(|failed| unfinished(failed, call.turn, &take(&abandoned), &params.model))?;
+            if turn.is_some() {
+                self.account_continuation(&params, &mut step, deadline)
+                    .await;
+            }
             match step {
-                Step::Done(result) => return Ok(*result),
+                Step::Done(result, _) => return Ok(*result),
                 Step::Paused(message) => {
                     params.messages.push(echo::message(&message));
                     turn = Some(response::merge(turn.as_ref(), &message));
@@ -201,7 +205,15 @@ impl Client {
     ) -> Result<u64, CountError> {
         let params =
             request::build(request, &self.model, self.effort).map_err(CountError::Build)?;
-        let body = Bytes::from(request::count_body(&params));
+        self.count_params(&params, deadline).await
+    }
+
+    async fn count_params(
+        &self,
+        params: &request::Params,
+        deadline: Instant,
+    ) -> Result<u64, CountError> {
+        let body = Bytes::from(request::count_body(params));
         let label = Label {
             provider: Provider::Anthropic,
             operation: COUNT_TOKENS,
@@ -215,6 +227,43 @@ impl Client {
             Failed::HeaderTimeout(_) => CountError::Provider(timed_out()),
             Failed::Deadline => CountError::Provider(ProviderError::Deadline(DeadlineExceeded)),
         })
+    }
+
+    async fn account_continuation(
+        &self,
+        params: &request::Params,
+        step: &mut Step,
+        deadline: Instant,
+    ) {
+        let included = match step {
+            Step::Done(_, Some(included)) => *included,
+            Step::Paused(message) if !message.usage.input_reported => {
+                response::total_input(&message.usage)
+            }
+            Step::Done(_, None) | Step::Paused(_) => return,
+        };
+        let now = Instant::now();
+        let budget = deadline.saturating_duration_since(now) / 2;
+        if budget.is_zero() {
+            return;
+        }
+        let Ok(counted) = self.count_params(params, now + budget).await else {
+            tracing::warn!("claude_continuation_input_count_unavailable");
+            return;
+        };
+        let additional = i64::try_from(counted)
+            .unwrap_or(i64::MAX)
+            .saturating_sub(included)
+            .max(0);
+        match step {
+            Step::Done(result, _) => {
+                result.usage.input = result.usage.input.saturating_add(additional);
+                result.usage.total = result.usage.total.saturating_add(additional);
+            }
+            Step::Paused(message) => {
+                message.usage.input = message.usage.input.saturating_add(additional);
+            }
+        }
     }
 
     async fn attempt(&self, call: &Call<'_>, probe: Probe) -> Result<Step, CompleteError> {
@@ -291,7 +340,7 @@ impl Client {
         let tokens = counted
             .get("input_tokens")
             .and_then(stream::lenient_integer)
-            .unwrap_or_default();
+            .ok_or(CountError::InvalidCount)?;
         u64::try_from(tokens).map_err(|_| CountError::InvalidCount)
     }
 
@@ -354,17 +403,22 @@ fn settle(
     let model = call.params.model.as_str();
     if let Err(failure) = streamed {
         let merged = response::merge(call.turn, &message);
-        return Err(CompleteError::new(
-            response::partial(&merged, model),
-            failure,
-        ));
+        let mut partial = response::partial(&merged, model);
+        if call.turn.is_some() && !partial.usage_reported {
+            partial.additional_cost_unknown = true;
+        }
+        return Err(CompleteError::new(partial, failure));
     }
     if response::paused(&message) && !call.last {
         return Ok(Step::Paused(message));
     }
     let merged = response::merge(call.turn, &message);
     match response::complete(call.request, &merged, model) {
-        (result, None) => Ok(Step::Done(Box::new(result))),
+        (result, None) => {
+            let missing =
+                (!message.usage.input_reported).then(|| response::total_input(&message.usage));
+            Ok(Step::Done(Box::new(result), missing))
+        }
         (result, Some(invalid)) => Err(CompleteError::new(
             result,
             CompleteFailure::Validate(invalid),

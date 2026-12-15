@@ -1,36 +1,23 @@
 use thiserror::Error;
 
-use crate::bot::answer::deliverylatency::Tracker;
 use crate::bot::artifact::{Format, Prepared};
 use crate::bot::irisreply::{
-    DeliveryError, DeliveryOutcome, ReplyTransport, TextReply, client_request_id_for_canonical,
+    Confirmed, Delivery, DeliveryError, DeliveryOutcome, ReplyTransport, TextReply, Unconfirmed,
+    client_request_id_for_canonical,
 };
 use crate::bot::types::{FileReplyCommand, MarkdownReplyCommand, MessageContext, ReplyCommand};
 use crate::bot::usage::{Content, Reply};
 use crate::platform::observability::Event;
+use crate::platform::observability::deliverylatency::Tracker;
 use crate::platform::observability::labels::{ArtifactFormat, ArtifactStatus};
 
 use super::mention::mentioned_answer_target;
-use super::offload::{Canceled, Offload};
 use super::reply::Replies;
 use super::split::split_reply_text;
+use crate::platform::offload::{Canceled, Offload};
 
 const PLAIN_TEXT_CONTENT_TYPE: &str = "text/plain";
 const REJECTED_EXTENSIONS: [&str; 3] = [".py", ".sh", ".js"];
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Confirmed {
-    Fresh,
-    Duplicate,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Unconfirmed {
-    Conflict,
-    Unknown,
-}
-
-pub type Delivery = Result<Confirmed, Unconfirmed>;
 
 #[derive(Clone, Copy, Default)]
 pub struct Outgoing<'a> {
@@ -57,27 +44,10 @@ pub async fn split_off_runtime(text: &str) -> Result<Vec<String>, Canceled> {
     SPLITS.try_run(move || split_reply_text(&owned)).await
 }
 
-impl Confirmed {
-    const fn of(outcome: DeliveryOutcome) -> Option<Self> {
-        match outcome {
-            DeliveryOutcome::Fresh => Some(Self::Fresh),
-            DeliveryOutcome::Duplicate => Some(Self::Duplicate),
-            DeliveryOutcome::Conflict => None,
-        }
-    }
-
-    const fn either_fresh(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::Duplicate, Self::Duplicate) => Self::Duplicate,
-            _ => Self::Fresh,
-        }
-    }
-}
-
 fn classify(result: &Result<DeliveryOutcome, DeliveryError>) -> Delivery {
     match result {
         Ok(outcome) => Confirmed::of(*outcome).ok_or(Unconfirmed::Conflict),
-        Err(_) => Err(Unconfirmed::Unknown),
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -205,7 +175,11 @@ impl<T: ReplyTransport> Replies<T> {
                 open_chat: meta.is_open_chat(),
                 plaintext: !reply.rich_text,
             };
-            match self.deliver_part(&command, latency).await? {
+            let delivered = self.deliver_part(&command, latency).await;
+            if index > 0 && delivered.is_err() {
+                return Err(Unconfirmed::Unknown);
+            }
+            match delivered? {
                 Confirmed::Fresh => fresh = true,
                 Confirmed::Duplicate => {}
             }
@@ -289,11 +263,6 @@ impl<T: ReplyTransport> Replies<T> {
                 delivery_outcome = outcome_label(&result),
                 "send_artifact_failed"
             );
-            if has_companion {
-                let _companion = self
-                    .deliver_answer(meta, &companion, Outgoing::plain(latency))
-                    .await;
-            }
             return Err(undelivered);
         }
         if !has_companion {
@@ -302,7 +271,8 @@ impl<T: ReplyTransport> Replies<T> {
         }
         let text = self
             .deliver_answer(meta, &companion, Outgoing::plain(latency))
-            .await?;
+            .await
+            .map_err(|_| Unconfirmed::Unknown)?;
         Ok(file.map_or(text, |file| file.either_fresh(text)))
     }
 

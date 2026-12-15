@@ -1,7 +1,7 @@
 use crate::bot::stock::format::{
     format_amount, format_change, format_market_cap, format_price, format_return, format_signed,
 };
-use crate::integrations::tossinvest::Currency;
+use crate::market::Currency;
 
 #[test]
 fn display_values_use_grouped_korean_and_dollar_forms() {

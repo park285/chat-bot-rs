@@ -1,9 +1,9 @@
 use base64ct::{Base64, Encoding};
 use serde_json::Value;
 
-use super::record::{Decoded, decode};
-use super::{StateError, scope_keys};
 use crate::platform::digest::{sha256, sha256_parts};
+use crate::storage::draw_context::record::{Decoded, decode};
+use crate::storage::draw_context::{StateError, scope_keys};
 use crate::storage::statedb::unix_ms;
 use std::time::SystemTime;
 
@@ -27,7 +27,7 @@ impl Coordinates<'_> {
             || !scopes
                 .iter()
                 .any(|scope| self.scope_id == sha256(scope.as_bytes()))
-            || self.stored_at != unix_ms(decoded.state.stored_at)
+            || self.stored_at != unix_ms(decoded.stored_at)
         {
             return Err(StateError::Invalid("legacy image coordinates do not match"));
         }
@@ -35,29 +35,26 @@ impl Coordinates<'_> {
     }
 }
 
-impl Normalized {
-    pub fn validate(
+pub struct Payload<'a> {
+    pub image_data: &'a [u8],
+    pub mime_type: &'a str,
+    pub metadata: &'a [u8],
+}
+
+impl Payload<'_> {
+    pub fn verified_id(
         &self,
         coordinates: &Coordinates<'_>,
         now: SystemTime,
-    ) -> Result<(), StateError> {
-        if self.blob_id
-            != sha256_parts(&[
-                coordinates.owner_id,
-                self.mime_type.as_bytes(),
-                &self.metadata,
-                &self.image_data,
-            ])
-        {
-            return Err(StateError::Invalid("preserved blob identity differs"));
-        }
-        let decoded = decode(
-            self.image_data.clone(),
-            &self.mime_type,
-            &self.metadata,
-            now,
-        )?;
-        coordinates.validate(&decoded)
+    ) -> Result<[u8; 32], StateError> {
+        let decoded = decode(self.image_data.len(), self.mime_type, self.metadata, now)?;
+        coordinates.validate(&decoded)?;
+        Ok(sha256_parts(&[
+            coordinates.owner_id,
+            self.mime_type.as_bytes(),
+            self.metadata,
+            self.image_data,
+        ]))
     }
 }
 
@@ -84,18 +81,17 @@ pub fn normalize(
         .ok_or(StateError::Invalid("legacy image MIME type is missing"))?
         .to_owned();
     let metadata = serde_json::to_vec(&metadata).map_err(|_| StateError::Encoding)?;
-    let blob_id = sha256_parts(&[
-        coordinates.owner_id,
-        mime_type.as_bytes(),
-        &metadata,
-        &image_data,
-    ]);
+    let blob_id = Payload {
+        image_data: &image_data,
+        mime_type: &mime_type,
+        metadata: &metadata,
+    }
+    .verified_id(coordinates, now)?;
     let normalized = Normalized {
         blob_id,
         image_data,
         mime_type,
         metadata,
     };
-    normalized.validate(coordinates, now)?;
     Ok(normalized)
 }

@@ -249,5 +249,12 @@ async fn unconverged_video_is_admitted_by_the_count_of_the_final_request() {
         run(&harness, VIDEO).await;
         assert_eq!(locked(&harness.memory.state).compactions.len(), 3);
         assert_eq!(harness.generator.requests().len(), admitted, "{last}");
+        assert_eq!(harness.generator.counted().len(), 4);
+        if admitted == 1 {
+            assert_eq!(
+                locked(&harness.memory.state).appended[0].input_tokens,
+                i64::try_from(last).expect("final count")
+            );
+        }
     }
 }

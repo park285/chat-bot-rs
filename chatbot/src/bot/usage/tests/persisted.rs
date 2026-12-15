@@ -54,6 +54,7 @@ async fn stage_all(fixture: &Fixture) {
     (answer.tokens.input, answer.tokens.output) = (3, 5);
     answer.artifact = Some(txt_artifact("delivered body"));
     answer.persona = "sosuke".to_owned();
+    answer.image_prompt = true;
     let replies = [
         answer_with_everything(),
         notice_reply("notice-1", "notice"),

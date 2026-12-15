@@ -4,6 +4,8 @@ use thiserror::Error;
 
 use crate::platform::plaintext;
 
+pub const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+
 type Parameter<'a> = (String, Vec<u8>, &'a str);
 type Consumed<'a> = (Vec<u8>, &'a str);
 

@@ -1,6 +1,6 @@
 mod assets;
 mod boot;
-mod clients;
+pub(in crate::runtime) mod clients;
 mod commands;
 mod flags;
 mod golden;

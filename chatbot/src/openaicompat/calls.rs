@@ -4,6 +4,7 @@ mod tests;
 use std::mem::DropGuard;
 use std::sync::{Mutex, PoisonError};
 
+use hyper::body::Bytes;
 use reqwest::Response;
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE};
 use serde::Deserialize;
@@ -96,7 +97,7 @@ const MODERATION_BLOCKED: &str = "moderation_blocked";
 
 pub struct Exchange<'a> {
     pub route: Route,
-    pub body: Vec<u8>,
+    pub body: Bytes,
     pub content_type: &'a str,
     pub model: &'a str,
     pub operation: &'a str,
@@ -188,11 +189,13 @@ impl Client {
         &self,
         exchange: &Exchange<'_>,
         probe: &Probe,
-        spent: &Mutex<Receipt>,
+        spent: &Mutex<Option<Receipt>>,
     ) -> Result<CompletionResult, Error> {
-        keep(spent, &Receipt::default());
+        *spent.lock().unwrap_or_else(PoisonError::into_inner) = None;
         self.metered(exchange, probe, async |receipt: &mut Receipt| {
-            let mut receipt = DropGuard::new(receipt, |receipt| keep(spent, receipt));
+            let mut receipt = DropGuard::new(receipt, |receipt| {
+                *spent.lock().unwrap_or_else(PoisonError::into_inner) = Some(receipt.clone());
+            });
             self.stream_completion(exchange, probe, &mut receipt).await
         })
         .await
@@ -255,13 +258,6 @@ impl Client {
             })?;
         decode_token_count(&body)
     }
-}
-
-fn keep(spent: &Mutex<Receipt>, receipt: &Receipt) {
-    spent
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone_from(receipt);
 }
 
 fn log_refused(event: &'static str, code: Option<&str>) {

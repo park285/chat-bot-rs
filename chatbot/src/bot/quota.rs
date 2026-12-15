@@ -16,7 +16,9 @@ use time::{Date, OffsetDateTime};
 
 use crate::bot::types::{KST, MessageContext, RoomId, ThreadId, UserId, date_only};
 use crate::storage::statedb::StateDb;
+use crate::storage::webhook_inbox::EffectClaim;
 
+pub(crate) use draws::reserved_session;
 pub use error::Error;
 pub use reconciler::InboxDrawReconciler;
 pub use retention::{expire_due_draw_claims, prune_terminal_draw_operations, prune_usage_before};
@@ -86,10 +88,13 @@ impl DrawOutcome {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DrawRequest {
+    inbox_claim: Option<Arc<EffectClaim>>,
     message_id: String,
     room_id: Option<RoomId>,
     user_id: Option<UserId>,
     session_id: String,
+    requires_existing: bool,
+    session_thread: Option<String>,
     thread_id: Option<ThreadId>,
     thread_scope: i64,
     exempt: bool,
@@ -101,9 +106,18 @@ impl DrawRequest {
         let outbound = context.outbound_thread();
         Self {
             message_id: context.canonical_message_id.clone(),
+            inbox_claim: context.inbox_claim.clone(),
             room_id: RoomId::parse(&context.room_id),
             user_id: UserId::parse(&context.user_id),
             session_id: context.active_session_id.clone(),
+            session_thread: context
+                .session_plan
+                .as_ref()
+                .and_then(|plan| MessageContext::trimmed_non_empty(&plan.target.scope)),
+            requires_existing: context
+                .session_plan
+                .as_ref()
+                .is_some_and(|plan| !plan.target.creating),
             thread_id: outbound.and_then(|thread| thread.thread_id.and_then(ThreadId::parse)),
             thread_scope: outbound.map_or(0, |thread| thread.scope),
             exempt,
@@ -118,6 +132,7 @@ impl DrawRequest {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DrawOperation {
+    inbox_claim: Option<Arc<EffectClaim>>,
     pub message_id: String,
     pub claim_token: String,
     pub state: DrawState,

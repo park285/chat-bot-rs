@@ -111,10 +111,17 @@ fn advance(meta: &mut RecentMeta, pair: &[Turn; 2], params: &AppendParams) {
     meta.last_model.clone_from(&params.model);
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Receipt {
+    Exchange,
+    Turn,
+}
+
 pub(super) fn append(
     tx: &Tx<'_>,
     params: &AppendParams,
     ceiling: i64,
+    receipt: Receipt,
 ) -> Result<bool, ContextError> {
     let Some(mut meta) = read_window(tx, params)? else {
         return Ok(false);
@@ -144,7 +151,9 @@ pub(super) fn append(
     ];
     tx.execute(INSERT_RECENT_ITEMS, items)
         .map_err(|source| ContextError::sql(&source))?;
-    record_applied(tx, params)?;
+    if receipt == Receipt::Exchange {
+        record_applied(tx, params)?;
+    }
     finish(tx, params, now)?;
     Ok(true)
 }

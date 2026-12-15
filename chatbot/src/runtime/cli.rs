@@ -46,6 +46,58 @@ pub struct Invocation<'a> {
     pub logging: Logging,
 }
 
+impl Invocation<'_> {
+    pub(super) fn subcommand(
+        &mut self,
+        name: &str,
+        specs: &'static [Spec],
+        args: &[String],
+    ) -> Option<Parsed> {
+        let set = FlagSet { name, specs };
+        let message = match set.parse(args) {
+            Ok(parsed) if parsed.rest.is_empty() => return Some(parsed),
+            Ok(_) => set.usage(),
+            Err(rejection) => set.report(&rejection),
+        };
+        let _ = self.stderr.write_all(message.as_bytes());
+        None
+    }
+
+    pub(super) fn write_report(&mut self, stage: &str, bytes: &[u8], on_success: u8) -> u8 {
+        if let Err(error) = self
+            .stdout
+            .write_all(bytes)
+            .and_then(|()| self.stdout.flush())
+        {
+            report::stage(self.stderr, stage, &error);
+            return 1;
+        }
+        on_success
+    }
+
+    pub(super) fn state_path(&self) -> PathBuf {
+        self.environment
+            .plain()
+            .path("STATE_DB_PATH")
+            .unwrap_or_default()
+    }
+}
+
+pub(super) async fn finish_state<R: sqlitedb::Role, T>(
+    db: StateDb<R>,
+    outcome: Result<T, String>,
+) -> Result<T, String> {
+    let closed = db.close().await.map_err(|error| Chain(&error).to_string());
+    match (outcome, closed) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Err(error), Ok(())) => Err(error),
+        (Ok(_), Err(error)) => Err(format!(
+            "operation completed, close state database: {error}"
+        )),
+        (Err(first), Err(second)) => Err(format!("{first}\nclose state database: {second}")),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Mode {
     Serve,
@@ -101,10 +153,15 @@ async fn main_command<A: Assembly>(
     let mode = match set.parse(args) {
         Ok(parsed) => Mode::from_flags(&parsed),
         Err(rejection) => {
-            let _ = invocation
+            let written = invocation
                 .stderr
-                .write_all(set.report(&rejection).as_bytes());
-            return if rejection == Rejection::Help { 0 } else { 2 };
+                .write_all(set.report(&rejection).as_bytes())
+                .and_then(|()| invocation.stderr.flush());
+            return if rejection == Rejection::Help {
+                u8::from(written.is_err())
+            } else {
+                2
+            };
         }
     };
     let Some(mode) = mode else {
@@ -178,8 +235,7 @@ pub(super) async fn check(
     match serde_json::to_vec_pretty(&summary) {
         Ok(mut encoded) => {
             encoded.push(b'\n');
-            let _ = invocation.stdout.write_all(&encoded);
-            0
+            invocation.write_report("write worker profile", &encoded, 0)
         }
         Err(error) => {
             report::stage(invocation.stderr, "encode worker profile", &error);
@@ -200,16 +256,10 @@ async fn fresh_install(config: &Config, invocation: &mut Invocation<'_>) -> u8 {
         .record_fresh_origin()
         .await
         .map_err(|error| Chain(&error).to_string());
-    let closed = db.close().await.map_err(|error| Chain(&error).to_string());
-    match (recorded, closed) {
-        (Ok(()), Ok(())) => 0,
-        (Err(error), Ok(())) | (Ok(()), Err(error)) => {
+    match finish_state(db, recorded).await {
+        Ok(()) => 0,
+        Err(error) => {
             report::stage_text(invocation.stderr, "record fresh state origin", &error);
-            1
-        }
-        (Err(first), Err(second)) => {
-            let joined = format!("{first}\n{second}");
-            report::stage_text(invocation.stderr, "record fresh state origin", &joined);
             1
         }
     }

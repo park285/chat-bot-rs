@@ -8,7 +8,7 @@ use crate::bot::stock::{
     CatalogFailure, Failure, GenerateError, MAX_CATALOG_ENTRIES, QueryError, Resolution,
     ResolveError, SnapshotError, validate_query,
 };
-use crate::integrations::tossinvest::Market;
+use crate::market::Market;
 use crate::platform::errorchain::Chain;
 
 const CATALOG_MARKETS: usize = 7;

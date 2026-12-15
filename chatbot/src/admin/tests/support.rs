@@ -113,6 +113,7 @@ impl SessionTargets for Fake {
             Err(TargetError::Failed(Box::new(BackendDetail)))
         } else {
             Ok((!self.turns.is_empty()).then(|| Session {
+                revision: crate::session::SessionRevision::default(),
                 summary: String::new(),
                 turns: self.turns.clone(),
             }))

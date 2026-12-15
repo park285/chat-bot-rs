@@ -1,10 +1,11 @@
 use aws_lc_rs::digest::{Context, Digest, SHA256};
-use iris_client::validate_client_request_id;
 use tokio_util::bytes::Bytes;
 
 use crate::bot::artifact::Prepared;
 use crate::bot::types::{ImageReplyCommand, MessageContext};
 use crate::platform::digest::{hex, sha256_hex};
+
+pub use crate::platform::irisrequest::client_request_id_for_canonical;
 
 const TRUNCATED_HASH_LEN: usize = 32;
 const ARTIFACT_DIGEST_BYTES: usize = 8;
@@ -34,23 +35,6 @@ fn canonical_message_id(meta: &MessageContext) -> Option<&str> {
 
 pub fn content_reply_identity(meta: &MessageContext) -> Option<String> {
     canonical_message_id(meta).map(|id| format!("canonical\x1f{id}"))
-}
-
-pub fn client_request_id_for_canonical(
-    message_id: &str,
-    phase: &str,
-    ordinal: usize,
-) -> Option<String> {
-    let message_id = message_id.trim();
-    if message_id.is_empty() {
-        return None;
-    }
-    let candidate = format!("chatbotrs:v1:{message_id}:{phase}:{ordinal}");
-    Some(if validate_client_request_id(&candidate).is_ok() {
-        candidate
-    } else {
-        sha256_hex(candidate.as_bytes())
-    })
 }
 
 pub fn client_request_id(meta: &MessageContext, phase: &str, ordinal: usize) -> Option<String> {

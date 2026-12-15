@@ -1,10 +1,10 @@
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use tokio::time::Instant;
 
 use crate::bot::adminchat;
-use crate::bot::answer::{self, SessionMemory};
+use crate::bot::answer;
 use crate::bot::chatstats::{self, Summarizer};
 use crate::bot::draw;
 use crate::bot::emoticon::{Emoticons, Warmup};
@@ -12,13 +12,10 @@ use crate::bot::image::{self, observed};
 use crate::bot::irisreply::Sender;
 use crate::bot::longtext::Resolver;
 use crate::bot::memberidentity;
-use crate::bot::mentioninbox::AdmissionMetrics;
-use crate::bot::mentioninbox::delivery::{self, DeliveryMetrics};
-use crate::bot::mentioninbox::{
-    AccessPolicy, PolicyPhase, PolicyScope, SendResult, StateRepository,
-};
+use crate::bot::mentioninbox::delivery;
+use crate::bot::mentioninbox::{AccessPolicy, StateRepository};
 use crate::bot::profile::{self, IrisLookup, NicknameProjection, Roster};
-use crate::bot::question::{Pruner, Retention};
+use crate::bot::question::{Pruner, Retention, StopError};
 use crate::bot::questionhelp::Card;
 use crate::messages::Catalog;
 use crate::platform::observability::Metrics;
@@ -28,6 +25,7 @@ use super::core::{AnswerController, Handle, StartError, Wiring};
 use super::lane::CloseError;
 use super::options::{Attached, Exempt, Options};
 use super::ports::Ports;
+use super::reply::Replies;
 
 pub type Lookup<P> = IrisLookup<<P as Ports>::Iris>;
 pub type Chats<P> = chatstats::Controller<Handle<P>, <P as Ports>::Iris, Lookup<P>>;
@@ -68,7 +66,7 @@ pub struct Banned {
 }
 
 pub struct Parts<P: Ports> {
-    pub answer: answer::Parts<SessionMemory>,
+    pub answer: answer::Parts<crate::session::Store>,
     pub draw: Option<Drawing>,
     pub observed: Arc<observed::StateStore>,
     pub summarizer: Summarizer,
@@ -90,9 +88,14 @@ impl<P: Ports> Parts<P> {
     }
 }
 
-pub struct Controllers<P: Ports> {
-    pub answer: Arc<AnswerController<P>>,
+pub struct Generation<P: Ports> {
+    pub answer: AnswerController<P>,
     pub draw: Option<Arc<Draws<P>>>,
+    pub(super) replies: Arc<Replies<P::Iris>>,
+}
+
+pub struct Controllers<P: Ports> {
+    pub generation: Arc<Generation<P>>,
     pub image: Arc<Images<P>>,
     pub chats: Arc<Chats<P>>,
     pub profiles: Profiles<P>,
@@ -106,8 +109,8 @@ pub struct Wired<P: Ports> {
     pub handle: Handle<P>,
     pub controllers: Controllers<P>,
     pub extras: Extras<P>,
-    pruner: Mutex<Option<Pruner>>,
-    warmup: Mutex<Option<Warmup>>,
+    pruner: Pruner,
+    warmup: Warmup,
 }
 
 pub struct Service<P: Ports>(Arc<Wired<P>>);
@@ -126,27 +129,6 @@ impl<P: Ports> std::ops::Deref for Service<P> {
     }
 }
 
-struct MentionMetrics(Arc<Metrics>);
-
-impl DeliveryMetrics for MentionMetrics {
-    fn observe_mention_digest_send(&self, result: SendResult) {
-        self.0.observe_mention_digest_send(result);
-    }
-
-    fn observe_mention_digest_items(&self, count: usize) {
-        self.0.observe_mention_digest_items(count);
-    }
-
-    fn observe_mention_inbox_policy_block(
-        &self,
-        phase: PolicyPhase,
-        scope: PolicyScope,
-        count: usize,
-    ) {
-        AdmissionMetrics::observe_mention_inbox_policy_block(self.0.as_ref(), phase, scope, count);
-    }
-}
-
 struct Shared<P: Ports> {
     iris: P::Iris,
     projection: NicknameProjection,
@@ -156,6 +138,16 @@ struct Shared<P: Ports> {
 }
 
 impl<P: Ports> Shared<P> {
+    fn from_wiring(wiring: &Wiring<P>) -> Self {
+        Self {
+            iris: wiring.iris.clone(),
+            projection: wiring.projection.clone(),
+            messages: Arc::clone(&wiring.messages),
+            metrics: Arc::clone(&wiring.metrics),
+            guard: wiring.guard.clone(),
+        }
+    }
+
     fn lookup(&self) -> Lookup<P> {
         IrisLookup::with_projection(self.iris.clone(), self.projection.clone())
     }
@@ -166,13 +158,7 @@ impl<P: Ports> Service<P> {
         let lanes = options
             .validate(parts.attached())
             .map_err(StartError::Options)?;
-        let shared = Shared::<P> {
-            iris: wiring.iris.clone(),
-            projection: wiring.projection.clone(),
-            messages: Arc::clone(&wiring.messages),
-            metrics: Arc::clone(&wiring.metrics),
-            guard: wiring.guard.clone(),
-        };
+        let shared = Shared::from_wiring(&wiring);
         let handle = Handle::start(wiring, options, lanes)?;
         let Parts {
             answer,
@@ -186,10 +172,15 @@ impl<P: Ports> Service<P> {
             retention,
             extras,
         } = parts;
-        let controllers = Controllers {
-            answer: answer_controller(&handle, answer)?,
+        let generation = Arc::new(Generation {
+            answer: answer::Controller::new(answer, handle.options.answer.clone(), handle.clone())
+                .map_err(StartError::Answer)?,
             draw: draw_controller(&handle, draw)?,
-            image: image_controller(&handle, &shared, observed)?,
+            replies: Arc::clone(&handle.replies),
+        });
+        let controllers = Controllers {
+            image: image_controller(&handle, &shared, observed, Arc::clone(&generation))?,
+            generation,
             chats: Arc::new(chats(&handle, &shared, summarizer)),
             profiles: profiles(&handle, &shared, Arc::clone(&roster)),
             admin: adminchat::Controller::new(
@@ -208,8 +199,8 @@ impl<P: Ports> Service<P> {
             handle,
             controllers,
             extras,
-            pruner: Mutex::new(Some(Pruner::start(retention))),
-            warmup: Mutex::new(Some(warmup)),
+            pruner: Pruner::start(retention),
+            warmup,
         })))
     }
 
@@ -224,46 +215,27 @@ impl<P: Ports> Service<P> {
     }
 
     pub async fn close(&self, deadline: Instant) -> Vec<CloseError> {
-        let pruner = self
-            .pruner
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        let warmup = self
-            .warmup
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        let mut failures = Vec::new();
-        if let Some(warmup) = warmup
-            && !warmup.stop(deadline).await
-        {
+        let (warmed, pruned, mut failures) = tokio::join!(
+            self.warmup.stop(deadline),
+            self.pruner.stop(deadline),
+            self.handle.close(deadline),
+        );
+        if !warmed {
             failures.push(CloseError {
                 lane: "emoticon warmup",
             });
         }
-        if let Some(pruner) = pruner
-            && pruner.stop(deadline).await.is_err()
-        {
-            failures.push(CloseError {
+        match pruned {
+            Ok(()) => {}
+            Err(StopError::Expired) => failures.push(CloseError {
                 lane: "question usage pruner",
-            });
+            }),
+            Err(StopError::Failed(error)) => {
+                tracing::error!(%error, "question_usage_pruner_failed");
+            }
         }
-        failures.extend(self.handle.close(deadline).await);
         failures
     }
-}
-
-fn answer_controller<P: Ports>(
-    handle: &Handle<P>,
-    parts: answer::Parts<SessionMemory>,
-) -> Result<Arc<AnswerController<P>>, StartError> {
-    let settings = handle.options.answer.clone();
-    let controller =
-        answer::Controller::new(parts, settings, handle.clone()).map_err(StartError::Answer)?;
-    let controller = Arc::new(controller);
-    handle.attach_answer(&controller);
-    Ok(controller)
 }
 
 fn draw_controller<P: Ports>(handle: &Handle<P>, drawing: Option<Drawing>) -> Drawn<P> {
@@ -274,7 +246,6 @@ fn draw_controller<P: Ports>(handle: &Handle<P>, drawing: Option<Drawing>) -> Dr
     let controller = draw::Controller::new(drawing.parts, settings, handle.clone())
         .map(Arc::new)
         .map_err(StartError::Draw)?;
-    handle.attach_draw(&controller);
     Ok(Some(controller))
 }
 
@@ -282,6 +253,7 @@ fn image_controller<P: Ports>(
     handle: &Handle<P>,
     shared: &Shared<P>,
     observed: Arc<observed::StateStore>,
+    generation: Arc<Generation<P>>,
 ) -> Result<Arc<Images<P>>, StartError> {
     let parts = image::Parts {
         observed,
@@ -295,7 +267,7 @@ fn image_controller<P: Ports>(
         max_queue_age: handle.options.command.max_queue_age,
         lock_timeout: handle.options.image_lock_timeout(),
     };
-    image::Controller::new(parts, settings, handle.clone())
+    image::Controller::new(parts, settings, handle.clone(), generation)
         .map(Arc::new)
         .map_err(StartError::Image)
 }
@@ -346,7 +318,7 @@ fn mention_delivery<P: Ports>(
         store: inbox.store,
         sender: Sender::new(shared.iris.clone()),
         lookup: Some(shared.lookup()),
-        metrics: Arc::new(MentionMetrics(Arc::clone(&shared.metrics))),
+        metrics: shared.metrics.clone(),
         access: inbox.access,
         banned_user_ids: banned.users,
         banned_room_ids: banned.rooms,

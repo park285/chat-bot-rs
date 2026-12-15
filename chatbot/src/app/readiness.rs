@@ -1,4 +1,3 @@
-use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -7,21 +6,26 @@ use tokio::time::Instant;
 use tokio_util::bytes::Bytes;
 
 use super::response;
-use crate::admin::{DependencySnapshot, log_iris_failure, probe_dependencies};
+use crate::platform::health::{
+    Dependency, DependencyFuture, DependencySnapshot, ProbeError, log_iris_failure,
+    probe_dependencies,
+};
 use crate::storage::statedb::StateDb;
 
 pub(super) const WEBHOOK_INBOX: &str = "webhook-inbox";
 pub(super) const READY_CACHE: &str = "ready-cache";
 
-pub type ProbeError = Box<dyn std::error::Error + Send + Sync>;
-pub type DependencyFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub(super) type Problems = Vec<&'static str>;
 pub(super) type RuntimeFailure = Box<dyn Fn() -> bool + Send + Sync>;
 
-pub trait Dependency: Send + Sync {
-    fn ping(&self) -> DependencyFuture<'_, Result<(), ProbeError>>;
+impl Dependency for crate::platform::valkey::Valkey {
+    fn ping(&self) -> DependencyFuture<'_, Result<(), ProbeError>> {
+        Box::pin(async move { Self::ping(self).await.map_err(ProbeError::from) })
+    }
 
-    fn close(&self) -> DependencyFuture<'_, ()>;
+    fn close(&self) -> DependencyFuture<'_, ()> {
+        Box::pin(async {})
+    }
 }
 
 impl Dependency for iris_client::Client {

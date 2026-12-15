@@ -40,6 +40,10 @@ struct Brief {
 }
 
 impl Creator {
+    pub(crate) const fn requires_grounding(&self) -> bool {
+        matches!(self.backend, Backend::OpenAi { .. })
+    }
+
     pub async fn ground(
         &self,
         prompt: &str,

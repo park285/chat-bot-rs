@@ -9,10 +9,12 @@ use tokio::time::Instant;
 
 use super::aliases::{AliasError, Aliases};
 use super::catalog::Catalog;
+use super::data::Listing;
+use super::error::DataError;
 use super::normalize::{
     MAX_QUERY_CHARS, MAX_SYMBOL_BYTES, is_direct_symbol_query, normalize_name, search_key,
 };
-use crate::integrations::tossinvest::{self, ListFilter, ListedStock, Market, StockStatus};
+use crate::market::Market;
 
 const CATALOG_TTL: Duration = Duration::from_hours(24);
 const CATALOG_FAILURE_COOLDOWN: Duration = Duration::from_secs(1);
@@ -40,27 +42,14 @@ pub trait CatalogSource: Send + Sync {
     fn list_stocks(
         &self,
         market: Market,
-    ) -> impl Future<Output = Result<Vec<ListedStock>, tossinvest::Error>> + Send;
-}
-
-impl CatalogSource for tossinvest::Client {
-    fn list_stocks(
-        &self,
-        market: Market,
-    ) -> impl Future<Output = Result<Vec<ListedStock>, tossinvest::Error>> + Send {
-        let filter = ListFilter {
-            status: Some(StockStatus::Active),
-            ..ListFilter::default()
-        };
-        Self::list_stocks(self, market, filter)
-    }
+    ) -> impl Future<Output = Result<Vec<Listing>, DataError>> + Send;
 }
 
 impl<T: CatalogSource> CatalogSource for Arc<T> {
     fn list_stocks(
         &self,
         market: Market,
-    ) -> impl Future<Output = Result<Vec<ListedStock>, tossinvest::Error>> + Send {
+    ) -> impl Future<Output = Result<Vec<Listing>, DataError>> + Send {
         T::list_stocks(self, market)
     }
 }
@@ -88,7 +77,7 @@ pub struct AmbiguousError {
 
 #[derive(Debug)]
 pub enum CatalogFailure {
-    Provider(tossinvest::Error),
+    Provider(DataError),
     TooLarge,
     Build(JoinError),
 }
@@ -310,12 +299,7 @@ impl<C: CatalogSource> SymbolResolver for Resolver<C> {
     }
 }
 
-fn extend(
-    mut catalog: Catalog,
-    listed: &[ListedStock],
-    market: Market,
-    aliases: &Aliases,
-) -> Catalog {
+fn extend(mut catalog: Catalog, listed: &[Listing], market: Market, aliases: &Aliases) -> Catalog {
     for item in listed {
         catalog.add(item, market, aliases);
     }

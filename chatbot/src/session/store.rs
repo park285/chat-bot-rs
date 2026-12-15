@@ -18,15 +18,17 @@ use workercontract::{
     WorkerTotals,
 };
 
+use super::SessionError;
 use super::memoryv2::memtypes::{BudgetPolicy, RequestUsage};
 use super::memoryv2::{
     AppendParams, Budget, DEFAULT_RECENT_EMERGENCY_CEILING, MemoryGuard, PatchGenerator,
     PrunePolicy, Repository, render_brief,
 };
-use super::turn_messages::{Session, Turn};
+use super::metadata::{increment_turn_count_once, truncate_preview};
+use super::turn_messages::{Session, SessionRevision, Turn};
 use crate::ai::{ContextWindowResolver, TokenUsage};
 use crate::platform::workerbudget::{WorkerHandle, start_workers};
-use crate::storage::statedb::StateDb;
+use crate::storage::statedb::{StateDb, Tx};
 use claims::Claims;
 use settings::{Parts, first_non_empty};
 
@@ -52,6 +54,11 @@ pub struct Exchange<'a> {
 #[derive(Clone)]
 pub struct Store {
     pub(in crate::session) shared: Arc<Shared>,
+}
+
+pub(in crate::session) struct CompactionTarget<'a> {
+    pub sid: &'a str,
+    pub revision: Option<SessionRevision>,
 }
 
 pub(in crate::session) struct Shared {
@@ -108,6 +115,7 @@ impl Store {
             .load(sid)
             .await
             .map_err(StoreError::Storage)?;
+        let revision = SessionRevision::from_snapshot(&snapshot);
         let turns = snapshot.recent.into_iter().map(|turn| Turn {
             role: turn.role,
             content: turn.content,
@@ -115,6 +123,7 @@ impl Store {
             persona: turn.persona,
         });
         Ok(Session {
+            revision,
             summary: render_brief(&snapshot.state),
             turns: turns.collect(),
         })
@@ -136,7 +145,41 @@ impl Store {
             .append_exchange(params, deadline)
             .await
             .map_err(StoreError::Storage)?;
-        self.shared.schedule(sid);
+        self.schedule_compaction(sid);
+        Ok(())
+    }
+
+    pub(crate) fn schedule_compaction(&self, session_id: &str) {
+        self.shared.schedule(session_id);
+    }
+
+    pub(crate) fn record_turn(
+        &self,
+        tx: &Tx<'_>,
+        exchange: &Exchange<'_>,
+    ) -> Result<(), SessionError> {
+        let params = self.shared.turn_params(exchange)?;
+        self.shared.apply_turn(tx, &params)
+    }
+
+    pub(crate) async fn commit_turn(
+        &self,
+        exchange: &Exchange<'_>,
+        deadline: Instant,
+    ) -> Result<(), SessionError> {
+        let params = self.shared.turn_params(exchange)?;
+        let shared = Arc::clone(&self.shared);
+        let options = sqlitedb::WriteOptions {
+            priority: sqlitedb::Priority::High,
+            deadline: Some(deadline),
+        };
+        self.shared
+            .repo
+            .db
+            .write(options, move |tx| shared.apply_turn(tx, &params))
+            .await
+            .map_err(SessionError::from_write)?;
+        self.schedule_compaction(exchange.session_id.trim());
         Ok(())
     }
 
@@ -224,6 +267,25 @@ impl Shared {
 
     fn model<'a>(&'a self, model: &'a str) -> &'a str {
         first_non_empty(model, &self.default_model)
+    }
+
+    fn turn_params(&self, exchange: &Exchange<'_>) -> Result<AppendParams, SessionError> {
+        let key = exchange.idempotency_key.trim();
+        let session = exchange.session_id.trim();
+        if key.is_empty() || session.is_empty() {
+            return Err(SessionError::IdentityRequired);
+        }
+        Ok(self.append_params(session, key, exchange))
+    }
+
+    fn apply_turn(&self, tx: &Tx<'_>, params: &AppendParams) -> Result<(), SessionError> {
+        self.repo.append_turn(tx, params)?;
+        let preview = truncate_preview(&params.prompt);
+        let result = increment_turn_count_once(tx, &params.sid, &params.idempotency_key, &preview)?;
+        if !result.session_found {
+            return Err(SessionError::MetadataNotFound);
+        }
+        Ok(())
     }
 
     fn append_params(&self, sid: &str, key: &str, exchange: &Exchange<'_>) -> AppendParams {

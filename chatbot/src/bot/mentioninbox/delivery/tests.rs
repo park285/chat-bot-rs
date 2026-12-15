@@ -198,13 +198,11 @@ impl ReplyTransport for FakeIris {
 }
 
 fn retryable() -> TransportError {
-    TransportError::new(
-        FailureClass {
-            retryable: true,
-            ..FailureClass::default()
-        },
-        "503 service unavailable",
-    )
+    use iris_client::{Error as ClientError, ErrorKind};
+    TransportError::from(ClientError::from_kind(ErrorKind::NotSent {
+        message: "connect refused".into(),
+        cause: Some(Box::new(ClientError::from_kind(ErrorKind::Retryable))),
+    }))
 }
 
 fn permanent() -> TransportError {
@@ -355,6 +353,7 @@ struct Fixture {
     state: TempState,
     metrics: Arc<Metrics>,
     recorder: Arc<AdmissionRecorder>,
+    repository: StateRepository,
     iris: FakeIris,
 }
 
@@ -362,13 +361,18 @@ impl Fixture {
     async fn open() -> Self {
         let state = TempState::open().await;
         let metrics = Arc::new(Metrics::default());
-        let recorder =
-            AdmissionRecorder::new(&policy(), Arc::clone(&metrics) as Arc<dyn AdmissionMetrics>)
-                .expect("recorder");
+        let repository = StateRepository::new(
+            Arc::clone(&state.db),
+            Arc::clone(&metrics) as Arc<dyn RepositoryMetrics>,
+        );
+        let recorder = repository
+            .admission_recorder(&policy(), Arc::clone(&metrics) as Arc<dyn AdmissionMetrics>)
+            .expect("recorder");
         Self {
             state,
             metrics,
             recorder: Arc::new(recorder),
+            repository,
             iris: FakeIris::default(),
         }
     }
@@ -400,10 +404,7 @@ impl Fixture {
     }
 
     fn repository(&self) -> StateRepository {
-        StateRepository::new(
-            Arc::clone(&self.state.db),
-            Arc::clone(&self.metrics) as Arc<dyn RepositoryMetrics>,
-        )
+        self.repository.clone()
     }
 
     fn deps<S, R, L>(&self, store: S, sender: R, lookup: Option<L>) -> Deps<S, R, L> {

@@ -86,7 +86,7 @@ async fn happy_path_stages_delivers_and_finalizes_once() {
     assert_eq!(memory.appended[0].key, "message:1");
     assert_eq!(memory.appended[0].persona.as_deref(), Some("default"));
     assert_eq!(memory.turn_count, 1);
-    assert_eq!(memory.removed, ["message:1"]);
+    assert!(memory.applied.contains("message:1"));
     assert_eq!(harness.generator.requests().len(), 1);
 }
 
@@ -188,25 +188,8 @@ async fn terminal_states_skip_send_and_side_effects() {
         harness.controller.ask(ask(&context, "prompt")).await;
         assert_eq!(harness.controller.runtime().events(), expected, "{state:?}");
         assert_eq!(locked(&harness.memory.state).appended.len(), 0);
-        let removed = locked(&harness.memory.state).removed.clone();
-        let cleaned = matches!(state, ReplyState::Finalized | ReplyState::Canceled);
-        assert_eq!(removed.len(), usize::from(cleaned), "{state:?}");
+        assert!(locked(&harness.memory.state).applied.is_empty());
     }
-}
-
-#[tokio::test]
-async fn finalized_marker_cleanup_failure_reports_only_cleanup() {
-    let harness = Build::default().harness();
-    let context = context();
-    with_stored(&harness, staged_answer(&context, ReplyState::Finalized));
-    locked(&harness.memory.state)
-        .faults
-        .insert(super::support::Fault::Remove);
-    harness.controller.ask(ask(&context, "prompt")).await;
-    assert_eq!(
-        harness.controller.runtime().events(),
-        ["load", "usage_failure"]
-    );
 }
 
 #[tokio::test]
@@ -229,7 +212,7 @@ async fn stage_failure_reports_outbox_and_sends_nothing() {
 #[tokio::test]
 async fn delivery_outcomes_decide_finalization() {
     for (outcome, tail) in [
-        (None, vec!["send", "usage_failure"]),
+        (None, vec!["send", "unknown"]),
         (Some(DeliveryOutcome::Conflict), vec!["send", "conflict"]),
         (
             Some(DeliveryOutcome::Duplicate),
@@ -261,14 +244,7 @@ async fn mark_failure_reports_without_finalizing() {
     harness.controller.ask(ask(&context, QUESTION)).await;
     assert_eq!(
         harness.controller.runtime().events(),
-        [
-            "load",
-            "mention_answer",
-            "stage",
-            "send",
-            "mark",
-            "usage_failure"
-        ]
+        ["load", "mention_answer", "stage", "send", "mark", "unknown"]
     );
     assert_eq!(locked(&harness.memory.state).appended.len(), 0);
 }
@@ -317,7 +293,7 @@ async fn stored_notice_bypasses_changed_prompt_guard() {
     let runtime = harness.controller.runtime();
     assert_eq!(runtime.events(), ["load", "send", "mark", "clear"]);
     assert!(!locked(&runtime.state).sent[0].1);
-    assert_eq!(locked(&harness.memory.state).removed.len(), 0);
+    assert!(locked(&harness.memory.state).applied.is_empty());
 }
 
 #[tokio::test]
@@ -478,7 +454,7 @@ async fn compose_clock_failure_replies_template_failure() {
 }
 
 #[tokio::test]
-async fn artifact_answer_sends_separate_mention() {
+async fn artifact_answer_requests_a_mention_at_delivery() {
     for content in [
         "a,b\n1,2\n".to_owned(),
         format!("a,b\n{}", "1,2\n".repeat(4000)),
@@ -501,11 +477,9 @@ async fn artifact_answer_sends_separate_mention() {
         let context = context();
         harness.controller.ask(ask(&context, QUESTION)).await;
         let runtime = harness.controller.runtime();
-        assert_eq!(
-            runtime.events(),
-            ["load", "stage", "send_mention", "send", "mark", "clear"]
-        );
+        assert_eq!(runtime.events(), ["load", "stage", "send", "mark", "clear"]);
         let state = locked(&runtime.state);
+        assert!(state.sent[0].1);
         let staged = state.sent[0].0.reply.content.answer().expect("answer");
         let artifact = staged.artifact.as_ref().expect("artifact");
         assert_eq!(artifact.content(), content.as_bytes());

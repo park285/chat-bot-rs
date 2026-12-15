@@ -1,5 +1,10 @@
 use std::future::Future;
 
+use tokio::time::Instant;
+
+use crate::bot::types::MessageContext;
+use crate::storage::webhook_inbox::CommandEffect;
+
 use crate::inbox::{Outcome, Processing};
 
 use super::command::CommandStage;
@@ -74,6 +79,10 @@ impl ReplyAttempt {
         Self(CURRENT.try_with(Clone::clone).ok())
     }
 
+    pub fn disarm(mut self) {
+        self.0 = None;
+    }
+
     pub fn finish(mut self, outcome: Outcome) {
         if let Some(attribution) = self.0.take() {
             attribution.record(outcome);
@@ -86,5 +95,53 @@ impl Drop for ReplyAttempt {
         if let Some(attribution) = self.0.take() {
             attribution.record(Outcome::Unknown);
         }
+    }
+}
+
+impl MessageContext {
+    pub(super) async fn begin_effect(
+        &self,
+        effect: CommandEffect,
+        deadline: Option<Instant>,
+    ) -> bool {
+        let Some(claim) = self.inbox_claim.as_ref() else {
+            return true;
+        };
+        if let Err(error) = claim
+            .begin(&self.canonical_message_id, effect, deadline)
+            .await
+        {
+            tracing::warn!(
+                ?effect,
+                error = &error as &(dyn std::error::Error + 'static),
+                "command_effect_not_started"
+            );
+            return false;
+        }
+        true
+    }
+
+    pub(super) async fn confirm_image(&self) -> Outcome {
+        if let Some(claim) = &self.inbox_claim
+            && let Err(error) = claim.confirm_image().await
+        {
+            tracing::warn!(error = &error as &(dyn std::error::Error + 'static), room = %self.room_id, "command_image_confirmation_failed");
+            return Outcome::Unknown;
+        }
+        Outcome::Success
+    }
+
+    pub(super) async fn not_sent(&self, effect: CommandEffect) -> Outcome {
+        if let Some(claim) = self.inbox_claim.as_ref()
+            && let Err(error) = claim.not_sent(effect).await
+        {
+            tracing::warn!(
+                ?effect,
+                error = &error as &(dyn std::error::Error + 'static),
+                "command_effect_release_failed"
+            );
+            return Outcome::Unknown;
+        }
+        Outcome::Failed
     }
 }

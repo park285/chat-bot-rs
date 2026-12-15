@@ -6,12 +6,19 @@ use super::market_state::SessionError;
 use super::render::RenderError;
 use super::resolver::{AmbiguousError, CatalogFailure, ResolveError};
 use super::snapshot_model::InvalidSnapshot;
-use crate::integrations::tossinvest::{self, ErrorKind};
+
+#[derive(Debug, Error)]
+#[error("{source}")]
+pub struct DataError {
+    pub failure: Failure<'static>,
+    #[source]
+    pub source: Box<dyn std::error::Error + Send + Sync>,
+}
 
 #[derive(Debug, Error)]
 pub enum CandleError {
     #[error("fetch daily candles")]
-    Provider(#[source] tossinvest::Error),
+    Provider(#[source] DataError),
     #[error("validate daily candle: candle currency differs from stock currency")]
     CurrencyMismatch,
     #[error("validate daily candle: parse candle {0}")]
@@ -35,11 +42,11 @@ pub enum SnapshotError {
     #[error("resolve stock query")]
     Resolve(#[source] ResolveError),
     #[error("load stock details")]
-    Stock(#[source] tossinvest::Error),
+    Stock(#[source] DataError),
     #[error("load stock details: stock is not found")]
     StockMissing,
     #[error("load current stock price")]
-    Price(#[source] tossinvest::Error),
+    Price(#[source] DataError),
     #[error("load current stock price: current price is missing")]
     PriceMissing,
     #[error("stock and price currencies differ")]
@@ -57,7 +64,7 @@ pub enum SnapshotError {
     #[error("load stock market state: unsupported stock market {0:?}")]
     UnsupportedMarket(String),
     #[error("load stock market state")]
-    Calendar(#[source] tossinvest::Error),
+    Calendar(#[source] DataError),
     #[error("load stock market state")]
     Session(#[source] SessionError),
     #[error("validate stock snapshot")]
@@ -65,7 +72,7 @@ pub enum SnapshotError {
 }
 
 impl SnapshotError {
-    pub const fn provider_error(&self) -> Option<&tossinvest::Error> {
+    pub const fn provider_error(&self) -> Option<&DataError> {
         match self {
             Self::Stock(error)
             | Self::Price(error)
@@ -93,7 +100,10 @@ pub enum Failure<'a> {
     Ambiguous(&'a AmbiguousError),
     AccessBlocked,
     RateLimited,
-    Provider(ErrorKind),
+    BadRequest,
+    Unauthorized,
+    ProviderNotFound,
+    ProviderError,
     Unavailable,
 }
 
@@ -105,10 +115,10 @@ impl Failure<'_> {
             Self::Ambiguous(_) => "ambiguous",
             Self::AccessBlocked => "ip_forbidden",
             Self::RateLimited => "rate_limited",
-            Self::Provider(ErrorKind::BadRequest) => "provider_bad_request",
-            Self::Provider(ErrorKind::Unauthorized) => "provider_unauthorized",
-            Self::Provider(ErrorKind::NotFound) => "provider_not_found",
-            Self::Provider(_) => "provider_provider_error",
+            Self::BadRequest => "provider_bad_request",
+            Self::Unauthorized => "provider_unauthorized",
+            Self::ProviderNotFound => "provider_not_found",
+            Self::ProviderError => "provider_provider_error",
             Self::Unavailable => "provider_unavailable",
         }
     }
@@ -120,7 +130,11 @@ impl Failure<'_> {
             Self::Ambiguous(_) => "bot.stock.ambiguous",
             Self::AccessBlocked => "bot.stock.ip_forbidden",
             Self::RateLimited => "bot.stock.rate_limited",
-            Self::Provider(_) | Self::Unavailable => "bot.stock.unavailable",
+            Self::BadRequest
+            | Self::Unauthorized
+            | Self::ProviderNotFound
+            | Self::ProviderError
+            | Self::Unavailable => "bot.stock.unavailable",
         }
     }
 }
@@ -139,24 +153,12 @@ impl GenerateError {
                 Failure::Ambiguous(ambiguous)
             }
             SnapshotError::Resolve(ResolveError::Catalog(catalog)) => match &catalog.failure {
-                CatalogFailure::Provider(error) => provider_failure(error),
+                CatalogFailure::Provider(error) => error.failure,
                 CatalogFailure::TooLarge | CatalogFailure::Build(_) => Failure::Unavailable,
             },
             other => other
                 .provider_error()
-                .map_or(Failure::Unavailable, provider_failure),
+                .map_or(Failure::Unavailable, |error| error.failure),
         }
-    }
-}
-
-fn provider_failure(error: &tossinvest::Error) -> Failure<'static> {
-    if error.throttled().is_some() {
-        return Failure::RateLimited;
-    }
-    match error.api_error().map(|api| api.kind) {
-        Some(ErrorKind::Forbidden) => Failure::AccessBlocked,
-        Some(ErrorKind::RateLimited) => Failure::RateLimited,
-        Some(kind) => Failure::Provider(kind),
-        None => Failure::Unavailable,
     }
 }

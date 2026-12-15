@@ -1,6 +1,6 @@
 # 웹훅 inbox의 lease 회수·재시도·수동 검토와 정산 펜싱
 
-**결과:** 같은 실행 파티션의 메시지 2개(A가 먼저 수락), claim 4번, 최대 시도 2에서 다섯 불변식이 모두 통과했다. lease 만료와 복구, 재시도, 미실행 반납, 큐 대기 만료, 수동 검토, draw와 팩콘 증거 분류가 섞여도 파티션 순서가 지켜진다. lease가 살아 있는 claim의 행은 이전 claim의 늦은 정산이나 복구가 바꾸지 못한다.
+같은 파티션의 메시지 두 개, 선점 네 번, 시도 한도 두 번을 가정합니다. 여섯 불변식이 통과했습니다. 처리권을 가진 작업자도 임대가 끝나면 직접 정산할 수 없으며, 복구자는 저장된 증거에 따라 재시도와 수동 검토, 완료를 구분합니다.
 
 동기화 커밋: 1a76e37e8add1bef1395e4f2a791ae782ebdc5af
 
@@ -8,7 +8,7 @@
 
 `seal.sha256`이 모델·설정과 아래 대응표의 구현 파일과 고정 의존성 버전을 봉인한다. 봉인한 파일이 바뀌면 `verify-tools.sh formal`이 실패하므로, 대응을 다시 확인한 뒤 `formal --update-seal`로 갱신한다.
 
-검사 대상은 `chatbot/src/storage/webhook_inbox/queries/`의 inbox SQL과 `chatbot/src/storage/webhook_inbox`·`chatbot/src/inbox`의 정산·복구 경로다. `claim_inbox.sql`에는 `AND status = 'pending'` 방어 조건이 있다. 수락과 HTTP 응답은 `../WebhookInbox/`가, draw 원장 내부(과금, 공급자 호출 1회)는 `../DrawQuota/`가 검사한다. 이 모델은 draw 원장과 팩콘 영수증의 상태를 증거 값으로만 쓴다. 같은 메시지가 두 명령을 실행하지 않는다고 가정한다.
+`chatbot/src/storage/webhook_inbox/queries/`의 SQL과 `chatbot/src/storage/webhook_inbox`, `chatbot/src/inbox`의 정산·복구를 대조합니다. 수락과 HTTP 응답은 [WebhookInbox](../WebhookInbox/COVERAGE.md), 이미지 할당량과 호출은 [DrawQuota](../DrawQuota/COVERAGE.md)에서 검사합니다. 이 모델은 원장, 발송 기록, 커서, 턴과 사용량의 조합을 메시지별 증거 값 하나로 나타냅니다. 하나의 메시지가 여러 실행 명령을 동시에 나타내지 않는다고 가정합니다.
 
 ## 실행
 
@@ -18,10 +18,10 @@
 TLC_WORKERS=2 bash scripts/ci/verify-tools.sh tlc verification/tla/WebhookInboxRecovery/WebhookInboxRecovery.tla
 ```
 
-고정 TLC 2.19에서 생성 31,087,300개, 고유 5,571,049개, 깊이 23, 남은 상태 0개로 종료 0을 확인했다. `bash scripts/ci/verify-tools.sh formal`은 정상 설정과 여덟 변형을 모두 실행한다. SQLite 복구·정산 시험도 17건을 통과했다.
+TLC 2.19에서 생성 상태 68,144,909개, 고유 상태 9,257,041개, 깊이 23, 남은 상태 0개로 종료 코드 0을 확인했습니다. 이전 모델의 고유 상태 수는 5,571,049개였습니다. `bash scripts/ci/verify-tools.sh formal`은 정상 설정과 변이 11개를 검사합니다. 구현 대조에는 아래 시험도 사용합니다.
 
 ```sh
-cargo test --locked -p chat-bot --lib -- storage::webhook_inbox::tests::recovery storage::webhook_inbox::tests::settle
+cargo test --locked -p chat-bot --lib -- storage::webhook_inbox::tests::recovery storage::webhook_inbox::tests::settle bot::service::tests::recovery:: inbox::tests::diagnostics::
 ```
 
 ## 규칙과 위반 시 피해
@@ -32,7 +32,8 @@ cargo test --locked -p chat-bot --lib -- storage::webhook_inbox::tests::recovery
 | `ClaimFollowsPartitionOrder` | `processing`인 행은 같은 파티션의 앞선 행이 모두 `completed`나 `manual_review`일 때만 있다. 아니면 앞 명령이 끝나기 전이나 재시도를 기다리는 동안 뒤 명령이 실행돼 답장 순서가 뒤바뀐다. `manual_review` 행은 운영 보류라 뒤 행을 막지 않는다. | 통과 |
 | `RecoveryRespectsEvidence` | 복구 직후 상태를 복구 전 원장 증거·시도 수·대기 만료와 비교한다. 영구 실패나 결과 불명을 완료로 오인하거나 재시도하면 정산 기록이 사라지거나 중복 전송될 수 있다. | 통과 |
 | `AttemptsBounded` | 미실행 반납이 시도 수를 돌려주고 소진된 행은 다시 선점되지 않아야 한다. 아니면 재시도 한도를 넘는다. | 통과 |
-| `LiveClaimKeepsRow` | claim을 받은 실행은 lease가 만료되거나 자기 정산을 마칠 때까지 행을 쥔다. 그동안 행은 `processing`이고 토큰은 그 실행의 것이다. 아니면 lease 만료로 회수된 뒤 늦게 끝난 이전 실행이 새 소유자가 처리 중인 행을 `completed`, `pending`, `manual_review`로 바꾸거나, 복구가 lease가 살아 있는 행을 회수해 같은 메시지가 겹쳐 실행되거나 진행 중인 처리가 보류된다. 관찰 변수 `held`는 선점 때 참이 되고, 그 행의 lease 만료와 그 실행의 정산 때 거짓이 된다. 정산 조건을 옮긴 값이 아니라 행 상태와 비교하므로, 토큰 조건이 빠진 정산이나 lease를 보지 않는 복구가 있으면 위반이 된다. | 통과 |
+| `LiveClaimKeepsRow` | 살아 있는 처리권은 소유자가 정산하거나 임대가 끝날 때까지 유지됩니다. 다른 토큰으로 결과를 덮어쓰면 이 규칙을 위반합니다. | 통과 |
+| `ExpiredCannotSettle` | 토큰이 같아도 임대가 끝난 작업자는 행의 상태를 바꿀 수 없습니다. 별도 복구 전이가 해당 행을 판정합니다. | 통과 |
 
 ## 코드와 모델의 대응
 
@@ -41,13 +42,13 @@ SQL의 기준 경로는 `chatbot/src/storage/webhook_inbox/queries/`, Rust 파�
 | 동작 | 한 단계에 해당하는 소스 지점 |
 |---|---|
 | `Claim` | `inbox/consume.rs`의 poll → `storage/webhook_inbox.rs:Repository::claim` → `storage/webhook_inbox/store.rs:claim`이 한 트랜잭션에서 `claim_candidates.sql`과 `claim_inbox.sql`을 실행한다. 파티션별로 `pending`·`processing` 행 중 `min(id)`인 선두가 `pending`일 때만 선점하고, `attempts`를 1 올리며 새 토큰(16바이트 난수)과 lease를 쓴다. `available_at`, 배치 한도, 빈 슬롯은 추상화해 언제든 선점할 수 있게 둔다. |
-| `EvidenceProgress` | draw 원장과 팩콘 영수증을 분류한 증거의 변화다. 팩콘은 `none`에서 바로 `started`, `done`, `permanent`로 갈 수 있다. draw는 다음 전이를 거친다. `none` → `live`(예약), `live` → `none`(공급자 시작 전 해제, 공급자에 보내지 않은 오류로 처리권이 살아 있는 `provider_started`를 `released`로 정산한 환불(`bot/quota/queries/transition_draw.sql`), 또는 만료 환불), `live` → `started`(`provider_started` 뒤 claim 만료, 또는 `outcome_unknown` 정산), `live` → `done`(`handoff_completed`, `failed`)이다. `started`와 `done`은 끝 상태다. 이전 실행을 포함한 어느 실행이든 일으킬 수 있게 환경 동작으로 둔다. |
-| `HandlerDone` | 처리기와 `inbox/processing.rs:Processing`이 합친 결과다(`inbox/outcome.rs`의 `combine`에서 `Unknown`이 우선한다). 시간 초과나 종료 때 처리기는 `cleanup_timeout` 동안 더 돌고, 그 안에 끝나면 자신의 결과로, 아니면 처리기를 중단하고 시간 초과나 종료 결과로 정산한다(`inbox/item.rs`의 `wind_down`). 증거가 `live`·`started`면 `bot/quota/draws.rs:Enforcer::reserve_draw`가 새 예약이 아님을 돌려주고, `bot/draw/controller/admit.rs`의 `reserve`가 `duplicate_reservation`으로 `Reservation::OutcomeUnknown`을 돌려주면 `Controller::handle`이 `Processing::report(Outcome::Unknown)`으로 `unknown`을 만든다. `reserve_draw`의 커밋 결과가 불명(`quota::Error::CommitUnknown`)일 때도 같은 경로로 `unknown`이다. `done`이면 `success`나 `unknown`, `none`이면 `success`, `failed`, `permanent`, `unknown` 중 하나다. draw 작업이 최종 단계(`Stage::Done`)를 기록했으면 `bot/draw/controller/settle.rs`가 시간 초과·패닉·종료로 끝났어도 `unknown`이 아닌 한 `success`를 돌려준다. 모델의 `done` 결과 집합이 이를 포함한다. |
+| `EvidenceProgress` | `0009_inbox_command_effect.sql`의 뷰, 질문 발송함, `chat_summary_deliveries`, 그림 원장, 팩콘 영수증을 추상화합니다. 저장한 답변은 `waiting`, 결과가 확인되지 않은 생성·발송은 `started`, 살아 있는 그림 예약은 `live`입니다. 수신자가 확인된 그림과 로컬에서 마칠 수 있는 답변·요약은 `done`입니다. 확정 거절은 `permanent`입니다. |
+| `HandlerDone` | `inbox/processing.rs`가 상위 작업과 등록된 자식 결과를 합칩니다. 결과 불명이 우선합니다. `inbox/item.rs`는 실행 결과와 정산을 분리합니다. `storage/webhook_inbox/settle.rs::command_decision`은 생성 증거가 불명확하거나 후속 저장이 남은 성공 보고를 검토 대상으로 바꿉니다. 작업 통계와 분석 기록은 정산에서 확정한 결과를 사용합니다. |
 | `NotRun` | 처리기가 돌지 않은 경우다. 큐 거절이나 종료로 처리기가 돌지 않았으면 `inbox/settle.rs`가 `Settlement::Unattempted`로 바꾼다(`unattempted`). claim 커밋 뒤 종료가 시작되면 `inbox/consume.rs`의 `dispatch_claimed`가 남은 행을 띄우지 않고 `release_cancelled`로 `finalize(…, Outcome::Shutdown, false)`를 불러 같은 `unattempted` 정산을 한다. 강제 종료나 반납 대기 시간 초과면 정산 없이 lease 회수로 넘어간다. `inbox/item.rs`의 `run`에서 큐 대기 시간이 이미 지났거나 대기 중 만료되면 `stale`이다. |
-| `Settle` | `inbox/settle.rs` → `storage/webhook_inbox/settle.rs:Repository::settle` → `store.rs:transition`이다. 자식 작업을 기다리는 행은 `inbox/item.rs:run`이 `settlements` 추적기에 띄운 task에서 정산한다. `success`는 `complete_inbox.sql`(토큰, `processing`, `lease_until > now`)이다. `failed`는 `dead_reason`이 선점 때 읽은 시도 수(`Item.attempts`)로 판정해 한도 전이면 `release_inbox_at.sql`(토큰, `processing`, lease 검사 없음), 한도에 닿으면 `manual_review_inbox.sql`이다. 모델도 선점 때의 시도 수를 실행 기록에 저장해 쓴다. `permanent`·`unknown`은 `inbox/outcome.rs:Outcome::dead_reason`이 정한 종료 사유로, 한도 소진과 함께 `manual_review_inbox.sql`(토큰, `processing`)로 간다. `unattempted`는 `defer_inbox_until.sql`(시도 수 1 감소)이다. `stale`은 `Settlement::StaleClaim` → `storage/webhook_inbox/recovery.rs:reconcile`에서 `select_stale_claim.sql`(토큰, `processing`, `lease_until > now`) → 복구 판정(stale)이다. 적용 행이 없으면 `fenced`가 `ClaimLost`를 돌려주고 행은 그대로다. 정산 쓰기는 `Priority::High`다. |
-| `LeaseExpires` | 벽시계가 `lease_until`을 지난다. 처리 중 언제든 일어나게 두었다. 설정 검증(`config/workers.rs`의 `processing_envelope_ms`, `inbox/settings.rs`의 실행 시 확인)이 lease를 큐 대기·시도 시간과 시간 초과·종료 뒤 정리 유예(`cleanup_timeout`)를 더한 값보다 길게 요구하므로(`inbox/settings.rs`는 정리 유예를 두 번 더한다), 실제로 처리기보다 먼저 만료되는 것은 프로세스 정지나 시계 이동 때다. |
-| `RecoverExpired` | `inbox/maintain.rs` → `storage/webhook_inbox/recovery.rs:Repository::recover_expired_claims` → `reconcile`이 한 트랜잭션에서 `select_expired_inbox.sql`, `bot/quota/reconciler.rs:InboxDrawReconciler::reconcile_inbox_draws`(`read_inbox_draws.sql`, 만료분 `expire_draws`; draw claim이 살아 있으면 blocked로 제외), `classify_inbox.sql`, `apply_inbox_recovery.sql`(같은 토큰·`lease_until`·`attempts`일 때만), 메타데이터 기록을 실행한다. 판정은 `permanent` 또는 `started` → `manual_review`, `done` → `completed`, 시도 한도 → `manual_review`, 그 밖 → `pending`이다. 적용 행이 하나라도 어긋나면 draw·quota·메타데이터 변경까지 함께 되돌린다. |
-| `SweepStalePending` | `inbox/maintain.rs` → `recovery.rs:Repository::mark_stale_before` → `select_stale_inbox.sql`(큐 최대 대기보다 오래된 `pending`) → `reconcile`(stale)이다. `started`나 `permanent`면 `manual_review`, 그 밖은 `completed`(`inbox age exceeded`)다. 나이는 추상화해 언제든 정리될 수 있게 둔다. |
+| `Settle` | `Repository::settle`은 `complete_inbox.sql`, `release_inbox_at.sql`, `defer_inbox_until.sql`, `manual_review_inbox.sql`에서 범위, 행 ID, 메시지 ID, 처리 토큰, `processing` 상태, `lease_until > now`를 확인합니다. 기한이 지난 소유자의 쓰기는 적용하지 않습니다. 증거 확인과 상태·메타데이터 갱신은 한 번의 쓰기 트랜잭션입니다. |
+| `LeaseExpires` | 실행 중 언제든 임대가 끝날 수 있습니다. `lease_until == now`일 때 정산은 불가능하며, `select_expired_inbox.sql`의 `lease_until < now`가 참이 될 때 복구합니다. 모델에서 이 간격은 상태 변화가 없는 시간입니다. |
+| `RecoverExpired` | `inbox/maintain.rs`와 `storage/webhook_inbox/recovery.rs`가 기한과 ID로 페이지를 이동합니다. `InboxDrawReconciler`는 살아 있는 예약을 제외하고 만료된 할당량을 정리합니다. `classify_inbox.sql`이 명령 상태를 읽고 `apply_inbox_recovery.sql`과 로컬 완료 처리가 같은 트랜잭션에서 실행됩니다. `waiting`과 `none`은 한도 안에서만 재시도합니다. |
+| `SweepStalePending` | 오래된 대기 행은 `select_stale_inbox.sql`로 고릅니다. `started`, `permanent`, `waiting`은 수동 검토로 보냅니다. `none`은 대기 만료로 끝내고 `done`은 남은 로컬 처리를 함께 커밋합니다. |
 
 ## 모델과 구현의 차이
 
@@ -67,12 +68,15 @@ SQL의 기준 경로는 `chatbot/src/storage/webhook_inbox/queries/`, Rust 파�
 | `LiveClaimKeepsRow` | `release_inbox_at.sql`에서 `claim_token = ?3`을 뺀다. | A 선점(t1) → lease 만료 → 복구로 `pending` → A 선점(t2) → t1 결과 `failed` → t1 정산이 t2가 쥔 행을 `pending`으로. 깊이 7, 종료 12. |
 | `LiveClaimKeepsRow` | `manual_review_inbox.sql`에서 `claim_token = ?3`을 뺀다. | 같은 순서에서 t1의 `unknown` 정산이 t2가 쥔 행을 `manual_review`로. 깊이 7, 종료 12. |
 | `LiveClaimKeepsRow` | `complete_inbox.sql`에서 `claim_token = ?3`을 뺀다. | 같은 순서에서 t1의 `success` 정산이 t2가 쥔 행을 `completed`로. 깊이 7, 종료 12. |
-| `LiveClaimKeepsRow` | `select_expired_inbox.sql`에서 `lease_until < ?2`를 뺀다. | A 선점 → 복구가 lease가 살아 있는 행을 회수. 깊이 3, 종료 12. |
+| `LiveClaimKeepsRow` | 살아 있는 임대를 `RecoverLiveLease`로 회수합니다. | 종료 12 |
+| `ExpiredCannotSettle` | `SettleExpired`가 만료된 토큰으로 직접 정산합니다. | 종료 12 |
+| `RecoveryRespectsEvidence` | `DropWaiting`이 대기 기한을 넘긴 미완료 건을 완료합니다. | 종료 12 |
+| `RecoveryRespectsEvidence` | `FinishWaiting`이 재개할 수 있는 미완료 건을 완료합니다. | 종료 12 |
 
 ## 범위와 한계
 
 - 파티션 하나, 메시지 2개, 선점 4번, 시도 한도 2다(시험용 프로필 값은 6, `chatbot/src/config/testdata/stack-worker-profile.json:10`). 진행성(모든 행이 끝남)은 검사하지 않는다.
-- 첫 실행에서 "공급자 시작 뒤 같은 메시지를 다시 선점하지 않는다"를 규칙으로 두었더니 반례가 나왔다(깊이 7). 실행 t1이 lease를 넘겨 계속 도는 동안 복구가 행을 `pending`으로 돌린다. 그 뒤 t1이 draw를 예약하고 공급자를 시작하고, 행이 t2로 다시 선점된다. 코드를 읽어 이 순서가 가능함을 확인했다. draw 예약과 전송 직전 확인은 inbox 토큰이나 lease를 보지 않고 `draw_operations`의 자체 토큰만 쓴다(`chatbot/src/bot/quota/queries/insert_draw.sql`, `reclaim_draw.sql`, `check_draw.sql:3`). t2는 `Enforcer::reserve_draw`에서 새 예약이 아님을 받고, `chatbot/src/bot/draw/controller/admit.rs`의 `reserve`가 `Reservation::OutcomeUnknown`을 돌려주면 `Controller::handle`이 `Processing::report(Outcome::Unknown)`을 불러 행을 `manual_review`로 보낸다. 공급자 중복 호출은 DrawQuota의 `SingleProviderCall`이 막는다. 남는 피해는 두 가지로 추론한다. t1이 이미지를 보내도 행은 `manual_review`로 남아 운영자에게 거짓 보류가 보인다. 그 사이 같은 파티션의 B가 처리되면 A의 이미지가 B의 답장보다 늦게 갈 수 있다. 처리기가 lease를 넘겨 도는 것은 lease가 벽시계로 비교되므로 프로세스 정지나 벽시계가 앞으로 뛸 때다. 설정 검증이 lease를 실행 envelope보다 길게 강제한다. inbox 토큰은 정산만 막고 실행 중인 처리기의 부수 효과는 막지 않는다는 lease 방식의 한계라서, 그 규칙은 두지 않고 이 순서는 한계로 남긴다. 실제 실행으로 재현하지는 않았다.
+- 과거 모델의 반례는 만료된 실행이 뒤늦게 그림을 시작하는 순서였습니다. 현재 구현은 예약, 유료 검색, 이미지 생성 직전의 쓰기, 멘션 전과 이미지 발송 전의 읽기에서 수신함과 그림 처리권을 검사합니다. 이 모델은 네트워크 호출 자체를 원자적 동작으로 가정하지 않습니다. 최종 확인 직후 임대가 만료되거나 프로세스가 종료되는 경우까지 외부 인계 횟수를 증명하지 않습니다.
 - `Reconcile`은 같은 트랜잭션 안의 증거와 변경된 행 상태를 비교한다. `live` 제외는 전이의 전제다. 모델은 증거 하나로 분류한 결과를 입력받으므로 두 원장 동시 존재 시 SQL의 우선순위, 사유 문자열, payload 정리까지 검증하지 않는다. 실제 판정은 `storage/webhook_inbox/tests/recovery.rs`와 `settle.rs`의 시험으로 확인한다.
 - 디코드 실패, 선점 오류 뒤 `release_claim_token.sql` 반납, 종료 행 정리, `chatbot/src/storage/webhook_inbox/resolution.rs:resolve_dead`는 모델에 없다. `resolve_dead`는 메타데이터를 `closed_without_replay`로 표시하고 대기 답장을 막을 뿐 행을 되살리지 않는다. `completed`·`manual_review` 행을 `pending`이나 `processing`으로 되돌리는 SQL이 없다는 것은 코드를 읽어 확인했다.
 - `apply_inbox_recovery.sql`에 넘기는 `available_at`·`terminal_at`은 벽시계 값이다. 트랜잭션 시각과 다를 수 있지만 상태 판정에는 쓰이지 않는다.
@@ -90,4 +94,35 @@ SQL의 기준 경로는 `chatbot/src/storage/webhook_inbox/queries/`, Rust 파�
 
 ## r1.0.46 구현 대조
 
-`chatbot/src/bot/draw/controller/admit.rs`의 락·세션 해석 순서 변경은 모두 `reserve` 이전에 실행되며, 중복 예약의 `Reservation::OutcomeUnknown` 보고·정산 펜싱·복구 판정 SQL과 트랜잭션 경계에는 영향이 없습니다.
+당시 그림 잠금과 세션 판단은 예약보다 앞에서 실행됐습니다. 현행 예약 인계와 저장 증거는 아래 대조를 따릅니다.
+
+## 1a76e37e 기준 작업 트리의 복구 경계
+
+`711c1587` 이후의 변경을 `1a76e37e` 및 현재 작업 트리와 대조했습니다. 아직 커밋되지 않은 구현은 `seal.sha256`과 함께 확인합니다.
+
+| 증거 | 실제 판단 근거 | 복구 시 처리 |
+|---|---|---|
+| `none` | 생성·발송 시작 증거가 없는 요청, 미발송이 확인돼 해제된 작업 | 한도 안에서 재시도합니다. 대기 기한이 지난 경우 폐기합니다. |
+| `live` | 아직 유효한 그림 예약 또는 진행 중인 그림 호출 | 행을 건드리지 않고 다음 후보로 이동합니다. |
+| `started` | 생성 중 연결 단절, 확인되지 않은 이미지·요약 인계, 임대 만료 후 남은 유료 검색 기록 | 재생성하지 않고 수동 검토로 보냅니다. 이미지 생성 전의 예약 환불과 검색 결과 분류는 별개입니다. |
+| `waiting` | 인계 시작 증거가 없는 저장 답변, 인계됐지만 턴·사용량 확인이 필요한 답변 | 저장된 작업만 재개합니다. 대기 기한이나 시도 한도를 넘으면 검토로 보냅니다. |
+| `done` | 확인된 이미지 인계, 반영된 커서, 확정된 요약 영수증, 세션·턴·사용량이 일치하는 전달 완료 답변 | 필요한 커서 반영과 발송함 정리를 같은 쓰기 트랜잭션 안에서 마칩니다. |
+| `permanent` | 팩콘 실패, 제공자의 명시적 거절, 요약 인계 거절, 차단된 발송함, 긴 글 오류 안내 | 영구 실패로 남깁니다. 긴 글은 고유 요청 ID가 일치할 때만 구버전 안내로 복구합니다. |
+
+`ExpiredCannotSettle`은 상태 변경을 검사합니다. 실제 토큰·메시지 ID 대조, 잔여 본문, 트랜잭션 롤백, 영수증과 사용량의 사용자·금액 대조는 SQLite 시험에서 확인합니다. `bot/service/tests/recovery`는 생성 중 임대 상실, 전송 여부가 갈리는 경우와 커서 저장 재개를 다룹니다. `storage/statedb/tests/command_migration.rs`는 구버전 변환을 다룹니다. `inbox/tests/diagnostics.rs`는 저장소가 판정을 바꿨을 때 시도 횟수와 분석 결과를 확인합니다. 이 시험은 외부 제공자의 과금이나 네트워크 단절 뒤 실제 인계 횟수를 보증하지 않습니다.
+
+`permanent`에 해당하는 공급자 거절은 `ai/attempt.rs`의 모든 시도와 응답 헤더, `ai/generator.rs`의 이전 작업 여부를 함께 봅니다. 시간 초과 뒤 보조 요청만 거절되거나, 검색·보정 요청 전에 이미 외부 작업이 있었거나, HTTP 성공 뒤 스트림에 4xx가 실렸다면 `started`에 해당합니다. 모형은 HTTP 응답을 해석하지 않습니다. 이 구분은 제공자별 실제 응답 형식의 로컬 시험과 `bot/answer/tests/generation.rs`에서 확인합니다.
+
+[0009 이행](../../../docs/current/runbooks/webhook-inbox.md)은 최초 거절이 확인되는 대기 행을 보존합니다. 구버전의 그림 예약·해제 기록만으로는 검색이 실행되었는지 알 수 없어 모호한 행은 수동 검토로 전환합니다. 구버전의 자료 변환과 종단 본문 삭제도 모형 밖이며, 두 번 다시 여는 DB 시험에서 결과와 단일 환불을 확인합니다.
+
+### 실행 정보의 소유권
+
+`platform/analytics/attempt.rs`와 `platform/inbox_status.rs`가 관측 자료와 영구 사유 이름을 정의합니다. 병렬 시도와 재시도 판단은 `ai/attempt.rs`, 토큰·기한 확인과 종결은 `storage/webhook_inbox`가 담당합니다. 단일 writer의 시각과 커밋 결과는 `platform/sqlite.rs`에서 전달합니다.
+
+`session/planning.rs`의 비영속 계획을 복구 근거로 쓰지 않습니다. 응답이나 그림이 저장되기 전에 재시작한 경우 영수증과 현재 임대로 판정합니다. 진행 중인 그림과 재선택한 세션, 다시 색인할 세션의 경합은 `bot/service/tests/recovery/draw.rs`에서 확인합니다. 0011의 선택 세대와 0012의 인덱스와 미완료 답변 뷰, 주기 정리의 조회·삭제 비용은 이 모형의 상태 공간에 포함하지 않습니다.
+
+### 외부 작업 직전과 복구 시점
+
+`bot/service/reply.rs`에서 이미지 전송 표식 저장을 마치기 전에 쓰기 권한을 기다리다 중단되면 아직 발송을 시도하지 않았습니다. 프로필과 종목 카드가 표식을 기록한 뒤의 중단은 결과 불명으로 유지합니다. 기록을 시작한 뒤 호출자가 사라지는 경합에서도 `storage/webhook_inbox/settle.rs`가 영속 증거를 다시 확인합니다. 이는 각각 `none`과 `started` 증거로 구분합니다.
+
+실행 중인 요약 영수증은 `started`, 전송을 확인해 커서만 남은 경우와 저장한 답변을 반영할 수 있는 경우는 `waiting`입니다. 대기 안내가 다음 입력에 섞여 같은 요약을 다시 발송하지 않는지, 목록에서 세션이 사라져도 기존 답변을 반영할 자리를 보호하는지는 `bot/service/tests/recovery/{receipts,draw,delivery}.rs`에서 확인합니다. 모델은 안내문이나 자릿수 자체를 해석하지 않습니다.

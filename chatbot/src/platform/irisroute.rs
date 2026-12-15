@@ -1,3 +1,5 @@
+use iris_client::webhook::OPEN_CHAT_ROOM_TYPE_PREFIX;
+
 #[cfg(test)]
 mod tests;
 
@@ -18,4 +20,12 @@ impl Role {
             _ => None,
         }
     }
+}
+
+pub fn is_open_chat(room_type: &str, room_link_id: Option<&str>) -> bool {
+    let open_room_type =
+        room_type.trim().chars().next().is_some_and(|first| {
+            OPEN_CHAT_ROOM_TYPE_PREFIX.starts_with(first.to_ascii_uppercase())
+        });
+    open_room_type || room_link_id.is_some_and(|link| !link.trim().is_empty())
 }

@@ -96,3 +96,15 @@ HTTP 상태는 서버의 `WriteHeader` 호출이지, 발신자가 응답을 읽�
 ## r1.0.46 구현 대조
 
 `chatbot/src/app/assemble.rs`의 변경은 `Parts`·`Maintenance`를 통해 `session_locker`와 `settings.session`을 `start_loops`의 `loops::expiry_domains`로 전달하는 경로뿐이며, `start_inbox`·`ordering_partition_key`·`with_admission_recorder`·`webhook_handler` 및 `iris_webhook_inbox` SQL·트랜잭션 경계는 변경되지 않았습니다. `state_expiry`의 `session` 도메인도 기존과 동일하게 `StateDb::write` 단일 writer 경계를 따르며 `iris_webhook_inbox`를 읽거나 쓰지 않습니다.
+
+## 1a76e37e 기준 작업 트리의 선두 선택
+
+`711c1587`부터 HTTP 수락, 파티션 키, 선점과 완료 경로를 확인했습니다. 입구의 커밋 순서와 네 불변식의 범위를 유지했습니다. `claim_candidates.sql`은 마감된 대기 후보를 `available_at, created_at, id` 순으로 읽습니다. 같은 키의 더 작은 활성 ID가 있으면 해당 후보를 건너뜁니다. 첫 묶음이 찼는데 막힌 행이 있으면 인덱스에서 각 파티션의 가장 작은 활성 ID를 순회한 뒤 기한과 상태를 적용합니다. 선두가 재시도를 기다리거나 처리 중이면 뒤 행이 선점될 수 없습니다.
+
+`inbox/consume.rs`는 처리 공간이 생기거나 다음 대기 기한이 되면 다시 조회합니다. `inbox/item.rs`는 실행 슬롯을 얻고도 대기 기한을 한 번 더 확인합니다. 정산 쓰기는 동일 메시지, 살아 있는 토큰과 임대를 요구합니다. 대기 시간, 폴링 횟수, SQL 실행 비용과 배치 크기는 이 모델의 검증 대상에 포함하지 않습니다. 만료 뒤의 정산과 로컬 복구는 [WebhookInboxRecovery](../WebhookInboxRecovery/COVERAGE.md)에서 다룹니다.
+
+강제 종료 시점과 요청 회수 완료는 별개입니다. `app/serve.rs`가 HTTP/3 서버에 유예 시간을 전달합니다. `app/close.rs`는 입구와 접수 작업의 결과를 확인한 뒤에만 최종 출력을 닫습니다. 자식 작업에 먼저 보낸 중지 신호만으로는 완료를 확정하지 않습니다. 진단 서버의 대기 제한은 `app/listener.rs`에 적용하며 DB·클라이언트는 호출자가 정한 전체 종료 기한을 사용합니다. 이 종료 시각과 실제 소켓·태스크 수명은 네 불변식으로 증명하지 않으며 `app/tests/close.rs`와 `app/tests/server.rs`에서 따로 검증합니다.
+
+### 공통 DB 경계와 종결 사유
+
+`platform/sqlite.rs`의 쓰기 경계에서 기존 단일 writer와 커밋 결과를 유지합니다. `storage/statedb.rs`가 스키마를 준비한 뒤에만 서비스를 엽니다. `platform/inbox_status.rs`에서 종결 사유와 관측용 이름을 정의하며 실제 소유권 판정은 `storage/webhook_inbox/settle.rs`에 남습니다. 0011·0012의 세션 선택 값, 인덱스와 미완료 답변 뷰는 수락 키나 파티션 순서를 변경하지 않습니다. 세션 정리의 묶음 크기와 입구 쓰기의 경합은 SQLite 시험에서 별도로 측정합니다.

@@ -87,6 +87,10 @@ impl StatusError {
         }
     }
 
+    pub(crate) const fn rejected(&self) -> bool {
+        matches!(self.status, 400..=407 | 409..=498)
+    }
+
     pub fn provider_code(&self) -> Option<&str> {
         self.code.as_deref().and_then(token)
     }
@@ -119,6 +123,7 @@ impl Error for StatusError {
 pub struct TransportError {
     operation: String,
     timeout: bool,
+    unsent: bool,
 }
 
 impl TransportError {
@@ -126,7 +131,19 @@ impl TransportError {
         Self {
             operation: operation.into(),
             timeout,
+            unsent: false,
         }
+    }
+
+    pub(crate) fn before_submission(operation: &str, timeout: bool) -> Self {
+        Self {
+            unsent: true,
+            ..Self::new(operation, timeout)
+        }
+    }
+
+    pub(crate) const fn unsent(&self) -> bool {
+        self.unsent
     }
 
     pub const fn is_timeout(&self) -> bool {

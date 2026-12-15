@@ -58,7 +58,9 @@ impl BackgroundLoop {
 
     pub(super) async fn stop(&self, deadline: Instant) -> Result<(), LoopTimeout> {
         self.cancel.cancel();
-        let mut slot = self.task.lock().await;
+        let mut slot = tokio::time::timeout_at(deadline, self.task.lock())
+            .await
+            .map_err(|_| LoopTimeout { name: self.name })?;
         let Some(running) = slot.as_mut() else {
             return Ok(());
         };
@@ -78,7 +80,9 @@ impl BackgroundLoop {
     }
 
     pub(super) async fn ended(&self, deadline: Instant) -> bool {
-        let mut slot = self.task.lock().await;
+        let Ok(mut slot) = tokio::time::timeout_at(deadline, self.task.lock()).await else {
+            return false;
+        };
         let Some(running) = slot.as_mut() else {
             return true;
         };

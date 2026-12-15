@@ -77,6 +77,7 @@ async fn turn_count_failure_retries_with_the_same_key_and_counts_once() {
     locked(&harness.memory.state).faults.insert(Fault::Count);
     run(&harness, &context).await;
     assert_eq!(state(&harness), Some(ReplyState::Delivered));
+    assert_eq!(locked(&harness.memory.state).appended.len(), 0);
     locked(&harness.memory.state).faults.clear();
     run(&harness, &context).await;
     assert_eq!(state(&harness), Some(ReplyState::Finalized));

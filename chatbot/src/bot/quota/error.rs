@@ -10,12 +10,16 @@ pub enum Error {
     Exceeded { used: i64, limit: i64 },
     #[error("draw operation claim lost")]
     ClaimLost,
+    #[error("record draw preparation")]
+    Grounding(#[source] crate::storage::webhook_inbox::Error),
     #[error("draw operation identity and lease are required")]
     MissingIdentity,
     #[error("draw operation owner mismatch")]
     OwnerMismatch,
     #[error("draw operation target changed")]
     TargetChanged,
+    #[error("resolve draw thread before reservation")]
+    Session(#[source] crate::session::SessionError),
     #[error("generate draw claim token")]
     Token,
     #[error("{0}")]

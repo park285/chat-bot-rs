@@ -2,24 +2,13 @@ use std::future::Future;
 use std::time::SystemTime;
 
 use crate::bot::irisreply::{DeliveryError, DeliveryOutcome, ReplyTransport, Sender, TextReply};
-use crate::bot::mentioninbox::{
-    Claim, Digest, Error, Item, PolicyPhase, PolicyScope, SendFailure, SendResult, StateRepository,
-};
-
-pub trait DeliveryMetrics: Send + Sync {
-    fn observe_mention_digest_send(&self, result: SendResult);
-
-    fn observe_mention_digest_items(&self, count: usize);
-
-    fn observe_mention_inbox_policy_block(
-        &self,
-        phase: PolicyPhase,
-        scope: PolicyScope,
-        count: usize,
-    );
-}
+use crate::bot::mentioninbox::{Claim, Digest, Error, Item, SendFailure, StateRepository};
 
 pub trait Store: Sync {
+    fn claim_locks(&self) -> super::ClaimLocks {
+        super::ClaimLocks::default()
+    }
+
     fn load_active_claim(
         &self,
         room_id: &str,
@@ -63,6 +52,10 @@ pub trait Store: Sync {
 }
 
 impl Store for StateRepository {
+    fn claim_locks(&self) -> super::ClaimLocks {
+        self.locks.clone()
+    }
+
     async fn load_active_claim(
         &self,
         room_id: &str,

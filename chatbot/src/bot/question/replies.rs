@@ -44,7 +44,7 @@ impl Replies {
         Instant::now() + self.timeouts.lookup
     }
 
-    fn write_deadline(&self) -> Instant {
+    pub(crate) fn write_deadline(&self) -> Instant {
         Instant::now() + self.timeouts.write
     }
 
@@ -55,15 +55,13 @@ impl Replies {
         }
     }
 
-    pub async fn load_preparation_notice(
-        &self,
-        meta: &MessageContext,
-    ) -> Result<Option<StoredReply>, Error> {
-        if meta.canonical_message_id.trim().is_empty() {
-            return Ok(None);
-        }
-        let stored = self.load(meta, self.write_deadline()).await?;
-        Ok(stored.filter(is_notice))
+    pub async fn has_reply(&self, meta: &MessageContext) -> Result<bool, Error> {
+        let found = timeout_at(
+            self.write_deadline(),
+            self.repository.has_reply(&meta.canonical_message_id),
+        )
+        .await;
+        flatten(found).inspect_err(|error| record_failure(meta, error))
     }
 
     pub async fn load_reply(&self, meta: &MessageContext) -> Result<Option<StoredReply>, Error> {
@@ -112,8 +110,13 @@ impl Replies {
         if let Some(stage) = stage {
             stage.mark_started();
         }
+        let mut submission = match &meta.session_plan {
+            Some(plan) if reply.content.answer().is_some() => plan.clone().submission(reply),
+            _ => reply.into(),
+        };
+        submission.claim = meta.inbox_claim.clone();
         self.repository
-            .stage_reply(reply, options)
+            .stage_reply(submission, options)
             .await
             .map_err(Error::Usage)
             .inspect_err(|error| {

@@ -20,7 +20,7 @@ use crate::bot::persona::PersonaId;
 use crate::bot::promptcomposer::ComposeError;
 use crate::bot::response::{self, AssistantResponse};
 use crate::prompt::GenerationProtection;
-use crate::session::{Session, StoreError};
+use crate::session::{Session, SessionRevision, StoreError};
 
 #[derive(Debug)]
 pub enum LoadError {
@@ -62,8 +62,19 @@ impl From<ComposeFailure> for GenerationFailure {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Steps {
+    pub revision: SessionRevision,
     pub correct_promise: bool,
     pub fill_input_tokens: bool,
+}
+
+pub struct Composed {
+    pub messages: Vec<Message>,
+    pub revision: SessionRevision,
+}
+
+struct Prepared {
+    protection: Arc<GenerationProtection>,
+    input_tokens: Option<i64>,
 }
 
 pub struct Generated {
@@ -88,7 +99,7 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
         self.deadline.min(Instant::now() + timeout)
     }
 
-    pub async fn compose(&self) -> Result<Vec<Message>, ComposeFailure> {
+    pub async fn compose(&self) -> Result<Composed, ComposeFailure> {
         let context = self.question.context;
         let kind = self.question.kind;
         let started = Instant::now();
@@ -120,7 +131,10 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
             elapsed = ?started.elapsed(),
             message_count = messages.len()
         );
-        Ok(messages)
+        Ok(Composed {
+            messages,
+            revision: session.revision,
+        })
     }
 
     async fn load_session(&self) -> Result<Session, LoadError> {
@@ -155,40 +169,84 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
         .map_err(GenerationFailure::Provider)
     }
 
+    pub(super) async fn begin_generation(&self) -> Result<(), GenerationFailure> {
+        self.controller
+            .runtime
+            .begin_generation(self.question.context, self.deadline)
+            .await
+            .then_some(())
+            .ok_or(GenerationFailure::NotStarted)
+    }
+
     pub async fn complete_question(
         &self,
         request: &mut CompletionRequest,
         pinned: Vec<Message>,
-        steps: Steps,
+        mut steps: Steps,
     ) -> Result<Generated, GenerationFailure> {
-        let pinned = self.prepare_request(request, pinned).await?;
-        match self.complete(request, steps).await {
+        let (pinned, input_tokens) = self
+            .prepare_request(request, pinned, &mut steps.revision)
+            .await?;
+        let prepared = self.authorize(&request.messages, input_tokens).await?;
+        match self.complete(request, steps, prepared).await {
             Err(GenerationFailure::Provider(error)) if agentic_rejected(request, &error) => {
-                request.video_fps = super::video::use_static_processing(&mut request.videos);
-                stage!(
-                    info,
-                    self.question.context,
-                    self.question.kind,
-                    "video_agentic_rejected_switched_to_static",
-                    model = request.model.as_deref().unwrap_or_default(),
-                    videos = request.videos.len(),
-                    video_fps = request.video_fps.unwrap_or_default()
-                );
-                self.prepare_messages(request, &pinned).await?;
-                self.complete(request, steps).await
+                self.retry_static(request, &pinned, steps).await
             }
             other => other,
         }
+    }
+
+    async fn authorize(
+        &self,
+        messages: &[Message],
+        input_tokens: Option<i64>,
+    ) -> Result<Prepared, GenerationFailure> {
+        let protection = self.protect(messages).await?;
+        if self.question.kind == crate::bot::parse::CommandKind::AskImage
+            || self.controller.parts.grounder.is_none()
+        {
+            self.begin_generation().await?;
+        }
+        Ok(Prepared {
+            protection,
+            input_tokens,
+        })
+    }
+
+    async fn retry_static(
+        &self,
+        request: &mut CompletionRequest,
+        pinned: &[Message],
+        mut steps: Steps,
+    ) -> Result<Generated, GenerationFailure> {
+        request.video_fps = super::video::use_static_processing(&mut request.videos);
+        stage!(
+            info,
+            self.question.context,
+            self.question.kind,
+            "video_agentic_rejected_switched_to_static",
+            model = request.model.as_deref().unwrap_or_default(),
+            videos = request.videos.len(),
+            video_fps = request.video_fps.unwrap_or_default()
+        );
+        let prepared = Prepared {
+            input_tokens: self
+                .prepare_messages(request, pinned, &mut steps.revision)
+                .await?,
+            protection: self.protect(&request.messages).await?,
+        };
+        self.complete(request, steps, prepared).await
     }
 
     async fn prepare_request(
         &self,
         request: &mut CompletionRequest,
         mut pinned: Vec<Message>,
-    ) -> Result<Vec<Message>, GenerationFailure> {
+        revision: &mut SessionRevision,
+    ) -> Result<(Vec<Message>, Option<i64>), GenerationFailure> {
         let inputs = self.video_inputs()?;
         if inputs.is_none() && self.question.kind == crate::bot::parse::CommandKind::AskImage {
-            return Ok(pinned);
+            return Ok((pinned, None));
         }
         if let Some(inputs) = inputs {
             request.videos = inputs.videos;
@@ -201,8 +259,8 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
             pinned.push(inputs.instruction);
             self.select_video_processing(request).await?;
         }
-        self.prepare_messages(request, &pinned).await?;
-        Ok(pinned)
+        let tokens = self.prepare_messages(request, &pinned, revision).await?;
+        Ok((pinned, tokens))
     }
 
     pub async fn protect(
@@ -222,19 +280,21 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
         &self,
         request: &CompletionRequest,
         steps: Steps,
+        prepared: Prepared,
     ) -> Result<Generated, GenerationFailure> {
-        let protection = self.protect(&request.messages).await?;
-        let answer = self.generate(request).await?;
-        let (mut answer, parsed, corrected) = if steps.correct_promise {
+        let mut answer = self.generate(request).await?;
+        if steps.fill_input_tokens
+            && answer.needs_input_count()
+            && let Some(count) = prepared.input_tokens
+        {
+            answer.apply_input_count(count);
+        }
+        let (answer, parsed, corrected) = if steps.correct_promise {
             self.correct_promise_only(request, answer).await?
         } else {
             (answer, None, None)
         };
-        if steps.fill_input_tokens {
-            let sent = corrected.as_ref().map_or(request, |(sent, _)| sent);
-            self.fill_missing_input_tokens(sent, &mut answer).await;
-        }
-        let protection = corrected.map_or(protection, |(_, corrected)| corrected);
+        let protection = corrected.unwrap_or(prepared.protection);
         Ok(Generated {
             answer,
             protection,
@@ -249,6 +309,5 @@ fn agentic_rejected(request: &CompletionRequest, error: &crate::ai::GenerationEr
             .videos
             .iter()
             .any(|video| video.processing == VideoProcessing::Agentic)
-        && error.result.usage == crate::ai::TokenUsage::default()
-        && error.result.text.is_empty()
+        && error.rejected()
 }

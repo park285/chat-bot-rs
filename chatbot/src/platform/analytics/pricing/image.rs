@@ -2,7 +2,7 @@ use time::Month;
 
 use super::{Estimate, OVERFLOW, priced_sum, utc_midnight_ms};
 use crate::platform::analytics::observation::{ImageUsage, Observation, Provider};
-use crate::storage::statedb::from_unix_ms;
+use crate::platform::sqlite::from_unix_ms;
 
 const UNPRICED_IMAGE: &str = "unpriced-image";
 const UNPRICED_IMAGE_TIER: &str = "unpriced-image-tier";

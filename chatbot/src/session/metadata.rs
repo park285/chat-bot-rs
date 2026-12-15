@@ -70,19 +70,10 @@ impl MetadataRepo {
         if session_ids.is_empty() {
             return Ok(Vec::new());
         }
-        let ids = serde_json::Value::from(session_ids).to_string();
+        let ids = session_ids.to_vec();
         let now = unix_ms(SystemTime::now());
         self.db
-            .read(move |connection| {
-                let sql = |source| SessionError::sql(&source);
-                let mut statement = connection
-                    .prepare(GET_METADATA_BY_SESSION_IDS)
-                    .map_err(sql)?;
-                let rows = statement
-                    .query_map(params![ids, now], metadata_row)
-                    .map_err(sql)?;
-                rows.collect::<Result<Vec<_>, _>>().map_err(sql)
-            })
+            .read(move |connection| metadata_by_ids(connection, &ids, now))
             .await
     }
 
@@ -171,7 +162,23 @@ impl MetadataRepo {
     }
 }
 
-fn increment_turn_count_once(
+pub fn turn_applied(tx: &Tx<'_>, session_id: &str, message_id: &str) -> Result<bool, SessionError> {
+    let recorded = tx
+        .query_row(
+            include_str!("queries/turn_application_owner.sql"),
+            [message_id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|source| SessionError::sql(&source))?;
+    match recorded {
+        None => Ok(false),
+        Some(owner) if owner == session_id => Ok(true),
+        Some(_) => Err(SessionError::PublicationBlocked),
+    }
+}
+
+pub(super) fn increment_turn_count_once(
     tx: &Tx<'_>,
     session_id: &str,
     message_id: &str,
@@ -192,6 +199,7 @@ fn increment_turn_count_once(
         )
         .map_err(sql)?;
     if inserted == 0 {
+        turn_applied(tx, session_id, message_id)?;
         return Ok(TurnCountApplyResult {
             session_found,
             applied: false,
@@ -230,7 +238,7 @@ pub fn insert_metadata(tx: &Tx<'_>, meta: &SessionMetadata) -> Result<(), Sessio
 pub fn reset_session_memory(tx: &Tx<'_>, session_id: &str) -> Result<(), SessionError> {
     let sql = |source| SessionError::sql(&source);
     let pending: bool = tx.query_row(
-        "SELECT EXISTS (SELECT 1 FROM question_reply_outbox WHERE active_session_id = ?1 AND state IN ('staged', 'delivered'))",
+        "SELECT EXISTS (SELECT 1 FROM question_reply_outbox WHERE active_session_id = ?1 AND active_session_id <> '' AND state IN ('staged', 'delivered'))",
         [session_id],
         |row| row.get(0),
     ).map_err(sql)?;
@@ -266,6 +274,22 @@ pub async fn prune_turn_applications_before(
             .map_err(|source| SessionError::sql(&source))
     })
     .await
+}
+
+pub fn metadata_by_ids(
+    connection: &rusqlite::Connection,
+    session_ids: &[String],
+    now: i64,
+) -> Result<Vec<SessionMetadata>, SessionError> {
+    let sql = |source| SessionError::sql(&source);
+    let ids = serde_json::Value::from(session_ids).to_string();
+    let mut statement = connection
+        .prepare_cached(GET_METADATA_BY_SESSION_IDS)
+        .map_err(sql)?;
+    let rows = statement
+        .query_map(params![ids, now], metadata_row)
+        .map_err(sql)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(sql)
 }
 
 pub(super) fn metadata_row(row: &Row<'_>) -> rusqlite::Result<SessionMetadata> {

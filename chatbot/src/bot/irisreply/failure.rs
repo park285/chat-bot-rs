@@ -1,5 +1,6 @@
 use std::fmt;
 
+use super::Unconfirmed;
 use super::transport::TransportError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -25,6 +26,7 @@ pub enum DeliveryError {
     MixedImageBatch,
     Admission(TransportError),
     Conflict(TransportError),
+    ReissueExhausted(TransportError),
     NotAccepted {
         kind: ReplyKind,
         delivery: String,
@@ -50,10 +52,10 @@ pub enum DeliveryError {
 }
 
 impl DeliveryError {
-    pub const fn is_retryable(&self) -> bool {
+    pub fn is_retryable(&self) -> bool {
         match self {
-            Self::Admission(error) | Self::Status(error) => error.is_retryable(),
-            Self::MissingRequestId { kind, .. } => matches!(kind, ReplyKind::Image),
+            Self::Admission(error) => error.is_not_sent() && error.is_retryable(),
+            Self::Status(error) => error.is_retryable(),
             _ => false,
         }
     }
@@ -63,7 +65,10 @@ impl DeliveryError {
             Self::Admission(error) | Self::Status(error) | Self::Conflict(error) => {
                 error.is_permanent()
             }
-            Self::RoomNotJoined(_) | Self::MissingClientRequestId | Self::MixedImageBatch => true,
+            Self::RoomNotJoined(_)
+            | Self::MissingClientRequestId
+            | Self::MixedImageBatch
+            | Self::ReissueExhausted(_) => true,
             _ => false,
         }
     }
@@ -100,6 +105,9 @@ impl fmt::Display for DeliveryError {
             }
             Self::Admission(_) => formatter.write_str("send iris reply"),
             Self::Conflict(_) => formatter.write_str("iris reply clientRequestId conflict"),
+            Self::ReissueExhausted(_) => {
+                formatter.write_str("send iris reply: pre-handoff retries exhausted")
+            }
             Self::NotAccepted {
                 kind,
                 delivery,
@@ -142,8 +150,33 @@ impl fmt::Display for DeliveryError {
 impl std::error::Error for DeliveryError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Admission(error) | Self::Conflict(error) | Self::Status(error) => Some(error),
+            Self::Admission(error)
+            | Self::Conflict(error)
+            | Self::ReissueExhausted(error)
+            | Self::Status(error) => Some(error),
             _ => None,
+        }
+    }
+}
+
+impl From<&DeliveryError> for Unconfirmed {
+    fn from(error: &DeliveryError) -> Self {
+        match error {
+            DeliveryError::Admission(error) if error.is_not_sent() && error.is_retryable() => {
+                Self::NotSent
+            }
+            DeliveryError::Conflict(error) if error.is_pre_handoff_conflict() => Self::NotSent,
+            DeliveryError::Failed { .. } | DeliveryError::NotAccepted { .. } => Self::NotSent,
+            DeliveryError::Admission(error) | DeliveryError::Conflict(error)
+                if error.is_permanent() =>
+            {
+                Self::Permanent
+            }
+            DeliveryError::ReissueExhausted(_)
+            | DeliveryError::RoomNotJoined(_)
+            | DeliveryError::MissingClientRequestId
+            | DeliveryError::MixedImageBatch => Self::Permanent,
+            _ => Self::Unknown,
         }
     }
 }

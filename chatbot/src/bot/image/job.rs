@@ -3,7 +3,7 @@ use std::sync::Arc;
 use tokio::time::Instant;
 
 use super::route::{self, Action, Incoming, Intent, Missing, Origin, Sources};
-use super::{Controller, JOB_KIND, QUEUE_FULL_KEY, QUEUE_FULL_LOG, Runtime};
+use super::{Commands, Controller, JOB_KIND, QUEUE_FULL_KEY, QUEUE_FULL_LOG, Runtime};
 use crate::bot::answer::Ask;
 use crate::bot::draw;
 use crate::bot::media::ChunkFetcher;
@@ -60,7 +60,7 @@ impl<R: Runtime, F: ChunkFetcher + Send + Sync + 'static> Controller<R, F> {
                     prompt: intent.prompt().to_owned(),
                     base,
                 };
-                self.runtime
+                self.commands
                     .draw(incoming.processing, context, command)
                     .await;
             }
@@ -158,7 +158,7 @@ impl<R: Runtime, F: ChunkFetcher + Send + Sync + 'static> Controller<R, F> {
             deadline,
         };
         let prepare = self.prepare(context, &question.sources, deadline);
-        self.runtime.ask_image(ask, prepare).await;
+        self.commands.ask_image(ask, prepare).await;
     }
 }
 

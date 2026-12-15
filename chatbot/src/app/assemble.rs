@@ -17,7 +17,7 @@ use super::inputs::{Drain, MentionPrune, Quiesce, Sampler};
 use super::listener::Diagnostics;
 use super::loops::{self, EXPIRY_INTERVAL, Pruning};
 use super::metrics::Exposition;
-use super::readiness::{self, Checks, Dependency, Readiness};
+use super::readiness::{self, Checks, Readiness};
 use super::routes::Table;
 use super::serve::Servers;
 use super::{App, CleanupFailure, Parts, Settings, StartError, StartFailure};
@@ -26,6 +26,7 @@ use crate::bot::parse::ordering_partition_key;
 use crate::bot::userlock::InMemoryLocker;
 use crate::inbox::{self, Dispatcher, Inbox};
 use crate::platform::analytics::{self, PRUNE_INTERVAL, Recorder};
+use crate::platform::health::Dependency;
 use crate::platform::observability::Metrics;
 use crate::storage::statedb::StateDb;
 use crate::storage::webhook_inbox::{InboxPolicy, Repository};
@@ -389,12 +390,28 @@ fn plan(core: &Core, loops: Loops, servers: &Arc<Servers>, drains: Vec<Drain>) -
             &core.handler,
             |handler, deadline| async move {
                 let grace = deadline.saturating_duration_since(Instant::now());
-                handler.close_within(grace).await.map_err(StepError::from)
+                if let Err(error) = handler.close_within(grace).await {
+                    tracing::warn!(%error, "webhook_admission_grace_expired");
+                    handler.close().await;
+                }
+                Ok(())
             },
         )],
         profile: vec![loops.profile],
         loops: loops.maintenance,
         workers: worker_steps(core, drains),
+        outputs: vec![
+            step(
+                "webhook inbox settlements",
+                &Arc::new(core.inbox.clone()),
+                |inbox, deadline| async move { inbox.settled(deadline).await.map_err(StepError::from) },
+            ),
+            step(
+                "analytics writer",
+                &core.writer,
+                |writer, deadline| async move { writer.close(deadline).await.map_err(StepError::from) },
+            ),
+        ],
         resources,
         budgets: core.budgets,
         runtime: core.runtime.clone(),
@@ -409,7 +426,7 @@ fn resource_steps(core: &Core, servers: &Arc<Servers>) -> Vec<Step> {
     resources.push(step("state database", &core.db, |db, _| async move {
         db.close().await.map_err(StepError::from)
     }));
-    resources.push(Servers::listener_step(servers));
+    resources.push(Servers::listener_step(servers, core.budgets.http));
     if let Some(valkey) = &core.clients.valkey {
         resources.push(client_step("valkey client", valkey));
     }
@@ -425,7 +442,7 @@ fn client_step(name: &'static str, client: &Arc<dyn Dependency>) -> Step {
 
 fn worker_steps(core: &Core, drains: Vec<Drain>) -> Vec<Step> {
     let inbox = Arc::new(core.inbox.clone());
-    let mut steps = Vec::with_capacity(drains.len() + 4);
+    let mut steps = Vec::with_capacity(drains.len() + 2);
     let (quiesces, drains): (Vec<_>, Vec<_>) = drains.into_iter().map(Drain::into_parts).unzip();
     let quiesces: Vec<Quiesce> = quiesces.into_iter().flatten().collect();
     if !quiesces.is_empty() {
@@ -445,16 +462,6 @@ fn worker_steps(core: &Core, drains: Vec<Drain>) -> Vec<Step> {
         |inbox, deadline| async move { inbox.close(deadline).await.map_err(StepError::from) },
     ));
     steps.extend(drains);
-    steps.push(step(
-        "webhook inbox settlements",
-        &inbox,
-        |inbox, deadline| async move { inbox.settled(deadline).await.map_err(StepError::from) },
-    ));
-    steps.push(step(
-        "analytics writer",
-        &core.writer,
-        |writer, deadline| async move { writer.close(deadline).await.map_err(StepError::from) },
-    ));
     steps
 }
 

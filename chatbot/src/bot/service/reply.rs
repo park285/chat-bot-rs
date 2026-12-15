@@ -4,18 +4,19 @@ use thiserror::Error;
 
 use crate::bot::irisreply::{
     DeliveryError, DeliveryOutcome, MarkdownTooLarge, ReplyTransport, Sender, TextReply,
-    client_request_id,
+    Unconfirmed, client_request_id,
 };
 use crate::bot::types::{
-    MarkdownReplyCommand, MessageContext, PolicyReplier, ReplyCommand, ReplyMetric, ReplyObserver,
-    ReplyPolicy,
+    ImageReplyCommand, MarkdownReplyCommand, MessageContext, PolicyReplier, ReplyCommand,
+    ReplyMetric, ReplyObserver, ReplyPolicy,
 };
 use crate::messages::{Catalog, Param};
 use crate::platform::observability::{Event, Metrics};
 
 use super::mention::mention_reply_command;
-use super::scope::ReplyAttempt;
+use super::scope::{Attribution, ReplyAttempt};
 use crate::inbox::Outcome;
+use crate::storage::webhook_inbox::CommandEffect;
 
 const DEFAULT_FAILURE_LOG: &str = "send_reply_failed";
 
@@ -34,6 +35,8 @@ pub fn reply_command(meta: &MessageContext, message: &str) -> ReplyCommand {
 
 #[derive(Debug, Error)]
 pub enum ReplyError {
+    #[error("validate inbox claim before reply")]
+    Claim(#[source] crate::storage::webhook_inbox::Error),
     #[error("send iris reply")]
     Delivery(#[source] DeliveryError),
     #[error("confirm reply delivery: iris reported {}", .0.as_str())]
@@ -46,6 +49,7 @@ impl ReplyError {
     pub fn outcome(&self) -> Outcome {
         match self {
             Self::Delivery(error) => delivery_outcome(error),
+            Self::Claim(_) => Outcome::Failed,
             Self::Unconfirmed(_) => Outcome::Unknown,
             Self::TooLarge(_) => Outcome::Permanent,
         }
@@ -54,28 +58,17 @@ impl ReplyError {
     pub const fn is_permanent(&self) -> bool {
         match self {
             Self::Delivery(error) => error.is_permanent(),
-            Self::Unconfirmed(_) => false,
+            Self::Unconfirmed(_) | Self::Claim(_) => false,
             Self::TooLarge(_) => true,
         }
     }
 }
 
 pub fn delivery_outcome(error: &DeliveryError) -> Outcome {
-    match error {
-        DeliveryError::Admission(error) if error.is_not_sent() && error.is_retryable() => {
-            Outcome::Failed
-        }
-        DeliveryError::Conflict(error) if error.is_pre_handoff_conflict() => Outcome::Failed,
-        DeliveryError::Failed { .. } | DeliveryError::NotAccepted { .. } => Outcome::Failed,
-        DeliveryError::Admission(error) | DeliveryError::Conflict(error)
-            if error.is_permanent() =>
-        {
-            Outcome::Permanent
-        }
-        DeliveryError::RoomNotJoined(_)
-        | DeliveryError::MissingClientRequestId
-        | DeliveryError::MixedImageBatch => Outcome::Permanent,
-        _ => Outcome::Unknown,
+    match Unconfirmed::from(error) {
+        Unconfirmed::NotSent => Outcome::Failed,
+        Unconfirmed::Permanent => Outcome::Permanent,
+        Unconfirmed::Unknown | Unconfirmed::Conflict => Outcome::Unknown,
     }
 }
 
@@ -150,13 +143,49 @@ impl<T> Replies<T> {
     }
 }
 
+impl MessageContext {
+    pub(super) async fn check_reply(&self) -> Result<(), ReplyError> {
+        if let Some(claim) = &self.inbox_claim
+            && let Err(error) = claim.check(&self.canonical_message_id).await
+        {
+            Attribution::report(Outcome::Failed);
+            return Err(ReplyError::Claim(error));
+        }
+        Ok(())
+    }
+}
+
 impl<T: ReplyTransport> Replies<T> {
+    pub async fn send_command_image(
+        &self,
+        meta: &MessageContext,
+        command: &ImageReplyCommand,
+    ) -> Outcome {
+        if !meta.begin_effect(CommandEffect::Image, None).await {
+            Attribution::report(Outcome::Failed);
+            return Outcome::Failed;
+        }
+        let attempt = ReplyAttempt::start();
+        let result = self.sender.send_image(command, None).await.map_err(|error| {
+            tracing::warn!(error = &error as &(dyn std::error::Error + 'static), room = %meta.room_id, "command_image_send_failed");
+            delivery_outcome(&error)
+        });
+        let outcome = match result {
+            Ok(()) => meta.confirm_image().await,
+            Err(Outcome::Failed) => meta.not_sent(CommandEffect::Image).await,
+            Err(outcome) => outcome,
+        };
+        attempt.finish(outcome);
+        outcome
+    }
+
     pub async fn send_reply(
         &self,
         meta: &MessageContext,
         message: &str,
         phase: &str,
     ) -> Result<(), ReplyError> {
+        meta.check_reply().await?;
         let mut command = reply_command(meta, message);
         if !phase.is_empty() {
             command.client_request_id = client_request_id(meta, phase, 0).unwrap_or_default();
@@ -185,6 +214,7 @@ impl<T: ReplyTransport> Replies<T> {
         meta: &MessageContext,
         markdown: &str,
     ) -> Result<(), ReplyError> {
+        meta.check_reply().await?;
         let open_chat = meta.is_open_chat();
         let command = MarkdownReplyCommand {
             room_id: meta.room_id.clone(),
@@ -248,12 +278,17 @@ impl<T: ReplyTransport> Replies<T> {
         meta: &MessageContext,
         canonical_nickname: &str,
         failure_log: &'static str,
-    ) {
-        let Some(command) = mention_reply_command(meta, canonical_nickname) else {
-            return;
-        };
-        if let Err(error) = self.send_command(&command).await {
-            tracing::warn!(error = &error as &(dyn std::error::Error + 'static), room = %meta.room_id, "{failure_log}");
+    ) -> Option<Outcome> {
+        let command = mention_reply_command(meta, canonical_nickname)?;
+        if let Err(error) = meta.check_reply().await {
+            return Some(error.outcome());
+        }
+        match self.send_command(&command).await {
+            Ok(()) => Some(Outcome::Success),
+            Err(error) => {
+                tracing::warn!(error = &error as &(dyn std::error::Error + 'static), room = %meta.room_id, "{failure_log}");
+                Some(error.outcome())
+            }
         }
     }
 }

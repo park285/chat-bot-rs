@@ -1,4 +1,6 @@
 mod tally;
+#[cfg(test)]
+mod tests;
 
 use std::net::ToSocketAddrs;
 use std::path::Path;
@@ -9,7 +11,7 @@ use std::time::Duration;
 use http::{Method, Request};
 use tokio::time::Instant;
 
-use self::tally::{Measurement, Run, Tally};
+use self::tally::{End, Measurement, Run, Tally};
 use crate::flags::{self, Flag, Nanos, Options};
 use crate::h3::{self, Target};
 use chatbot::platform::errorchain::Chain;
@@ -234,7 +236,7 @@ async fn run(plan: Plan, transport: Transport) -> ExitCode {
             }
         });
     }
-    while workers.join_next().await.is_some() {}
+    let worker_errors = finish_workers(workers).await;
     let elapsed = started.elapsed();
     if let Transport::H3(client, _) = transport.as_ref() {
         client.close().await;
@@ -249,6 +251,10 @@ async fn run(plan: Plan, transport: Transport) -> ExitCode {
     for line in tally.summary(&run, elapsed) {
         println!("{line}");
     }
+    if worker_errors > 0 {
+        eprintln!("worker_errors={worker_errors}");
+        return ExitCode::FAILURE;
+    }
     if tally.passed() {
         ExitCode::SUCCESS
     } else {
@@ -256,29 +262,44 @@ async fn run(plan: Plan, transport: Transport) -> ExitCode {
     }
 }
 
-async fn measure(transport: &Transport, timeout: Duration) -> Result<Measurement, String> {
+async fn finish_workers(mut workers: tokio::task::JoinSet<()>) -> usize {
+    let mut failures = 0;
+    while let Some(result) = workers.join_next().await {
+        if result.is_err() {
+            failures += 1;
+        }
+    }
+    failures
+}
+
+async fn measure(transport: &Transport, timeout: Duration) -> Measurement {
     let start = Instant::now();
+    let mut measured = Measurement::default();
     let exchange = async {
         match transport {
-            Transport::H3(client, target) => h3_exchange(client, target, start).await,
-            Transport::Http1(client, target) => http1_exchange(client, target, start).await,
+            Transport::H3(client, target) => {
+                h3_exchange(client, target, start, &mut measured).await
+            }
+            Transport::Http1(client, target) => {
+                http1_exchange(client, target, start, &mut measured).await
+            }
         }
     };
-    tokio::time::timeout(timeout, exchange)
-        .await
-        .unwrap_or_else(|_| {
-            Err(format!(
-                "request timed out after {}",
-                chatbot::platform::duration::format(timeout)
-            ))
-        })
+    measured.end = match tokio::time::timeout(timeout, exchange).await {
+        Ok(Ok(end)) => end,
+        Ok(Err(error)) => End::Failure(error),
+        Err(_) => End::Timeout(timeout),
+    };
+    measured.elapsed = start.elapsed();
+    measured
 }
 
 async fn h3_exchange(
     client: &iris_h3::Client,
     target: &Target,
     start: Instant,
-) -> Result<Measurement, String> {
+    measured: &mut Measurement,
+) -> Result<End, String> {
     let request = Request::builder()
         .method(Method::GET)
         .uri(target.uri.clone())
@@ -288,40 +309,40 @@ async fn h3_exchange(
         .send(request.map(|()| http_body_util::Empty::<bytes::Bytes>::new()))
         .await
         .map_err(|error| Chain(&error).to_string())?;
-    let latency = start.elapsed();
-    let body = h3::read_prefix(&mut response, BODY_LIMIT)
+    measured.headers = Some((start.elapsed(), response.head.status));
+    while let Some(chunk) = response
+        .body
+        .next()
         .await
-        .map_err(|error| format!("read response: {error}", error = Chain(&error)))?;
-    Ok(Measurement {
-        latency,
-        bytes: body.len(),
-        status: response.head.status,
-    })
+        .map_err(|error| format!("read response: {}", Chain(&error)))?
+    {
+        if measured.truncated(chunk.len()) {
+            return Ok(End::Truncated);
+        }
+    }
+    Ok(End::Complete)
 }
 
 async fn http1_exchange(
     client: &reqwest::Client,
     target: &url::Url,
     start: Instant,
-) -> Result<Measurement, String> {
+    measured: &mut Measurement,
+) -> Result<End, String> {
     let mut response = client
         .get(target.clone())
         .send()
         .await
         .map_err(|error| Chain(&error).to_string())?;
-    let latency = start.elapsed();
-    let status = response.status();
-    let mut bytes = 0;
-    while bytes < BODY_LIMIT {
-        match response.chunk().await {
-            Ok(Some(chunk)) => bytes += chunk.len().min(BODY_LIMIT - bytes),
-            Ok(None) => break,
-            Err(error) => return Err(format!("read response: {}", Chain(&error))),
+    measured.headers = Some((start.elapsed(), response.status()));
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| format!("read response: {}", Chain(&error)))?
+    {
+        if measured.truncated(chunk.len()) {
+            return Ok(End::Truncated);
         }
     }
-    Ok(Measurement {
-        latency,
-        bytes,
-        status,
-    })
+    Ok(End::Complete)
 }

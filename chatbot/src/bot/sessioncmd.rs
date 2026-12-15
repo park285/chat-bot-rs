@@ -2,6 +2,8 @@ mod commands;
 mod delete;
 mod error;
 mod list;
+mod planning;
+mod publication;
 mod resolve;
 mod runtime;
 mod target;
@@ -21,7 +23,7 @@ use crate::storage::statedb::StateDb;
 
 pub use error::Error;
 pub use runtime::Runtime;
-pub use transaction::{PrunePolicy, prune_sessions};
+pub use transaction::{PruneLimits, PrunePlan, PrunePolicy, prune_sessions};
 
 pub const COMMAND_LOCK_TIMEOUT: Duration = Duration::from_secs(30);
 pub const MAX_COUNT_KEY: &str = "bot.session.errors.max_count";
@@ -41,6 +43,7 @@ pub struct Limits {
 }
 
 pub struct Controller<R> {
+    pending: Arc<crate::session::planning::Pending>,
     stores: Stores,
     messages: Arc<messages::Catalog>,
     limits: Limits,
@@ -48,13 +51,14 @@ pub struct Controller<R> {
 }
 
 impl<R: Runtime> Controller<R> {
-    pub const fn new(
+    pub fn new(
         stores: Stores,
         messages: Arc<messages::Catalog>,
         limits: Limits,
         runtime: R,
     ) -> Self {
         Self {
+            pending: Arc::default(),
             stores,
             messages,
             limits,

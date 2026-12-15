@@ -26,7 +26,7 @@ use crate::ai::{
 };
 use crate::app::{Dependency, DependencyFuture, ProbeError};
 use crate::bot::abuse::StateTracker;
-use crate::bot::answer::{self, SessionMemory};
+use crate::bot::answer;
 use crate::bot::chatstats::{EventPage, JobLimits, Summarizer, SummaryCursors};
 use crate::bot::draw::{self, Creator};
 use crate::bot::emoticon::{Emoticons, Settings as EmoticonSettings};
@@ -94,6 +94,7 @@ pub fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 #[derive(Default)]
 pub struct Recorder {
+    pub upstream: std::sync::OnceLock<Arc<dyn Generator>>,
     pub requests: Mutex<Vec<CompletionRequest>>,
 }
 
@@ -101,10 +102,13 @@ impl Generator for Recorder {
     fn generate<'a>(
         &'a self,
         request: &'a CompletionRequest,
-        _deadline: Instant,
-        _operation: Option<&'a str>,
+        deadline: Instant,
+        operation: Option<&'a str>,
     ) -> Generation<'a> {
         locked(&self.requests).push(request.clone());
+        if let Some(upstream) = self.upstream.get() {
+            return upstream.generate(request, deadline, operation);
+        }
         let text = json!({"response_mode": "answer", "answer_body": ANSWER});
         Box::pin(ready(Ok(CompletionResult {
             text: text.to_string(),
@@ -123,7 +127,9 @@ pub fn gif(seed: u8) -> Vec<u8> {
 #[derive(Default)]
 pub struct IrisState {
     pub transport: Transport,
+    pub recent: Mutex<Option<Vec<RecentMessage>>>,
     pub chunks: Mutex<Vec<MediaChunkRequest>>,
+    pub fail_chunks: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Clone, Default)]
@@ -167,6 +173,13 @@ impl ChunkFetcher for FakeIris {
         request: &MediaChunkRequest,
     ) -> impl Future<Output = Result<MediaChunkResponse, FetchError>> + Send {
         locked(&self.0.chunks).push(request.clone());
+        if self
+            .0
+            .fail_chunks
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return ready(Err(FetchError::from(unavailable())));
+        }
         let seed = u8::try_from(request.source_log_id() % 200).unwrap_or(1);
         let data = gif(seed);
         let mut response = MediaChunkResponse::default();
@@ -187,7 +200,7 @@ impl crate::bot::chatstats::Analytics for FakeIris {
         &self,
         _request: &QueryRecentMessagesRequest,
     ) -> impl Future<Output = Result<Vec<RecentMessage>, io::Error>> + Send {
-        ready(Err(unavailable()))
+        ready(locked(&self.0.recent).clone().ok_or_else(unavailable))
     }
 
     fn member_stats(
@@ -201,7 +214,12 @@ impl crate::bot::chatstats::Analytics for FakeIris {
         &self,
         _chat_id: i64,
     ) -> impl Future<Output = Result<Vec<MemberInfo>, io::Error>> + Send {
-        ready(Err(unavailable()))
+        ready(
+            locked(&self.0.recent)
+                .as_ref()
+                .map(|_| Vec::new())
+                .ok_or_else(unavailable),
+        )
     }
 
     fn user_events_before(
@@ -274,7 +292,10 @@ impl StockCards for Unused {
         &self,
         _query: &str,
     ) -> impl Future<Output = Result<Vec<u8>, GenerateError>> + Send {
-        ready(Ok(Vec::new()))
+        ready(Ok(include_bytes!(
+            "../../questionhelp/assets/commands-basic.png"
+        )
+        .to_vec()))
     }
 }
 
@@ -483,7 +504,7 @@ impl Common {
         }
     }
 
-    fn answer(&self) -> answer::Parts<SessionMemory> {
+    fn answer(&self) -> answer::Parts<session::Store> {
         let prompts = Arc::new(Store::from_yaml(PROMPTS).expect("prompts"));
         let personas = Store::from_yaml(PERSONAS).expect("personas");
         let composer = Composer::new(prompts, &personas, "", shared_guard()).expect("composer");
@@ -493,10 +514,7 @@ impl Common {
             generator: Arc::clone(&self.generator) as Arc<dyn Generator>,
             composer: Arc::new(composer.with_clock(fixed_clock)),
             guard: shared_guard(),
-            memory: SessionMemory {
-                store: memory(&self.state),
-                metadata: Arc::new(MetadataRepo::new(self.db())),
-            },
+            memory: memory(&self.state),
             renderer: Arc::new(renderer),
             messages: Arc::clone(&self.messages),
             metrics: Arc::clone(&self.metrics),

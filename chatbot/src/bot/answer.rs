@@ -1,5 +1,3 @@
-pub mod deliverylatency;
-
 macro_rules! stage {
     ($level:ident, $context:expr, $kind:expr, $stage:expr $(, $($field:tt)+)?) => {
         tracing::$level!(
@@ -41,30 +39,37 @@ use serde_json::{Map, Value};
 use thiserror::Error;
 
 pub use cache::{SHARED_PROMPT_CACHE_KEY, prompt_cache_key};
-pub use finalize::Turn;
-pub use memory::{Memory, SessionMemory};
+pub use memory::Memory;
 pub use pipeline::{Ask, IMAGE_DETAIL, ImagePreparation, PreparedImage};
 
 use crate::ai::{Generator, ResponseFormat};
-use crate::bot::irisreply::DeliveryOutcome;
+use crate::bot::irisreply::{Delivery, Unconfirmed};
 use crate::bot::parse::CommandKind;
 use crate::bot::promptcomposer::Composer;
 use crate::bot::response::Renderer;
-use crate::bot::types::{MessageContext, PolicyReplier};
+use crate::bot::types::{GuardReporter, MessageContext, PolicyReplier};
 use crate::bot::usage::{Content, StoredReply};
 use crate::messages::Catalog;
 use crate::platform::observability::Metrics;
-use crate::platform::promptguard::{BlockingGuard, CheckError};
+use crate::platform::observability::deliverylatency::Tracker;
+use crate::platform::promptguard::BlockingGuard;
 use crate::websearch::Grounder;
-use deliverylatency::Tracker;
 
 pub const DEPENDENCY_TIMEOUT: Duration = Duration::from_secs(10);
 pub const RESPONSE_FORMAT_NAME: &str = "bot_response";
 pub const MAX_VISION_IMAGES: usize = crate::bot::media::MAX_MEDIA_COUNT;
 pub const MAX_VISION_IMAGE_BYTES: usize = crate::bot::media::MAX_IMAGE_BYTES;
 
-pub trait Runtime: PolicyReplier + Send + Sync + 'static {
+pub trait Runtime: GuardReporter + PolicyReplier + Send + Sync + 'static {
     type OutboxError: fmt::Display + Send + Sync;
+
+    fn begin_generation(
+        &self,
+        context: &MessageContext,
+        deadline: tokio::time::Instant,
+    ) -> impl Future<Output = bool> + Send;
+
+    fn begin_delivery(&self, context: &MessageContext) -> impl Future<Output = bool> + Send;
 
     fn load_reply(
         &self,
@@ -85,7 +90,7 @@ pub trait Runtime: PolicyReplier + Send + Sync + 'static {
         &self,
         context: &MessageContext,
         outgoing: Outgoing<'_>,
-    ) -> impl Future<Output = Option<DeliveryOutcome>> + Send;
+    ) -> impl Future<Output = Delivery> + Send;
 
     fn outbox_failure(
         &self,
@@ -95,22 +100,17 @@ pub trait Runtime: PolicyReplier + Send + Sync + 'static {
 
     fn report_usage_failure(&self, context: &MessageContext) -> impl Future<Output = ()> + Send;
 
-    fn report_delivery_conflict(&self, context: &MessageContext)
-    -> impl Future<Output = ()> + Send;
+    fn report_unconfirmed(
+        &self,
+        context: &MessageContext,
+        failure: Unconfirmed,
+    ) -> impl Future<Output = ()> + Send;
 
     fn mention_answer(
         &self,
         context: &MessageContext,
         answer: String,
     ) -> impl Future<Output = String> + Send;
-
-    fn send_mention(&self, context: &MessageContext) -> impl Future<Output = ()> + Send;
-
-    fn guard_failure(
-        &self,
-        context: &MessageContext,
-        error: &CheckError,
-    ) -> impl Future<Output = ()> + Send;
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -168,7 +168,7 @@ pub enum SetupError {
     ResponseSchemaRequired,
 }
 
-pub struct Controller<R, M = SessionMemory> {
+pub struct Controller<R, M = crate::session::Store> {
     parts: Parts<M>,
     settings: Settings,
     response_format: ResponseFormat,
