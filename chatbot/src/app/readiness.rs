@@ -8,7 +8,7 @@ use tokio_util::bytes::Bytes;
 use super::response;
 use crate::platform::health::{
     Dependency, DependencyFuture, DependencySnapshot, ProbeError, log_iris_failure,
-    probe_dependencies,
+    probe_dependencies, ready_status_text,
 };
 use crate::storage::statedb::StateDb;
 
@@ -80,6 +80,7 @@ pub(super) struct Readiness {
     checks: Checks,
     iris: IrisState,
     cache: ReadyCache,
+    refresh: tokio::sync::Mutex<()>,
     timeout: Duration,
 }
 
@@ -89,6 +90,7 @@ impl Readiness {
             checks,
             iris: IrisState::default(),
             cache: ReadyCache::new(cache_ttl),
+            refresh: tokio::sync::Mutex::new(()),
             timeout,
         }
     }
@@ -112,17 +114,27 @@ impl Readiness {
                 }
             }
         }
-        self.with_runtime(probed.problems())
+        probed.problems()
+    }
+
+    async fn refresh(&self, force: bool) -> Problems {
+        let (permit, force) = match self.refresh.try_lock() {
+            Ok(permit) => (permit, force),
+            Err(_) => (self.refresh.lock().await, false),
+        };
+        if !force && let Some(problems) = self.cache.load(Instant::now()) {
+            return problems;
+        }
+        let problems = self.evaluate().await;
+        self.cache.store(Instant::now(), &problems);
+        drop(permit);
+        problems
     }
 
     pub(super) async fn cached(&self) -> Problems {
-        let now = Instant::now();
-        let problems = if let Some(problems) = self.cache.load(now) {
-            problems
-        } else {
-            let problems = self.evaluate().await;
-            self.cache.store(Instant::now(), &problems);
-            problems
+        let problems = match self.cache.load(Instant::now()) {
+            Some(problems) => problems,
+            None => self.refresh(false).await,
         };
         self.with_runtime(problems)
     }
@@ -138,8 +150,7 @@ impl Readiness {
     }
 
     pub(super) async fn warm(&self) {
-        let problems = self.evaluate().await;
-        self.cache.store(Instant::now(), &problems);
+        self.refresh(true).await;
     }
 
     fn with_runtime(&self, mut problems: Problems) -> Problems {
@@ -150,16 +161,8 @@ impl Readiness {
     }
 }
 
-pub(super) const fn status_text(problems: &[&str]) -> &'static str {
-    if problems.is_empty() {
-        "ready"
-    } else {
-        "degraded"
-    }
-}
-
 pub(super) fn respond(problems: &[&str]) -> Response<Bytes> {
-    let text = status_text(problems);
+    let text = ready_status_text(problems);
     let status = if problems.is_empty() {
         StatusCode::OK
     } else {

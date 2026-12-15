@@ -26,7 +26,8 @@ use crate::platform::digest::{hex, sha256_hex};
 use crate::storage::statedb::{StateDb, Tx, duration_ms};
 
 pub use crate::platform::inbox_status::{DeadReason, OUTCOME_UNKNOWN, PERMANENT_FAILURE};
-pub(crate) use effect::{CommandEffect, EffectClaim};
+pub(crate) use effect::CommandEffect;
+pub use effect::EffectClaim;
 pub use error::{AdmitError, BoxError, Error};
 pub use recovery::{DrawEvidence, ExpiredClaims, RecoveryReconciler, RecoveryResult};
 pub use replay::{ReplayStore, prune_nonce};
@@ -196,6 +197,16 @@ impl Repository {
             ordering_key: format!("{ordering_key}:{partition}"),
             payload: body.clone(),
         })
+    }
+
+    pub(crate) async fn poll(&self, limit: usize) -> Result<ClaimResult, Error> {
+        match self.db.read(store::availability).await? {
+            store::Availability::Ready => self.claim(limit).await,
+            store::Availability::Idle(next_available_at) => Ok(ClaimResult {
+                next_available_at,
+                ..ClaimResult::default()
+            }),
+        }
     }
 
     pub async fn claim(&self, limit: usize) -> Result<ClaimResult, Error> {

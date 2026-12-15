@@ -1,6 +1,7 @@
 pub(super) const ADMIT_INBOX: &str = include_str!("queries/admit_inbox.sql");
 pub(super) const APPLY_INBOX_RECOVERY: &str = include_str!("queries/apply_inbox_recovery.sql");
 pub(super) const CLAIM_CANDIDATES: &str = include_str!("queries/claim_candidates.sql");
+pub(super) const PARTITION_HEADS: &str = include_str!("queries/partition_heads.sql");
 pub(super) const CLAIM_INBOX: &str = include_str!("queries/claim_inbox.sql");
 pub(super) const COMPLETE_INBOX: &str = include_str!("queries/complete_inbox.sql");
 pub(super) const DEFER_INBOX_UNTIL: &str = include_str!("queries/defer_inbox_until.sql");

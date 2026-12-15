@@ -1,17 +1,21 @@
+use std::collections::BinaryHeap;
+use std::time::SystemTime;
+
 use iris_client::webhook::{Message, decode_message};
 use serde_json::Value;
 use sqlitedb::rusqlite::types::ValueRef;
-use sqlitedb::rusqlite::{OptionalExtension, params};
+use sqlitedb::rusqlite::{Connection, OptionalExtension, params};
 use tokio_util::bytes::Bytes;
 
 use super::queries::{
     ADMIT_INBOX, CLAIM_CANDIDATES, CLAIM_INBOX, COMPLETE_INBOX, COUNT_CLAIM_METADATA,
-    DEFER_INBOX_UNTIL, INSERT_METADATA, MANUAL_REVIEW_INBOX, PRUNE_INBOX_COMPLETED,
-    PRUNE_INBOX_MANUAL_REVIEW, RELEASE_CLAIM_TOKEN, RELEASE_INBOX_AT, UPDATE_RETRY_ERRORS,
+    DEFER_INBOX_UNTIL, INSERT_METADATA, MANUAL_REVIEW_INBOX, PARTITION_HEADS,
+    PRUNE_INBOX_COMPLETED, PRUNE_INBOX_MANUAL_REVIEW, RELEASE_CLAIM_TOKEN, RELEASE_INBOX_AT,
+    UPDATE_RETRY_ERRORS,
 };
 use super::settle::dead_change;
 use super::{AdmissionWrite, AfterCommit, ClaimResult, Error, Item, SCOPE};
-use crate::storage::statedb::{Tx, from_unix_ms};
+use crate::storage::statedb::{Tx, from_unix_ms, unix_ms};
 
 const DECODE_FAILURE_DETAIL: &str = "webhook inbox payload decode failed";
 const NO_KEPT_CLAIMS: &str = "[]";
@@ -107,6 +111,32 @@ impl Claimed {
     }
 }
 
+pub(super) enum Availability {
+    Ready,
+    Idle(Option<SystemTime>),
+}
+
+pub(super) fn availability(db: &Connection) -> Result<Availability, Error> {
+    let now = unix_ms(SystemTime::now());
+    if heads(db, now, 1)
+        .map_err(Error::sql("probe inbox heads"))?
+        .is_empty()
+    {
+        return next_available(db, now).map(Availability::Idle);
+    }
+    Ok(Availability::Ready)
+}
+
+fn next_available(db: &Connection, now: i64) -> Result<Option<SystemTime>, Error> {
+    db.prepare_cached(include_str!("queries/next_available.sql"))
+        .and_then(|mut statement| {
+            statement.query_row(params![SCOPE, now], |row| row.get::<_, i64>(0))
+        })
+        .optional()
+        .map_err(Error::sql("read next scheduled inbox retry"))
+        .map(|at| at.map(from_unix_ms))
+}
+
 pub(super) fn claim(tx: &Tx<'_>, batch: &ClaimBatch) -> Result<ClaimResult, Error> {
     let now = tx.now_ms();
     let lease = Lease {
@@ -114,22 +144,15 @@ pub(super) fn claim(tx: &Tx<'_>, batch: &ClaimBatch) -> Result<ClaimResult, Erro
         until: now.saturating_add(batch.lease_ms),
         now,
     };
-    let claimed = heads(tx, now, batch.limit)?
+    let claimed = heads(tx, now, batch.limit)
+        .map_err(Error::sql("select inbox heads"))?
         .into_iter()
         .map(|head| claim_head(tx, &lease, head))
         .collect::<Result<Vec<_>, _>>()?;
     require_metadata(tx, &claimed.iter().map(|row| row.id).collect::<Vec<_>>())?;
     let mut result = ClaimResult::default();
     if claimed.len() < batch.limit {
-        result.next_available_at = tx
-            .query_row(
-                include_str!("queries/next_available.sql"),
-                params![SCOPE, now],
-                |row| row.get::<_, i64>(0),
-            )
-            .optional()
-            .map_err(Error::sql("read next scheduled inbox retry"))?
-            .map(from_unix_ms);
+        result.next_available_at = next_available(tx, now)?;
     }
     for row in claimed {
         if let Ok(message) = decode_message(row.payload.as_bytes()) {
@@ -142,17 +165,39 @@ pub(super) fn claim(tx: &Tx<'_>, batch: &ClaimBatch) -> Result<ClaimResult, Erro
     Ok(result)
 }
 
-fn heads(tx: &Tx<'_>, now: i64, limit: usize) -> Result<Vec<Head>, Error> {
-    let mut statement = tx
-        .prepare_cached(CLAIM_CANDIDATES)
-        .map_err(Error::sql("select inbox heads"))?;
-    statement
-        .query_map(params![SCOPE, now, sql_count(limit)], |head| {
-            Ok((head.get(0)?, head.get(1)?))
-        })
-        .map_err(Error::sql("select inbox heads"))?
-        .collect::<Result<_, _>>()
-        .map_err(Error::sql("read inbox heads"))
+pub(super) fn heads(
+    db: &Connection,
+    now: i64,
+    limit: usize,
+) -> sqlitedb::rusqlite::Result<Vec<Head>> {
+    let mut due = db.prepare_cached(CLAIM_CANDIDATES)?;
+    let mut keys = db.prepare_cached(PARTITION_HEADS)?;
+    let mut candidates = due.query(params![SCOPE, now])?;
+    let mut partitions = keys.query(params![SCOPE, now])?;
+    let mut ready = Vec::new();
+    let mut earliest = BinaryHeap::<(i64, i64, i64)>::new();
+    while ready.len() < limit
+        && let Some(candidate) = candidates.next()?
+    {
+        if candidate.get::<_, bool>(2)? {
+            ready.push((candidate.get(0)?, candidate.get(1)?));
+            continue;
+        }
+        let Some(head) = partitions.next()? else {
+            return Ok(earliest
+                .into_sorted_vec()
+                .into_iter()
+                .map(|(at, _, id)| (id, at))
+                .collect());
+        };
+        if head.get::<_, bool>(3)? {
+            earliest.push((head.get(0)?, head.get(1)?, head.get(2)?));
+            if earliest.len() > limit {
+                earliest.pop();
+            }
+        }
+    }
+    Ok(ready)
 }
 
 fn claim_head(tx: &Tx<'_>, lease: &Lease<'_>, (id, eligible_at): Head) -> Result<Claimed, Error> {

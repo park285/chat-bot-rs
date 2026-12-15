@@ -1,4 +1,5 @@
 mod admission;
+mod candidates;
 mod claim;
 mod maintenance;
 mod recovery;

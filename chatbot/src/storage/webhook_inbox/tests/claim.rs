@@ -243,3 +243,72 @@ async fn late_and_busy_partition_heads_cannot_hide_other_eligible_partitions() {
     assert_eq!(f.claim_one().await.message_id, "message:second-a");
     f.close().await;
 }
+
+async fn poll_with_busy_writer(fixture: &Fixture) -> ClaimResult {
+    let release = fixture.state.hold_writer().await;
+    let poll = tokio::time::timeout(Duration::from_secs(2), fixture.repo.poll(8)).await;
+    release.send(()).expect("release writer");
+    poll.expect("idle poll waited for the writer")
+        .expect("poll")
+}
+
+#[tokio::test]
+async fn empty_busy_and_deferred_partitions_do_not_open_a_writer() {
+    let fixture = Fixture::open().await;
+    assert_eq!(
+        poll_with_busy_writer(&fixture).await,
+        ClaimResult::default()
+    );
+    fixture.admit_in("head", "thread").await;
+    fixture.admit_in("next", "thread").await;
+    let head = fixture.claim_one().await;
+    assert_eq!(
+        poll_with_busy_writer(&fixture).await,
+        ClaimResult::default()
+    );
+    let available_at = crate::storage::statedb::from_unix_ms(super::now_ms() + 60_000);
+    fixture
+        .settle(&head, Settlement::Unattempted { available_at })
+        .await;
+    assert_eq!(
+        poll_with_busy_writer(&fixture).await,
+        ClaimResult {
+            next_available_at: Some(available_at),
+            ..ClaimResult::default()
+        }
+    );
+    fixture.admit_in("free", "independent").await;
+    let ready = fixture.repo.poll(8).await.expect("claim due head");
+    assert_eq!(ready.next_available_at, Some(available_at));
+    assert_eq!(ready.items.len(), 1);
+    assert_eq!(ready.items[0].message_id, "message:free");
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn a_blocked_prefix_never_hides_ready_partitions_or_overfills_a_batch() {
+    let f = Fixture::open().await;
+    f.admit_in("busy", "thread").await;
+    let busy = f.claim_one().await;
+    for index in 0..66 {
+        f.admit_in(&format!("waiting-{index}"), "thread").await;
+    }
+    for index in 0..20 {
+        f.admit_in(&format!("free-{index}"), &format!("other-{index}"))
+            .await;
+    }
+    for (start, count) in [(0, 16), (16, 4)] {
+        let batch = f.repo.poll(16).await.expect("claim");
+        assert_eq!(batch.items.len(), count);
+        for (offset, item) in batch.items.iter().enumerate() {
+            assert_eq!(item.message_id, format!("message:free-{}", start + offset));
+        }
+    }
+    assert_eq!(poll_with_busy_writer(&f).await, ClaimResult::default());
+    f.settle(&busy, Settlement::Succeeded).await;
+    assert_eq!(
+        f.repo.poll(usize::MAX).await.expect("claim").items[0].message_id,
+        "message:waiting-0"
+    );
+    f.close().await;
+}

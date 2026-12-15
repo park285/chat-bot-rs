@@ -50,7 +50,7 @@ impl<D: Dispatcher> Consumer<D> {
     }
 
     async fn claim(&mut self, limit: usize) {
-        match self.shared.repo.claim(limit).await {
+        match self.shared.repo.poll(limit).await {
             Ok(claimed) => {
                 self.next_retry = claimed.next_available_at.and_then(|at| {
                     let wait = at.duration_since(SystemTime::now()).unwrap_or_default();

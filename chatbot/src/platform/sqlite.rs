@@ -3,13 +3,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use sqlitedb::rusqlite::{self, ErrorCode, Params, Row, Transaction, ffi};
 use sqlitedb::{Db, Migration, Owner, Role, WriteError, WriteOptions};
-use tokio_util::task::TaskTracker;
+use tokio_util::task::task_tracker::{TaskTracker, TaskTrackerToken};
 
 const WRITER_STATEMENT_CACHE_CAPACITY: usize = 256;
 
 pub struct StateDb<R: Role = Owner> {
     db: Db<R>,
-    reads: TaskTracker,
+    operations: TaskTracker,
 }
 
 impl StateDb<Owner> {
@@ -39,7 +39,7 @@ impl<R: Role> StateDb<R> {
     pub(crate) fn tracking(db: Db<R>) -> Self {
         Self {
             db,
-            reads: TaskTracker::new(),
+            operations: TaskTracker::new(),
         }
     }
 
@@ -60,16 +60,21 @@ impl<R: Role> StateDb<R> {
             .await
     }
 
+    pub(crate) fn operation(&self) -> Result<TaskTrackerToken, sqlitedb::Error> {
+        let token = self.operations.token();
+        if self.operations.is_closed() {
+            return Err(sqlitedb::Error::Closed);
+        }
+        Ok(token)
+    }
+
     pub async fn read<T, E, F>(&self, read: F) -> Result<T, E>
     where
         F: FnOnce(&rusqlite::Connection) -> Result<T, E> + Send + 'static,
         T: Send + 'static,
         E: From<sqlitedb::Error> + Send + 'static,
     {
-        let running = self.reads.token();
-        if self.reads.is_closed() {
-            return Err(sqlitedb::Error::Closed.into());
-        }
+        let running = self.operation()?;
         self.db
             .read(move |connection| {
                 let result = read(connection);
@@ -80,8 +85,8 @@ impl<R: Role> StateDb<R> {
     }
 
     pub async fn close(&self) -> Result<(), sqlitedb::Error> {
-        self.reads.close();
-        self.reads.wait().await;
+        self.operations.close();
+        self.operations.wait().await;
         self.db.close().await
     }
 }
