@@ -8,7 +8,7 @@ use super::environment::{Environment, Loaded};
 use super::flags::{FlagSet, Kind, Parsed, Rejection, Spec};
 use super::providers::{self, Endpoints};
 use super::serve::{self, Failure, Logging};
-use super::{clients, emoticon_sync, probe, report, resolve};
+use super::{backup, clients, emoticon_sync, probe, report, resolve};
 use crate::config::Config;
 use crate::platform::errorchain::Chain;
 use crate::storage::statedb::StateDb;
@@ -133,6 +133,7 @@ pub async fn execute<A: Assembly>(mut invocation: Invocation<'_>, assembly: A) -
 async fn dispatch_subcommand(rest: &[String], invocation: &mut Invocation<'_>) -> Option<u8> {
     let (command, tail) = rest.split_first()?;
     match command.as_str() {
+        backup::COMMAND => Some(Box::pin(backup::run(tail, invocation)).await),
         resolve::COMMAND => Some(Box::pin(resolve::run(tail, invocation)).await),
         probe::COMMAND => Some(Box::pin(probe::run(tail, invocation)).await),
         emoticon_sync::COMMAND => Some(Box::pin(emoticon_sync::run(tail, invocation)).await),

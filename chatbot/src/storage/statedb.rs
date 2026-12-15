@@ -11,6 +11,8 @@ pub use crate::platform::sqlite::{
 
 mod command_migration;
 mod draw_migration;
+mod rehearsal;
+pub(crate) use rehearsal::rehearse;
 
 #[cfg(test)]
 mod tests;
@@ -123,20 +125,21 @@ impl<R: Role> StateDb<R> {
     }
 
     pub async fn read_origin(&self) -> Result<Origin, OriginError> {
-        self.read(|connection| {
-            connection
-                .query_row(READ_ORIGIN_SQL, [], |row| {
-                    Ok(Origin {
-                        disposition: row.get(0)?,
-                        source_target_id: row.get(1)?,
-                    })
-                })
-                .optional()
-                .map_err(|source| OriginError::Read(source.into()))?
-                .ok_or(OriginError::Missing)
-        })
-        .await
+        self.read(read_origin).await
     }
+}
+
+fn read_origin(connection: &rusqlite::Connection) -> Result<Origin, OriginError> {
+    connection
+        .query_row(READ_ORIGIN_SQL, [], |row| {
+            Ok(Origin {
+                disposition: row.get(0)?,
+                source_target_id: row.get(1)?,
+            })
+        })
+        .optional()
+        .map_err(|source| OriginError::Read(source.into()))?
+        .ok_or(OriginError::Missing)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

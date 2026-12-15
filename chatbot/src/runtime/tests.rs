@@ -1,4 +1,5 @@
 mod assets;
+mod backup;
 mod boot;
 pub(in crate::runtime) mod clients;
 mod commands;

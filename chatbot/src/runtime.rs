@@ -1,5 +1,6 @@
 mod assembly;
 mod assets;
+mod backup;
 mod cli;
 mod clients;
 mod emoticon_sync;
