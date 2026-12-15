@@ -2,7 +2,7 @@
 
 **결과:** 같은 사용자의 메시지 2개, 메시지마다 겹칠 수 있는 처리 시도 2개, 날짜 2개, 한도 1과 2에서 다섯 불변식이 모두 통과했다. 사용량 행은 과금 뒤 환불되지 않은 draw 수와 항상 같고, 한 메시지의 공급자 호출은 한 번만 일어나며, 이미지를 보냈을 수 있는 draw는 환불되지 않는다.
 
-동기화 커밋: 1a76e37e8add1bef1395e4f2a791ae782ebdc5af
+동기화 커밋: 41147051c05f1d15f7d4450e51dd5f798c619147
 
 `iris-shared-sqlitedb` 0.3.2는 읽기 풀에서 만료된 연결을 분리해 잠금 밖에서 닫는다. 단일 writer의 트랜잭션, 임시 데이터의 메모리 저장과 커밋 결과 분류는 유지한다.
 
@@ -109,3 +109,7 @@ TLC_WORKERS=2 bash scripts/ci/verify-tools.sh tlc verification/tla/DrawQuota/Dra
 `platform/sqlite.rs`가 읽기 작업을 추적하고 쓰기 트랜잭션의 시각을 정합니다. `storage/statedb.rs`는 기존 그림 보존, 스키마 적용, 그림 및 영수증 복원을 순서대로 요청합니다. 0011은 활성 선택의 세대 값을 추가하며, 0012는 만료·진행 중인 그림·미완료 답변 인덱스와 복구에 필요한 세션을 조회하는 뷰를 추가합니다. 둘 다 예약·차감·환불 상태 전이를 변경하지 않습니다.
 
 `session/queries/count_owned_sessions.sql`과 `occupies_session_slot.sql`은 목록에 남아 있지 않은 세션의 미완료 답변도 예약으로 봅니다. 기존 답변 여러 건과 같은 세션의 새 작업은 한 자리만 점유합니다. 목록 만료 전후의 복구와 새 그림의 순서를 바꾼 경합은 Rust 통합 시험으로 검사합니다. 이 경우의 세션 용량은 모델의 이미지 횟수 한도와 별개입니다.
+
+## r1.0.50에서의 그림 멘션과 인계
+
+`bot/draw/controller/job.rs`의 `DrawHandoff`는 수신함과 그림 예약의 처리권을 검사합니다. `bot/service/runtime/jobs.rs`에서 닉네임을 조회한 후 실제 멘션 인계와 이미지 인계에 같은 검사를 사용합니다. 전송을 재발급할 때도 `bot/irisreply/delivery.rs`에서 다시 검사합니다. 이 변경으로 공급자 호출 횟수, 예약과 환불의 기준은 달라지지 않습니다. 재발급 시점은 [ReplyOwnership](../ReplyOwnership/COVERAGE.md)과 `bot/service/tests/recovery/ownership.rs`에서 다룹니다. 그림·수신함 토큰의 실제 결합은 Rust 시험으로 확인합니다.

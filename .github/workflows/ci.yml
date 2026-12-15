@@ -95,7 +95,7 @@ jobs:
       - name: Formal verification
         id: formal
         if: ${{ needs.changes.outputs.formal == 'true' }}
-        run: bash scripts/ci/verify-tools.sh formal --require tla/DrawQuota --require tla/WebhookInbox --require tla/WebhookInboxRecovery --require tla/EmoticonReceipt
+        run: bash scripts/ci/verify-tools.sh formal --require tla/DrawQuota --require tla/WebhookInbox --require tla/WebhookInboxRecovery --require tla/EmoticonReceipt --require tla/ReplyOwnership
 
       - name: Shell syntax
         id: shell

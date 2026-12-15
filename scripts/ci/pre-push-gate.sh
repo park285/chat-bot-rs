@@ -53,7 +53,7 @@ if [[ -n "${TEST_VALKEY_ADDR:-}" ]]; then
 fi
 
 echo "[pre-push] formal verification (TLC, Lean)"
-bash scripts/ci/verify-tools.sh formal --require tla/DrawQuota --require tla/WebhookInbox --require tla/WebhookInboxRecovery --require tla/EmoticonReceipt
+bash scripts/ci/verify-tools.sh formal --require tla/DrawQuota --require tla/WebhookInbox --require tla/WebhookInboxRecovery --require tla/EmoticonReceipt --require tla/ReplyOwnership
 echo "[pre-push] SQL contract check"
 cargo run -q -p chatbot-tools --locked -- check-sql
 RUST_GATE_PACKAGES=all bash scripts/ci/rust-gate.sh
