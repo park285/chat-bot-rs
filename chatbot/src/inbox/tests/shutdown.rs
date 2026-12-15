@@ -379,3 +379,49 @@ async fn forced_cancellation_aborts_pending_batch_release_immediately() {
     held.release().await;
     fixture.close().await;
 }
+
+#[tokio::test]
+async fn a_reader_delayed_past_forced_shutdown_cannot_acquire_a_new_lease() {
+    let fixture = Fixture::open().await;
+    fixture.admit("waiting", "waiting").await;
+    let shared = fixture.shared(settings());
+    let (handler, mut received) = recorder();
+    let mut readers = tokio::task::JoinSet::new();
+    let mut releases = Vec::new();
+    for _ in 0..crate::storage::statedb::options().read_connections {
+        let db = Arc::clone(&fixture.state.db);
+        let (ready, held) = tokio::sync::oneshot::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        releases.push(release);
+        let block = move |_: &sqlitedb::rusqlite::Connection| {
+            ready.send(()).expect("reader entered");
+            wait.recv_timeout(Duration::from_secs(5))
+                .expect("release reader");
+            Ok::<_, sqlitedb::Error>(())
+        };
+        readers.spawn(async move { db.read(block).await.expect("reader") });
+        held.await.expect("acquired");
+    }
+    let consumer = shared
+        .tasks
+        .track_future(consume::run(Arc::clone(&shared), Arc::new(handler)));
+    tokio::pin!(consumer);
+    tokio::select! {
+        biased;
+        () = &mut consumer => panic!("readers are occupied"),
+        () = std::future::ready(()) => {}
+    }
+    shared
+        .close(Instant::now())
+        .await
+        .expect_err("consumer is waiting for a reader");
+    assert!(shared.forced.is_cancelled());
+    for release in releases {
+        release.send(()).expect("resume");
+    }
+    readers.join_all().await;
+    consumer.await;
+    assert!(received.try_recv().is_err());
+    assert_eq!(fixture.row("waiting").await, Row::pending(0, ""));
+    fixture.close().await;
+}
