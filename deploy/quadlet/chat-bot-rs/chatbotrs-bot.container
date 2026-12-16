@@ -25,12 +25,12 @@ StopTimeout=7200
 # h3-only라 호스트 TCP로 검사할 수 없어 컨테이너 내부 H3 healthcheck를 쓴다.
 # /health는 H3 서버 응답만 보는 정적 생존 확인이라 Valkey 장애로는 실패하지 않는다.
 # /ready는 외부 Iris /ready까지 보므로 기동 판정(HealthStartupCmd)에 쓰지 않는다.
-HealthCmd=["/app/healthcheck","https://127.0.0.1:31001/health"]
+HealthCmd=["/app/healthcheck","--container","https://127.0.0.1:31001/health"]
 HealthInterval=30s
 HealthTimeout=5s
 HealthRetries=3
 HealthStartPeriod=30s
-HealthStartupCmd=["/app/healthcheck","https://127.0.0.1:31001/health"]
+HealthStartupCmd=["/app/healthcheck","--container","https://127.0.0.1:31001/health"]
 HealthStartupInterval=2s
 # H3 서버가 응답하지 않으면 StopSignal과 StopTimeout(7200) 안의 graceful 정지 뒤 Restart=always가 다시 띄운다.
 # kill(SIGKILL)은 진행 중 응답 drain을 건너뛰므로 쓰지 않는다.

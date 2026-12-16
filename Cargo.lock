@@ -1221,9 +1221,9 @@ dependencies = [
 
 [[package]]
 name = "iris-shared-h3"
-version = "0.3.2"
+version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "612abd195e0f559b8d86dd406d5e3e42b10cc600e881438c7b6a1ad2ff7f5866"
+checksum = "11ed4a6d7d3839deede5710ac62f8b545ea7dba799b9f908bffc18c62c486441"
 dependencies = [
  "bytes",
  "h3",
@@ -1244,9 +1244,9 @@ dependencies = [
 
 [[package]]
 name = "iris-shared-healthprobe"
-version = "0.3.2"
+version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3d8d64fd2e6259367086d299e8eda86b4ecb9506644205ef133bcbd810264026"
+checksum = "6ec5d9f3c62a3b17ee2ba80a6d6b35221ef26001ae718569ceb8f11c100eb866"
 dependencies = [
  "bytes",
  "http",

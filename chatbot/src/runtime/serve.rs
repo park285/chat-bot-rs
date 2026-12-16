@@ -47,6 +47,9 @@ pub(super) async fn run<A: Assembly>(
         })?),
         Logging::Inherit => None,
     };
+    #[cfg(target_os = "linux")]
+    let _probe = healthprobe::ContainerProbe::start(&env, &["https://127.0.0.1:31001/health"])
+        .map_err(|error| Failure::Build(StageError::wrap("start container healthcheck", error)))?;
     let app = start(config, &env, &shutdown, assembly)
         .await
         .map_err(Failure::Build)?;

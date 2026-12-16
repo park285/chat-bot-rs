@@ -86,6 +86,24 @@ fn assert_args(starts: &BTreeMap<String, String>, unit: &str, want: &[&str], for
 }
 
 #[test]
+fn bot_checks_only_local_liveness_during_startup_and_regular_probes() {
+    let starts = install_fixture();
+    let command = r#""[\"/app/healthcheck\",\"--container\",\"https://127.0.0.1:31001/health\"]""#;
+    assert_args(
+        &starts,
+        "chatbotrs-bot.service",
+        &[
+            &format!("--health-cmd {command}"),
+            &format!("--health-startup-cmd {command}"),
+            "--health-interval 30s",
+            "--health-retries 3",
+            "--health-on-failure stop",
+        ],
+        &["https://127.0.0.1:31001/ready"],
+    );
+}
+
+#[test]
 fn install_separates_credentials() {
     let starts = install_fixture();
     assert_eq!(

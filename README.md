@@ -166,6 +166,8 @@ CHATBOTRS_LOAD_DOTENV=true cargo run --locked -p chat-bot --bin chat-bot
 
 운영 host는 rootful Podman과 Quadlet을 사용합니다. `sudo scripts/chatbotrs-redeploy.sh`가 `deploy/quadlet/chat-bot-rs/` 정의를 dry-run한 뒤 `/etc/containers/systemd/chat-bot-rs/`에 설치합니다. bot은 호스트 `/var/lib/chat-bot-rs/state`를 `/app/state`에 마운트한 SQLite 상태 DB를 쓰고 중앙 TLS Valkey에 연결합니다. 호스트 값과 이미지 ID는 `/var/lib/chat-bot-rs/quadlet.env`, 보간 값은 `bot-interpolated.env`에 두며 두 파일은 0600입니다. `common.env`를 컨테이너에 전달하지 않습니다. 기존 writer를 멈출 때와 첫 설치 전 모두 writer를 mask합니다. 상태 초기화 결과가 불명이면 mask를 유지합니다. `quadlet.env`가 손상됐을 때 삭제하여 새 설치로 처리하지 않습니다. 후보 사전 검사는 후보 env를 사용하며, 현재 env는 기존 writer 정지 후에만 교체합니다. 정지 전 거절 및 설치 복구 절차는 [배포 계약](deploy/README.md)을 따릅니다.
 
+기동과 정기 점검은 모두 `/app/healthcheck --container https://127.0.0.1:31001/health`를 실행합니다. PID 1의 봇이 매번 CA 파일을 읽고 새 HTTP/3 연결로 확인합니다. 외부 Iris와 저장소 상태를 포함하는 `/ready`는 별도로 확인합니다. 수동으로 독립 점검할 때는 `--container`를 생략합니다. 이전 이미지로 복구할 때는 짝이 맞는 Quadlet도 함께 복원합니다.
+
 ### 3. chatbotrs 전용 재배포 스크립트 실행
 
 ```bash
