@@ -1,8 +1,8 @@
 use std::io::{self, Write};
 use std::path::PathBuf;
 
-use chatbot::platform::errorchain::Chain;
-use chatbot::storage::statedb::StateDb;
+use chatbot_platform::errorchain::Chain;
+use chatbot_state::storage::statedb;
 use sqlitedb::rusqlite::types::ValueRef;
 
 const OUTPUT_LIMIT: usize = 64 << 20;
@@ -52,7 +52,7 @@ impl std::fmt::Display for StateError {
 }
 
 pub async fn query(path: &str, query: &str) -> Result<(), String> {
-    let db = StateDb::attach(PathBuf::from(path))
+    let db = statedb::attach(PathBuf::from(path))
         .await
         .map_err(|error| format!("attach state database: {error}", error = Chain(&error)))?;
     let query = query.to_owned();

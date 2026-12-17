@@ -13,7 +13,6 @@ mod providers;
 mod report;
 mod resolve;
 mod serve;
-mod stock;
 #[cfg(test)]
 mod tests;
 mod workers;

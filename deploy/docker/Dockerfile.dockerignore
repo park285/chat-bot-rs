@@ -4,6 +4,14 @@
 !rust-toolchain.toml
 !chatbot/
 chatbot/target/
+!chatbot-admin/
+!chatbot-commands/
+!chatbot-features/
+!chatbot-market/
+!chatbot-platform/
+!chatbot-provider/
+!chatbot-service/
+!chatbot-state/
 !tools/chatbot-tools/
 !configs/
 !deploy/docker/cross-toolchain.sh

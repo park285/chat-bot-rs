@@ -1,5 +1,11 @@
 use std::sync::Arc;
 
+use chatbot_platform::analytics::{Observation, Recorder};
+use chatbot_platform::observability::{Metrics, Moment, Scrape};
+use chatbot_platform::promptguard::{CheckRequest, Enforcement, Source};
+use chatbot_provider::config::{Config, WebSearch as SearchMode};
+use chatbot_provider::websearch::Grounder;
+use chatbot_state::testsupport::logs::Logs;
 use iris_client::webhook::SignatureVersionDiagnostics;
 use workercontract::{
     ExecutorSnapshot, QueueSnapshot, QueueTarget, QueueValues, Registration, RegistryBuilder,
@@ -10,12 +16,6 @@ use super::super::clients::{Clients, Inputs, WebSearch};
 use super::super::workers;
 use super::support::Fixture;
 use crate::app::tests::cert;
-use crate::config::{Config, WebSearch as SearchMode};
-use crate::platform::analytics::{Observation, Recorder};
-use crate::platform::observability::{Metrics, Moment, Scrape};
-use crate::platform::promptguard::{CheckRequest, Enforcement, Source};
-use crate::tests::support::logs::Logs;
-use crate::websearch::Grounder;
 
 struct Discard;
 
@@ -48,7 +48,7 @@ pub(in crate::runtime) async fn build(
         credentials: None,
     })
     .await
-    .map_err(|error| crate::platform::errorchain::Chain(&error).to_string())
+    .map_err(|error| chatbot_platform::errorchain::Chain(&error).to_string())
 }
 
 fn metrics_text(metrics: &Metrics) -> String {
@@ -232,7 +232,7 @@ async fn vertex_requires_valid_credentials_file() {
     else {
         panic!("incomplete credentials accepted");
     };
-    let wrong = crate::platform::errorchain::Chain(&wrong).to_string();
+    let wrong = chatbot_platform::errorchain::Chain(&wrong).to_string();
     assert!(
         wrong.starts_with(
             "build chat generator: select chat generator: create native vertex ai generator: "
@@ -280,7 +280,7 @@ fn register(config: &Config, ids: &[&str]) -> Result<(), String> {
         &profile,
         ids.iter().copied().map(worker).collect(),
     )
-    .map_err(|error| crate::platform::errorchain::Chain(&error).to_string())
+    .map_err(|error| chatbot_platform::errorchain::Chain(&error).to_string())
 }
 
 #[test]

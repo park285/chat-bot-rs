@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
-use chatbot::integrations::tossinvest::pinned_routes;
-use chatbot::platform::digest::sha256_hex;
+use chatbot_market::integrations::tossinvest::pinned_routes;
+use chatbot_platform::digest::sha256_hex;
 use serde_json::{Map, Value, json};
 
 use super::{MAX_SPEC_BYTES, Provenance, REVIEWED_PROVENANCE, check_spec, decode_provenance};

@@ -269,45 +269,174 @@ version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "base64ct",
- "flate2",
- "google-cloud-auth",
- "html5ever",
+ "chatbot-admin",
+ "chatbot-commands",
+ "chatbot-features",
+ "chatbot-market",
+ "chatbot-platform",
+ "chatbot-provider",
+ "chatbot-service",
+ "chatbot-state",
  "http",
  "http-body-util",
  "hyper",
  "hyper-util",
- "icu_normalizer",
  "iris-client-rs",
- "iris-shared-cache",
  "iris-shared-envutil",
  "iris-shared-h3",
  "iris-shared-healthprobe",
  "iris-shared-httputil",
- "iris-shared-jsonv",
- "iris-shared-kakaoformat",
  "iris-shared-logging",
  "iris-shared-sqlitedb",
  "iris-shared-workercontract",
- "jpeg-encoder",
- "markup5ever_rcdom",
  "proc-macro2",
- "proptest",
  "redis",
- "regex",
- "regex-automata",
- "regex-syntax",
  "reqwest",
- "rustls",
- "ryu",
  "serde",
  "serde_json",
- "skrifa",
  "socket2",
  "syn 2.0.119",
  "tempfile",
  "thiserror",
  "time",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "zeroize",
+]
+
+[[package]]
+name = "chatbot-admin"
+version = "0.1.0"
+dependencies = [
+ "base64ct",
+ "chatbot-platform",
+ "chatbot-provider",
+ "chatbot-state",
+ "http",
+ "iris-shared-httputil",
+ "iris-shared-sqlitedb",
+ "iris-shared-workercontract",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "time",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "zeroize",
+]
+
+[[package]]
+name = "chatbot-commands"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64ct",
+ "chatbot-admin",
+ "chatbot-features",
+ "chatbot-platform",
+ "chatbot-provider",
+ "chatbot-state",
+ "iris-client-rs",
+ "iris-shared-cache",
+ "iris-shared-logging",
+ "iris-shared-sqlitedb",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "time",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "chatbot-features"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64ct",
+ "chatbot-platform",
+ "chatbot-provider",
+ "chatbot-state",
+ "flate2",
+ "html5ever",
+ "http",
+ "iris-client-rs",
+ "iris-shared-cache",
+ "iris-shared-httputil",
+ "iris-shared-kakaoformat",
+ "iris-shared-sqlitedb",
+ "jpeg-encoder",
+ "markup5ever_rcdom",
+ "proptest",
+ "redis",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "time",
  "tiny-skia",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "url",
+ "yaml_serde",
+]
+
+[[package]]
+name = "chatbot-market"
+version = "0.1.0"
+dependencies = [
+ "chatbot-platform",
+ "http",
+ "iris-shared-httputil",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "skrifa",
+ "thiserror",
+ "time",
+ "tiny-skia",
+ "tokio",
+ "tokio-util",
+ "yaml_serde",
+ "zeroize",
+]
+
+[[package]]
+name = "chatbot-platform"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64ct",
+ "flate2",
+ "html5ever",
+ "icu_normalizer",
+ "iris-client-rs",
+ "iris-shared-cache",
+ "iris-shared-jsonv",
+ "iris-shared-kakaoformat",
+ "iris-shared-logging",
+ "iris-shared-sqlitedb",
+ "iris-shared-workercontract",
+ "redis",
+ "regex",
+ "regex-automata",
+ "regex-syntax",
+ "rustls",
+ "ryu",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "time",
  "tokio",
  "tokio-util",
  "tracing",
@@ -318,11 +447,89 @@ dependencies = [
 ]
 
 [[package]]
+name = "chatbot-provider"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64ct",
+ "chatbot-platform",
+ "google-cloud-auth",
+ "http",
+ "hyper",
+ "iris-client-rs",
+ "iris-shared-envutil",
+ "iris-shared-logging",
+ "iris-shared-workercontract",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "time",
+ "tokio",
+ "tracing",
+ "url",
+ "zeroize",
+]
+
+[[package]]
+name = "chatbot-service"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64ct",
+ "chatbot-admin",
+ "chatbot-commands",
+ "chatbot-features",
+ "chatbot-market",
+ "chatbot-platform",
+ "chatbot-provider",
+ "chatbot-state",
+ "iris-client-rs",
+ "iris-shared-sqlitedb",
+ "iris-shared-workercontract",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "time",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "chatbot-state"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64ct",
+ "chatbot-platform",
+ "chatbot-provider",
+ "iris-client-rs",
+ "iris-shared-sqlitedb",
+ "iris-shared-workercontract",
+ "redis",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "time",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "yaml_serde",
+]
+
+[[package]]
 name = "chatbot-tools"
 version = "0.1.0"
 dependencies = [
  "bytes",
- "chat-bot",
+ "chatbot-admin",
+ "chatbot-features",
+ "chatbot-platform",
+ "chatbot-state",
  "http",
  "http-body-util",
  "hyper",

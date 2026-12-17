@@ -8,7 +8,7 @@
 
 ## 사용자 경로
 
-`!프로필 @사용자`, `!누구 @사용자`, `!닉검색 검색어`, `!고정닉`, `!고정닉 이름`. `member_nickname_updated` 이벤트는 별도 명령 없이 변경 안내를 낸다. [파서](../../chatbot/src/bot/parse.rs) · [닉 변경](../../chatbot/src/bot/memberidentity.rs) · [조회 구성](../../chatbot/src/bot/profile/lookup.rs).
+`!프로필 @사용자`, `!누구 @사용자`, `!닉검색 검색어`, `!고정닉`, `!고정닉 이름`. `member_nickname_updated` 이벤트는 별도 명령 없이 변경 안내를 낸다. [파서](../../chatbot-features/src/parse.rs) · [닉 변경](../../chatbot-features/src/memberidentity.rs) · [조회 구성](../../chatbot-features/src/profile/lookup.rs).
 
 ## verify 스크립트로 구동
 

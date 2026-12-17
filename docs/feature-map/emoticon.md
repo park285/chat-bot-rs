@@ -8,7 +8,7 @@
 
 ## 사용자 경로
 
-`!팩콘 목록` 또는 `!팩콘 <키>`를 사용합니다. 스레드에서 요청해도 방의 루트로 답합니다. [명령 해석](../../chatbot/src/bot/parse/emoticon.rs), [선택과 조회](../../chatbot/src/bot/emoticon/respond.rs), [전송](../../chatbot/src/bot/service/commands/emoticon.rs), [영수증](../../chatbot/src/bot/emoticon/store/delivery.rs)을 확인하십시오.
+`!팩콘 목록` 또는 `!팩콘 <키>`를 사용합니다. 스레드에서 요청해도 방의 루트로 답합니다. [명령 해석](../../chatbot-features/src/parse/emoticon.rs), [선택과 조회](../../chatbot-features/src/emoticon/respond.rs), [전송](../../chatbot-service/src/commands/emoticon.rs), [영수증](../../chatbot-features/src/emoticon/store/delivery.rs)을 확인하십시오.
 
 ## verify 스크립트로 구동
 
@@ -16,7 +16,7 @@
 scripts/verify/chatbotrs-runtime.sh message '!팩콘 예제' '이모티콘 데이터가 아직 준비되지 않았습니다.'
 ```
 
-새 DB에는 팩이 없습니다. 해당 안내와 수신함의 완료 행을 대조하십시오. 팩이 있는 경우는 [서비스 시험](../../chatbot/src/bot/service/tests/emoticon.rs)에서 팩을 제거하고 재기동해도 이전 이미지와 요청 ID가 유지되는지 확인합니다.
+새 DB에는 팩이 없습니다. 해당 안내와 수신함의 완료 행을 대조하십시오. 팩이 있는 경우는 [서비스 시험](../../chatbot-service/src/tests/emoticon.rs)에서 팩을 제거하고 재기동해도 이전 이미지와 요청 ID가 유지되는지 확인합니다.
 
 ## 함정
 

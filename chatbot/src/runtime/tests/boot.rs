@@ -4,6 +4,12 @@ use std::net::{SocketAddr, UdpSocket};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use chatbot_provider::ai::{
+    CompletionRequest, CompletionResult, Generation, Generator, TokenUsage,
+};
+use chatbot_service::assembly::Service;
+use chatbot_state::storage::statedb;
+use chatbot_state::testsupport::valkey;
 use http::Request;
 use iris_client::webhook::{WebhookMention, WebhookRequest};
 use serde_json::{Value, json};
@@ -16,12 +22,8 @@ use tokio_util::sync::CancellationToken;
 use super::super::production::{self, Bot};
 use super::super::{Assembly, AssemblyError, Clients, Core, Foundation};
 use super::support::{Fixture, Outcome, run};
-use crate::ai::{CompletionRequest, CompletionResult, Generation, Generator, TokenUsage};
 use crate::app::tests::cert::{self, Identity};
 use crate::app::tests::support::{WEBHOOK_TOKEN, h3_client, signed};
-use crate::bot::service::assembly::Service;
-use crate::storage::statedb::StateDb;
-use crate::tests::support::valkey;
 use iris::FakeIris;
 
 const ANSWER: &str = "부팅 검증 답변";
@@ -123,10 +125,12 @@ impl Booted {
                 "CHATBOTRS_H3_KEY_FILE",
                 identity.key_file.to_str().expect("key path"),
             );
-        let db = StateDb::open(fixture.state_db_path().into())
+        let db = statedb::open(fixture.state_db_path().into())
             .await
             .expect("open state");
-        db.record_fresh_origin().await.expect("record origin");
+        statedb::record_fresh_origin(&db)
+            .await
+            .expect("record origin");
         db.close().await.expect("close state");
         Self {
             fixture,

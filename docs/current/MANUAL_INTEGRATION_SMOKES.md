@@ -14,10 +14,10 @@ bash scripts/ci/manual-smokes.sh <claude-live|openai-live|vertex-live|gemini-liv
 
 | 모드 | 게이트 변수 | 테스트 | 필요한 설정 |
 | --- | --- | --- | --- |
-| `claude-live` | `RUN_CLAUDE_LIVE_SMOKE` | `claude::tests::live::claude_live_smoke` | `ANTHROPIC_API_KEY[_FILE]`, `ANTHROPIC_WORKSPACE_ID`, `CHAT_MODEL` |
-| `openai-live` | `RUN_OPENAI_LIVE_SMOKE` | `openaicompat::tests::live::openai_responses_live_smoke` | `OPENAI_API_KEY[_FILE]`, `CHAT_MODEL`(공식 OpenAI API 전용) |
-| `vertex-live` | `RUN_VERTEX_LIVE_SMOKE` | `vertexai::tests::live::vertex_live_smoke` | `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_PROJECT`, `CHAT_MODEL` |
-| `gemini-live` | `RUN_GEMINI_LIVE_SMOKE` | `vertexai::tests::live::gemini_api_live_smoke` | `GEMINI_API_KEY[_FILE]`, `CHAT_MODEL` |
+| `claude-live` | `RUN_CLAUDE_LIVE_SMOKE` | `tests::provider::claude::claude_live_smoke` | `ANTHROPIC_API_KEY[_FILE]`, `ANTHROPIC_WORKSPACE_ID`, `CHAT_MODEL` |
+| `openai-live` | `RUN_OPENAI_LIVE_SMOKE` | `tests::provider::openaicompat::openai_responses_live_smoke` | `OPENAI_API_KEY[_FILE]`, `CHAT_MODEL`(공식 OpenAI API 전용) |
+| `vertex-live` | `RUN_VERTEX_LIVE_SMOKE` | `tests::provider::vertexai::vertex_live_smoke` | `GOOGLE_APPLICATION_CREDENTIALS`, `GOOGLE_CLOUD_PROJECT`, `CHAT_MODEL` |
+| `gemini-live` | `RUN_GEMINI_LIVE_SMOKE` | `tests::provider::vertexai::gemini_api_live_smoke` | `GEMINI_API_KEY[_FILE]`, `CHAT_MODEL` |
 
 계약:
 

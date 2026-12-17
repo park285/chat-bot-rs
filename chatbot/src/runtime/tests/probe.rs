@@ -3,6 +3,11 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use chatbot_admin::{
+    Authorizer, Role, RuntimeSummary, SessionTargets, Target as AdminTarget, TargetError,
+};
+use chatbot_provider::config::{Config, Secret};
+use chatbot_state::session::Session;
 use http::StatusCode;
 
 use super::super::probe::{
@@ -10,13 +15,8 @@ use super::super::probe::{
     fetch,
 };
 use super::support::Fixture;
-use crate::admin::{
-    Authorizer, Role, RuntimeSummary, SessionTargets, Target as AdminTarget, TargetError,
-};
 use crate::app::Admin;
 use crate::app::tests::support::Harness;
-use crate::config::{Config, Secret};
-use crate::session::Session;
 
 const ADMIN_TOKEN: &str = "probe-admin-token-for-ready-runtime";
 
@@ -106,7 +106,7 @@ impl SessionTargets for NoSessions {
     fn reset_session_target(
         &self,
         _target: &AdminTarget,
-        _event: crate::admin::audit::Event,
+        _event: chatbot_admin::audit::Event,
     ) -> impl Future<Output = Result<(), TargetError>> + Send {
         ready(Ok(()))
     }

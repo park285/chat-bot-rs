@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use crate::config::{self, Config, Secret};
+use chatbot_provider::config::{self, Config, Secret};
 
 #[derive(Clone)]
 pub struct Settings {

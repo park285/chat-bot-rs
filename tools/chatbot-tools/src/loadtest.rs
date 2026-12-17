@@ -8,13 +8,13 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use chatbot_platform::errorchain::Chain;
 use http::{Method, Request};
 use tokio::time::Instant;
 
 use self::tally::{End, Measurement, Run, Tally};
 use crate::flags::{self, Flag, Nanos, Options};
 use crate::h3::{self, Target};
-use chatbot::platform::errorchain::Chain;
 
 const BODY_LIMIT: usize = 1 << 20;
 const MAX_CONCURRENCY: i64 = 4096;

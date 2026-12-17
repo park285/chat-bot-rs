@@ -2,12 +2,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use chatbot_platform::health::{Dependency, ready_status_text};
 use http::StatusCode;
 use tokio::time::Instant;
 
 use super::super::readiness::{Checks, IrisState, Readiness, ReadyCache, respond, warm_interval};
 use super::support::Probe;
-use crate::platform::health::{Dependency, ready_status_text};
 
 struct Fixture {
     readiness: Readiness,

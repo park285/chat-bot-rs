@@ -1,5 +1,6 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use chatbot_state::inbox::panic_message;
 use iris_h3::{Drained, Server};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
@@ -11,7 +12,6 @@ use super::close::Step;
 use super::ingress::{self, Ingress, TimedBody};
 use super::listener::{self, Diagnostics, Listening, ShutdownError};
 use super::{Addresses, App, BindError, RunError, RunFailure};
-use crate::inbox::panic_message;
 
 #[derive(Default)]
 pub(super) struct Servers {

@@ -1,7 +1,8 @@
+use chatbot_state::storage::statedb::rehearse;
+
 use super::cli::Invocation;
 use super::flags::{Kind, Spec};
 use super::report;
-use crate::storage::statedb::rehearse;
 
 pub(super) const COMMAND: &str = "verify-state-backup";
 const FLAGS: &[Spec] = &[

@@ -3,7 +3,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use chatbot::platform::jsonstrict::{self, JsonObject};
+use chatbot_platform::errorchain::Chain;
+use chatbot_platform::jsonstrict::{self, JsonObject};
 use http::{Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Incoming;
@@ -18,7 +19,6 @@ use tokio::sync::Semaphore;
 use tokio_rustls::TlsAcceptor;
 
 use super::fixture::{self, BODY_LIMIT, JSON};
-use chatbot::platform::errorchain::Chain;
 
 const ADDRESS: &str = "127.0.0.1:443";
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(5);

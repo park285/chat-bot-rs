@@ -8,7 +8,7 @@
 
 ## 사용자 경로
 
-`chatbotrs` 또는 `chatbotrs-observer` 웹훅의 `mentions[].userId`로 대상을 식별한다. 이후 그 대상의 메시지가 같은 방에서 수락되면 복귀를 처리한다. 별도 `!` 명령이나 예약 발송 시각은 없다. [수락 정책](../../chatbot/src/bot/mentioninbox/admission.rs) · [발송](../../chatbot/src/bot/mentioninbox/delivery/controller.rs).
+`chatbotrs` 또는 `chatbotrs-observer` 웹훅의 `mentions[].userId`로 대상을 식별한다. 이후 그 대상의 메시지가 같은 방에서 수락되면 복귀를 처리한다. 별도 `!` 명령이나 예약 발송 시각은 없다. [수락 정책](../../chatbot-features/src/mentioninbox/admission.rs) · [발송](../../chatbot-features/src/mentioninbox/delivery/controller.rs).
 
 ## verify 스크립트로 구동
 
@@ -28,4 +28,4 @@ JSON
 
 대기 시간을 흉내 내려고 운영 시계를 바꾸지 않는다. 드라이버만 최근 창을 1ms로 줄인다(기본 10분). 일반방 평문에는 일반 숫자 `1`이 표시된다. 회원 조회 대역이 없어 보낸이 표시는 저장한 이름으로 나온다. 다이제스트 자체는 [수락 모델](../../verification/tla/WebhookInbox/COVERAGE.md)의 검증 범위가 아니다.
 
-복귀할 때 이전 묶음의 발송 기한이 지났고 전송 중인 작업도 없다면 [접수 트랜잭션](../../chatbot/src/bot/mentioninbox/admission/window.rs)에서 이전 묶음을 정리하고 새 항목을 선택합니다. 위 시나리오로는 실제 자동 재전송 기한의 경과를 검증할 수 없습니다.
+복귀할 때 이전 묶음의 발송 기한이 지났고 전송 중인 작업도 없다면 [접수 트랜잭션](../../chatbot-features/src/mentioninbox/admission/window.rs)에서 이전 묶음을 정리하고 새 항목을 선택합니다. 위 시나리오로는 실제 자동 재전송 기한의 경과를 검증할 수 없습니다.

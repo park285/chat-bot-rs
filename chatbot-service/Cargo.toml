@@ -1,0 +1,41 @@
+[package]
+name = "chatbot-service"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "chatbot_service"
+path = "src/lib.rs"
+
+[dependencies]
+aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys"] }
+chatbot-admin = { path = "../chatbot-admin" }
+chatbot-commands = { path = "../chatbot-commands" }
+chatbot-features = { path = "../chatbot-features" }
+chatbot-market = { path = "../chatbot-market" }
+chatbot-platform = { path = "../chatbot-platform" }
+chatbot-provider = { path = "../chatbot-provider" }
+chatbot-state = { path = "../chatbot-state" }
+iris-client = { package = "iris-client-rs", version = "0.3.5" }
+serde = { version = "1.0.229", features = ["derive"] }
+sqlitedb = { package = "iris-shared-sqlitedb", version = "0.3.2" }
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["macros", "rt", "sync", "time"] }
+tokio-util = { version = "0.7.20", features = ["rt"] }
+tracing = "0.1.44"
+workercontract = { package = "iris-shared-workercontract", version = "0.2.2" }
+
+[dev-dependencies]
+base64ct = { version = "1.8.3", features = ["alloc"] }
+chatbot-features = { path = "../chatbot-features", features = ["test-support"] }
+chatbot-provider = { path = "../chatbot-provider", features = ["test-support"] }
+chatbot-state = { path = "../chatbot-state", features = ["test-support"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+time = { version = "0.3.55", features = ["formatting", "parsing"] }
+tokio = { version = "1.54.2", features = ["macros", "rt", "test-util"] }
+
+[lints]
+workspace = true

@@ -1,12 +1,12 @@
 use std::os::unix::fs::PermissionsExt;
 
+use chatbot_state::testsupport::valkey;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use super::super::Production;
 use super::support::{Fixture, Outcome, run};
 use crate::app::tests::cert;
-use crate::tests::support::valkey;
 
 async fn invoke(fixture: &Fixture, args: &[&str]) -> Outcome {
     let mut full = Vec::with_capacity(args.len() + 1);

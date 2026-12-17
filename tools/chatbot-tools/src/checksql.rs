@@ -6,12 +6,13 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
+use chatbot_platform::errorchain::Chain;
+
 use self::sql::{Token, matches, table_name, write_target};
 use crate::flags::{Flag, Options};
-use chatbot::platform::errorchain::Chain;
 
 const INBOX_TABLE: &str = "iris_webhook_inbox";
-const INBOX_OWNER_DIR: &str = "chatbot/src/storage/webhook_inbox/queries/";
+const INBOX_OWNER_DIR: &str = "chatbot-state/src/storage/webhook_inbox/queries/";
 const DDL_OPERATOR_KEYWORDS: [&str; 8] = [
     "create", "alter", "drop", "truncate", "grant", "revoke", "comment", "do",
 ];

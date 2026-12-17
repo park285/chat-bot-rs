@@ -1,2 +1,3 @@
 mod architecture;
-pub mod support;
+mod platform;
+mod provider;

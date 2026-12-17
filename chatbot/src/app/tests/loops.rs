@@ -2,6 +2,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use chatbot_admin::audit::AuditLog;
+use chatbot_state::storage::statedb::{StateDb, Tx};
+use chatbot_state::testsupport::logs::Logs;
+use chatbot_state::testsupport::{TempState, text};
 use sqlitedb::WriteOptions;
 use tokio_util::sync::CancellationToken;
 
@@ -9,10 +13,6 @@ use super::super::loops::{
     Domain, Prune, PruneError, Pruning, expiry_domains, run_expiry, run_prune, run_warmer,
 };
 use super::support::count;
-use crate::admin::audit::AuditLog;
-use crate::storage::statedb::{StateDb, Tx};
-use crate::tests::support::logs::Logs;
-use crate::tests::support::{TempState, text};
 
 const INTERVAL: Duration = Duration::from_secs(1);
 const NONCE_ROWS: &str = "SELECT count(*) FROM iris_nonce";
@@ -204,8 +204,8 @@ async fn state_expiry_gives_up_on_a_domain_stuck_behind_the_writer() {
     state.close().await;
 }
 
-const fn test_session() -> crate::config::Session {
-    crate::config::Session {
+const fn test_session() -> chatbot_provider::config::Session {
+    chatbot_provider::config::Session {
         ttl: Duration::from_hours(24),
         max_count: 20,
         max_pinned: 10,
@@ -266,7 +266,7 @@ async fn state_expiry_removes_expired_nonces_on_its_first_pass() {
 const SESSION_ROWS: &str = "SELECT COUNT(*) FROM session_metadata";
 
 async fn seed_stale_session(state: &TempState, room: &str, user: &str, seq: i64) {
-    let session_id = crate::session::SessionId::generate()
+    let session_id = chatbot_state::session::SessionId::generate()
         .expect("session id")
         .into_inner();
     state
@@ -285,9 +285,9 @@ async fn seed_stale_session(state: &TempState, room: &str, user: &str, seq: i64)
 
 #[tokio::test]
 async fn state_expiry_session_domain_prunes_stale_rows_and_skips_locked_owner() {
-    use crate::bot::service::userlock::owner_lock_key;
-    use crate::bot::types::LockScope;
-    use crate::bot::userlock::InMemoryLocker;
+    use chatbot_features::types::LockScope;
+    use chatbot_features::userlock::InMemoryLocker;
+    use chatbot_service::userlock::owner_lock_key;
 
     let state = TempState::open().await;
     seed_stale_session(&state, "room-1", "busy-user", 1).await;

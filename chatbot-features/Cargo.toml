@@ -1,0 +1,55 @@
+[package]
+name = "chatbot-features"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "chatbot_features"
+path = "src/lib.rs"
+
+[dependencies]
+aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys"] }
+base64ct = { version = "1.8.3", features = ["alloc"] }
+cache = { package = "iris-shared-cache", version = "0.1.1", features = ["tokio"] }
+chatbot-platform = { path = "../chatbot-platform" }
+chatbot-provider = { path = "../chatbot-provider" }
+chatbot-state = { path = "../chatbot-state" }
+html5ever = "0.40.1"
+http = "1.6.0"
+httputil = { package = "iris-shared-httputil", version = "0.2.2" }
+iris-client = { package = "iris-client-rs", version = "0.3.5" }
+jpeg-encoder = { version = "0.7.1", default-features = false, features = ["std"] }
+kakaoformat = { package = "iris-shared-kakaoformat", version = "0.2.1" }
+markup5ever_rcdom = "0.40.1"
+regex = "1.13.2"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+sqlitedb = { package = "iris-shared-sqlitedb", version = "0.3.2" }
+tempfile = { version = "3.27.0", optional = true }
+thiserror = "2.0.21"
+time = { version = "0.3.55", features = ["formatting", "parsing"] }
+tiny-skia = { version = "0.12.0", default-features = false, features = ["png-format", "simd", "std"] }
+tokio = { version = "1.54.2", features = ["macros", "rt", "sync", "time"] }
+tokio-util = { version = "0.7.20", features = ["rt"] }
+tracing = "0.1.44"
+url = { version = "2.5.9", default-features = false }
+yaml_serde = "0.10.7"
+
+[features]
+test-support = ["chatbot-state/test-support", "dep:tempfile"]
+
+[dev-dependencies]
+chatbot-provider = { path = "../chatbot-provider", features = ["test-support"] }
+chatbot-state = { path = "../chatbot-state", features = ["test-support"] }
+flate2 = "1.1.11"
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+redis = { version = "1.8.5", default-features = false, features = ["connection-manager", "tokio-rustls-comp"] }
+tempfile = "3.27.0"
+tokio = { version = "1.54.2", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "test-util"] }
+
+[lints]
+workspace = true

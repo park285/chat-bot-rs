@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use chatbot::platform::digest::sha256_hex;
+use chatbot_platform::digest::sha256_hex;
 use tempfile::TempDir;
 
 use crate::support::{Outcome, combined, script, temp_dir, write_file};

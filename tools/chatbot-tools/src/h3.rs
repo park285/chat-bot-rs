@@ -3,11 +3,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
+use chatbot_platform::errorchain::Chain;
 use http::{Request, StatusCode, Uri};
 use iris_h3::{ClientConfig, ClientOptions, QuicSettings, Response};
 
 use crate::read_bounded_file;
-use chatbot::platform::errorchain::Chain;
 
 pub const MAX_CA_BYTES: u64 = 1 << 20;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -104,7 +104,7 @@ pub const fn status(response: &Response) -> StatusCode {
 }
 
 pub fn trimmed(body: &[u8]) -> String {
-    chatbot::platform::plaintext::lossy_string(body)
+    chatbot_platform::plaintext::lossy_string(body)
         .trim()
         .to_owned()
 }

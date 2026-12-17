@@ -2,21 +2,21 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use chatbot_market::integrations::hangang::{self, CommentPicker, Reporter};
+use chatbot_market::integrations::tossinvest;
+use chatbot_market::stock::{CardGenerator, Renderer, Resolver, SnapshotBuilder};
+use chatbot_platform::analytics::Recorder;
+use chatbot_platform::observability::labels::{GuardDecision, GuardEvaluation, GuardSource};
+use chatbot_platform::observability::{Event, Metrics};
+use chatbot_platform::promptguard::{self, Decision, EvaluationEvent, Guard, Source};
+use chatbot_provider::ai::attempt::Policy;
+use chatbot_provider::ai::{Generator, transport};
+use chatbot_provider::config::{ChatProvider, Config, ImageProvider, WebSearch as SearchMode};
+use chatbot_provider::websearch::anthropicmessages;
+use chatbot_provider::{claude, openaicompat, vertexai};
 use iris_client::{BaseUrlDialGuard, DialGuardOptions, TransportKind};
 
 use super::error::StageError;
-use crate::ai::attempt::Policy;
-use crate::ai::{Generator, transport};
-use crate::bot::stock::{CardGenerator, Renderer, Resolver, SnapshotBuilder};
-use crate::config::{ChatProvider, Config, ImageProvider, WebSearch as SearchMode};
-use crate::integrations::hangang::{self, CommentPicker, Reporter};
-use crate::integrations::tossinvest;
-use crate::platform::analytics::Recorder;
-use crate::platform::observability::labels::{GuardDecision, GuardEvaluation, GuardSource};
-use crate::platform::observability::{Event, Metrics};
-use crate::platform::promptguard::{self, Decision, EvaluationEvent, Guard, Source};
-use crate::websearch::anthropicmessages;
-use crate::{claude, openaicompat, vertexai};
 
 const IRIS_DIAL_GUARD: DialGuardOptions = DialGuardOptions::new()
     .with_ttl(Duration::from_mins(1))

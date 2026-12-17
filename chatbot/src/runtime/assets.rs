@@ -1,11 +1,12 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use chatbot_features::{persona, skill};
+use chatbot_provider::config;
+use chatbot_state::messages::Catalog;
+use chatbot_state::prompt::Store;
+
 use super::error::StageError;
-use crate::bot::{persona, skill};
-use crate::config;
-use crate::messages::Catalog;
-use crate::prompt::Store;
 
 const MESSAGE_KEYS: &[&str] = &[
     "bot.usage",

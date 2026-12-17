@@ -1,11 +1,11 @@
+use chatbot_service::lane::Lane;
+use chatbot_state::session;
 use workercontract::{
     ExecutorSnapshot, LoadedProfile, QueueSnapshot, QueueTarget, Registration, RegistryBuilder,
     Totals, WorkerTotals,
 };
 
 use super::error::StageError;
-use crate::bot::service::lane::Lane;
-use crate::session;
 
 const POOLED: [&str; 3] = ["command", "draw", "summary"];
 const COMMAND: &str = "command";

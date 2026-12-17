@@ -8,7 +8,7 @@
 
 ## 사용자 경로
 
-`!한강`. [명령](../../chatbot/src/bot/service/commands/hangang.rs) · [측정값 해석](../../chatbot/src/integrations/hangang/client.rs) · [표시](../../chatbot/src/integrations/hangang/report.rs).
+`!한강`. [명령](../../chatbot-service/src/commands/hangang.rs) · [측정값 해석](../../chatbot-market/src/integrations/hangang/client.rs) · [표시](../../chatbot-market/src/integrations/hangang/report.rs).
 
 ## verify 스크립트로 구동
 

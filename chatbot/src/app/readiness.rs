@@ -1,16 +1,16 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use chatbot_platform::health::{
+    Dependency, DependencyFuture, DependencySnapshot, ProbeError, log_iris_failure,
+    probe_dependencies, ready_status_text,
+};
+use chatbot_state::storage::statedb::{self, StateDb};
 use http::{Response, StatusCode};
 use tokio::time::Instant;
 use tokio_util::bytes::Bytes;
 
 use super::response;
-use crate::platform::health::{
-    Dependency, DependencyFuture, DependencySnapshot, ProbeError, log_iris_failure,
-    probe_dependencies, ready_status_text,
-};
-use crate::storage::statedb::StateDb;
 
 pub(super) const WEBHOOK_INBOX: &str = "webhook-inbox";
 pub(super) const READY_CACHE: &str = "ready-cache";
@@ -18,40 +18,12 @@ pub(super) const READY_CACHE: &str = "ready-cache";
 pub(super) type Problems = Vec<&'static str>;
 pub(super) type RuntimeFailure = Box<dyn Fn() -> bool + Send + Sync>;
 
-impl Dependency for crate::platform::valkey::Valkey {
-    fn ping(&self) -> DependencyFuture<'_, Result<(), ProbeError>> {
-        Box::pin(async move { Self::ping(self).await.map_err(ProbeError::from) })
-    }
-
-    fn close(&self) -> DependencyFuture<'_, ()> {
-        Box::pin(async {})
-    }
-}
-
-impl Dependency for iris_client::Client {
-    fn ping(&self) -> DependencyFuture<'_, Result<(), ProbeError>> {
-        Box::pin(async move {
-            if self.base_url().starts_with("http:") {
-                return Err(ProbeError::from(iris_client::Error::from_kind(
-                    iris_client::ErrorKind::Http1ProbeOnly,
-                )));
-            }
-            Self::ping(self).await.map_err(ProbeError::from)
-        })
-    }
-
-    fn close(&self) -> DependencyFuture<'_, ()> {
-        Box::pin(Self::close(self))
-    }
-}
-
 pub struct Origin(pub Arc<StateDb>);
 
 impl Dependency for Origin {
     fn ping(&self) -> DependencyFuture<'_, Result<(), ProbeError>> {
         Box::pin(async move {
-            self.0
-                .read_origin()
+            statedb::read_origin(&self.0)
                 .await
                 .map(drop)
                 .map_err(ProbeError::from)

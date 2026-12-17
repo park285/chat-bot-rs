@@ -1,17 +1,18 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
+use chatbot_provider::config::Config;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 use super::super::providers::{self, Endpoints};
 use super::super::report;
 use super::support::{Fixture, command};
-use crate::config::Config;
 
 const OPENAI_KEY: &str = "openai-readiness-canary";
 const PRIVATE_BODY: &str = "readiness-private-body-canary";
 const REDIRECT_SECRET: &str = "redirect-secret-canary";
-const PROFILE: &str = include_str!("../../config/testdata/stack-worker-profile.json");
+const PROFILE: &str =
+    include_str!("../../../../chatbot-provider/src/config/testdata/stack-worker-profile.json");
 const DRAW_ENABLED: &str = "\"draw\": {\n      \"executor\": {\"enabled\": true";
 const DRAW_DISABLED: &str = "\"draw\": {\n      \"executor\": {\"enabled\": false";
 

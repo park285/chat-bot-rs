@@ -1,6 +1,9 @@
 use std::io::Write;
 use std::path::PathBuf;
 
+use chatbot_platform::errorchain::Chain;
+use chatbot_provider::config::Config;
+use chatbot_state::storage::statedb::{self, StateDb};
 use tokio_util::sync::CancellationToken;
 
 use super::assembly::Assembly;
@@ -9,9 +12,6 @@ use super::flags::{FlagSet, Kind, Parsed, Rejection, Spec};
 use super::providers::{self, Endpoints};
 use super::serve::{self, Failure, Logging};
 use super::{backup, clients, emoticon_sync, probe, report, resolve};
-use crate::config::Config;
-use crate::platform::errorchain::Chain;
-use crate::storage::statedb::StateDb;
 
 const DEFAULT_PROGRAM: &str = "chat-bot";
 const CHECK_WORKER_PROFILE: &str = "check-worker-profile";
@@ -246,15 +246,14 @@ pub(super) async fn check(
 }
 
 async fn fresh_install(config: &Config, invocation: &mut Invocation<'_>) -> u8 {
-    let db = match StateDb::open(config.state_db_path.clone()).await {
+    let db = match statedb::open(config.state_db_path.clone()).await {
         Ok(db) => db,
         Err(error) => {
             report::stage(invocation.stderr, "open state database", &error);
             return 1;
         }
     };
-    let recorded = db
-        .record_fresh_origin()
+    let recorded = statedb::record_fresh_origin(&db)
         .await
         .map_err(|error| Chain(&error).to_string());
     match finish_state(db, recorded).await {

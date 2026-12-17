@@ -17,6 +17,6 @@ fn missing_message_keys_are_named() {
     let Err(error) = Assets::load(&config.assets) else {
         panic!("incomplete catalog accepted");
     };
-    let rendered = crate::platform::errorchain::Chain(&error).to_string();
+    let rendered = chatbot_platform::errorchain::Chain(&error).to_string();
     assert!(rendered.contains("bot.status.dashboard"), "{rendered}");
 }

@@ -7,7 +7,7 @@
 **배포 전에 확인할 두 가지가 있습니다.**
 
 - [0009 이행](runbooks/webhook-inbox.md)은 실행 여부를 증명할 수 없는 과거 시도 일부를 `manual_review`로 옮기며 본문을 `{}`로 바꿉니다. 0007 DB 사본에서 먼저 대상 수를 확인하고 기존 처리와 재시도를 마친 뒤 복구 가능한 백업을 검증하십시오. 실제 운영 DB 이행, 운영 데이터 변경, 배포는 이번 로컬 검증에 포함되지 않습니다.
-- [AI 호출 설정](../../chatbot/src/config/ai.rs)의 `AI_HEDGE_AFTER` 기본값을 20초에서 0으로 바꿨습니다. 0이면 병렬 보조 요청을 보내지 않습니다. 양수를 명시한 환경은 헤더 이전에만 한 번 더 요청할 수 있습니다. 기존 환경에서 양수를 명시했는지 확인하고 지연과 추가 호출을 함께 관찰하십시오.
+- [AI 호출 설정](../../chatbot-provider/src/config/ai.rs)의 `AI_HEDGE_AFTER` 기본값을 20초에서 0으로 바꿨습니다. 0이면 병렬 보조 요청을 보내지 않습니다. 양수를 명시한 환경은 헤더 이전에만 한 번 더 요청할 수 있습니다. 기존 환경에서 양수를 명시했는지 확인하고 지연과 추가 호출을 함께 관찰하십시오.
 
 최초 감사 뒤에 반영한 네 가지 개선과 추가 경합 시험은 [r1.0.50 추가 감사](#r1050-추가-감사와-반영-결과)에 정리했습니다.
 
@@ -26,25 +26,25 @@
 
 **기준 동작** 20개 대화에 기록을 넣고 새 스레드의 이미지 다운로드를 실패시키면 과거 대화 19개와 빈 대화 1개가 남았습니다. 세션을 알아보는 단계가 순번 할당, 다른 대화 삭제, 활성화까지 수행했습니다.
 
-**변경** [질문·그림 선택](../../chatbot/src/bot/sessioncmd/planning.rs)은 사용할 ID와 필요한 자리를 결정합니다. 같은 소유자의 같은 새 스레드는 질문과 그림이 ID 하나를 공유합니다. [실제 세션 공개](../../chatbot/src/bot/sessioncmd/publication.rs)는 질문의 경우 답변·사용량을 저장하는 트랜잭션에서, 그림의 경우 Iris 인계 확인 후 턴을 기록하는 트랜잭션에서 실행합니다. 이 단계에서 소유자, 기존 연결, 미완료 작업과 삭제 표식을 재확인합니다.
+**변경** [질문·그림 선택](../../chatbot-commands/src/sessioncmd/planning.rs)은 사용할 ID와 필요한 자리를 결정합니다. 같은 소유자의 같은 새 스레드는 질문과 그림이 ID 하나를 공유합니다. [실제 세션 공개](../../chatbot-commands/src/sessioncmd/publication.rs)는 질문의 경우 답변·사용량을 저장하는 트랜잭션에서, 그림의 경우 Iris 인계 확인 후 턴을 기록하는 트랜잭션에서 실행합니다. 이 단계에서 소유자, 기존 연결, 미완료 작업과 삭제 표식을 재확인합니다.
 
-**추가 경합** [세션 계획](../../chatbot/src/session/planning.rs)은 작업이 살아 있는 동안만 유지합니다. 같은 세션을 다시 선택해도 [16바이트 선택 식별자](../../chatbot/src/storage/statedb/migrations/0011_session_activation_revision.sql)가 달라집니다. 고정과 불러오기, 새 작업의 용량 검사가 같은 기준을 사용합니다. 목록만 만료된 세션도 다시 한 자리가 필요합니다. [미완료 답변이 쓰는 자리](../../chatbot/src/session/queries/count_owned_sessions.sql)는 복구 전에 이미 점유한 것으로 봅니다. [같은 대화](../../chatbot/src/session/queries/occupies_session_slot.sql)의 유효 목록·저장 답변·동시 작업이 겹쳐도 한 자리만 셉니다. 이미 끝난 그림의 자리는 뒤늦게 저장되는 답변을 막지 않습니다.
+**추가 경합** [세션 계획](../../chatbot-state/src/session/planning.rs)은 작업이 살아 있는 동안만 유지합니다. 같은 세션을 다시 선택해도 [16바이트 선택 식별자](../../chatbot-state/src/storage/statedb/migrations/0011_session_activation_revision.sql)가 달라집니다. 고정과 불러오기, 새 작업의 용량 검사가 같은 기준을 사용합니다. 목록만 만료된 세션도 다시 한 자리가 필요합니다. [미완료 답변이 쓰는 자리](../../chatbot-state/src/session/queries/count_owned_sessions.sql)는 복구 전에 이미 점유한 것으로 봅니다. [같은 대화](../../chatbot-state/src/session/queries/occupies_session_slot.sql)의 유효 목록·저장 답변·동시 작업이 겹쳐도 한 자리만 셉니다. 이미 끝난 그림의 자리는 뒤늦게 저장되는 답변을 막지 않습니다.
 
-**검증** [입력 실패·대기열 거절](../../chatbot/src/bot/service/tests/recovery/question.rs), [질문과 그림의 양쪽 저장 순서](../../chatbot/src/bot/service/tests/recovery/draw.rs), [저장 롤백과 정리](../../chatbot/src/bot/sessioncmd/tests/prune.rs)를 확인합니다. 세션 두 자리에서 유료 그림 시작 후 기존 세션을 재선택하는 경우, 그림 종료 후 다른 세션을 고정하는 경우, 한 자리에서 유효 목록만 만료시키는 경우는 각각 수정 전 실패를 재현했습니다.
+**검증** [입력 실패·대기열 거절](../../chatbot-service/src/tests/recovery/question.rs), [질문과 그림의 양쪽 저장 순서](../../chatbot-service/src/tests/recovery/draw.rs), [저장 롤백과 정리](../../chatbot-commands/src/sessioncmd/tests/prune.rs)를 확인합니다. 세션 두 자리에서 유료 그림 시작 후 기존 세션을 재선택하는 경우, 그림 종료 후 다른 세션을 고정하는 경우, 한 자리에서 유효 목록만 만료시키는 경우는 각각 수정 전 실패를 재현했습니다.
 
 ### R02 · P0 · 응답을 받기 시작한 모델 요청을 다시 보냈습니다
 
 **기준 동작** 루프백 서버가 HTTP 200과 첫 SSE 이벤트를 준 뒤 연결을 끊으면 요청을 다시 시작할 수 있었습니다. 순차 재시도와 병렬 보조 요청의 조건이 달랐고 스트림의 진행 정보가 재시도 판단에 충분히 반영되지 않았습니다.
 
-**변경** [시도 정책](../../chatbot/src/ai/attempt.rs)은 연결 수립 실패와 명시적인 재시도 가능 상태를 구분합니다. 응답 헤더 뒤에는 보조 요청을 시작하지 않습니다. 헤더 기한을 넘기거나 성공 스트림이 끊긴 경우 자동 재전송하지 않습니다. 보조 요청이 먼저 보낸 요청의 불확실성을 지울 수 없습니다. [생성 오류 판정](../../chatbot/src/ai/generator.rs)은 이전 검색과 교정 전 성공, 이미 관측한 사용량과 결과를 반영합니다. 공급자 HTTP 성공 안에 들어 있는 오류와 호출 자체가 거절된 경우를 구분합니다.
+**변경** [시도 정책](../../chatbot-provider/src/ai/attempt.rs)은 연결 수립 실패와 명시적인 재시도 가능 상태를 구분합니다. 응답 헤더 뒤에는 보조 요청을 시작하지 않습니다. 헤더 기한을 넘기거나 성공 스트림이 끊긴 경우 자동 재전송하지 않습니다. 보조 요청이 먼저 보낸 요청의 불확실성을 지울 수 없습니다. [생성 오류 판정](../../chatbot-provider/src/ai/generator.rs)은 이전 검색과 교정 전 성공, 이미 관측한 사용량과 결과를 반영합니다. 공급자 HTTP 성공 안에 들어 있는 오류와 호출 자체가 거절된 경우를 구분합니다.
 
-**검증** [시계 제어 시험](../../chatbot/src/ai/attempt/tests.rs)은 헤더 전·후, 두 시도의 다른 실패, 늦은 취소를 구별합니다. [검색 연결 시험](../../chatbot/src/websearch/anthropicmessages/tests/seam.rs)은 헤더가 오지 않을 때 실제 요청 두 건, 헤더 뒤 본문만 멈출 때 한 건을 확인합니다. [Claude 연속 생성 시험](../../chatbot/src/claude/tests/complete.rs)에서는 앞 단계의 대화를 포함한 별도 생성 요청을 구분합니다.
+**검증** [시계 제어 시험](../../chatbot-provider/src/ai/attempt/tests.rs)은 헤더 전·후, 두 시도의 다른 실패, 늦은 취소를 구별합니다. [검색 연결 시험](../../chatbot-provider/src/websearch/anthropicmessages/tests/seam.rs)은 헤더가 오지 않을 때 실제 요청 두 건, 헤더 뒤 본문만 멈출 때 한 건을 확인합니다. [Claude 연속 생성 시험](../../chatbot-provider/src/claude/tests/complete.rs)에서는 앞 단계의 대화를 포함한 별도 생성 요청을 구분합니다.
 
 ### R03 · P0 · 발송 실패의 의미가 정산 전에 사라졌습니다
 
 **기준 동작** Iris가 인계 전 거절, 영구 실패, 결과 불명을 구별해도 여러 계층을 거치며 일반 실패로 바뀌었습니다. 이미 전송했을 수 있는 응답을 다시 보내거나 안내 성공으로 원래 실패를 덮을 수 있었습니다.
 
-**변경** [Iris 발송](../../chatbot/src/bot/irisreply/sender.rs), [저장 답변](../../chatbot/src/bot/question/replies.rs), [외부 작업 증거](../../chatbot/src/storage/webhook_inbox/effect.rs), [수신함 정산](../../chatbot/src/storage/webhook_inbox/settle.rs)이 결과에 따라 다음 행동을 결정합니다. 시도 중인 호출과 영구 거절을 구분하고 만료된 처리권으로 새 상태를 확정하지 않습니다. 전송 확인 후 로컬 영수증을 쓰지 못한 경우도 결과가 불명확하므로 같은 이미지를 자동 재전송하지 않습니다.
+**변경** [Iris 발송](../../chatbot-features/src/irisreply/sender.rs), [저장 답변](../../chatbot-commands/src/question/replies.rs), [외부 작업 증거](../../chatbot-state/src/storage/webhook_inbox/effect.rs), [수신함 정산](../../chatbot-state/src/storage/webhook_inbox/settle.rs)이 결과에 따라 다음 행동을 결정합니다. 시도 중인 호출과 영구 거절을 구분하고 만료된 처리권으로 새 상태를 확정하지 않습니다. 전송 확인 후 로컬 영수증을 쓰지 못한 경우도 결과가 불명확하므로 같은 이미지를 자동 재전송하지 않습니다.
 
 | 확인 가능한 근거 | 처리 원칙 |
 |---|---|
@@ -54,29 +54,29 @@
 | 확정 영구 실패 | 영구 실패 사유를 남깁니다. 횟수 소진과 별도로 집계합니다. |
 | 유료 호출 또는 발송 여부가 불명확함 | 임의로 성공이나 미전송을 가정하지 않습니다. 복구 근거가 부족하면 수동 검토로 보냅니다. |
 
-[발송 회귀 시험](../../chatbot/src/bot/service/tests/recovery/delivery.rs)은 일반 텍스트, 파일 전 멘션, 프로필 이미지, 안내 실패와 영수증 저장 실패를 구분합니다. [복구 시험](../../chatbot/src/storage/webhook_inbox/tests/recovery.rs)은 같은 증거를 정기 회수와 단일 항목 회수에 적용합니다. 프로필·주식 카드가 SQLite 쓰기 권한을 기다리다 중단되면 아직 전송 결과가 불명확한 상태로 보지 않습니다. [공통 이미지 전송](../../chatbot/src/bot/service/reply.rs)은 시작 기록을 저장한 뒤 실제 발송에 들어갈 때부터 취소를 추적합니다. 전송 전 취소는 재시도 대상으로 돌아가고 시작 후 중단은 결과 불명으로 남는지 검사했습니다. 외부 서비스와 SQLite가 단일 트랜잭션을 공유하지 않으므로 마지막 확인 직후의 중단까지 중복 없는 전송을 보장하지는 못합니다.
+[발송 회귀 시험](../../chatbot-service/src/tests/recovery/delivery.rs)은 일반 텍스트, 파일 전 멘션, 프로필 이미지, 안내 실패와 영수증 저장 실패를 구분합니다. [복구 시험](../../chatbot-state/src/storage/webhook_inbox/tests/recovery.rs)은 같은 증거를 정기 회수와 단일 항목 회수에 적용합니다. 프로필·주식 카드가 SQLite 쓰기 권한을 기다리다 중단되면 아직 전송 결과가 불명확한 상태로 보지 않습니다. [공통 이미지 전송](../../chatbot-service/src/reply.rs)은 시작 기록을 저장한 뒤 실제 발송에 들어갈 때부터 취소를 추적합니다. 전송 전 취소는 재시도 대상으로 돌아가고 시작 후 중단은 결과 불명으로 남는지 검사했습니다. 외부 서비스와 SQLite가 단일 트랜잭션을 공유하지 않으므로 마지막 확인 직후의 중단까지 중복 없는 전송을 보장하지는 못합니다.
 
 ## 복구와 실행 수명
 
 ### R04 · P1 · 경합 안내가 미완료 답변을 대신했습니다
 
-저장 답변이 있어도 신규 질문과 같은 경로로 잠금을 다시 얻었습니다. 이때 바쁘다는 별도 안내가 성공하면 원래 답변을 끝냈다고 판정할 수 있었습니다. [복구 진입점](../../chatbot/src/bot/service/pipeline.rs)과 [질문 재개 시험](../../chatbot/src/bot/service/tests/recovery/question.rs)에서는 루트와 스레드의 `staged`·`delivered`를 각각 확인합니다. 목록만 만료된 고정 대화에 전달 완료한 답변이 남아 있을 때 새 스레드의 유료 그림을 허용하는 경로도 재현했습니다. 마지막 자리라면 새 그림을 시작하기 전에 중단합니다. 자리가 두 개인 경우 같은 세션의 저장 답변 두 건이 새 그림을 막지 않는지 확인했습니다. 경합 중인 원래 작업은 보존하고, 이미 인계된 답변은 남은 로컬 반영만 처리합니다. 초기화와 삭제도 미완료 답변의 소유권을 확인합니다.
+저장 답변이 있어도 신규 질문과 같은 경로로 잠금을 다시 얻었습니다. 이때 바쁘다는 별도 안내가 성공하면 원래 답변을 끝냈다고 판정할 수 있었습니다. [복구 진입점](../../chatbot-service/src/pipeline.rs)과 [질문 재개 시험](../../chatbot-service/src/tests/recovery/question.rs)에서는 루트와 스레드의 `staged`·`delivered`를 각각 확인합니다. 목록만 만료된 고정 대화에 전달 완료한 답변이 남아 있을 때 새 스레드의 유료 그림을 허용하는 경로도 재현했습니다. 마지막 자리라면 새 그림을 시작하기 전에 중단합니다. 자리가 두 개인 경우 같은 세션의 저장 답변 두 건이 새 그림을 막지 않는지 확인했습니다. 경합 중인 원래 작업은 보존하고, 이미 인계된 답변은 남은 로컬 반영만 처리합니다. 초기화와 삭제도 미완료 답변의 소유권을 확인합니다.
 
 ### R05 · P1 · 처리 임대 만료와 대기 만료가 겹쳤습니다
 
 기준 프로필의 대기 한도는 600초, 임대는 1,920초였습니다. 임대가 끝난 행을 무조건 대기열로 돌려도 접수 시각 기준의 대기 기한이 이미 지났을 수 있습니다. 반대로 접수 시각을 새로 쓰면 오래된 외부 작업을 다시 실행할 수 있습니다.
 
-[복구 분류](../../chatbot/src/storage/webhook_inbox/queries/classify_inbox.sql)는 대기 나이, 실제 시도, 현재 임대, 전달 영수증과 로컬 정산 단계에 따라 처리합니다. 오래된 미실행 명령의 기존 만료 규칙은 유지합니다. 시도한 응답에 미완료 증거가 남은 경우 단순 만료 성공으로 덮지 않습니다. [페이지 순회](../../chatbot/src/storage/webhook_inbox/recovery.rs)는 진행 중인 그림이 앞 페이지를 채워도 뒤의 만료 건을 찾고, 앞서 건너뛴 행도 다시 방문합니다. [쓰기 직전](../../chatbot/src/storage/webhook_inbox/settle.rs)에 토큰과 기한이 유효해야 합니다.
+[복구 분류](../../chatbot-state/src/storage/webhook_inbox/queries/classify_inbox.sql)는 대기 나이, 실제 시도, 현재 임대, 전달 영수증과 로컬 정산 단계에 따라 처리합니다. 오래된 미실행 명령의 기존 만료 규칙은 유지합니다. 시도한 응답에 미완료 증거가 남은 경우 단순 만료 성공으로 덮지 않습니다. [페이지 순회](../../chatbot-state/src/storage/webhook_inbox/recovery.rs)는 진행 중인 그림이 앞 페이지를 채워도 뒤의 만료 건을 찾고, 앞서 건너뛴 행도 다시 방문합니다. [쓰기 직전](../../chatbot-state/src/storage/webhook_inbox/settle.rs)에 토큰과 기한이 유효해야 합니다.
 
 ### R06 · P1 · 호출자가 결과를 받은 뒤에도 정산 작업이 남았습니다
 
-[명령 실행기](../../chatbot/src/bot/service/lane.rs)는 정산 허가 대기부터 전체 예산을 계산합니다. 실행 본체를 중단했으면 작업 종료를 확인하고, 정산 작업과 유료 실행권을 정리한 뒤 결과를 알립니다. [정산 범위](../../chatbot/src/bot/types/job.rs)는 기한이 끝난 뒤 아직 실행 중인 필수 DB 반영과 추가 안내를 구분합니다. 대기열 거절·호출자 취소·패닉도 추적합니다.
+[명령 실행기](../../chatbot-service/src/lane.rs)는 정산 허가 대기부터 전체 예산을 계산합니다. 실행 본체를 중단했으면 작업 종료를 확인하고, 정산 작업과 유료 실행권을 정리한 뒤 결과를 알립니다. [정산 범위](../../chatbot-features/src/types/job.rs)는 기한이 끝난 뒤 아직 실행 중인 필수 DB 반영과 추가 안내를 구분합니다. 대기열 거절·호출자 취소·패닉도 추적합니다.
 
-**한계** 정산 허가를 기다리다 기한이 지나면 경고를 남기고 이미 인수한 정산은 추적합니다. 시작한 쓰기의 결과를 기다리느라 실제 반환 시각은 기한을 넘길 수 있습니다. 호출자에게 일찍 완료를 알려 잠금을 중복 소유하는 일을 막기 위한 선택입니다. [작업 시험](../../chatbot/src/bot/service/lane/tests.rs)에서 지연된 안내, 중단과 정산 허가 반환 순서를 검사합니다.
+**한계** 정산 허가를 기다리다 기한이 지나면 경고를 남기고 이미 인수한 정산은 추적합니다. 시작한 쓰기의 결과를 기다리느라 실제 반환 시각은 기한을 넘길 수 있습니다. 호출자에게 일찍 완료를 알려 잠금을 중복 소유하는 일을 막기 위한 선택입니다. [작업 시험](../../chatbot-service/src/lane/tests.rs)에서 지연된 안내, 중단과 정산 허가 반환 순서를 검사합니다.
 
 ### R07 · P1 · 종료 순서와 남은 시간의 주인이 달랐습니다
 
-기준 재현에서는 400ms 종료 기한을 줬지만 중단된 호출자의 DB 읽기 때문에 801ms 후에도 종료가 진행 중이었습니다. [종료 제어](../../chatbot/src/app/close.rs)는 진행 중인 종료 작업을 보존하고 늦게 도착한 오류를 재호출이 지우지 않게 합니다. 부모가 멈추기 전에 자식이 먼저 비었다면 나중에 등록된 작업이 있는지 다시 확인합니다. HTTP/3 요청의 유예 시간과 후속 자원의 남은 시간을 분리했습니다. [백그라운드 작업](../../chatbot/src/platform/background.rs)과 [DB 읽기](../../chatbot/src/platform/sqlite.rs)도 대기하던 호출자의 취소와 실제 작업 종료를 구별합니다.
+기준 재현에서는 400ms 종료 기한을 줬지만 중단된 호출자의 DB 읽기 때문에 801ms 후에도 종료가 진행 중이었습니다. [종료 제어](../../chatbot/src/app/close.rs)는 진행 중인 종료 작업을 보존하고 늦게 도착한 오류를 재호출이 지우지 않게 합니다. 부모가 멈추기 전에 자식이 먼저 비었다면 나중에 등록된 작업이 있는지 다시 확인합니다. HTTP/3 요청의 유예 시간과 후속 자원의 남은 시간을 분리했습니다. [백그라운드 작업](../../chatbot-platform/src/background.rs)과 [DB 읽기](../../chatbot-platform/src/sqlite.rs)도 대기하던 호출자의 취소와 실제 작업 종료를 구별합니다.
 
 [종료 시험](../../chatbot/src/app/tests/close.rs)과 [서버 시험](../../chatbot/src/app/tests/server.rs)은 늦은 자식, 재호출, 중단과 패닉, 강제 종료를 다룹니다. 기한 안에 종료를 증명하지 못하면 실패가 남습니다. 이미 전송된 외부 요청을 되돌리는 보장은 없습니다.
 
@@ -84,27 +84,27 @@
 
 ### R08 · P1 · 사용량 일부가 없을 때 토큰과 비용이 뒤틀렸습니다
 
-[응답 데이터](../../chatbot/src/ai/response.rs)가 원래 입력 사용량과 합계의 출처를 함께 보관합니다. 누락된 부분만 추정하고 이미 보고한 입력과 중복해 더하지 않습니다. [Vertex 스트림](../../chatbot/src/vertexai/stream.rs)에서는 늦은 출력이 앞서 받은 합계를 넘으면 오래된 총계를 보정합니다. [Claude 연속 요청](../../chatbot/src/claude/tests/complete.rs)은 각 단계에 실제로 포함된 내용을 기준으로 누락된 입력을 셉니다. 실제 청구 정보가 없을 때는 비용 불확실성을 유지합니다. 원장 토큰은 공급자 청구서의 대체 자료가 아닙니다.
+[응답 데이터](../../chatbot-provider/src/ai/response.rs)가 원래 입력 사용량과 합계의 출처를 함께 보관합니다. 누락된 부분만 추정하고 이미 보고한 입력과 중복해 더하지 않습니다. [Vertex 스트림](../../chatbot-provider/src/vertexai/stream.rs)에서는 늦은 출력이 앞서 받은 합계를 넘으면 오래된 총계를 보정합니다. [Claude 연속 요청](../../chatbot-provider/src/claude/tests/complete.rs)은 각 단계에 실제로 포함된 내용을 기준으로 누락된 입력을 셉니다. 실제 청구 정보가 없을 때는 비용 불확실성을 유지합니다. 원장 토큰은 공급자 청구서의 대체 자료가 아닙니다.
 
 ### R09 · P1 · 압축 후 달라진 문맥에 이전 입력 길이를 적용했습니다
 
-[생성 전 압축](../../chatbot/src/session/store/pre_generation.rs)은 기다린 뒤 현재 메타데이터와 요약 버전을 다시 읽습니다. 사용한 버전과 다르면 입력을 다시 구성합니다. [압축 적용](../../chatbot/src/session/store/compact.rs) 역시 대상 버전을 대조합니다. [경합 시험](../../chatbot/src/session/tests/runtime.rs)에서는 먼저 끝난 압축이나 다른 턴이 입력을 바꾼 경우와 CPU 실행권을 기다리다 기한을 넘기는 경우를 검사합니다.
+[생성 전 압축](../../chatbot-state/src/session/store/pre_generation.rs)은 기다린 뒤 현재 메타데이터와 요약 버전을 다시 읽습니다. 사용한 버전과 다르면 입력을 다시 구성합니다. [압축 적용](../../chatbot-state/src/session/store/compact.rs) 역시 대상 버전을 대조합니다. [경합 시험](../../chatbot-state/src/session/tests/runtime.rs)에서는 먼저 끝난 압축이나 다른 턴이 입력을 바꾼 경우와 CPU 실행권을 기다리다 기한을 넘기는 경우를 검사합니다.
 
 ### R10 · P1 · 그림의 대화 반영과 할당량 정산이 흩어져 있었습니다
 
-그림도 [세션 저장 경계](../../chatbot/src/bot/sessioncmd/publication.rs)를 사용합니다. [예약·시작·소유 확인](../../chatbot/src/bot/quota/draws.rs), [발송](../../chatbot/src/bot/draw/controller/job.rs), [정산](../../chatbot/src/bot/draw/controller/settle.rs)의 기준을 맞췄습니다. 검색을 포함한 외부 작업 전에 소유권을 검사합니다. DB에서 시작을 확정하기 전에 취소됐을 때는 실제 호출 여부를 근거로 이미지 할당량을 처리합니다. 이미 완료한 턴은 다시 쓰지 않고, 근거가 있는 중복 방지 표식만 정리합니다.
+그림도 [세션 저장 경계](../../chatbot-commands/src/sessioncmd/publication.rs)를 사용합니다. [예약·시작·소유 확인](../../chatbot-features/src/quota/draws.rs), [발송](../../chatbot-features/src/draw/controller/job.rs), [정산](../../chatbot-features/src/draw/controller/settle.rs)의 기준을 맞췄습니다. 검색을 포함한 외부 작업 전에 소유권을 검사합니다. DB에서 시작을 확정하기 전에 취소됐을 때는 실제 호출 여부를 근거로 이미지 할당량을 처리합니다. 이미 완료한 턴은 다시 쓰지 않고, 근거가 있는 중복 방지 표식만 정리합니다.
 
-[그림 회귀 시험](../../chatbot/src/bot/service/tests/recovery/draw.rs)은 예약 재획득, 만료된 실행자, 고정 대화, 유료 검색 중단, 새 질문과의 순서 교차를 다룹니다. 이미지 자체의 인계와 후속 대화 기록 사이에 프로세스가 사라지면 인계된 이미지의 본문을 새로 생성해 복원하지 않습니다.
+[그림 회귀 시험](../../chatbot-service/src/tests/recovery/draw.rs)은 예약 재획득, 만료된 실행자, 고정 대화, 유료 검색 중단, 새 질문과의 순서 교차를 다룹니다. 이미지 자체의 인계와 후속 대화 기록 사이에 프로세스가 사라지면 인계된 이미지의 본문을 새로 생성해 복원하지 않습니다.
 
 ### R11 · P1 · 발송한 요약을 다시 생성할 수 있었습니다
 
-[요약 영수증](../../chatbot/src/storage/statedb/migrations/0008_summary_deliveries.sql)은 사용자·방·스레드, 기대한 커서 버전과 목표 커서를 구분합니다. [요약 전송](../../chatbot/src/bot/chatstats/cursor/delivery.rs)에서는 확인된 결과를 기준으로 단계를 바꿉니다. `sending`에서 결과를 확인하지 못하면 같은 범위를 새로 보내지 않습니다. `confirmed`이면 커서만 마저 적용하고 `applied`가 됩니다. 확실하게 거절되면 `rejected`로 기록합니다. 오래된 확인이 새 커서를 덮지 않습니다. [요약 시험](../../chatbot/src/bot/chatstats/tests/summary_job.rs)과 [수신함과의 결합 시험](../../chatbot/src/bot/service/tests/recovery/receipts.rs)에서 발송 성공 후 커서 쓰기 실패, 영수증 쓰기 실패, 범위 재지정, 재시작을 구별합니다.
+[요약 영수증](../../chatbot-state/src/storage/statedb/migrations/0008_summary_deliveries.sql)은 사용자·방·스레드, 기대한 커서 버전과 목표 커서를 구분합니다. [요약 전송](../../chatbot-commands/src/chatstats/cursor/delivery.rs)에서는 확인된 결과를 기준으로 단계를 바꿉니다. `sending`에서 결과를 확인하지 못하면 같은 범위를 새로 보내지 않습니다. `confirmed`이면 커서만 마저 적용하고 `applied`가 됩니다. 확실하게 거절되면 `rejected`로 기록합니다. 오래된 확인이 새 커서를 덮지 않습니다. [요약 시험](../../chatbot-commands/src/chatstats/tests/summary_job.rs)과 [수신함과의 결합 시험](../../chatbot-service/src/tests/recovery/receipts.rs)에서 발송 성공 후 커서 쓰기 실패, 영수증 쓰기 실패, 범위 재지정, 재시작을 구별합니다.
 
-**안내가 다음 요약을 촉발하는 문제** 전송 확인을 저장할 때 오류를 일으킨 뒤 진행 안내, 이전 결과, 다음 요청의 오류 안내를 최근 채팅으로 돌려주자 실제 대화가 추가되지 않았는데도 같은 내용을 요약했습니다. [확인 대기 문구](../../configs/messages.ko.yml)와 빈 결과 안내도 요약 대상에서 제외합니다. 구형 설정은 [기존 오류 문구를 사용](../../chatbot/src/bot/chatstats/failure.rs)합니다. 안내와 완전히 같은 문장을 사용자가 직접 입력하면 이 문장도 제외됩니다. 보낸 안내만 다시 넣은 경우 생성 횟수가 한 번으로 유지됐고, 새 대화가 들어왔을 때 두 번째 생성을 확인했습니다.
+**안내가 다음 요약을 촉발하는 문제** 전송 확인을 저장할 때 오류를 일으킨 뒤 진행 안내, 이전 결과, 다음 요청의 오류 안내를 최근 채팅으로 돌려주자 실제 대화가 추가되지 않았는데도 같은 내용을 요약했습니다. [확인 대기 문구](../../configs/messages.ko.yml)와 빈 결과 안내도 요약 대상에서 제외합니다. 구형 설정은 [기존 오류 문구를 사용](../../chatbot-commands/src/chatstats/failure.rs)합니다. 안내와 완전히 같은 문장을 사용자가 직접 입력하면 이 문장도 제외됩니다. 보낸 안내만 다시 넣은 경우 생성 횟수가 한 번으로 유지됐고, 새 대화가 들어왔을 때 두 번째 생성을 확인했습니다.
 
 ### R12 · P2 · 만료된 멘션 묶음이 다음 복귀를 막았습니다
 
-[복귀 처리](../../chatbot/src/bot/mentioninbox/admission/window.rs)가 이미 만료된 이전 전송과 살아 있는 전송을 구별합니다. [만료 전이](../../chatbot/src/bot/mentioninbox/repository/transition.rs)를 정기 정리와 공유하고, 처음 시도한 시각을 기준으로 재전송 가능 시간을 판단합니다. [동시 복귀 시험](../../chatbot/src/bot/mentioninbox/delivery/tests/flow.rs)은 만료 뒤 첫 복귀에서 새 멘션을 처리하며 다른 컨트롤러가 보내는 중인 건은 건드리지 않는지 확인합니다.
+[복귀 처리](../../chatbot-features/src/mentioninbox/admission/window.rs)가 이미 만료된 이전 전송과 살아 있는 전송을 구별합니다. [만료 전이](../../chatbot-features/src/mentioninbox/repository/transition.rs)를 정기 정리와 공유하고, 처음 시도한 시각을 기준으로 재전송 가능 시간을 판단합니다. [동시 복귀 시험](../../chatbot-features/src/mentioninbox/delivery/tests/flow.rs)은 만료 뒤 첫 복귀에서 새 멘션을 처리하며 다른 컨트롤러가 보내는 중인 건은 건드리지 않는지 확인합니다.
 
 ## 쓰기 경합과 반복 비용
 
@@ -112,44 +112,44 @@
 
 [정기 정리](../../chatbot/src/app/loops.rs)는 1분 간격으로 돌고 한 영역에 3초를 허용합니다. 기존에는 같은 SQLite 쓰기 권한으로 정리 대상을 찾고 한꺼번에 삭제했습니다. 이 동안 200ms 기한을 둔 웹훅 중복 확인이 만료될 수 있었습니다.
 
-1. [읽기 단계](../../chatbot/src/bot/sessioncmd/transaction.rs)에서 최대 512건을 제안합니다. 한도 초과를 먼저, 남은 자리에 만료된 목록 밖 세션을 담습니다. 제안이 비어 있으면 이 영역은 쓰기 권한을 요청하지 않습니다.
-2. [한도 초과 판정](../../chatbot/src/session/queries/list_overflow_sessions.sql)은 유효 목록이 상한을 넘은 소유자만 정렬합니다. 고정·활성, 삭제 표식, 저장 또는 전달된 미완료 답변, 진행 중인 그림, 비정상 식별자를 보호합니다. 그다음 살아 있는 문맥, 점수, 갱신 시각, 순번, ID 순으로 남깁니다. [목록 밖 판정](../../chatbot/src/session/queries/list_stale_unindexed_sessions.sql)은 갱신 시각을 이용합니다.
-3. [후보 조회](../../chatbot/src/session/catalog.rs)는 남은 자리보다 128건 더 가져옵니다. 잠긴 소유자 등으로 앞 페이지가 찼는데 자리가 남으면 제한을 풀고 다시 검사합니다. 이 경로에는 큰 정렬 비용이 남습니다.
+1. [읽기 단계](../../chatbot-commands/src/sessioncmd/transaction.rs)에서 최대 512건을 제안합니다. 한도 초과를 먼저, 남은 자리에 만료된 목록 밖 세션을 담습니다. 제안이 비어 있으면 이 영역은 쓰기 권한을 요청하지 않습니다.
+2. [한도 초과 판정](../../chatbot-state/src/session/queries/list_overflow_sessions.sql)은 유효 목록이 상한을 넘은 소유자만 정렬합니다. 고정·활성, 삭제 표식, 저장 또는 전달된 미완료 답변, 진행 중인 그림, 비정상 식별자를 보호합니다. 그다음 살아 있는 문맥, 점수, 갱신 시각, 순번, ID 순으로 남깁니다. [목록 밖 판정](../../chatbot-state/src/session/queries/list_stale_unindexed_sessions.sql)은 갱신 시각을 이용합니다.
+3. [후보 조회](../../chatbot-state/src/session/catalog.rs)는 남은 자리보다 128건 더 가져옵니다. 잠긴 소유자 등으로 앞 페이지가 찼는데 자리가 남으면 제한을 풀고 다시 검사합니다. 이 경로에는 큰 정렬 비용이 남습니다.
 4. 쓰기 하나에서 최대 16건을 다룹니다. 방·사용자·세션이 모두 같은 제안만 허용합니다. 초과 판정은 더 우선하는 세션이 상한만큼 있는지 확인합니다. 읽은 뒤 고정·복귀·사용 중으로 바뀐 세션은 건너뛰고, 다른 세션을 대신 지우지 않습니다. 삭제 직전에도 소유자 잠금을 살핍니다. 한 묶음의 삭제와 표식은 함께 반영됩니다. 전체 시간은 모든 묶음이 공유하며 뒤쪽이 실패해도 이미 커밋한 앞쪽은 유지됩니다.
 
-[회귀 시험](../../chatbot/src/bot/sessioncmd/tests/prune.rs)에는 잠긴 소유자로 가득 찬 페이지, 후보 변경, 16번째와 17번째 삭제 사이의 고정, 사용량 반영 실패 시 전체 트랜잭션 롤백을 포함합니다. [0012](../../chatbot/src/storage/statedb/migrations/0012_session_pruning.sql)의 세 인덱스는 갱신 시각, 진행 중인 그림의 세션 ID, 미완료 답변의 방·사용자·세션을 지원합니다. 쓰기와 디스크 비용은 아래에 따로 기재했습니다.
+[회귀 시험](../../chatbot-commands/src/sessioncmd/tests/prune.rs)에는 잠긴 소유자로 가득 찬 페이지, 후보 변경, 16번째와 17번째 삭제 사이의 고정, 사용량 반영 실패 시 전체 트랜잭션 롤백을 포함합니다. [0012](../../chatbot-state/src/storage/statedb/migrations/0012_session_pruning.sql)의 세 인덱스는 갱신 시각, 진행 중인 그림의 세션 ID, 미완료 답변의 방·사용자·세션을 지원합니다. 쓰기와 디스크 비용은 아래에 따로 기재했습니다.
 
 ### R14 · P1 · 새 메시지가 없으면 다음 작업이 폴링 주기마다 한 묶음씩 밀렸습니다
 
-기준 커밋에서 폴링을 500ms로 두고 아무 유입 없이 즉시 끝나는 작업을 실행했습니다. 같은 키 6건의 마지막 시작까지 약 2.51초, 서로 다른 키 48건도 약 1.01~1.11초가 걸렸습니다. [처리 완료](../../chatbot/src/inbox/item.rs)와 [정산](../../chatbot/src/inbox/settle.rs)에서 다음 작업을 깨웁니다. 묶음이 꽉 차 있고 여유가 있으면 다시 조회합니다. [실행 시험](../../chatbot/src/inbox/tests/runtime.rs)은 다음 폴링 전에 연속 작업, 선행 건, 지연 재시도와 재시작 후 예약이 동작하는지 확인합니다.
+기준 커밋에서 폴링을 500ms로 두고 아무 유입 없이 즉시 끝나는 작업을 실행했습니다. 같은 키 6건의 마지막 시작까지 약 2.51초, 서로 다른 키 48건도 약 1.01~1.11초가 걸렸습니다. [처리 완료](../../chatbot-state/src/inbox/item.rs)와 [정산](../../chatbot-state/src/inbox/settle.rs)에서 다음 작업을 깨웁니다. 묶음이 꽉 차 있고 여유가 있으면 다시 조회합니다. [실행 시험](../../chatbot-state/src/inbox/tests/runtime.rs)은 다음 폴링 전에 연속 작업, 선행 건, 지연 재시도와 재시작 후 예약이 동작하는지 확인합니다.
 
-[선점 SQL](../../chatbot/src/storage/webhook_inbox/queries/claim_candidates.sql)은 요청한 개수만큼 먼저 조회합니다. 앞쪽이 가득 차고 같은 순서 키의 선행 작업에 막힌 후보가 있을 때는 키마다 가장 오래된 미완료 작업을 찾습니다. 앞 작업이 지연 중이거나 처리 중이면 그 뒤를 추월하지 않습니다. 최종 순서는 `available_at`, `created_at`, `id`입니다. [소비자](../../chatbot/src/inbox/consume.rs)는 [다음 예약 시각](../../chatbot/src/storage/webhook_inbox/queries/next_available.sql), 입구·완료 신호와 주기적 확인을 함께 사용합니다. 유휴 상태에서도 주기적 선점은 쓰기 경로를 통과합니다.
+[선점 SQL](../../chatbot-state/src/storage/webhook_inbox/queries/claim_candidates.sql)은 요청한 개수만큼 먼저 조회합니다. 앞쪽이 가득 차고 같은 순서 키의 선행 작업에 막힌 후보가 있을 때는 키마다 가장 오래된 미완료 작업을 찾습니다. 앞 작업이 지연 중이거나 처리 중이면 그 뒤를 추월하지 않습니다. 최종 순서는 `available_at`, `created_at`, `id`입니다. [소비자](../../chatbot-state/src/inbox/consume.rs)는 [다음 예약 시각](../../chatbot-state/src/storage/webhook_inbox/queries/next_available.sql), 입구·완료 신호와 주기적 확인을 함께 사용합니다. 유휴 상태에서도 주기적 선점은 쓰기 경로를 통과합니다.
 
 ### R15 · P2 · 복구할 행마다 그림 상태 목록을 다시 순회했습니다
 
-[복구 SQL](../../chatbot/src/storage/webhook_inbox/queries/classify_inbox.sql)은 그림 상태를 한 번 펼쳐 결합합니다. 아직 다른 실행자가 소유한 작업은 제외합니다. [0009의 판정 뷰](../../chatbot/src/storage/statedb/migrations/0009_inbox_command_effect.sql)로 답변·사용량·요약 영수증의 근거를 더 검사하므로 그림이 전혀 없는 경우에는 비용이 증가합니다. 복구를 빠르게 하려고 이 검사를 생략하면 같은 발송을 두 번 실행할 수 있습니다.
+[복구 SQL](../../chatbot-state/src/storage/webhook_inbox/queries/classify_inbox.sql)은 그림 상태를 한 번 펼쳐 결합합니다. 아직 다른 실행자가 소유한 작업은 제외합니다. [0009의 판정 뷰](../../chatbot-state/src/storage/statedb/migrations/0009_inbox_command_effect.sql)로 답변·사용량·요약 영수증의 근거를 더 검사하므로 그림이 전혀 없는 경우에는 비용이 증가합니다. 복구를 빠르게 하려고 이 검사를 생략하면 같은 발송을 두 번 실행할 수 있습니다.
 
 ### R16 · P2 · 종료한 멘션까지 만료 판정 비용에 영향을 줬습니다
 
-[0010](../../chatbot/src/storage/statedb/migrations/0010_mention_active_expiration.sql)은 `preparing`과 `ready`만 [만료 기준 순서](../../chatbot/src/bot/mentioninbox/queries/expired_claims.sql)로 색인합니다. R12의 복귀 처리와 정기 정리가 같은 만료 기준을 씁니다.
+[0010](../../chatbot-state/src/storage/statedb/migrations/0010_mention_active_expiration.sql)은 `preparing`과 `ready`만 [만료 기준 순서](../../chatbot-features/src/mentioninbox/queries/expired_claims.sql)로 색인합니다. R12의 복귀 처리와 정기 정리가 같은 만료 기준을 씁니다.
 
 수신 항목 전체의 대기 행에도 추가 색인을 두는 안은 보류했습니다. 별도 실험에서 5만 행을 넣은 파일 DB 4쌍을 다시 열고 순서를 바꿔 가며 총 1,800건을 커밋했습니다. 500건 만료 시 중앙값은 41.37에서 32.53ms로 낮아졌으나 p95는 104.25에서 118.63ms로 늘었습니다. 다음 1,800건에서는 p95도 12.97에서 10.37ms로 낮아졌습니다. 만료 빈도와 평상시 기록 비용을 함께 볼 자료가 더 필요합니다.
 
 ### R17 · P2 · 요청 본문, 그림 후보와 요약 검사를 반복 처리했습니다
 
-- [OpenAI 호환 요청](../../chatbot/src/openaicompat.rs)은 완성한 본문을 불변 `Bytes`로 넘깁니다. [전송 시도](../../chatbot/src/openaicompat/calls.rs)마다 큰 바이트 배열 전체를 복제하던 비용을 줄였습니다. JSON 작성과 최초 인코딩 비용은 남습니다.
-- [그림 상태](../../chatbot/src/bot/draw/state/store.rs)는 한 읽기 트랜잭션에서 후보의 메타데이터와 본문 길이를 확인하고 선택한 본문만 읽습니다. 같은 그림을 가리키는 여러 키는 계속 검증합니다. [저장 형식](../../chatbot/src/storage/draw_context/record.rs)과 [구형 데이터 검증](../../chatbot/src/storage/statedb/draw_migration/legacy.rs)은 복구가 필요한 과거 그림의 동일성도 검사합니다. 잘못된 데이터는 부분 반영을 허용하지 않습니다.
-- [요약 준비](../../chatbot/src/bot/chatstats/summary/generate.rs)는 메시지를 32개씩 나눠 [검사 실행기](../../chatbot/src/platform/promptguard/blocking.rs)에 보냅니다. 발화와 필드별 판정, 순서 및 기한을 유지합니다. [저장 답변 복구](../../chatbot/src/bot/service/pipeline.rs)는 유무를 먼저 확인하고 잠금 안에서 본문을 읽습니다. 세션 선택이 달라지거나 동시 저장이 가능하면 최종 확인을 생략하지 않습니다.
+- [OpenAI 호환 요청](../../chatbot-provider/src/openaicompat.rs)은 완성한 본문을 불변 `Bytes`로 넘깁니다. [전송 시도](../../chatbot-provider/src/openaicompat/calls.rs)마다 큰 바이트 배열 전체를 복제하던 비용을 줄였습니다. JSON 작성과 최초 인코딩 비용은 남습니다.
+- [그림 상태](../../chatbot-features/src/draw/state/store.rs)는 한 읽기 트랜잭션에서 후보의 메타데이터와 본문 길이를 확인하고 선택한 본문만 읽습니다. 같은 그림을 가리키는 여러 키는 계속 검증합니다. [저장 형식](../../chatbot-state/src/storage/draw_context/record.rs)과 [구형 데이터 검증](../../chatbot-state/src/storage/statedb/draw_migration/legacy.rs)은 복구가 필요한 과거 그림의 동일성도 검사합니다. 잘못된 데이터는 부분 반영을 허용하지 않습니다.
+- [요약 준비](../../chatbot-commands/src/chatstats/summary/generate.rs)는 메시지를 32개씩 나눠 [검사 실행기](../../chatbot-platform/src/promptguard/blocking.rs)에 보냅니다. 발화와 필드별 판정, 순서 및 기한을 유지합니다. [저장 답변 복구](../../chatbot-service/src/pipeline.rs)는 유무를 먼저 확인하고 잠금 안에서 본문을 읽습니다. 세션 선택이 달라지거나 동시 저장이 가능하면 최종 확인을 생략하지 않습니다.
 
 ## 관측과 검증 도구
 
 ### R18 · P2 · 수동 검토 사유와 카운터가 달랐습니다
 
-팩콘 실패가 DB에는 `permanent`로 저장돼도 일괄 회수는 시도 소진, 단건 회수는 만료로 집계했습니다. [영속 정산](../../chatbot/src/storage/webhook_inbox/settle.rs)과 [일괄 복구](../../chatbot/src/storage/webhook_inbox/recovery.rs)가 영구 실패와 결과 불명을 각각 전달합니다. [진단](../../chatbot/src/inbox/diagnostics.rs)은 [공통 분류](../../chatbot/src/platform/inbox_status.rs)를 사용합니다. 영구 실패, 횟수 소진, 디코딩 실패, 결과 불명을 구별하고 단순 만료를 섞지 않습니다.
+팩콘 실패가 DB에는 `permanent`로 저장돼도 일괄 회수는 시도 소진, 단건 회수는 만료로 집계했습니다. [영속 정산](../../chatbot-state/src/storage/webhook_inbox/settle.rs)과 [일괄 복구](../../chatbot-state/src/storage/webhook_inbox/recovery.rs)가 영구 실패와 결과 불명을 각각 전달합니다. [진단](../../chatbot-state/src/inbox/diagnostics.rs)은 [공통 분류](../../chatbot-platform/src/inbox_status.rs)를 사용합니다. 영구 실패, 횟수 소진, 디코딩 실패, 결과 불명을 구별하고 단순 만료를 섞지 않습니다.
 
 ### R19 · P2 · 설정을 통과한 뒤 클라이언트 조립이 실패했습니다
 
-[그림 설정](../../chatbot/src/config/runtime.rs)의 `generation_thinking_level`을 검증과 조립 양쪽에서 사용합니다. OpenAI에는 비활성인 필드를 적용하지 않습니다. Gemini와 Vertex에는 해당 값의 유효성을 확인합니다. [AI 보조 요청 설정](../../chatbot/src/config/ai.rs)은 음수 대기 시간을 거부합니다. 기본값 변경과 비용상 의미는 문서 첫머리에 기재했습니다.
+[그림 설정](../../chatbot-provider/src/config/runtime.rs)의 `generation_thinking_level`을 검증과 조립 양쪽에서 사용합니다. OpenAI에는 비활성인 필드를 적용하지 않습니다. Gemini와 Vertex에는 해당 값의 유효성을 확인합니다. [AI 보조 요청 설정](../../chatbot-provider/src/config/ai.rs)은 음수 대기 시간을 거부합니다. 기본값 변경과 비용상 의미는 문서 첫머리에 기재했습니다.
 
 ### R20 · P2 · 페르소나 설정 변경을 실제 평가 문서로 검사하지 않았습니다
 
@@ -188,14 +188,14 @@
 
 | 이전 결합 | 현재 책임 | 지켜야 할 경계 |
 |---|---|---|
-| 관리 API가 앱 및 봇 구현을 가져왔습니다. | [상태 계약과 조사](../../chatbot/src/platform/health.rs), [식별자](../../chatbot/src/platform/identity.rs)를 관리와 실행 양쪽에서 사용합니다. | 읽기 전용 상태 조회가 앱 시작·종료를 소유하지 않습니다. |
-| DB 실행과 스키마, 그림 컨트롤러가 서로의 구현을 알았습니다. | [SQLite 실행과 읽기 추적](../../chatbot/src/platform/sqlite.rs), [파일·출처·이행](../../chatbot/src/storage/statedb.rs), [그림 레코드](../../chatbot/src/storage/draw_context.rs), [그림 선택](../../chatbot/src/bot/draw/state/store.rs)을 나눴습니다. | 실행 계층은 스키마를 결정하지 않습니다. 이행 실패와 닫기 실패는 함께 보존합니다. |
-| 계측이 AI·수신함·멘션 컨트롤러를 참조했습니다. | [호출 시도](../../chatbot/src/platform/analytics/attempt.rs), [토큰](../../chatbot/src/platform/analytics/tokens.rs), [수신함 상태](../../chatbot/src/platform/inbox_status.rs), [멘션 분류](../../chatbot/src/mention_digest.rs)를 생산자와 소비자가 공유합니다. | 영속 상태를 바꾼 쪽이 전이를 결정합니다. 지표가 원인을 추측하지 않습니다. |
-| 답변·이미지 처리가 서비스 조립을 참조했습니다. | [답변 실행 계약](../../chatbot/src/bot/answer.rs)을 [서비스](../../chatbot/src/bot/service/runtime/answer.rs)가 구현합니다. [작업 정산](../../chatbot/src/bot/types/job.rs), [CPU 작업 실행권](../../chatbot/src/platform/offload.rs), [키 인코딩](../../chatbot/src/platform/key.rs)을 쓰임에 맞게 나눴습니다. | 실행 수명과 발송 결과를 한 곳에서 끝내고, 매체별 구현이 서비스 구성을 알 필요가 없게 합니다. |
-| 종목 조회가 특정 공급자 자료형을 직접 사용했습니다. | [시세 계약](../../chatbot/src/market.rs)을 [런타임 변환](../../chatbot/src/runtime/stock.rs)과 [봇](../../chatbot/src/bot/stock.rs)에서 사용합니다. | 공급자 오류와 거래 시간의 변환은 공급자 연결부에서 끝냅니다. |
+| 관리 API가 앱 및 봇 구현을 가져왔습니다. | [상태 계약과 조사](../../chatbot-platform/src/health.rs), [식별자](../../chatbot-platform/src/identity.rs)를 관리와 실행 양쪽에서 사용합니다. | 읽기 전용 상태 조회가 앱 시작·종료를 소유하지 않습니다. |
+| DB 실행과 스키마, 그림 컨트롤러가 서로의 구현을 알았습니다. | [SQLite 실행과 읽기 추적](../../chatbot-platform/src/sqlite.rs), [파일·출처·이행](../../chatbot-state/src/storage/statedb.rs), [그림 레코드](../../chatbot-state/src/storage/draw_context.rs), [그림 선택](../../chatbot-features/src/draw/state/store.rs)을 나눴습니다. | 실행 계층은 스키마를 결정하지 않습니다. 이행 실패와 닫기 실패는 함께 보존합니다. |
+| 계측이 AI·수신함·멘션 컨트롤러를 참조했습니다. | [호출 시도](../../chatbot-platform/src/analytics/attempt.rs), [토큰](../../chatbot-platform/src/analytics/tokens.rs), [수신함 상태](../../chatbot-platform/src/inbox_status.rs), [멘션 분류](../../chatbot-platform/src/mention_digest.rs)를 생산자와 소비자가 공유합니다. | 영속 상태를 바꾼 쪽이 전이를 결정합니다. 지표가 원인을 추측하지 않습니다. |
+| 답변·이미지 처리가 서비스 조립을 참조했습니다. | [답변 실행 계약](../../chatbot-commands/src/answer.rs)을 [서비스](../../chatbot-service/src/runtime/answer.rs)가 구현합니다. [작업 정산](../../chatbot-features/src/types/job.rs), [CPU 작업 실행권](../../chatbot-platform/src/offload.rs), [키 인코딩](../../chatbot-platform/src/key.rs)을 쓰임에 맞게 나눴습니다. | 실행 수명과 발송 결과를 한 곳에서 끝내고, 매체별 구현이 서비스 구성을 알 필요가 없게 합니다. |
+| 종목 조회가 특정 공급자 자료형을 직접 사용했습니다. | [시세 계약](../../chatbot-market/src/market.rs)을 [런타임 변환](../../chatbot-market/src/adapter.rs)과 [봇](../../chatbot-market/src/stock.rs)에서 사용합니다. | 공급자 오류와 거래 시간의 변환은 공급자 연결부에서 끝냅니다. |
 | 명령행 하위 명령이 자원 정리와 오류 우선순위를 따로 결정했습니다. | [CLI](../../chatbot/src/runtime/cli.rs)가 하위 명령 진입과 상태 DB 종료 결과를 조합합니다. | 본 작업 오류와 닫기 오류가 동시에 발생해도 원인을 잃지 않습니다. |
 
-[의존성 검사 규칙](../../.ast-grep/rules/rust-dependencies.yml)을 기존 검사에 추가했습니다. 관리·공통·저장 모듈이 봇·앱·런타임 구현에 의존하는 경우와 공통 모듈이 AI·설정·관리·저장·세션·수신함을 직접 참조하는 경우를 검사합니다. 금지 예 8개와 정상 예 7개로 동작을 확인했습니다. 규칙이 다루는 구문보다 위 표의 분석 범위가 넓습니다.
+당시 의존성 검사 규칙(`rust-dependencies.yml`)을 기존 검사에 추가해, 관리·공통·저장 모듈이 봇·앱·런타임 구현에 의존하는 경우와 공통 모듈이 AI·설정·관리·저장·세션·수신함을 직접 참조하는 경우를 막았습니다. 이후 해당 모듈을 모두 별도 크레이트로 분리해 같은 제한을 크레이트 경계가 강제하므로 규칙은 지웠습니다.
 
 ### 늘어난 코드와 남은 결합
 
@@ -211,7 +211,7 @@
 
 - 일반 경로에서 집계한 함수는 5,808개에서 5,953개, 공개 함수는 1,896개에서 1,909개, 트레이트는 69개에서 72개가 됐습니다. `.clone()` 호출은 563개에서 588개, `.await`는 1,419개에서 1,516개, 작업 시작 호출은 양쪽 모두 45개입니다. 참조 카운트 증가와 대형 본문 복사를 같은 비용으로 해석하지 않았습니다.
 - `platform`은 148개 파일 26,504줄이고 참조해 오는 그룹은 36개에서 38개로 늘었습니다. `runtime`은 39개, `bot::service`는 32개 그룹을 참조합니다. 서비스는 여전히 7,639줄입니다. 새 기능을 이 세 곳에 계속 모으면 독립 검증이 다시 어려워집니다.
-- 새 참조 중 [세션 공개](../../chatbot/src/bot/sessioncmd/publication.rs)는 그림 턴과 사용량을 알고 [메시지 문맥](../../chatbot/src/bot/types/context.rs)은 수신함의 작업 소유권을 전달합니다. 같은 트랜잭션 안에서 소유권과 사용량을 확인하려고 유지한 결합입니다. 다음 변경에서는 실행권의 전달과 메뉴·렌더링에 필요한 값의 전달을 구분해야 합니다.
+- 새 참조 중 [세션 공개](../../chatbot-commands/src/sessioncmd/publication.rs)는 그림 턴과 사용량을 알고 [메시지 문맥](../../chatbot-features/src/types/context.rs)은 수신함의 작업 소유권을 전달합니다. 같은 트랜잭션 안에서 소유권과 사용량을 확인하려고 유지한 결합입니다. 다음 변경에서는 실행권의 전달과 메뉴·렌더링에 필요한 값의 전달을 구분해야 합니다.
 - 일반 경로 Rust와 SQL에서 연속 10개 유효 행과 120자 이상이 같은 구간을 찾았습니다. 파일 간 중복 후보는 32개에서 27개가 됐습니다. 공급자별 구현부 20행과 멘션 조회 열 19행이 남습니다. 오류 변환이 다른 공급자와 필터가 다른 SQL을 억지로 합치지 않았습니다. 같은 파일 내부, 이행, 시험 경로와 40회 넘게 일치하는 구간은 제외했습니다.
 
 ## 성능 실험과 채택 기준
@@ -258,7 +258,7 @@ SQLite 3.55.0에서 실제 이행 SQL로 임시 DB를 구성했습니다. 비교
 
 **실험 조건** 매번 임시 파일 DB를 열고 잠금과 트랜잭션을 포함한 `StateDb`를 사용했습니다. 1만·5만·10만 건의 목록에 한 사용자당 10건, 상한 20건을 적용해 지울 내용이 없게 했습니다. 기준 SQL은 한 쓰기 안에서 두 후보군을 모두 찾습니다. 변경본은 읽기 연결에서 조회하고 빈 계획이면 돌아옵니다. 같은 바이너리와 같은 스키마에서 실행 순서를 뒤집어 크기별로 9쌍씩 두 번 측정했습니다. 기준의 긴 작업을 측정하려고 그 작업의 바깥 시간 한도만 15초로 늘렸습니다. 실제 정리 한도는 3초입니다.
 
-각 탐색이 시작된 순간에 실제 [중복 확인](../../chatbot/src/storage/webhook_inbox/replay.rs)을 요청했습니다. 아래 시간은 대기·쓰기·커밋과 호출자 복귀를 포함한 중앙값입니다. 만료된 호출도 중앙값에 포함합니다. 이 실험에는 네트워크 왕복이 없습니다.
+각 탐색이 시작된 순간에 실제 [중복 확인](../../chatbot-state/src/storage/webhook_inbox/replay.rs)을 요청했습니다. 아래 시간은 대기·쓰기·커밋과 호출자 복귀를 포함한 중앙값입니다. 만료된 호출도 중앙값에 포함합니다. 이 실험에는 네트워크 왕복이 없습니다.
 
 | 빌드와 데이터 | 기준 만료 / 18 | 변경 만료 / 18 | 기준 시간 | 변경 시간 |
 |---|---:|---:|---:|---:|
@@ -307,7 +307,7 @@ SQLite 3.55.0에서 실제 이행 SQL로 임시 DB를 구성했습니다. 비교
 | 변경 디버그, 폴링 30초 | 3 | 104.83ms | 165.40ms | 434.98ms |
 | 변경 릴리스, 폴링 30초 | 3 | 87.81ms | 269.00ms | 392.94ms |
 
-기준 두 차례는 관측 범위, 변경본은 각 조건별 중앙값입니다. 변경본의 독립 실행 48회에서 1,296건이 한 번씩 완료됐습니다. 30초를 설정한 경우에도 가장 늦은 종결 확인은 476.06ms였습니다. 기준과 변경본은 다른 시각에 측정했고, 기준의 시험용 처리기와 변경본의 공개 API를 쓰는 시험 도구는 조립 방식에 차이가 있습니다. 폴링에 묶이는 문제는 [신호·예약 시험](../../chatbot/src/inbox/tests/runtime.rs)으로도 확인했습니다.
+기준 두 차례는 관측 범위, 변경본은 각 조건별 중앙값입니다. 변경본의 독립 실행 48회에서 1,296건이 한 번씩 완료됐습니다. 30초를 설정한 경우에도 가장 늦은 종결 확인은 476.06ms였습니다. 기준과 변경본은 다른 시각에 측정했고, 기준의 시험용 처리기와 변경본의 공개 API를 쓰는 시험 도구는 조립 방식에 차이가 있습니다. 폴링에 묶이는 문제는 [신호·예약 시험](../../chatbot-state/src/inbox/tests/runtime.rs)으로도 확인했습니다.
 
 ## 검증 결과와 한계
 
@@ -345,7 +345,7 @@ SQLite 3.55.0에서 실제 이행 SQL로 임시 DB를 구성했습니다. 비교
 
 ### 기존 미완료 답변 보존과 수동 종결
 
-0007 합성 DB의 저장 답변을 실제 세션에 연결하고 목록 없음·만료·유효와 텍스트·첨부를 조합해 6개 DB를 이행했습니다. 0009에서 수신함 본문은 비워졌고 별도 발송함의 답변은 남았습니다. 0012 적용 후 모두 한 자리를 차지했습니다. 텍스트 답변은 [무재전송 종결](../../chatbot/src/storage/webhook_inbox/resolution.rs) 후, 첨부 답변은 종결 명령이 거절되고 [보존 기한에 따른 정리](../../chatbot/src/bot/usage/queries/prune_replies_before.sql) 후 유효 목록이 없을 때만 자리가 풀렸습니다. 잘못된 대상을 섞은 요청은 전체가 거절됐습니다. 수신함은 수동 검토에 들어간 시각을 유지하지만, 발송함의 텍스트 답변은 차단 시각부터 보존 기간을 다시 셉니다. 합성 시각으로 수신함과 종결 메타데이터를 먼저 정리한 뒤에도 답변이 남고, 발송함의 기한을 넘길 때 삭제되는 것을 확인했습니다.
+0007 합성 DB의 저장 답변을 실제 세션에 연결하고 목록 없음·만료·유효와 텍스트·첨부를 조합해 6개 DB를 이행했습니다. 0009에서 수신함 본문은 비워졌고 별도 발송함의 답변은 남았습니다. 0012 적용 후 모두 한 자리를 차지했습니다. 텍스트 답변은 [무재전송 종결](../../chatbot-state/src/storage/webhook_inbox/resolution.rs) 후, 첨부 답변은 종결 명령이 거절되고 [보존 기한에 따른 정리](../../chatbot-features/src/usage/queries/prune_replies_before.sql) 후 유효 목록이 없을 때만 자리가 풀렸습니다. 잘못된 대상을 섞은 요청은 전체가 거절됐습니다. 수신함은 수동 검토에 들어간 시각을 유지하지만, 발송함의 텍스트 답변은 차단 시각부터 보존 기간을 다시 셉니다. 합성 시각으로 수신함과 종결 메타데이터를 먼저 정리한 뒤에도 답변이 남고, 발송함의 기한을 넘길 때 삭제되는 것을 확인했습니다.
 
 일곱 번째 DB에서는 종결 직후 출력 오류를 유도했습니다. 수정 전후 릴리스에서 각 25회씩 명령을 실행한 결과, 세션 수·종결 결과·종료 코드는 일치했으며 변경본만 출력 오류 시 커밋 완료를 알렸습니다.
 
@@ -366,7 +366,7 @@ SQLite 3.55.0에서 실제 이행 SQL로 임시 DB를 구성했습니다. 비교
 
 ### 이행과 중단 기준
 
-1. **사본에서 먼저 판정합니다.** [이행 전 집계와 복구 절차](runbooks/webhook-inbox.md)의 조회는 0007까지 적용된 DB용입니다. 합성 16건에서 사전 집계와 실제 0009 격리 건수는 대기 4건, 처리 중 2건으로 일치했습니다. 나머지 10건은 유지됐습니다. 0012까지 적용한 뒤 무결성 검사와 외래 키 검사를 통과했습니다. [재기동 회귀 시험](../../chatbot/src/storage/statedb/tests/command_migration.rs)에서는 기존 영수증 보존과 중복 환불 방지도 확인했습니다. 운영 분포에서 격리 수가 같다는 뜻은 아닙니다. 처리할 수 있는 요청은 기존 버전에서 마치고, 남는 요청의 본문 소실을 승인하기 전에는 이행을 시작하지 마십시오.
+1. **사본에서 먼저 판정합니다.** [이행 전 집계와 복구 절차](runbooks/webhook-inbox.md)의 조회는 0007까지 적용된 DB용입니다. 합성 16건에서 사전 집계와 실제 0009 격리 건수는 대기 4건, 처리 중 2건으로 일치했습니다. 나머지 10건은 유지됐습니다. 0012까지 적용한 뒤 무결성 검사와 외래 키 검사를 통과했습니다. [재기동 회귀 시험](../../chatbot-features/src/quota/tests/command_migration.rs)에서는 기존 영수증 보존과 중복 환불 방지도 확인했습니다. 운영 분포에서 격리 수가 같다는 뜻은 아닙니다. 처리할 수 있는 요청은 기존 버전에서 마치고, 남는 요청의 본문 소실을 승인하기 전에는 이행을 시작하지 마십시오.
 2. **배포할 산출물과 복구 수단을 준비합니다.** [릴리즈 절차](../RELEASE_VERSIONING.md)에 맞는 Dockerfile 산출물로 격리 환경에서 기동과 재기동을 검증합니다. 인덱스 생성 시간, DB와 WAL 증가량, 가용 디스크를 기록합니다. 운영 설정과 배포는 `chatbotrs-ops`, 비밀정보는 `stack-platform-ops`의 소관입니다. `AI_HEDGE_AFTER`를 지정하지 않은 환경의 기본값 변경을 확인합니다. 양수를 유지할 경우 추가 호출 비용도 검토합니다.
 3. **쓰기와 접수를 멈추는 순서를 지킵니다.** 상위 전달을 멈추고 이미 접수한 작업, 재시도와 정산을 마친 후 기존 쓰기 프로세스를 종료합니다. WAL을 포함해 일관된 시점의 백업을 복원 시험하고 이행 대상을 다시 집계합니다. 확인한 수와 다르거나 복구에 실패하면 중단합니다. 최초 기동부터 `<STATE_DB_PATH>.lock`을 갖는 쓰기 주체를 하나만 둡니다. 같은 DB에 신·구 버전을 함께 연결하지 않습니다.
 4. **유입을 열기 전에 동작을 확인합니다.** 격리 시험에서 HMAC v3와 정규 `X-Iris-Message-Id`, 영속 접수 확정 후 200, 저장 실패 시 503, 같은 ID 재전송과 재기동 후의 순서를 확인합니다. 운영 전환 시에는 `/ready/runtime`, `chat_bot_worker_*`, 미완료 건수와 가장 오래된 대기 시간, `manual_review` 사유, 세션 정리 실패, DB 쓰기 지연을 함께 봅니다. 준비 실패, 중복 인계, 예상 밖의 격리나 지속적인 적체가 관측되면 유입 확대를 멈춥니다.
@@ -376,10 +376,10 @@ SQLite 3.55.0에서 실제 이행 SQL로 임시 DB를 구성했습니다. 비교
 
 | 우선순위와 담당 경계 | 다음에 검증할 가설 | 채택과 중단 기준 |
 |---|---|---|
-| 1 · [StateDb](../../chatbot/src/platform/sqlite.rs)와 [정기 정리](../../chatbot/src/app/loops.rs) | 정리 SQL 자체보다 커밋 대기와 실행 재개가 긴 구간에서 200ms 만료가 집중되는지 분리합니다. 같은 디스크에서 정리 없음·빈 정리·연속 삭제를 교차하고 대기·본문·커밋·호출자 복귀를 각각 기록합니다. | 각 조건에서 충분한 표본으로 p95·p99·최대, 기한 만료, 미실행, 분당 정리 건수를 함께 비교합니다. 영속성·순서·정리 진척을 희생하거나 기한만 늘린 안은 기각합니다. |
-| 2 · [수신함](../../chatbot/src/inbox/consume.rs)과 [선점 SQL](../../chatbot/src/storage/webhook_inbox/queries/claim_candidates.sql) | 유휴 폴링의 쓰기 진입과 앞쪽이 막혔을 때의 추가 탐색을 분리합니다. 빈 큐, 지연된 첫 행 하나와 같은 키 10만 건, 다수의 독립 키를 대조합니다. | 유휴 쓰기 수와 최악 탐색량이 줄어야 합니다. 신호 유실, 재시작, 예약 시각, 같은 순서 키 추월과 다른 키의 기아를 검사합니다. |
-| 3 · [메시지 문맥](../../chatbot/src/bot/types/context.rs)과 [서비스 조립](../../chatbot/src/bot/service/runtime/answer.rs) | 표시·렌더링에 필요한 값과 `EffectClaim`·`SessionPlan`을 쓰는 실행 경로를 구분합니다. 다음 명령 변경 시 불필요한 실행권 전달부터 줄입니다. | 표시 전용 코드가 처리권에 접근하지 않고, 정산 쪽은 실제 토큰과 기한을 확인해야 합니다. 메뉴·질문·그림·요약별 취소 시험과 공개 API 호환성을 유지합니다. |
-| 4 · [의존성 검사](../../.ast-grep/rules/rust-dependencies.yml)와 공통 모듈 | 상대 경로, 매크로와 그룹 내부의 역참조가 기존 규칙에서 빠질 수 있습니다. 새로 생기는 참조의 방향과 실제 소유자를 함께 대조합니다. | 허용·금지 예를 추가하고 기존 검사 시간을 측정합니다. 새 순환과 고수준 정책의 공통 모듈 유입을 차단합니다. 경로 수를 줄이려고 재수출 계층을 추가하지 않습니다. |
+| 1 · [StateDb](../../chatbot-platform/src/sqlite.rs)와 [정기 정리](../../chatbot/src/app/loops.rs) | 정리 SQL 자체보다 커밋 대기와 실행 재개가 긴 구간에서 200ms 만료가 집중되는지 분리합니다. 같은 디스크에서 정리 없음·빈 정리·연속 삭제를 교차하고 대기·본문·커밋·호출자 복귀를 각각 기록합니다. | 각 조건에서 충분한 표본으로 p95·p99·최대, 기한 만료, 미실행, 분당 정리 건수를 함께 비교합니다. 영속성·순서·정리 진척을 희생하거나 기한만 늘린 안은 기각합니다. |
+| 2 · [수신함](../../chatbot-state/src/inbox/consume.rs)과 [선점 SQL](../../chatbot-state/src/storage/webhook_inbox/queries/claim_candidates.sql) | 유휴 폴링의 쓰기 진입과 앞쪽이 막혔을 때의 추가 탐색을 분리합니다. 빈 큐, 지연된 첫 행 하나와 같은 키 10만 건, 다수의 독립 키를 대조합니다. | 유휴 쓰기 수와 최악 탐색량이 줄어야 합니다. 신호 유실, 재시작, 예약 시각, 같은 순서 키 추월과 다른 키의 기아를 검사합니다. |
+| 3 · [메시지 문맥](../../chatbot-features/src/types/context.rs)과 [서비스 조립](../../chatbot-service/src/runtime/answer.rs) | 표시·렌더링에 필요한 값과 `EffectClaim`·`SessionPlan`을 쓰는 실행 경로를 구분합니다. 다음 명령 변경 시 불필요한 실행권 전달부터 줄입니다. | 표시 전용 코드가 처리권에 접근하지 않고, 정산 쪽은 실제 토큰과 기한을 확인해야 합니다. 메뉴·질문·그림·요약별 취소 시험과 공개 API 호환성을 유지합니다. |
+| 4 · [의존성 검사](../../chatbot/src/tests/architecture.rs)와 공통 모듈 | 상대 경로, 매크로와 그룹 내부의 역참조가 기존 규칙에서 빠질 수 있습니다. 새로 생기는 참조의 방향과 실제 소유자를 함께 대조합니다. | 허용·금지 예를 추가하고 기존 검사 시간을 측정합니다. 새 순환과 고수준 정책의 공통 모듈 유입을 차단합니다. 경로 수를 줄이려고 재수출 계층을 추가하지 않습니다. |
 
 세션 수 집계 테이블, 멘션 전체 대기열 인덱스, 삭제 방식의 일괄 변경은 보류했습니다. 실제 분포와 쓰기 비용에서 이득을 입증할 때 다시 검토할 수 있도록 대조 수치와 기각 이유를 남겼습니다. 운영 이행과 외부 호출은 이 감사의 실행 범위에 포함하지 않았습니다.
 
@@ -389,16 +389,16 @@ SQLite 3.55.0에서 실제 이행 SQL로 임시 DB를 구성했습니다. 비교
 
 ### 발송 승인과 처리권
 
-- 이전 담당자는 발송 표식을 기록한 뒤 임대가 끝나도 첫 전송을 시도할 수 있었습니다. SQLite 트리거로 표식을 저장한 직후 토큰을 교체하니 모의 Iris 호출이 1회 발생했습니다. [수정 후 시험](../../chatbot/src/bot/service/tests/recovery/ownership.rs)에서는 0회입니다. 닉네임 조회 뒤 멘션, 분할 답변, 첨부파일, 후속 메시지, 인계 전 거절에 따른 재발급도 전송마다 승인합니다. 이미 일부가 인계됐다면 결과 불명을 유지합니다.
-- [실행 중 쓰기](../../chatbot/src/bot/usage/repository.rs)는 메시지 ID·토큰·임대를 같은 트랜잭션에서 확인합니다. 적용 대상에는 답변, 사용량, 대화 턴 추가, 요약 커서와 팩콘 준비·정산이 포함됩니다. 이전 담당자의 결과로 새 담당자의 영수증이나 이미지 바이트를 덮어쓰지 않습니다. 재기동 후에는 영속 증거로 복구합니다.
-- 전송을 확인하고 정산을 맡긴 직후 호출자를 취소하면 담당자가 처리권을 먼저 반납할 수 있었습니다. [명령 최종 처리](../../chatbot/src/bot/service/lane.rs)와 [수신함 종결](../../chatbot/src/inbox/processing.rs)이 등록된 영수증의 결과를 기다리도록 변경했습니다. 사용량 쓰기 한도가 1시간이어도 정리 한도가 2초인 작업은 쓰기 순서를 기다리면서 그 한도를 넘기지 않습니다. 이미 착수한 커밋은 결과를 확인합니다.
+- 이전 담당자는 발송 표식을 기록한 뒤 임대가 끝나도 첫 전송을 시도할 수 있었습니다. SQLite 트리거로 표식을 저장한 직후 토큰을 교체하니 모의 Iris 호출이 1회 발생했습니다. [수정 후 시험](../../chatbot-service/src/tests/recovery/ownership.rs)에서는 0회입니다. 닉네임 조회 뒤 멘션, 분할 답변, 첨부파일, 후속 메시지, 인계 전 거절에 따른 재발급도 전송마다 승인합니다. 이미 일부가 인계됐다면 결과 불명을 유지합니다.
+- [실행 중 쓰기](../../chatbot-features/src/usage/repository.rs)는 메시지 ID·토큰·임대를 같은 트랜잭션에서 확인합니다. 적용 대상에는 답변, 사용량, 대화 턴 추가, 요약 커서와 팩콘 준비·정산이 포함됩니다. 이전 담당자의 결과로 새 담당자의 영수증이나 이미지 바이트를 덮어쓰지 않습니다. 재기동 후에는 영속 증거로 복구합니다.
+- 전송을 확인하고 정산을 맡긴 직후 호출자를 취소하면 담당자가 처리권을 먼저 반납할 수 있었습니다. [명령 최종 처리](../../chatbot-service/src/lane.rs)와 [수신함 종결](../../chatbot-state/src/inbox/processing.rs)이 등록된 영수증의 결과를 기다리도록 변경했습니다. 사용량 쓰기 한도가 1시간이어도 정리 한도가 2초인 작업은 쓰기 순서를 기다리면서 그 한도를 넘기지 않습니다. 이미 착수한 커밋은 결과를 확인합니다.
 - [ReplyOwnership](../../verification/tla/ReplyOwnership/COVERAGE.md)은 고유 상태 164개에서 최초·후속 승인, 영수증 기록과 대기를 검사합니다. 오류를 심은 6개 설정 모두 예상한 불변식을 위반했습니다. 확인 시점과 외부 전송은 원자적이지 않습니다. 확인 후 만료, 네트워크 단절 등 실제 인계가 불확실한 경우는 영수증과 수동 검토로 처리합니다.
 
 ### 단일 작성자의 대기와 커밋
 
-[중복 확인](../../chatbot/src/storage/webhook_inbox/replay.rs)은 대기 중인 쓰기 한 건에 최대 32개의 nonce를 모읍니다. 처음 도착한 요청을 기다리게 하는 별도 타이머는 없습니다. 같은 키의 순서와 기존 보존 기한을 유지하고 커밋 전에는 성공을 알리지 않습니다. 마지막 호출자가 빠지면 대기 중인 쓰기도 취소합니다. 읽기와 묶음 쓰기의 수명은 [StateDb](../../chatbot/src/platform/sqlite.rs)가 추적합니다.
+[중복 확인](../../chatbot-state/src/storage/webhook_inbox/replay.rs)은 대기 중인 쓰기 한 건에 최대 32개의 nonce를 모읍니다. 처음 도착한 요청을 기다리게 하는 별도 타이머는 없습니다. 같은 키의 순서와 기존 보존 기한을 유지하고 커밋 전에는 성공을 알리지 않습니다. 마지막 호출자가 빠지면 대기 중인 쓰기도 취소합니다. 읽기와 묶음 쓰기의 수명은 [StateDb](../../chatbot-platform/src/sqlite.rs)가 추적합니다.
 
-**재시도 예외**는 먼저 들어온 요청의 더 이른 기한으로 미반영이 확정된 경우입니다. 뒤에 합류한 요청만 원래의 기한 안에서 단독 쓰기를 1회 시도할 수 있습니다. 커밋 불명, SQL 오류, 개별 기한 만료와 DB 종료에는 적용하지 않습니다. 최종 실패는 기존 웹훅 저장 실패 응답과 관측 경로를 따릅니다. [기한·취소 시험](../../chatbot/src/storage/webhook_inbox/replay/tests.rs)과 [충돌·롤백 시험](../../chatbot/src/storage/webhook_inbox/tests/maintenance.rs)이 조건을 검사합니다. 저장소 담당자는 SDK가 요청별 기한을 보존하는 일괄 쓰기를 제공하거나 같은 부하에서 이득이 사라지면 이 처리를 다시 평가해야 합니다.
+**재시도 예외**는 먼저 들어온 요청의 더 이른 기한으로 미반영이 확정된 경우입니다. 뒤에 합류한 요청만 원래의 기한 안에서 단독 쓰기를 1회 시도할 수 있습니다. 커밋 불명, SQL 오류, 개별 기한 만료와 DB 종료에는 적용하지 않습니다. 최종 실패는 기존 웹훅 저장 실패 응답과 관측 경로를 따릅니다. [기한·취소 시험](../../chatbot-state/src/storage/webhook_inbox/replay/tests.rs)과 [충돌·롤백 시험](../../chatbot-state/src/storage/webhook_inbox/tests/maintenance.rs)이 조건을 검사합니다. 저장소 담당자는 SDK가 요청별 기한을 보존하는 일괄 쓰기를 제공하거나 같은 부하에서 이득이 사라지면 이 처리를 다시 평가해야 합니다.
 
 릴리스 최적화한 x86_64 musl 실행 파일과 0.3.2 SDK의 계측용 사본을 사용했습니다. 원본 저장소의 런타임 의존성은 변경하지 않았습니다. 6ms마다 1·2·4건을 제출하고 쓰기 기한은 각각 200ms로 유지했습니다. 정리 없음, 삭제 없는 탐색, 목록 밖 만료, 상한 초과, 단일 소유자 편중의 다섯 경우를 정·역순으로 각 800건씩 비교했습니다. 매 회차 구현별 표본은 24,000건입니다. 정리는 회당 최대 512건, 커밋당 16건입니다.
 
@@ -411,7 +411,7 @@ SQLite 3.55.0에서 실제 이행 SQL로 임시 DB를 구성했습니다. 비교
 
 ### 수신함과 조회 비용
 
-유휴 상태에서는 읽기 연결에서만 확인합니다. 처리할 메시지가 있으면 단일 작성자가 [시각 순서](../../chatbot/src/storage/webhook_inbox/queries/claim_candidates.sql)와 [키별 최소 ID](../../chatbot/src/storage/webhook_inbox/queries/partition_heads.sql)를 같은 트랜잭션에서 대조합니다. 선택 결과를 확정한 쪽에서 멈추므로 한 키에 긴 대기열이 있거나 독립 키가 많아도 나머지를 모두 순회할 필요가 없습니다. 강제 종료 기한이 지난 조회는 취소합니다. [읽기 연결 네 개를 모두 점유한 시험](../../chatbot/src/inbox/tests/shutdown.rs)에서 처리하지 못한 메시지의 시도 횟수가 1로 증가하던 현상을 제거했습니다.
+유휴 상태에서는 읽기 연결에서만 확인합니다. 처리할 메시지가 있으면 단일 작성자가 [시각 순서](../../chatbot-state/src/storage/webhook_inbox/queries/claim_candidates.sql)와 [키별 최소 ID](../../chatbot-state/src/storage/webhook_inbox/queries/partition_heads.sql)를 같은 트랜잭션에서 대조합니다. 선택 결과를 확정한 쪽에서 멈추므로 한 키에 긴 대기열이 있거나 독립 키가 많아도 나머지를 모두 순회할 필요가 없습니다. 강제 종료 기한이 지난 조회는 취소합니다. [읽기 연결 네 개를 모두 점유한 시험](../../chatbot-state/src/inbox/tests/shutdown.rs)에서 처리하지 못한 메시지의 시도 횟수가 1로 증가하던 현상을 제거했습니다.
 
 SQLite 3.55.0, 10만 행, 최대 16개 선점 조건에서 실행 명령 수를 100개 단위로 표본 추출했습니다. 첫 수정은 시각 순서에서 16개를 더 보고 부족할 때 전체 키를 검사한 중간안입니다. 최종안의 수치는 두 SQL 커서의 비용이며 Rust 힙의 비교 비용은 포함하지 않습니다.
 
@@ -423,10 +423,10 @@ SQLite 3.55.0, 10만 행, 최대 16개 선점 조건에서 실행 명령 수를 
 | 한 키에 몰리고 선두는 처리 중 | 1,400 | 100 |
 | 1만 개 키의 선두가 모두 처리 중 | 421,300 | 730,100 |
 
-두 커서 모두 진행해야 하는 마지막 분포는 더 비쌉니다. 기존 키별 최소 ID 조회와 순서·시각을 비교한 무작위 12,480건이 일치했습니다. [Rust 회귀 시험](../../chatbot/src/storage/webhook_inbox/tests/candidates.rs)은 같은 시각·시각 역전·종결 행을 섞은 결과와 두 극단 분포에서의 탐색 상한을 검사합니다.
+두 커서 모두 진행해야 하는 마지막 분포는 더 비쌉니다. 기존 키별 최소 ID 조회와 순서·시각을 비교한 무작위 12,480건이 일치했습니다. [Rust 회귀 시험](../../chatbot-state/src/storage/webhook_inbox/tests/candidates.rs)은 같은 시각·시각 역전·종결 행을 섞은 결과와 두 극단 분포에서의 탐색 상한을 검사합니다.
 
 ### 의존성과 책임
 
-[표시용 대상](../../chatbot/src/bot/types/context.rs)은 방, 사용자, 표시 이름, 메시지와 스레드 식별자만 제공합니다. 상태 출력은 표시할 값만 받고, 실제 전송·정산은 별도로 처리권을 요구합니다. [준비 상태 검사](../../chatbot/src/app/readiness.rs)는 겹친 의존성 확인을 공유하며 실행 중 실패는 매번 반영합니다.
+[표시용 대상](../../chatbot-features/src/types/context.rs)은 방, 사용자, 표시 이름, 메시지와 스레드 식별자만 제공합니다. 상태 출력은 표시할 값만 받고, 실제 전송·정산은 별도로 처리권을 요구합니다. [준비 상태 검사](../../chatbot/src/app/readiness.rs)는 겹친 의존성 확인을 공유하며 실행 중 실패는 매번 반영합니다.
 
-[의존성 시험](../../chatbot/src/tests/architecture.rs)은 라이브러리 최상위와 봇 하위 모듈의 순환, 공통 모듈의 역방향 참조를 검사합니다. 상대 경로, 중첩 모듈, 그룹 가져오기와 매크로 경로를 구별합니다. 구문 트리 기반이며 생성된 코드나 모든 이름 해석을 검증하지는 않습니다. Cargo.lock에 이미 있던 두 크레이트를 개발 의존성으로만 연결했습니다.
+[의존성 시험](../../chatbot/src/tests/architecture.rs)은 라이브러리 최상위와 봇 하위 모듈의 순환, 관리·저장 모듈의 역방향 참조를 검사합니다. 공통 계층의 역방향 참조는 `chatbot-platform` 크레이트 경계가 막습니다. 상대 경로, 중첩 모듈, 그룹 가져오기와 매크로 경로를 구별합니다. 구문 트리 기반이며 생성된 코드나 모든 이름 해석을 검증하지는 않습니다. Cargo.lock에 이미 있던 두 크레이트를 개발 의존성으로만 연결했습니다.

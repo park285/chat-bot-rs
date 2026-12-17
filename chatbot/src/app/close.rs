@@ -3,13 +3,13 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use chatbot_platform::errorchain::Chain;
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout_at};
 use tokio_util::sync::CancellationToken;
 
 use super::background::{BackgroundLoop, LoopTimeout};
-use crate::platform::errorchain::Chain;
 
 pub(super) type StepError = Box<dyn std::error::Error + Send + Sync>;
 pub(super) type StepFuture = Pin<Box<dyn Future<Output = Result<(), StepError>> + Send>>;
@@ -134,8 +134,8 @@ impl Step {
 
 fn timed_out(error: &StepError) -> bool {
     error.is::<tokio::time::error::Elapsed>()
-        || error.is::<crate::inbox::CloseError>()
-        || error.is::<crate::session::CloseError>()
+        || error.is::<chatbot_state::inbox::CloseError>()
+        || error.is::<chatbot_state::session::CloseError>()
         || matches!(
             error.downcast_ref::<super::listener::ShutdownError>(),
             Some(super::listener::ShutdownError::Deadline)

@@ -1,15 +1,15 @@
 use std::pin::Pin;
 use std::sync::Arc;
 
+use chatbot_features::mentioninbox::{PruneSettings, StateRepository};
+use chatbot_platform::health::ProbeError;
+use chatbot_platform::observability::Metrics;
+use chatbot_platform::valkey::{InfoSource, run_sampler};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use super::close::{Step, StepFuture};
 use super::loops;
-use crate::bot::mentioninbox::{PruneSettings, StateRepository};
-use crate::platform::health::ProbeError;
-use crate::platform::observability::Metrics;
-use crate::platform::valkey::{InfoSource, run_sampler};
 
 pub type DrainFuture = Pin<Box<dyn Future<Output = Result<(), ProbeError>> + Send>>;
 type Close = Box<dyn Fn(Instant) -> DrainFuture + Send + Sync>;

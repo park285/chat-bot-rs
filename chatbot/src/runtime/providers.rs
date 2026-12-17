@@ -1,13 +1,13 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use chatbot_provider::config::Config;
+use chatbot_provider::openaicompat::OPENAI_BASE_URL;
 use reqwest::header::{AUTHORIZATION, HeaderValue};
 use reqwest::redirect::Policy;
 use zeroize::Zeroizing;
 
 use super::clients::vertex_credentials;
-use crate::config::Config;
-use crate::openaicompat::OPENAI_BASE_URL;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
@@ -46,7 +46,7 @@ pub(super) async fn check(
         vertex_credentials(credentials).map_err(|error| {
             format!(
                 "Vertex AI credentials are not usable: {}",
-                crate::platform::errorchain::Chain(&error)
+                chatbot_platform::errorchain::Chain(&error)
             )
         })?;
     }

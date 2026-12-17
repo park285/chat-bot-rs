@@ -5,6 +5,11 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use chatbot_admin::MAX_BODY_BYTES;
+use chatbot_platform::observability::{Metrics, WebhookObserver};
+use chatbot_state::inbox::Inbox;
+use chatbot_state::storage::statedb::StateDb;
+use chatbot_state::storage::webhook_inbox::ReplayStore;
 use http::uri::PathAndQuery;
 use http::{Method, Request, Response, StatusCode, Uri};
 use http_body_util::BodyExt;
@@ -20,11 +25,6 @@ use super::readiness::{self, Readiness};
 use super::routes::{Route, Table, Target, decoded_path};
 use super::settings::Settings;
 use super::{BindError, address, response};
-use crate::admin::MAX_BODY_BYTES;
-use crate::inbox::Inbox;
-use crate::platform::observability::{Metrics, WebhookObserver};
-use crate::storage::statedb::StateDb;
-use crate::storage::webhook_inbox::ReplayStore;
 
 pub(super) type WebhookHandler = Handler<Inbox, ReplayStore>;
 

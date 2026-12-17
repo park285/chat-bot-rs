@@ -1,0 +1,52 @@
+[package]
+name = "chatbot-platform"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "chatbot_platform"
+path = "src/lib.rs"
+
+[dependencies]
+aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys"] }
+base64ct = { version = "1.8.3", features = ["alloc"] }
+cache = { package = "iris-shared-cache", version = "0.1.1", features = ["tokio"] }
+flate2 = "1.1.11"
+html5ever = "0.40.1"
+icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+iris-client = { package = "iris-client-rs", version = "0.3.5" }
+jsonv = { package = "iris-shared-jsonv", version = "0.2.1" }
+kakaoformat = { package = "iris-shared-kakaoformat", version = "0.2.1" }
+logging = { package = "iris-shared-logging", version = "0.2.3" }
+redis = { version = "1.8.5", default-features = false, features = ["connection-manager", "tokio-rustls-comp"] }
+regex = "1.13.2"
+regex-automata = "0.4.19"
+regex-syntax = "0.8.12"
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
+ryu = "1.0.23"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+sqlitedb = { package = "iris-shared-sqlitedb", version = "0.3.2" }
+thiserror = "2.0.21"
+time = { version = "0.3.55", features = ["formatting", "parsing"] }
+tokio = { version = "1.54.2", features = ["macros", "net", "rt", "sync", "time"] }
+tokio-util = { version = "0.7.20", features = ["rt"] }
+tracing = "0.1.44"
+url = { version = "2.5.9", default-features = false }
+uuid = { version = "1.29.3", default-features = false, features = ["std"] }
+workercontract = { package = "iris-shared-workercontract", version = "0.2.2" }
+yaml_serde = "0.10.7"
+zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
+
+[features]
+test-support = []
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.54.2", features = ["macros", "rt", "test-util"] }
+
+[lints]
+workspace = true

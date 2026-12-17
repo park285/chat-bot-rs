@@ -2,25 +2,25 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use chatbot_admin::audit::AuditLog;
+use chatbot_admin::{Authorizer, RuntimeSummary, SessionTargets};
+use chatbot_commands::question::{Rotation, state_targets};
+use chatbot_features::mentioninbox::{RepositoryMetrics, StateRepository};
+use chatbot_features::userlock::InMemoryLocker;
+use chatbot_platform::analytics::{self, Recorder};
+use chatbot_platform::observability::Metrics;
+use chatbot_platform::valkey::Valkey;
+use chatbot_provider::config::Config;
+use chatbot_state::inbox::Dispatcher;
+use chatbot_state::storage::statedb::StateDb;
+use chatbot_state::storage::webhook_inbox::RecoveryReconciler;
 use envutil::Env;
 use workercontract::Registration;
 
 use super::assets::Assets;
 use super::clients::{self, Clients};
 use super::error::StageError;
-use crate::admin::audit::AuditLog;
-use crate::admin::{Authorizer, RuntimeSummary, SessionTargets};
 use crate::app::{Admin, Drain};
-use crate::bot::mentioninbox::{RepositoryMetrics, StateRepository};
-use crate::bot::question::{Rotation, state_targets};
-use crate::bot::userlock::InMemoryLocker;
-use crate::config::Config;
-use crate::inbox::Dispatcher;
-use crate::platform::analytics::{self, Recorder};
-use crate::platform::observability::Metrics;
-use crate::platform::valkey::Valkey;
-use crate::storage::statedb::StateDb;
-use crate::storage::webhook_inbox::RecoveryReconciler;
 
 pub type AssemblyError = Box<dyn std::error::Error + Send + Sync>;
 

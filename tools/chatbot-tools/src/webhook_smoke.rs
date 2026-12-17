@@ -3,7 +3,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use bytes::Bytes;
-use chatbot::platform::jsonstrict::JsonObject;
+use chatbot_platform::errorchain::Chain;
+use chatbot_platform::jsonstrict::JsonObject;
 use http::header::CONTENT_TYPE;
 use http::{Method, Request};
 use iris_client::HEADER_IRIS_MESSAGE_ID;
@@ -11,7 +12,6 @@ use serde::Deserialize;
 
 use crate::flags::{self, Flag, Nanos, Options};
 use crate::h3::{self, Target};
-use chatbot::platform::errorchain::Chain;
 
 const STDIN_LIMIT: u64 = 1 << 20;
 const BODY_LIMIT: usize = 4096;
@@ -129,7 +129,7 @@ async fn run(options: WebhookOptions) -> Result<(), String> {
     .map_err(|_| {
         format!(
             "POST webhook over HTTP/3: timed out after {}",
-            chatbot::platform::duration::format(timeout)
+            chatbot_platform::duration::format(timeout)
         )
     })??;
     report(&message_id, outcome)
@@ -200,7 +200,7 @@ pub fn message_id(body: &[u8], requested: &str) -> Result<String, String> {
     }
     let invalid = || "stdin must be valid JSON with a string messageId".to_owned();
     let payload: Option<JsonObject<Payload>> =
-        chatbot::platform::jsonstrict::from_slice(body).map_err(|_| invalid())?;
+        chatbot_platform::jsonstrict::from_slice(body).map_err(|_| invalid())?;
     let id = payload
         .and_then(|JsonObject(payload)| payload.message_id)
         .unwrap_or_default();

@@ -72,8 +72,8 @@ impl fmt::Display for StageError {
                 write!(
                     formatter,
                     "{stage}: {}\n{}",
-                    crate::platform::errorchain::Chain(&**source),
-                    crate::platform::errorchain::Chain(&**note)
+                    chatbot_platform::errorchain::Chain(&**source),
+                    chatbot_platform::errorchain::Chain(&**note)
                 )
             }
         }

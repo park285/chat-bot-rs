@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use proc_macro2::{Span, TokenStream, TokenTree};
+use proc_macro2::{TokenStream, TokenTree};
 use syn::ext::IdentExt;
 use syn::visit::{self, Visit};
 use syn::{Attribute, Ident, ItemMod, ItemUse, UseTree};
@@ -11,28 +11,12 @@ type Graph = BTreeMap<String, BTreeSet<String>>;
 
 #[derive(Debug)]
 struct Edge {
-    location: String,
     source: String,
     destination: String,
 }
 
 fn layer(parts: &[String]) -> String {
-    match parts {
-        [root, child, ..] if root == "bot" => format!("{root}::{child}"),
-        [root, ..] => root.clone(),
-        _ => String::new(),
-    }
-}
-
-fn forbidden(from: &str, to: &str) -> bool {
-    matches!(
-        (from, root(to)),
-        ("admin" | "storage" | "platform", "bot" | "app" | "runtime")
-            | (
-                "platform",
-                "ai" | "inbox" | "storage" | "config" | "admin" | "session"
-            )
-    )
+    parts.first().cloned().unwrap_or_default()
 }
 
 fn is_test(attrs: &[Attribute]) -> bool {
@@ -57,7 +41,7 @@ impl References {
         self.visit_file(&syntax);
     }
 
-    fn record(&mut self, span: Span, names: &[String]) {
+    fn record(&mut self, names: &[String]) {
         let [first, rest @ ..] = names else {
             return;
         };
@@ -80,7 +64,6 @@ impl References {
         let destination = layer(&path);
         if !source.is_empty() && !destination.is_empty() && source != destination {
             self.edges.push(Edge {
-                location: format!("{}:{}", self.file.display(), span.start().line),
                 source,
                 destination,
             });
@@ -100,13 +83,13 @@ impl References {
             }
             UseTree::Name(item) => {
                 path.push(item.ident.unraw().to_string());
-                self.record(item.ident.span(), &path);
+                self.record(&path);
             }
             UseTree::Rename(item) => {
                 path.push(item.ident.unraw().to_string());
-                self.record(item.ident.span(), &path);
+                self.record(&path);
             }
-            UseTree::Glob(item) => self.record(item.star_token.span, &path),
+            UseTree::Glob(_) => self.record(&path),
         }
     }
 
@@ -138,7 +121,7 @@ impl References {
         {
             self.imports(path.clone(), &tree);
         }
-        self.record(name.span(), &path);
+        self.record(&path);
         consumed
     }
 
@@ -190,14 +173,12 @@ impl<'ast> Visit<'ast> for References {
         }
     }
     fn visit_path(&mut self, path: &'ast syn::Path) {
-        if let Some(first) = path.segments.first() {
-            let names: Vec<_> = path
-                .segments
-                .iter()
-                .map(|part| part.ident.unraw().to_string())
-                .collect();
-            self.record(first.ident.span(), &names);
-        }
+        let names: Vec<_> = path
+            .segments
+            .iter()
+            .map(|part| part.ident.unraw().to_string())
+            .collect();
+        self.record(&names);
         visit::visit_path(self, path);
     }
     fn visit_macro(&mut self, call: &'ast syn::Macro) {
@@ -259,21 +240,13 @@ fn reaches<'a>(graph: &'a Graph, source: &'a str, destination: &str) -> bool {
     false
 }
 
-fn root(name: &str) -> &str {
-    name.split("::").next().unwrap_or_default()
-}
-
-fn cycles(edges: &[Edge], granular: bool) -> Vec<String> {
+fn cycles(edges: &[Edge]) -> Vec<String> {
     let mut graph = Graph::new();
     for edge in edges {
-        let (from, to) = if granular {
-            (&*edge.source, &*edge.destination)
-        } else {
-            (root(&edge.source), root(&edge.destination))
-        };
-        if from != to {
-            graph.entry(from.into()).or_default().insert(to.into());
-        }
+        graph
+            .entry(edge.source.clone())
+            .or_default()
+            .insert(edge.destination.clone());
     }
     let mut failures = Vec::new();
     for (from, targets) in &graph {
@@ -286,27 +259,35 @@ fn cycles(edges: &[Edge], granular: bool) -> Vec<String> {
     failures
 }
 
+type Library = (&'static str, &'static str, &'static str);
+const LIBRARIES: &[Library] = &[
+    ("chatbot", "runtime", "app"),
+    ("chatbot-commands", "image", "answer"),
+    ("chatbot-features", "draw", "quota"),
+    ("chatbot-market", "adapter", "stock"),
+    ("chatbot-provider", "claude", "ai"),
+    ("chatbot-state", "session", "storage"),
+];
+
 #[test]
-fn library_dependencies_respect_boundaries_and_are_acyclic() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut edges = Vec::new();
-    collect(&root, &root, &mut edges);
-    assert!(
-        edges
-            .iter()
-            .any(|edge| edge.source == "bot::service" && edge.destination == "bot::answer")
-    );
+fn library_dependencies_are_acyclic() {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut failures = BTreeSet::new();
-    for edge in &edges {
-        if forbidden(&edge.source, &edge.destination) {
-            failures.insert(format!(
-                "{} {} -> {}",
-                edge.location, edge.source, edge.destination
-            ));
-        }
-    }
-    for granular in [false, true] {
-        failures.extend(cycles(&edges, granular));
+    for &(library, source, destination) in LIBRARIES {
+        let root = workspace.join(library).join("src");
+        let mut edges = Vec::new();
+        collect(&root, &root, &mut edges);
+        assert!(
+            edges
+                .iter()
+                .any(|edge| edge.source == source && edge.destination == destination),
+            "{library}: {source} -> {destination}"
+        );
+        failures.extend(
+            cycles(&edges)
+                .into_iter()
+                .map(|cycle| format!("{library}: {cycle}")),
+        );
     }
     assert_eq!(failures, BTreeSet::new());
 }
@@ -321,54 +302,42 @@ const PATH_CASES: &[PathCase] = &[
         true,
     ),
     (
-        "storage",
+        "admin",
         "use crate::{platform::{ai,app}, {bot::reply as r}};",
         true,
     ),
+    ("admin", "use crate::platform::{self, app::runtime};", false),
+    ("admin", "mod local { use super::runtime::State; }", false),
+    ("admin", "mod local { use super::super::app; }", true),
+    ("admin", "#[cfg(test)] mod local { use crate::app; }", false),
     (
-        "storage",
-        "use crate::platform::{self, app::runtime};",
-        false,
-    ),
-    ("storage", "mod local { use super::runtime::State; }", false),
-    ("storage", "mod local { use super::super::app; }", true),
-    (
-        "storage",
-        "#[cfg(test)] mod local { use crate::app; }",
-        false,
-    ),
-    (
-        "platform",
-        "pub use crate::{platform::{self,storage}, {session as s}};",
+        "admin",
+        "pub use crate::{storage::{self,admin}, {runtime as s}};",
         true,
     ),
     (
-        "platform::observability",
-        "fn x(){self::inbox::start();tokio::runtime::start();}",
+        "admin::audit",
+        "fn x(){self::bot::start();tokio::runtime::start();}",
         false,
     ),
     (
-        "platform",
+        "admin",
         "macro_rules! x { () => { $crate::bot::emit!() } }",
         true,
     ),
+    ("admin", "trace!(wrap!(crate::app::snapshot()));", true),
     (
-        "platform",
-        "trace!(wrap!(crate::storage::snapshot()));",
+        "admin",
+        "generate! { use crate::{runtime::A, storage::B}; }",
         true,
     ),
     (
-        "platform",
-        "generate! { use crate::{storage::A, platform::B}; }",
-        true,
-    ),
-    (
-        "platform",
+        "admin",
         "log!(\"crate::bot::emit\", r\"super::admin\");",
         false,
     ),
-    ("platform", "type A = Option<crate::r#ai::Model>;", true),
-    ("platform", "use self::metrics::admin;", false),
+    ("admin", "type A = Option<crate::r#bot::Model>;", true),
+    ("admin", "use self::metrics::bot;", false),
     ("bot::service", "use crate::bot::answer::Controller;", false),
     (
         "admin",
@@ -388,7 +357,7 @@ fn module_resolution_distinguishes_nested_groups_inline_modules_and_macro_paths(
         assert_eq!(
             refs.edges
                 .iter()
-                .any(|e| forbidden(&e.source, &e.destination)),
+                .any(|e| matches!(&*e.destination, "bot" | "app" | "runtime")),
             expected,
             "{scope} {source}"
         );
@@ -396,19 +365,17 @@ fn module_resolution_distinguishes_nested_groups_inline_modules_and_macro_paths(
 }
 
 #[test]
-fn transitive_cycles_are_visible_at_both_module_depths() {
+fn transitive_cycles_are_visible() {
     let mut edges = Vec::new();
     for (from, to) in [
-        ("bot::service", "bot::draw"),
-        ("bot::draw", "storage"),
-        ("storage", "bot::service"),
+        ("service", "draw"),
+        ("draw", "storage"),
+        ("storage", "service"),
     ] {
         edges.push(Edge {
             source: from.into(),
             destination: to.into(),
-            location: String::new(),
         });
     }
-    assert_eq!(cycles(&edges, false).len(), 2);
-    assert_eq!(cycles(&edges, true).len(), 3);
+    assert_eq!(cycles(&edges).len(), 3);
 }

@@ -2,6 +2,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
+use chatbot_platform::observability::Metrics;
 use iris_client::webhook::SignatureVersionDiagnostics;
 use socket2::{Domain, Socket, Type};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -12,7 +13,6 @@ use super::super::auth::BearerToken;
 use super::super::listener::{Diagnostics, Listening};
 use super::super::metrics::Exposition;
 use super::super::routes::Table;
-use crate::platform::observability::Metrics;
 
 fn diagnostics() -> Diagnostics {
     Diagnostics {

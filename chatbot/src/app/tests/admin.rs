@@ -2,15 +2,15 @@ use std::future::{Future, ready};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use chatbot_admin::{
+    Authorizer, HEADER_ADMIN_TOKEN, HEADER_ADMIN_USER_ID, MAX_BODY_BYTES, Role, RuntimeSummary,
+    SessionTargets, Target, TargetError,
+};
+use chatbot_state::session::Session;
 use http::{Method, Request, StatusCode, header};
 
 use super::super::Admin;
 use super::support::{Harness, Reply, get, h3_client, send};
-use crate::admin::{
-    Authorizer, HEADER_ADMIN_TOKEN, HEADER_ADMIN_USER_ID, MAX_BODY_BYTES, Role, RuntimeSummary,
-    SessionTargets, Target, TargetError,
-};
-use crate::session::Session;
 
 const ADMIN_TOKEN: &str = "console-gate";
 const VIEWER: &str = "viewer-1";
@@ -29,7 +29,7 @@ impl SessionTargets for NoSessions {
     fn reset_session_target(
         &self,
         _target: &Target,
-        _event: crate::admin::audit::Event,
+        _event: chatbot_admin::audit::Event,
     ) -> impl Future<Output = Result<(), TargetError>> + Send {
         ready(Ok(()))
     }

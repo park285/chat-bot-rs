@@ -3,6 +3,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use chatbot_state::storage::statedb::{self, Tx};
+use chatbot_state::storage::webhook_inbox::{BoxError, DrawEvidence, RecoveryReconciler};
+use chatbot_state::testsupport::valkey;
 use http::Request;
 use tokio::task::JoinHandle;
 use tokio_util::bytes::Bytes;
@@ -18,9 +21,6 @@ use super::support::{Fixture, Outcome, run};
 use crate::app::Drain;
 use crate::app::tests::cert::{self, Identity};
 use crate::app::tests::support::{Dispatched, PATIENCE, WEBHOOK_TOKEN, body, h3_client, signed};
-use crate::storage::statedb::{StateDb, Tx};
-use crate::storage::webhook_inbox::{BoxError, DrawEvidence, RecoveryReconciler};
-use crate::tests::support::valkey;
 
 struct NoDraws;
 
@@ -106,10 +106,12 @@ impl Listener {
                 "CHATBOTRS_H3_KEY_FILE",
                 identity.key_file.to_str().expect("key path"),
             );
-        let db = StateDb::open(fixture.state_db_path().into())
+        let db = statedb::open(fixture.state_db_path().into())
             .await
             .expect("open state");
-        db.record_fresh_origin().await.expect("record origin");
+        statedb::record_fresh_origin(&db)
+            .await
+            .expect("record origin");
         db.close().await.expect("close state");
         Self {
             fixture,
@@ -228,10 +230,13 @@ async fn failed_assembly_releases_the_state_database() {
         "{}",
         outcome.stderr
     );
-    let db = StateDb::open(listener.fixture.state_db_path().into())
+    let db = statedb::open(listener.fixture.state_db_path().into())
         .await
         .expect("reopen state");
-    assert_eq!(db.read_origin().await.expect("origin").disposition, "fresh");
+    assert_eq!(
+        statedb::read_origin(&db).await.expect("origin").disposition,
+        "fresh"
+    );
     db.close().await.expect("close state");
 }
 

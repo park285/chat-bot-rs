@@ -2,6 +2,15 @@ use std::sync::Arc;
 
 use std::time::Duration;
 
+use chatbot_admin::audit::AuditLog;
+use chatbot_features::parse::ordering_partition_key;
+use chatbot_features::userlock::InMemoryLocker;
+use chatbot_platform::analytics::{self, PRUNE_INTERVAL, Recorder};
+use chatbot_platform::health::Dependency;
+use chatbot_platform::observability::Metrics;
+use chatbot_state::inbox::{self, Dispatcher, Inbox};
+use chatbot_state::storage::statedb::StateDb;
+use chatbot_state::storage::webhook_inbox::{InboxPolicy, Repository};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use workercontract::{
@@ -21,15 +30,6 @@ use super::readiness::{self, Checks, Readiness};
 use super::routes::Table;
 use super::serve::Servers;
 use super::{App, CleanupFailure, Parts, Settings, StartError, StartFailure};
-use crate::admin::audit::AuditLog;
-use crate::bot::parse::ordering_partition_key;
-use crate::bot::userlock::InMemoryLocker;
-use crate::inbox::{self, Dispatcher, Inbox};
-use crate::platform::analytics::{self, PRUNE_INTERVAL, Recorder};
-use crate::platform::health::Dependency;
-use crate::platform::observability::Metrics;
-use crate::storage::statedb::StateDb;
-use crate::storage::webhook_inbox::{InboxPolicy, Repository};
 
 struct Core {
     db: Arc<StateDb>,

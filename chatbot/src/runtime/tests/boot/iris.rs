@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use base64ct::{Base64, Encoding};
+use chatbot_platform::digest::sha256_hex;
 use http::header::{CONTENT_TYPE, HeaderValue};
 use http::{Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Limited};
@@ -13,7 +14,6 @@ use tokio_util::bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
 use crate::app::tests::cert::Identity;
-use crate::platform::digest::sha256_hex;
 
 const BODY_LIMIT: usize = 16 << 20;
 const JSON: &str = "application/json";
