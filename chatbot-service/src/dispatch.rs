@@ -5,11 +5,10 @@ use std::time::Duration;
 use chatbot_commands::answer::Ask;
 use chatbot_commands::image::Commands;
 use chatbot_commands::question::Dashboard;
-use chatbot_features::draw;
-use chatbot_features::parse::{AdminCommand, Command};
+use chatbot_emoticon::parse::{AdminCommand, Command};
 use chatbot_features::types::{LockScope, Locker, MessageContext, PolicyReplier, ReplyPolicy};
-use chatbot_platform::observability::Event;
-use chatbot_state::inbox::Processing;
+use chatbot_inbox::Processing;
+use chatbot_observability::Event;
 use iris_client::webhook::ROOM_TYPE_DIRECT_CHAT;
 
 use super::assembly::Service;
@@ -244,9 +243,9 @@ impl<P: Ports> Service<P> {
         let generation = &self.controllers.generation;
         match route {
             DrawRoute::Create(prompt) => {
-                let command = draw::Command {
+                let command = chatbot_draw::Command {
                     prompt: prompt.to_owned(),
-                    base: draw::Base::Previous,
+                    base: chatbot_draw::Base::Previous,
                 };
                 generation.draw(processing, meta, command).await;
             }

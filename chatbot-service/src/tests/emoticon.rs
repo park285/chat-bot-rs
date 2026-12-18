@@ -1,12 +1,12 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use chatbot_features::emoticon::fixture::{sample_pack, sync_fixture_pack};
-use chatbot_features::emoticon::{Emoticons, Settings, StoredDelivery};
-use chatbot_features::parse::EmoticonCommand;
+use chatbot_emoticon::fixture::{sample_pack, sync_fixture_pack};
+use chatbot_emoticon::parse::EmoticonCommand;
+use chatbot_emoticon::{Emoticons, Settings, StoredDelivery};
 use chatbot_features::types::IncomingMessage;
 use chatbot_features::types::MessageContext;
-use chatbot_state::inbox::Processing;
+use chatbot_inbox::Processing;
 use chatbot_state::testsupport::TempState;
 use chatbot_state::testsupport::logs::Logs;
 
@@ -166,7 +166,7 @@ async fn a_threaded_command_reaches_the_handler_and_answers_at_the_root() {
 }
 
 async fn selected_reply(state: &TempState) -> chatbot_features::types::ImageReplyCommand {
-    use chatbot_features::emoticon::Store;
+    use chatbot_emoticon::Store;
     let store = Store::new(Arc::clone(&state.db), Settings::default(), None).with_picker(|_| 0);
     let selection = store.prepare("packcon", "썰스").await.expect("prepare");
     let image = store
@@ -185,7 +185,7 @@ async fn selected_reply(state: &TempState) -> chatbot_features::types::ImageRepl
 
 #[tokio::test]
 async fn competing_image_selections_keep_the_first_persisted_bytes_and_identity() {
-    use chatbot_features::emoticon::Store;
+    use chatbot_emoticon::Store;
     let state = TempState::open().await;
     sync_fixture_pack(&state.db, &sample_pack()).await;
     let first = selected_reply(&state).await;
@@ -207,7 +207,7 @@ async fn competing_image_selections_keep_the_first_persisted_bytes_and_identity(
 
 #[tokio::test]
 async fn selected_image_and_request_id_survive_restart_and_pack_removal() {
-    use chatbot_features::emoticon::{RateLimiter, Store, delete_pack};
+    use chatbot_emoticon::{RateLimiter, Store, delete_pack};
     let state = TempState::open().await;
     sync_fixture_pack(&state.db, &sample_pack()).await;
     let first = selected_reply(&state).await;
@@ -244,8 +244,8 @@ async fn selected_image_and_request_id_survive_restart_and_pack_removal() {
 
 #[tokio::test]
 async fn terminal_emoticon_deliveries_never_resend_and_release_the_image_bytes() {
-    use chatbot_features::emoticon::{RateLimiter, Store};
-    use chatbot_state::inbox::Outcome;
+    use chatbot_emoticon::{RateLimiter, Store};
+    use chatbot_inbox::Outcome;
 
     use crate::scope::Attribution;
     for (state_name, stored, expected) in [
@@ -303,7 +303,7 @@ async fn stored_image_bytes(db: &chatbot_state::storage::statedb::StateDb) -> i6
                 [],
                 |row| row.get(0),
             )
-            .map_err(|source| chatbot_features::emoticon::Error::Storage(source.to_string()))
+            .map_err(|source| chatbot_emoticon::Error::Storage(source.to_string()))
     })
     .await
     .expect("bytes")

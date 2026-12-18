@@ -1,10 +1,10 @@
 use chatbot_commands::answer::{self, Question, Staging};
-use chatbot_features::parse::Command;
+use chatbot_emoticon::parse::Command;
 use chatbot_features::types::{IncomingMessage, LockScope, MessageContext};
-use chatbot_features::usage::{Content, StoredReply};
+use chatbot_inbox::{Job, Outcome, Processing};
+use chatbot_observability::Event;
 use chatbot_platform::digest::log_ref;
-use chatbot_platform::observability::Event;
-use chatbot_state::inbox::{Job, Outcome, Processing};
+use chatbot_quota::usage::{Content, StoredReply};
 use iris_client::webhook::MESSAGE_TYPE_PHOTO;
 
 use super::userlock::user_lock_key;
@@ -40,7 +40,7 @@ struct Incoming<'a> {
 }
 
 impl Incoming<'_> {
-    fn question_kind(&self) -> Option<chatbot_features::parse::CommandKind> {
+    fn question_kind(&self) -> Option<chatbot_emoticon::parse::CommandKind> {
         self.command
             .as_ref()
             .map(Command::kind)
@@ -63,13 +63,13 @@ impl Incoming<'_> {
 fn command_shape(command: Option<&Command<'_>>) -> CommandShape {
     let kind = command.map(Command::kind);
     CommandShape {
-        question: kind.is_some_and(chatbot_features::parse::CommandKind::is_question),
+        question: kind.is_some_and(chatbot_emoticon::parse::CommandKind::is_question),
         thread_preference: kind.is_some_and(loads_thread_preference),
     }
 }
 
-const fn loads_thread_preference(kind: chatbot_features::parse::CommandKind) -> bool {
-    use chatbot_features::parse::CommandKind;
+const fn loads_thread_preference(kind: chatbot_emoticon::parse::CommandKind) -> bool {
+    use chatbot_emoticon::parse::CommandKind;
     !matches!(
         kind,
         CommandKind::AskUsage
@@ -82,7 +82,7 @@ const fn loads_thread_preference(kind: chatbot_features::parse::CommandKind) -> 
 
 fn log_incoming(incoming: &Incoming<'_>, meta: &MessageContext) {
     let kind = incoming.command.as_ref().map(Command::kind);
-    let asked = matches!(kind, Some(chatbot_features::parse::CommandKind::Ask));
+    let asked = matches!(kind, Some(chatbot_emoticon::parse::CommandKind::Ask));
     let question_length = asked.then(|| incoming.question.trim().chars().count());
     let plain_photo = kind.is_none() && incoming.message.message_type.trim() == MESSAGE_TYPE_PHOTO;
     macro_rules! received {
@@ -109,7 +109,7 @@ fn log_incoming(incoming: &Incoming<'_>, meta: &MessageContext) {
     }
 }
 
-impl<P: Ports> chatbot_state::inbox::Dispatcher for Service<P> {
+impl<P: Ports> chatbot_inbox::Dispatcher for Service<P> {
     async fn dispatch(&self, job: Job) {
         let processing = job.processing.clone();
         Attribution::Message(processing.clone())
@@ -145,8 +145,8 @@ impl<P: Ports> Service<P> {
         };
         let meta = MessageContext::from_incoming(message);
         match mentions.handle_return(message, Some(&meta)).await {
-            chatbot_features::mentioninbox::delivery::Disposition::Continue => true,
-            chatbot_features::mentioninbox::delivery::Disposition::RetryLater => {
+            chatbot_mentioninbox::delivery::Disposition::Continue => true,
+            chatbot_mentioninbox::delivery::Disposition::RetryLater => {
                 Attribution::report(Outcome::Failed);
                 false
             }

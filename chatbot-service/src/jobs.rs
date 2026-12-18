@@ -1,11 +1,11 @@
 use std::future::Future;
 use std::time::Duration;
 
-use chatbot_features::parse::CommandKind;
+use chatbot_emoticon::parse::CommandKind;
 use chatbot_features::types::{ChildJob, ExecutionLane, JobOutcome, JobRuntime, MessageContext};
+use chatbot_inbox::{Outcome, Processing};
+use chatbot_observability::{Event, Metrics};
 use chatbot_platform::digest::log_ref;
-use chatbot_platform::observability::{Event, Metrics};
-use chatbot_state::inbox::{Outcome, Processing};
 
 use crate::command::{FailureNotice, Settlement};
 use crate::scope::Attribution;

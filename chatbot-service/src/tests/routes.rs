@@ -1,4 +1,4 @@
-use chatbot_features::parse::Command;
+use chatbot_emoticon::parse::Command;
 
 use crate::dispatch::{
     ChatRoute, CoreRoute, DrawRoute, ImageRoute, ProfileRoute, QuestionRoute, Route, SessionRoute,

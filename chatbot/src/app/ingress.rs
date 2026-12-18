@@ -6,8 +6,8 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use chatbot_admin::MAX_BODY_BYTES;
-use chatbot_platform::observability::{Metrics, WebhookObserver};
-use chatbot_state::inbox::Inbox;
+use chatbot_inbox::Inbox;
+use chatbot_observability::{Metrics, WebhookObserver};
 use chatbot_state::storage::statedb::StateDb;
 use chatbot_state::storage::webhook_inbox::ReplayStore;
 use http::uri::PathAndQuery;

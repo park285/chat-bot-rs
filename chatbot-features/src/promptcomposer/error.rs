@@ -1,5 +1,5 @@
-use chatbot_platform::promptguard::CheckError;
-use chatbot_state::prompt::PromptError;
+use chatbot_guard::promptguard::CheckError;
+use chatbot_session::prompt::PromptError;
 use thiserror::Error;
 
 use crate::persona::RegistryError;

@@ -8,9 +8,9 @@ use chatbot_features::types::{
     Handoff, ImageReplyCommand, MarkdownReplyCommand, MessageContext, PolicyReplier, ReplyCommand,
     ReplyMetric, ReplyObserver, ReplyPolicy,
 };
-use chatbot_platform::observability::{Event, Metrics};
-use chatbot_state::inbox::Outcome;
-use chatbot_state::messages::{Catalog, Param};
+use chatbot_inbox::Outcome;
+use chatbot_observability::{Event, Metrics};
+use chatbot_session::messages::{Catalog, Param};
 use chatbot_state::storage::webhook_inbox::CommandEffect;
 use thiserror::Error;
 

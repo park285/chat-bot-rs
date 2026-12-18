@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use chatbot_platform::observability::Metrics;
+use chatbot_observability::Metrics;
 use chatbot_state::testsupport::TempState;
 use chatbot_state::testsupport::logs::Logs;
 use tokio::time::sleep;

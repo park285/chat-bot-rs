@@ -1,5 +1,5 @@
-use chatbot_features::draw::Base;
-use chatbot_features::media::{ImageSource, MAX_IMAGE_BYTES, MAX_MEDIA_COUNT};
+use chatbot_draw::Base;
+use chatbot_media::{ImageSource, MAX_IMAGE_BYTES, MAX_MEDIA_COUNT};
 
 use super::support::{Fake, Gallery, Harness, Served, USER, context, locked, source};
 use crate::answer::ImagePreparation;

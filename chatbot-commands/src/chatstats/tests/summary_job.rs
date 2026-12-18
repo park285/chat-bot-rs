@@ -5,9 +5,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use chatbot_features::types::{ChildJob, ExecutionLane, JobOutcome, MessageContext};
-use chatbot_platform::promptguard::Source;
+use chatbot_guard::promptguard::Source;
+use chatbot_inbox::{Outcome, Processing};
 use chatbot_provider::ai::Role;
-use chatbot_state::inbox::{Outcome, Processing};
 use chatbot_state::testsupport::TempState;
 use chatbot_state::testsupport::guard;
 use chatbot_state::testsupport::logs::Logs;

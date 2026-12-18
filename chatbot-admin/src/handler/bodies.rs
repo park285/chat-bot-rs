@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use chatbot_state::session::{Session, Turn};
+use chatbot_session::{Session, Turn};
 use serde::Serialize;
 
 use super::super::access::Principal;

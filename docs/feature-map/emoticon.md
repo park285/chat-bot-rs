@@ -8,7 +8,7 @@
 
 ## 사용자 경로
 
-`!팩콘 목록` 또는 `!팩콘 <키>`를 사용합니다. 스레드에서 요청해도 방의 루트로 답합니다. [명령 해석](../../chatbot-features/src/parse/emoticon.rs), [선택과 조회](../../chatbot-features/src/emoticon/respond.rs), [전송](../../chatbot-service/src/commands/emoticon.rs), [영수증](../../chatbot-features/src/emoticon/store/delivery.rs)을 확인하십시오.
+`!팩콘 목록` 또는 `!팩콘 <키>`를 사용합니다. 스레드에서 요청해도 방의 루트로 답합니다. [명령 해석](../../chatbot-emoticon/src/parse/emoticon.rs), [선택과 조회](../../chatbot-emoticon/src/respond.rs), [전송](../../chatbot-service/src/commands/emoticon.rs), [영수증](../../chatbot-emoticon/src/store/delivery.rs)을 확인하십시오.
 
 ## verify 스크립트로 구동
 

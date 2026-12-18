@@ -1,11 +1,11 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use chatbot_platform::health::{
+use chatbot_state::storage::statedb::{self, StateDb};
+use chatbot_valkey::health::{
     Dependency, DependencyFuture, DependencySnapshot, ProbeError, log_iris_failure,
     probe_dependencies, ready_status_text,
 };
-use chatbot_state::storage::statedb::{self, StateDb};
 use http::{Response, StatusCode};
 use tokio::time::Instant;
 use tokio_util::bytes::Bytes;

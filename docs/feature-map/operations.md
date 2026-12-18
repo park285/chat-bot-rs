@@ -26,4 +26,4 @@ scripts/verify/chatbotrs-runtime.sh cold-start
 
 성공은 `exit-codes.txt`의 `drive=0`과 `cleanup=0` 모두가 있어야 한다. `/health`나 컨테이너 기동만으로 판정하지 않는다. 표본은 한 방·사용자·스레드의 질문 두 개와 고정 하나다. 전체 데이터량, TTL 경계·압축 세그먼트·대용량 첨부, 실제 모델/카카오 전달, 다중 writer 장애, 운영 ACL·직접 TLS Valkey·백업·systemd 배포는 이 명령이 검증하지 않는다. 원본이나 이미지가 없거나 검사가 실패하면 해당 경로는 미검증이다.
 
-0007까지 적용된 상태에서 새 바이너리를 시작할 때는 [이행 전 점검](../current/runbooks/webhook-inbox.md)을 먼저 확인하십시오. `cold-start`의 새 DB로는 0009가 이미 시도한 구버전 작업을 분류하는 방식이나 원문 삭제를 검증할 수 없습니다. 0007 DB를 별도로 구성하는 [이행 시험](../../chatbot-features/src/quota/tests/command_migration.rs)을 사용하십시오.
+0007까지 적용된 상태에서 새 바이너리를 시작할 때는 [이행 전 점검](../current/runbooks/webhook-inbox.md)을 먼저 확인하십시오. `cold-start`의 새 DB로는 0009가 이미 시도한 구버전 작업을 분류하는 방식이나 원문 삭제를 검증할 수 없습니다. 0007 DB를 별도로 구성하는 [이행 시험](../../chatbot-quota/src/tests/command_migration.rs)을 사용하십시오.

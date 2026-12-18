@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime};
 
-use chatbot_platform::analytics::{Outcome, Provider};
+use chatbot_observability::analytics::{Outcome, Provider};
 use http::HeaderMap;
 use http::header::{HeaderValue, RETRY_AFTER};
 use tokio::time::{Instant, sleep};

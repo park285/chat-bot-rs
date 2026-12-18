@@ -1,7 +1,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use chatbot_platform::civil::civil_from_days;
-use chatbot_state::session::memoryv2::memtypes::Timestamp;
+use chatbot_session::memoryv2::memtypes::Timestamp;
 use thiserror::Error;
 use time::OffsetDateTime;
 

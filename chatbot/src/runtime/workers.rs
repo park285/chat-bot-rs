@@ -1,5 +1,4 @@
 use chatbot_service::lane::Lane;
-use chatbot_state::session;
 use workercontract::{
     ExecutorSnapshot, LoadedProfile, QueueSnapshot, QueueTarget, Registration, RegistryBuilder,
     Totals, WorkerTotals,
@@ -33,7 +32,7 @@ impl Snapshots for Lane {
     }
 }
 
-impl Snapshots for session::Store {
+impl Snapshots for chatbot_session::Store {
     fn executor(&self) -> ExecutorSnapshot {
         self.executor_snapshot()
     }
@@ -59,7 +58,7 @@ pub(super) fn memory_pool<S: Snapshots>(worker_id: &str, source: &S) -> Registra
     }
 }
 
-pub(super) fn compaction(store: &session::Store) -> Registration {
+pub(super) fn compaction(store: &chatbot_session::Store) -> Registration {
     memory_pool(COMPACTION, store)
 }
 

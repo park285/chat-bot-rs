@@ -1,9 +1,9 @@
 use chatbot_commands::image::observed::ObservedError;
-use chatbot_features::media::{
+use chatbot_features::types::IncomingMessage;
+use chatbot_inbox::Outcome;
+use chatbot_media::{
     CapabilityIdentity, ImageSource, InvalidMediaMarker, MediaKind, parse_direct_sources,
 };
-use chatbot_features::types::IncomingMessage;
-use chatbot_state::inbox::Outcome;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AttachedImages {

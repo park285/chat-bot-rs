@@ -2,8 +2,8 @@ use std::future::Future;
 use std::sync::Arc;
 
 use chatbot_features::types::{JobRuntime, MessageContext, PolicyReplier, ReplyPolicy};
-use chatbot_state::inbox::Outcome;
-use chatbot_state::messages::Catalog;
+use chatbot_inbox::Outcome;
+use chatbot_session::messages::Catalog;
 
 use super::analytics::Analytics;
 use super::chat_id;

@@ -1,5 +1,5 @@
 use chatbot_features::types::{LockScope, MessageContext};
-use chatbot_state::session::SessionError;
+use chatbot_session::SessionError;
 use sqlitedb::WriteOptions;
 
 use super::commands::{INVALID_NUMBER, NOT_FOUND, parse_seq};

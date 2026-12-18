@@ -1,7 +1,7 @@
 use chatbot_features::irisreply::client_request_id;
 use chatbot_features::irisreply::{Confirmed, Unconfirmed};
 use chatbot_features::types::MessageContext;
-use chatbot_features::usage::{Answer, Content, Reply, Tokens};
+use chatbot_quota::usage::{Answer, Content, Reply, Tokens};
 use chatbot_state::testsupport::logs::Logs;
 
 use crate::staged::Outgoing;

@@ -4,9 +4,9 @@ use std::time::Duration;
 
 use chatbot_features::irisreply::ReplyTransport;
 use chatbot_features::types::{JobOutcome, MessageContext};
-use chatbot_features::usage;
+use chatbot_inbox::Outcome;
 use chatbot_platform::digest::log_ref;
-use chatbot_state::inbox::Outcome;
+use chatbot_quota::usage;
 
 use super::reply::Replies;
 

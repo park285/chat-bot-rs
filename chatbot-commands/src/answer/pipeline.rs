@@ -4,16 +4,16 @@ mod respond;
 use std::future::Future;
 use std::sync::Arc;
 
-use chatbot_features::parse::CommandKind;
+use chatbot_emoticon::parse::CommandKind;
 use chatbot_features::persona::PersonaId;
 use chatbot_features::types::{MessageContext, resolve_stored_model};
-use chatbot_features::usage::{Answer, Content, StoredReply, Tokens};
+use chatbot_guard::promptguard::{Enforcement, Source};
+use chatbot_observability::answermetrics::DeliveryPhase;
+use chatbot_observability::deliverylatency::{Observer, Tracker};
 use chatbot_platform::digest::log_ref;
-use chatbot_platform::observability::answermetrics::DeliveryPhase;
-use chatbot_platform::observability::deliverylatency::{Observer, Tracker};
 use chatbot_platform::offload::Offload;
-use chatbot_platform::promptguard::{Enforcement, Source};
 use chatbot_provider::ai::{CompletionResult, InputImage, TokenUsage};
+use chatbot_quota::usage::{Answer, Content, StoredReply, Tokens};
 use tokio::time::{Instant, timeout_at};
 
 use super::delivery::should_mention;
@@ -156,7 +156,7 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
             .await;
         match checked {
             Ok(_) => true,
-            Err(chatbot_platform::promptguard::CheckError::GuardUnavailable) if resuming => {
+            Err(chatbot_guard::promptguard::CheckError::GuardUnavailable) if resuming => {
                 self.runtime.report_usage_failure(question.context).await;
                 false
             }

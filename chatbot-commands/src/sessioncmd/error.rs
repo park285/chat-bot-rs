@@ -1,6 +1,6 @@
 use chatbot_features::types::LockScope;
-use chatbot_features::usage;
-use chatbot_state::session::{SessionError, SessionIdError};
+use chatbot_quota::usage;
+use chatbot_session::{SessionError, SessionIdError};
 use sqlitedb::{WriteError, rusqlite};
 use thiserror::Error as DeriveError;
 
@@ -11,7 +11,7 @@ pub enum Error {
     #[error("managed session")]
     Session(#[from] SessionError),
     #[error("check draw ownership")]
-    Draw(#[from] chatbot_features::quota::Error),
+    Draw(#[from] chatbot_quota::Error),
     #[error("session reply guard")]
     Replies(#[from] usage::Error),
     #[error("create session id")]

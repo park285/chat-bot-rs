@@ -1,6 +1,6 @@
-use chatbot_features::draw::Base;
-use chatbot_features::media::{ChunkFetcher, ImageSource};
+use chatbot_draw::Base;
 use chatbot_features::types::MessageContext;
+use chatbot_media::{ChunkFetcher, ImageSource};
 use chatbot_platform::digest::log_ref;
 use tokio::time::timeout;
 

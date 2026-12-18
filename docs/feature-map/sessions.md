@@ -8,7 +8,7 @@
 
 ## 사용자 경로
 
-`!세션`, `!세션 새로`, `!세션 1`, `!세션 핀 1`, `!세션 핀해제 1`, `!세션 삭제 1`, `!리셋`. [문법](../../chatbot-features/src/parse/session.rs) · [세션 명령](../../chatbot-commands/src/sessioncmd/commands.rs) · [관리자 경로](admin.md).
+`!세션`, `!세션 새로`, `!세션 1`, `!세션 핀 1`, `!세션 핀해제 1`, `!세션 삭제 1`, `!리셋`. [문법](../../chatbot-emoticon/src/parse/session.rs) · [세션 명령](../../chatbot-commands/src/sessioncmd/commands.rs) · [관리자 경로](admin.md).
 
 ## verify 스크립트로 구동
 

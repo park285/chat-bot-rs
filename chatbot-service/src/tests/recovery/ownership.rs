@@ -1,6 +1,6 @@
 use chatbot_commands::answer::{Outgoing, Runtime};
 use chatbot_features::irisreply::{ConflictCode, FailureClass, TransportError, Unconfirmed};
-use chatbot_features::usage::{Content, StoredReply};
+use chatbot_quota::usage::{Content, StoredReply};
 
 use super::{
     Fixture, MessageContext, QUESTION, ReplyState, Setup, admit, assert_value, consume,
@@ -250,7 +250,7 @@ async fn a_replaced_owner_cannot_append_a_delivered_turn() {
     let question = chatbot_commands::answer::Question {
         context: &meta,
         prompt: "원문",
-        kind: chatbot_features::parse::CommandKind::Ask,
+        kind: chatbot_emoticon::parse::CommandKind::Ask,
     };
     f.service
         .controllers
@@ -266,8 +266,8 @@ async fn a_replaced_owner_cannot_append_a_delivered_turn() {
 
 #[tokio::test]
 async fn an_expired_emoticon_owner_cannot_replace_or_release_prepared_bytes() {
-    use chatbot_features::emoticon::fixture::{sample_pack, sync_fixture_pack};
-    use chatbot_features::emoticon::{Settings, Store, StoredDelivery};
+    use chatbot_emoticon::fixture::{sample_pack, sync_fixture_pack};
+    use chatbot_emoticon::{Settings, Store, StoredDelivery};
     let f = Fixture::start(Setup::default()).await;
     sync_fixture_pack(&f.state.db, &sample_pack()).await;
     let store = Store::new(
@@ -329,7 +329,7 @@ async fn the_identity_check_precedes_an_artifact_mention() {
 #[tokio::test]
 async fn canceled_claim_validation_does_not_mark_an_unattempted_reply_unknown() {
     use chatbot_features::types::{Handoff, HandoffGuard, ReplyCommand};
-    use chatbot_state::inbox::{Outcome, Processing};
+    use chatbot_inbox::{Outcome, Processing};
 
     use crate::scope::Attribution;
     struct Waiting;
@@ -373,7 +373,7 @@ async fn interrupt_after_confirmation(write: impl Future<Output = bool>) {
 
 #[tokio::test]
 async fn message_settlement_waits_for_the_receipt_of_an_interrupted_send() {
-    use chatbot_state::inbox::{Outcome, Processing};
+    use chatbot_inbox::{Outcome, Processing};
 
     use crate::scope::Attribution;
     let f = Fixture::start(Setup::default()).await;
@@ -409,7 +409,7 @@ async fn message_settlement_waits_for_the_receipt_of_an_interrupted_send() {
 async fn a_child_cannot_finalize_after_cancellation_until_its_owned_write_finishes() {
     use crate::jobs::ASK;
     use chatbot_features::types::ChildJob;
-    use chatbot_state::inbox::{Outcome, Processing};
+    use chatbot_inbox::{Outcome, Processing};
     use std::time::Duration;
     let f = Fixture::start(Setup::default()).await;
     let meta = answer(&f, false).await;
@@ -448,10 +448,10 @@ async fn a_child_cannot_finalize_after_cancellation_until_its_owned_write_finish
 }
 
 async fn confirmed_state(
-    repo: chatbot_features::usage::Repository,
+    repo: chatbot_quota::usage::Repository,
     ctx: MessageContext,
-) -> chatbot_state::inbox::Outcome {
-    use chatbot_state::inbox::Outcome;
+) -> chatbot_inbox::Outcome {
+    use chatbot_inbox::Outcome;
     let row = repo
         .load_reply(&ctx.canonical_message_id)
         .await
@@ -482,7 +482,7 @@ fn reject_before_handoff(f: &Fixture) {
 
 #[tokio::test]
 async fn a_committed_image_marker_cannot_authorize_reissue_after_replacement() {
-    use chatbot_state::inbox::Outcome;
+    use chatbot_inbox::Outcome;
     let f = Fixture::start(Setup::default()).await;
     let (repo, incoming) = admit(&f, "!도움말").await;
     let item = repo.claim(1).await.expect("claim").items.remove(0);
@@ -519,7 +519,7 @@ async fn a_committed_image_marker_cannot_authorize_reissue_after_replacement() {
 
 #[tokio::test]
 async fn a_draw_mention_requires_the_draw_lease_even_while_the_inbox_is_live() {
-    use chatbot_features::draw::Runtime as _;
+    use chatbot_draw::Runtime as _;
     use chatbot_features::types::HandoffGuard;
     struct Expired;
     impl HandoffGuard for Expired {
@@ -565,7 +565,7 @@ async fn a_replaced_claim_after_the_image_marker_cannot_start_transport() {
         .send_command_image(&meta, &command_image(&meta))
         .await;
     assert_eq!(f.iris.sent().len(), 0);
-    assert_eq!(outcome, chatbot_state::inbox::Outcome::Unknown);
+    assert_eq!(outcome, chatbot_inbox::Outcome::Unknown);
     assert_value(
         &f,
         "SELECT count(*) FROM chatbot_webhook_inbox_metadata WHERE command_effect='image'",

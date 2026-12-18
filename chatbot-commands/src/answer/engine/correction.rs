@@ -1,11 +1,9 @@
 use std::sync::Arc;
 
 use chatbot_features::response::{self, AssistantResponse};
-use chatbot_platform::observability::answermetrics::{
-    PromiseCorrectionObservation, PromiseCorrectionStatus,
-};
+use chatbot_observability::answermetrics::{PromiseCorrectionObservation, PromiseCorrectionStatus};
 use chatbot_provider::ai::{CompletionRequest, CompletionResult, Message, Role, WebSearch};
-use chatbot_state::prompt::{GenerationProtection, ProtectionError};
+use chatbot_session::prompt::{GenerationProtection, ProtectionError};
 use tokio::time::{Instant, timeout_at};
 
 use super::Engine;
@@ -206,7 +204,7 @@ const fn correction_status(checked: &Result<(), GenerationFailure>) -> PromiseCo
 mod tests {
     use std::time::Duration;
 
-    use chatbot_features::parse::CommandKind;
+    use chatbot_emoticon::parse::CommandKind;
     use tokio::time::Instant;
 
     use super::*;

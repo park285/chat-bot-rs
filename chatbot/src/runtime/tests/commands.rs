@@ -265,7 +265,7 @@ async fn oversized_id_lists_are_rejected_by_the_resolution_limit() {
 async fn sync_emoticons_imports_idempotently_with_migrate_and_attached_modes() {
     let fixture = Fixture::new();
     let source = tempfile::tempdir().expect("source dir");
-    chatbot_features::emoticon::fixture::sample_pack().write(source.path());
+    chatbot_emoticon::fixture::sample_pack().write(source.path());
     let dir_arg = format!("-dir={}", source.path().display());
 
     let missing_dir = command(fixture.env(), &["chat-bot", "sync-emoticons"]).await;
@@ -411,7 +411,7 @@ async fn resolution_output_failure_reports_the_commit_and_allows_an_idempotent_c
 async fn pack_sync_flush_failure_keeps_the_committed_revision() {
     let fixture = Fixture::new();
     let source = tempfile::tempdir().expect("temporary directory");
-    chatbot_features::emoticon::fixture::sample_pack().write(source.path());
+    chatbot_emoticon::fixture::sample_pack().write(source.path());
     let dir = format!("-dir={}", source.path().display());
     let db = statedb::open(fixture.state_db_path().into())
         .await

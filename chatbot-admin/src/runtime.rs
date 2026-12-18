@@ -1,6 +1,6 @@
-use chatbot_platform::health::{DependencySnapshot, DependencyStatus};
-use chatbot_platform::observability::DrawCounters;
+use chatbot_observability::DrawCounters;
 use chatbot_provider::config::Config;
+use chatbot_valkey::health::{DependencySnapshot, DependencyStatus};
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

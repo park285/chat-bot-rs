@@ -1,8 +1,8 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use chatbot_platform::observability::{Metrics, WebhookObserver};
-use chatbot_state::inbox::{Diagnostics, TransitionLabel};
+use chatbot_inbox::{Diagnostics, TransitionLabel};
+use chatbot_observability::{Metrics, WebhookObserver};
 use chatbot_state::storage::webhook_inbox::DeadReason;
 use http::header::{AUTHORIZATION, CONTENT_TYPE};
 use http::{HeaderMap, HeaderValue, StatusCode};

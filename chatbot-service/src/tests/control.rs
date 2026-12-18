@@ -8,9 +8,9 @@ use chatbot_features::abuse;
 use chatbot_features::irisreply::client_request_id;
 use chatbot_features::types::{ExecutionLane, JobOutcome, LockScope, Locker, MessageContext};
 use chatbot_features::userlock::InMemoryLocker;
+use chatbot_inbox::Outcome;
+use chatbot_observability::Metrics;
 use chatbot_platform::digest::log_ref;
-use chatbot_platform::observability::Metrics;
-use chatbot_state::inbox::Outcome;
 use chatbot_state::testsupport::guard;
 use chatbot_state::testsupport::logs::Logs;
 

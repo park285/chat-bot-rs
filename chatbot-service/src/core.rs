@@ -6,17 +6,16 @@ use chatbot_commands::answer;
 use chatbot_commands::question;
 use chatbot_commands::sessioncmd;
 use chatbot_features::abuse::StateTracker;
-use chatbot_features::media::{Assembler, ImageDownloader};
-use chatbot_features::profile::{IrisLookup, NicknameProjection};
-use chatbot_features::quota::Enforcer;
-use chatbot_features::usage;
 use chatbot_features::userlock::InMemoryLocker;
-use chatbot_platform::health::Probes;
-use chatbot_platform::observability::Metrics;
-use chatbot_platform::promptguard::BlockingGuard;
+use chatbot_guard::promptguard::BlockingGuard;
+use chatbot_media::profile::{IrisLookup, NicknameProjection};
+use chatbot_media::{Assembler, ImageDownloader};
+use chatbot_observability::Metrics;
 use chatbot_provider::config::SUMMARY;
-use chatbot_state::messages::Catalog;
-use chatbot_state::session;
+use chatbot_quota::Enforcer;
+use chatbot_quota::usage;
+use chatbot_session::messages::Catalog;
+use chatbot_valkey::health::Probes;
 use tokio::time::Instant;
 use tokio_util::task::TaskTracker;
 
@@ -36,7 +35,7 @@ const DRAW_KIND_PREFIX: &str = "draw.";
 
 pub struct Stores {
     pub sessions: sessioncmd::Stores,
-    pub memory: session::Store,
+    pub memory: chatbot_session::Store,
     pub questions: question::Replies,
     pub preferences: chatbot_state::storage::userprefs::Store,
     pub escalation: Option<StateTracker>,
@@ -57,7 +56,7 @@ pub struct Shared<P: Ports> {
     pub preferences: Preferences,
     pub sessions: sessioncmd::Controller<Basic<P::Iris>>,
     pub targets: sessioncmd::Controller<Quiet<P::Iris>>,
-    pub memory: session::Store,
+    pub memory: chatbot_session::Store,
     pub notices: QueueFullNotices<P::Windows>,
     pub quota: Option<Arc<Enforcer>>,
     pub media: ImageDownloader,
@@ -104,9 +103,9 @@ pub struct Wiring<P: Ports> {
 pub enum StartError {
     Options(super::options::OptionsError),
     Answer(answer::SetupError),
-    Draw(chatbot_features::draw::SetupError),
+    Draw(chatbot_draw::SetupError),
     Image(chatbot_commands::image::SetupError),
-    LongText(chatbot_features::media::ClientError),
+    LongText(chatbot_media::ClientError),
 }
 
 impl std::fmt::Display for StartError {

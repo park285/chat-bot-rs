@@ -2,9 +2,9 @@ use std::future::{Future, ready};
 
 use chatbot_features::irisreply::client_request_id;
 use chatbot_features::persona::PersonaId;
+use chatbot_inbox::Outcome;
 use chatbot_market::integrations::tossinvest::Market;
 use chatbot_market::stock::Resolution;
-use chatbot_state::inbox::Outcome;
 use chatbot_state::testsupport::logs::Logs;
 
 use crate::commands::hangang::{HangangReport, hangang};
@@ -103,7 +103,7 @@ pub(super) fn not_sent() -> chatbot_features::irisreply::TransportError {
 }
 
 async fn hangang_pipeline(error: chatbot_features::irisreply::TransportError) -> Outcome {
-    use chatbot_state::inbox::Processing;
+    use chatbot_inbox::Processing;
 
     use crate::scope::Attribution;
     let fixture = super::fixture::Fixture::start(super::fixture::Setup::default()).await;
@@ -203,7 +203,7 @@ fn accepted_status_failure_and_nonretryable_closed_admission_remain_unknown() {
 #[tokio::test]
 async fn duplicate_hangang_delivery_completes_and_an_interrupted_send_is_unknown() {
     use chatbot_features::types::PolicyReplier;
-    use chatbot_state::inbox::Processing;
+    use chatbot_inbox::Processing;
 
     use crate::scope::Attribution;
     let transport = Transport::default();
@@ -235,7 +235,7 @@ async fn duplicate_hangang_delivery_completes_and_an_interrupted_send_is_unknown
 }
 
 async fn send_incoming(fixture: &super::fixture::Fixture, id: &str, text: &str) {
-    use chatbot_state::inbox::Processing;
+    use chatbot_inbox::Processing;
 
     use crate::scope::Attribution;
     let processing = Processing::default();

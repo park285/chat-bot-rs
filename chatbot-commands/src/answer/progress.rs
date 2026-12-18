@@ -2,7 +2,7 @@ mod notifier;
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use chatbot_platform::observability::answermetrics::{
+use chatbot_observability::answermetrics::{
     FirstProgressObservation, FirstProgressOutcome, FirstProgressPhase,
     FirstProgressPhaseObservation,
 };

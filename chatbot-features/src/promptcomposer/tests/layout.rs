@@ -3,9 +3,9 @@ use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
 use chatbot_provider::ai::{Message, system_conversation};
-use chatbot_state::prompt::{GenerationProtection, PromptError, Store};
-use chatbot_state::session::Session;
-use chatbot_state::session::memoryv2::memtypes::Role;
+use chatbot_session::Session;
+use chatbot_session::memoryv2::memtypes::Role;
+use chatbot_session::prompt::{GenerationProtection, PromptError, Store};
 use chatbot_state::testsupport::guard;
 use serde_json::{Value, json};
 

@@ -1,6 +1,6 @@
 use chatbot_commands::question::Draft;
 use chatbot_features::types::MessageContext;
-use chatbot_features::usage::Content;
+use chatbot_quota::usage::Content;
 use chatbot_state::storage::webhook_inbox::CommandEffect;
 
 use super::{
@@ -145,7 +145,7 @@ async fn delivered_and_finalized_long_text_notices_recover_as_permanent() {
 }
 
 async fn record_turn(f: &Fixture, context: &MessageContext, valid_ledger: bool) {
-    let exchange = chatbot_state::session::Exchange {
+    let exchange = chatbot_session::Exchange {
         session_id: &context.active_session_id,
         room_id: &context.room_id,
         user_id: &context.user_id,
@@ -201,16 +201,13 @@ async fn a_failed_turn_count_rolls_back_the_pinned_exchange_and_retry_applies_it
     assert_value(&f, "SELECT turn_count FROM session_metadata", 0).await;
     assert_eq!(
         super::reply_state(&f, &context).await,
-        chatbot_features::usage::ReplyState::Delivered
+        chatbot_quota::usage::ReplyState::Delivered
     );
     f.state
         .exec("DROP TRIGGER fail_count", vec![])
         .await
         .expect("restore");
-    assert_eq!(
-        super::run(&f, input).await,
-        chatbot_state::inbox::Outcome::Success
-    );
+    assert_eq!(super::run(&f, input).await, chatbot_inbox::Outcome::Success);
     assert_value(
         &f,
         "SELECT count(*) FROM session_context_items WHERE part='recent'",
@@ -230,7 +227,7 @@ async fn a_failed_turn_count_rolls_back_the_pinned_exchange_and_retry_applies_it
 }
 
 async fn legacy_append(f: &Fixture, context: &MessageContext) {
-    let exchange = chatbot_state::session::Exchange {
+    let exchange = chatbot_session::Exchange {
         session_id: &context.active_session_id,
         room_id: &context.room_id,
         user_id: &context.user_id,
@@ -269,16 +266,12 @@ async fn a_pinned_legacy_append_is_never_repeated_and_its_marker_lives_at_most_a
             .expect("pin");
         legacy_append(&f, &context).await;
         if resume {
-            assert_eq!(
-                super::run(&f, input).await,
-                chatbot_state::inbox::Outcome::Success
-            );
+            assert_eq!(super::run(&f, input).await, chatbot_inbox::Outcome::Success);
         } else {
             let before = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
-            let pruned =
-                chatbot_features::usage::prune_replies_before(&f.state.db, before, 1, None)
-                    .await
-                    .expect("prune");
+            let pruned = chatbot_quota::usage::prune_replies_before(&f.state.db, before, 1, None)
+                .await
+                .expect("prune");
             assert_eq!(pruned, 1);
         }
         assert_value(
@@ -329,13 +322,13 @@ async fn a_managed_summary_rejection_after_progress_never_advances_or_regenerate
         assert_eq!(f.iris.sent().len(), 2);
         assert_eq!(
             super::run(&f, input).await,
-            chatbot_state::inbox::Outcome::Permanent
+            chatbot_inbox::Outcome::Permanent
         );
         assert_eq!(f.requests().len(), 1);
         assert_eq!(f.iris.sent().len(), 2);
         assert_eq!(
             super::run(&f, super::message("79062", "!요약")).await,
-            chatbot_state::inbox::Outcome::Success
+            chatbot_inbox::Outcome::Success
         );
         assert_eq!(f.requests().len(), 2);
         assert_eq!(f.iris.sent().len(), 4);
@@ -447,7 +440,7 @@ async fn an_exhausted_reissue_is_repaired_from_inbox_proof_before_the_next_summa
         .expect("restored");
     assert_eq!(
         super::run(&f, super::message("79062", "!요약")).await,
-        chatbot_state::inbox::Outcome::Success
+        chatbot_inbox::Outcome::Success
     );
     assert_value(
         &f,
@@ -462,7 +455,7 @@ async fn an_exhausted_reissue_is_repaired_from_inbox_proof_before_the_next_summa
 
 #[tokio::test]
 async fn summary_notices_in_message_history_never_release_an_unconfirmed_range() {
-    use chatbot_state::inbox::Outcome;
+    use chatbot_inbox::Outcome;
     let f = Fixture::start(Setup::default()).await;
     summary_source(&f);
     f.state.exec("CREATE TRIGGER reject_summary_receipt BEFORE UPDATE OF state ON chat_summary_deliveries WHEN NEW.state='confirmed' BEGIN SELECT RAISE(ABORT,'fixture'); END",vec![]).await.expect("fault");
@@ -484,7 +477,7 @@ async fn summary_notices_in_message_history_never_release_an_unconfirmed_range()
     let catalog = super::super::catalog();
     assert_eq!(
         replies[3],
-        catalog.get(chatbot_commands::chatstats::PENDING_SUMMARY_KEY, &[])
+        catalog.get("bot.chat_summary.delivery_pending", &[])
     );
     replies.push(catalog.get("bot.chat_summary.empty", &[]));
     append_history(&f, replies);

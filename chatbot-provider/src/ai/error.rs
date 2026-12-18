@@ -87,7 +87,7 @@ impl StatusError {
         }
     }
 
-    pub(crate) const fn rejected(&self) -> bool {
+    pub const fn rejected(&self) -> bool {
         matches!(self.status, 400..=407 | 409..=498)
     }
 
@@ -135,7 +135,7 @@ impl TransportError {
         }
     }
 
-    pub(crate) fn before_submission(operation: &str, timeout: bool) -> Self {
+    pub fn before_submission(operation: &str, timeout: bool) -> Self {
         Self {
             unsent: true,
             ..Self::new(operation, timeout)

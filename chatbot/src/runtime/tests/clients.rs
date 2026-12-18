@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use chatbot_platform::analytics::{Observation, Recorder};
-use chatbot_platform::observability::{Metrics, Moment, Scrape};
-use chatbot_platform::promptguard::{CheckRequest, Enforcement, Source};
+use chatbot_guard::promptguard::{CheckRequest, Enforcement, Source};
+use chatbot_observability::analytics::{Observation, Recorder};
+use chatbot_observability::{Metrics, Moment, Scrape};
 use chatbot_provider::config::{Config, WebSearch as SearchMode};
 use chatbot_provider::websearch::Grounder;
 use chatbot_state::testsupport::logs::Logs;

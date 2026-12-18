@@ -266,7 +266,7 @@ async fn state_expiry_removes_expired_nonces_on_its_first_pass() {
 const SESSION_ROWS: &str = "SELECT COUNT(*) FROM session_metadata";
 
 async fn seed_stale_session(state: &TempState, room: &str, user: &str, seq: i64) {
-    let session_id = chatbot_state::session::SessionId::generate()
+    let session_id = chatbot_session::SessionId::generate()
         .expect("session id")
         .into_inner();
     state

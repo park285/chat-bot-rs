@@ -199,7 +199,7 @@ impl Repository {
         })
     }
 
-    pub(crate) async fn poll(&self, limit: usize) -> Result<ClaimResult, Error> {
+    pub async fn poll(&self, limit: usize) -> Result<ClaimResult, Error> {
         match self.db.read(store::availability).await? {
             store::Availability::Ready => self.claim(limit).await,
             store::Availability::Idle(next_available_at) => Ok(ClaimResult {

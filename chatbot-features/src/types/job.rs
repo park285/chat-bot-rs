@@ -1,4 +1,4 @@
-use chatbot_state::inbox::{Outcome, Processing};
+use chatbot_inbox::{Outcome, Processing};
 
 use std::cell::Cell;
 use std::fmt;

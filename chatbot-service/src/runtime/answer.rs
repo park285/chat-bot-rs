@@ -2,10 +2,10 @@ use chatbot_commands::answer::{self, Outgoing, Staging};
 use chatbot_commands::question::{self, Draft};
 use chatbot_features::irisreply::{Delivery, ReplyTransport, Unconfirmed};
 use chatbot_features::types::MessageContext;
-use chatbot_features::usage::{self, Content, ReplyState, StoredReply};
+use chatbot_inbox::Outcome;
+use chatbot_observability::labels::ThreadBindingCode;
 use chatbot_platform::digest::log_ref;
-use chatbot_platform::observability::labels::ThreadBindingCode;
-use chatbot_state::inbox::Outcome;
+use chatbot_quota::usage::{self, Content, ReplyState, StoredReply};
 use chatbot_state::storage::webhook_inbox::CommandEffect;
 use tokio_util::task::TaskTracker;
 

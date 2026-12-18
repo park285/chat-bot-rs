@@ -304,7 +304,7 @@ async fn concurrent_deadlines_do_not_duplicate_a_close_or_lose_the_running_task(
 #[tokio::test(start_paused = true)]
 async fn spent_worker_budget_still_stops_children_and_tracks_settlement_before_clients() {
     use chatbot_features::types::{JobOutcome, MessageContext};
-    use chatbot_state::inbox::{Outcome, Processing};
+    use chatbot_inbox::{Outcome, Processing};
 
     let journal = Journal::default();
     let release = Arc::new(Notify::new());

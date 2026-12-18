@@ -1,5 +1,5 @@
 use chatbot_features::types::LockScope;
-use chatbot_state::session::{SessionId, SessionOwner, ThreadResolutionSource};
+use chatbot_session::{SessionId, SessionOwner, ThreadResolutionSource};
 use chatbot_state::testsupport::text;
 use sqlitedb::rusqlite::types::Value;
 

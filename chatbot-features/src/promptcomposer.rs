@@ -8,10 +8,10 @@ mod tests;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use chatbot_platform::promptguard::BlockingGuard;
+use chatbot_guard::promptguard::BlockingGuard;
 use chatbot_provider::ai::{Message, Role};
-use chatbot_state::prompt::{ContextTitle, Store};
-use chatbot_state::session::{Session, context_messages_for_persona};
+use chatbot_session::prompt::{ContextTitle, Store};
+use chatbot_session::{Session, context_messages_for_persona};
 use time::OffsetDateTime;
 
 pub use error::{ComposeError, SetupError};

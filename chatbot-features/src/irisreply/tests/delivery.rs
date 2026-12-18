@@ -1,8 +1,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use chatbot_observability::answermetrics::DeliveryPhase;
 use chatbot_platform::digest::log_ref;
-use chatbot_platform::observability::answermetrics::DeliveryPhase;
 use chatbot_state::testsupport::logs::Logs;
 use iris_client::{REPLY_FAILURE_REASON_ROOM_NOT_JOINED, reissued_client_request_id};
 use tokio::time::Instant;

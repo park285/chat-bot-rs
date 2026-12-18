@@ -1,5 +1,5 @@
 use chatbot_features::types::MessageContext;
-use chatbot_features::usage::{Answer, Content, ReplyState};
+use chatbot_quota::usage::{Answer, Content, ReplyState};
 
 use super::pipeline::ask;
 use super::support::{Build, Fault, Harness, context, locked, metric_line, stored_reply};

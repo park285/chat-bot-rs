@@ -7,16 +7,16 @@ use chatbot_features::irisreply::{Confirmed, Delivery, DeliveryOutcome, Unconfir
 use chatbot_features::promptcomposer::Composer;
 use chatbot_features::response::{LabelCatalog, Renderer};
 use chatbot_features::types::{MessageContext, PolicyReplier, ReplyPolicy};
-use chatbot_features::usage::{Reply, ReplyState, StoredReply};
-use chatbot_platform::observability::{Metrics, Moment, Scrape};
-use chatbot_platform::promptguard::CheckError;
+use chatbot_guard::promptguard::CheckError;
+use chatbot_observability::{Metrics, Moment, Scrape};
 use chatbot_provider::ai::{
     BoxError, CompletionRequest, CompletionResult, Counting, Estimating, Generation,
     GenerationError, Generator, InputTokenCounter, VideoEstimator,
 };
-use chatbot_state::messages::Catalog;
-use chatbot_state::prompt::Store;
-use chatbot_state::session::{Exchange, PreGeneration, Session, SessionError, StoreError};
+use chatbot_quota::usage::{Reply, ReplyState, StoredReply};
+use chatbot_session::messages::Catalog;
+use chatbot_session::prompt::Store;
+use chatbot_session::{Exchange, PreGeneration, Session, SessionError, StoreError};
 use chatbot_state::testsupport::guard;
 use iris_client::webhook::SignatureVersionDiagnostics;
 use serde_json::{Map, Value, json};

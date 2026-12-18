@@ -4,11 +4,11 @@ use std::time::{Duration, Instant};
 use chatbot_features::artifact::{self, Format, Request};
 use chatbot_features::irisreply::{answer_client_request_id, artifact_client_request_id};
 use chatbot_features::types::MessageContext;
-use chatbot_features::usage::{
+use chatbot_platform::digest::log_ref;
+use chatbot_quota::usage::{
     self, Answer, Content, ReplyState, Repository, Tokens, begin_session_deletion,
     complete_session_deletion,
 };
-use chatbot_platform::digest::log_ref;
 use chatbot_state::testsupport::logs::Logs;
 use chatbot_state::testsupport::{TempState, text};
 use sqlitedb::WriteOptions;

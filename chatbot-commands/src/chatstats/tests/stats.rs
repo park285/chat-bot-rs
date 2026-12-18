@@ -1,5 +1,5 @@
-use chatbot_features::profile::{HistoryEntry, log_ref};
 use chatbot_features::types::{IncomingMentionTarget, MessageContext};
+use chatbot_media::profile::{HistoryEntry, log_ref};
 use chatbot_state::testsupport::TempState;
 use chatbot_state::testsupport::logs::Logs;
 use iris_client::{MemberInfo, MemberStats, RoomEventRecord, StatsResponse};

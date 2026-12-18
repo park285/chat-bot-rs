@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use chatbot_features::{persona, skill};
 use chatbot_provider::config;
-use chatbot_state::messages::Catalog;
-use chatbot_state::prompt::Store;
+use chatbot_session::messages::Catalog;
+use chatbot_session::prompt::Store;
 
 use super::error::StageError;
 

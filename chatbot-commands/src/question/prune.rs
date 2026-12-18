@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use chatbot_observability::{Event, Metrics};
 use chatbot_platform::errorchain::Chain;
-use chatbot_platform::observability::{Event, Metrics};
 use thiserror::Error;
 use tokio::time::Instant;
 

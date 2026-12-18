@@ -6,10 +6,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use chatbot_admin::audit::AuditLog;
-use chatbot_platform::analytics;
-use chatbot_platform::observability::Metrics;
+use chatbot_inbox::{Dispatcher, Job, Outcome};
+use chatbot_observability::Metrics;
+use chatbot_observability::analytics;
 use chatbot_provider::config::{self, Config};
-use chatbot_state::inbox::{Dispatcher, Job, Outcome};
 use chatbot_state::storage::statedb::{self, StateDb, Tx};
 use chatbot_state::storage::webhook_inbox::{BoxError, DrawEvidence, RecoveryReconciler};
 use chatbot_state::testsupport::TempState;

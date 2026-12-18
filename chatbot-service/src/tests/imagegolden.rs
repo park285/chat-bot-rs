@@ -1,6 +1,6 @@
 use chatbot_features::types::IncomingMessage;
+use chatbot_inbox::Processing;
 use chatbot_platform::irisroute::OBSERVER;
-use chatbot_state::inbox::Processing;
 
 use super::fixture::{Fixture, ROOM, Setup, locked};
 use crate::access::AccessLists;

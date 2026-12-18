@@ -422,7 +422,7 @@ async fn rejection_after_work(harness: &Harness) -> GenerationError {
         question: crate::answer::Question {
             context: &context,
             prompt: QUESTION,
-            kind: chatbot_features::parse::CommandKind::Ask,
+            kind: chatbot_emoticon::parse::CommandKind::Ask,
         },
         deadline: request.deadline,
     };

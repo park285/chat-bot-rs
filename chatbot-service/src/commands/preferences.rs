@@ -4,9 +4,9 @@ use chatbot_commands::question::{
     self, Dashboard, Layout, STATUS_UNAVAILABLE, StatusSnapshot, on_off,
 };
 use chatbot_features::irisreply::ReplyTransport;
-use chatbot_features::quota::Enforcer;
 use chatbot_features::types::MessageContext;
-use chatbot_state::inbox::Outcome;
+use chatbot_inbox::Outcome;
+use chatbot_quota::Enforcer;
 use chatbot_state::storage::userprefs::{self, Store};
 use thiserror::Error;
 use tokio::time::{Instant, timeout_at};

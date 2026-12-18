@@ -4,7 +4,7 @@ use std::time::Duration;
 use super::super::{Client, Error};
 use serde_json::json;
 
-use chatbot_platform::analytics::Outcome;
+use chatbot_observability::analytics::Outcome;
 use chatbot_platform::errorchain::Chain;
 
 use super::{QUERY, event, recorded, settings, stream_of};

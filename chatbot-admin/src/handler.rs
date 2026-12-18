@@ -3,8 +3,8 @@ mod bodies;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use chatbot_platform::analytics::Window;
-use chatbot_platform::observability::Metrics;
+use chatbot_observability::Metrics;
+use chatbot_observability::analytics::Window;
 use http::{Method, Request, Response, StatusCode};
 use tokio_util::bytes::Bytes;
 

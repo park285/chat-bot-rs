@@ -2,7 +2,8 @@ use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use chatbot_state::inbox::Outcome;
+use chatbot_inbox::Outcome;
+use chatbot_state::storage::draw_context::{Scope, record::RecordMeta};
 use chatbot_state::storage::webhook_inbox::CommandEffect;
 use tokio::time::Instant;
 
@@ -204,7 +205,7 @@ impl MessageContext {
 
 pub struct ReplyReceipt {
     pub canonical_message_id: String,
-    pub(crate) room_id: String,
+    pub room_id: String,
     pub user_id: String,
     pub claim: Option<Arc<chatbot_state::storage::webhook_inbox::EffectClaim>>,
 }
@@ -216,6 +217,34 @@ impl From<&MessageContext> for ReplyReceipt {
             room_id: meta.room_id.clone(),
             user_id: meta.user_id.clone(),
             claim: meta.inbox_claim.clone(),
+        }
+    }
+}
+
+impl From<&MessageContext> for RecordMeta {
+    fn from(meta: &MessageContext) -> Self {
+        Self {
+            room_id: meta.room_id.clone(),
+            thread_id: meta.thread_id.clone(),
+            thread_scope: meta.thread_scope,
+            observed_thread_id: meta.observed_thread_id.clone(),
+            chat_log_id: meta.chat_log_id.clone(),
+            room_type: meta.room_type.clone(),
+            room_link_id: meta.room_link_id.clone().unwrap_or_default(),
+            user_id: meta.user_id.clone(),
+        }
+    }
+}
+
+impl<'a> From<&'a MessageContext> for Scope<'a> {
+    fn from(meta: &'a MessageContext) -> Self {
+        Self {
+            room_id: &meta.room_id,
+            user_id: &meta.user_id,
+            observed_thread_id: &meta.observed_thread_id,
+            thread_id: &meta.thread_id,
+            chat_log_id: &meta.chat_log_id,
+            open: meta.is_open_chat(),
         }
     }
 }

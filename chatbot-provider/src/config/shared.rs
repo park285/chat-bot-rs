@@ -197,7 +197,7 @@ pub struct Valkey {
     pub tls_ca_file: Option<PathBuf>,
 }
 
-impl<'a> From<&'a Valkey> for chatbot_platform::valkey::Settings<'a> {
+impl<'a> From<&'a Valkey> for chatbot_valkey::Settings<'a> {
     fn from(valkey: &'a Valkey) -> Self {
         Self {
             url: valkey.url.expose(),

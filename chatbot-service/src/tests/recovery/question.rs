@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use chatbot_features::types::{LockScope, MessageContext};
-use chatbot_features::usage::ReplyState;
-use chatbot_state::inbox::Outcome;
+use chatbot_inbox::Outcome;
+use chatbot_quota::usage::ReplyState;
 
 use super::{Fixture, ROOM, Setup, USER, assert_value, message, pending_answer, reply_state, run};
 use crate::tests::fixture::photo;
@@ -55,13 +55,13 @@ async fn assert_reset_blocked(f: &Fixture, context: &MessageContext) {
         .state
         .db
         .write(sqlitedb::WriteOptions::default(), move |tx| {
-            chatbot_state::session::reset_session_memory(tx, &sid)
+            chatbot_session::reset_session_memory(tx, &sid)
         })
         .await;
     assert!(matches!(
         reset,
         Err(sqlitedb::WriteError::Aborted(
-            chatbot_state::session::SessionError::RepliesPending
+            chatbot_session::SessionError::RepliesPending
         ))
     ));
 }

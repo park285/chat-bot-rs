@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use chatbot_features::types::{ChildJob, Finalization, JobOutcome, JobRun, MessageContext};
-use chatbot_state::inbox::{Outcome, Processing};
+use chatbot_inbox::{Outcome, Processing};
 use tokio::sync::{Notify, mpsc};
 use tokio::time::{Instant, timeout};
 use tokio_util::sync::CancellationToken;

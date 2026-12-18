@@ -1,11 +1,9 @@
-use chatbot_features::media::validate_image_download_url;
-use chatbot_platform::analytics::Provider;
-use chatbot_platform::valkey::{Settings, Target};
+use chatbot_media::validate_image_download_url;
 use chatbot_platform::weburl::http_endpoint;
 use chatbot_provider::ai::Citation;
-use chatbot_provider::websearch::anthropicmessages::{EndpointError, resolve_endpoint};
 use chatbot_provider::websearch::{normalize_sources, valid_source_url};
 use chatbot_provider::youtube::{Error, canonical_url};
+use chatbot_valkey::{Settings, Target};
 
 #[test]
 fn youtube_canonical_urls_enforce_host_and_id_boundaries() {
@@ -66,29 +64,6 @@ fn valkey_urls_parse_tls_database_and_reject_http() {
         })
         .is_err()
     );
-}
-
-#[test]
-fn anthropic_endpoints_resolve_valid_url() {
-    let (endpoint, provider) = resolve_endpoint("https://api.anthropic.com").expect("anthropic");
-    assert_eq!(provider, Provider::Anthropic);
-    assert!(endpoint.as_str().starts_with("https://api.anthropic.com"));
-}
-
-#[test]
-fn anthropic_endpoints_reject_invalid_urls() {
-    assert!(matches!(
-        resolve_endpoint("# Guide"),
-        Err(EndpointError::Parse(_))
-    ));
-    assert!(matches!(
-        resolve_endpoint("https://api.anthropic.com/v1?"),
-        Err(EndpointError::QueryOrFragment)
-    ));
-    assert!(matches!(
-        resolve_endpoint("https://user@api.anthropic.com/v1"),
-        Err(EndpointError::Credentials)
-    ));
 }
 
 #[test]

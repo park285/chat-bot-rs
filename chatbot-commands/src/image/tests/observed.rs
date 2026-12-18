@@ -1,5 +1,5 @@
-use chatbot_features::media::ImageSource;
 use chatbot_features::types::MessageContext;
+use chatbot_media::ImageSource;
 use chatbot_platform::digest::log_ref;
 use chatbot_state::testsupport::logs::Logs;
 

@@ -1,9 +1,9 @@
 use std::sync::atomic::Ordering;
 
-use chatbot_features::draw::Base;
-use chatbot_features::media::ImageSource;
+use chatbot_draw::Base;
 use chatbot_features::types::{JobOutcome, LockScope, MessageContext};
-use chatbot_state::inbox::Outcome;
+use chatbot_inbox::Outcome;
+use chatbot_media::ImageSource;
 
 use super::support::{
     ALREADY_PROCESSING, BLOCKED, DEFAULT_IMAGE, DEFAULT_MIME, Fake, Gallery, Harness, Previous,

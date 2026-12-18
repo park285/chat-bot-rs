@@ -10,10 +10,10 @@ use chatbot_admin::{
     AuditTrail, Authorizer, DependencySnapshot, RateLimiter, Role, RuntimeSummary, SessionTargets,
     StatusSource, Target, TargetError,
 };
-use chatbot_features::parse::Command;
+use chatbot_emoticon::parse::Command;
 use chatbot_features::types::{MessageContext, PolicyReplier, ReplyPolicy};
-use chatbot_state::messages::Catalog;
-use chatbot_state::session::Session;
+use chatbot_session::Session;
+use chatbot_session::messages::Catalog;
 use chatbot_state::testsupport::logs::Logs;
 
 use super::{Chat, Controller};

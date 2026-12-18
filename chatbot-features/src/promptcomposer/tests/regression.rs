@@ -1,9 +1,9 @@
 use std::io::Write;
 
 use base64ct::{Base64, Encoding};
-use chatbot_platform::promptguard::{CheckError, Decision, Enforcement, EvaluationEvent, Source};
+use chatbot_guard::promptguard::{CheckError, Decision, Enforcement, EvaluationEvent, Source};
 use chatbot_provider::ai::{Message, Role};
-use chatbot_state::session::memoryv2::memtypes::Role as TurnRole;
+use chatbot_session::memoryv2::memtypes::Role as TurnRole;
 use chatbot_state::testsupport::guard;
 use flate2::Compression;
 use flate2::write::ZlibEncoder;

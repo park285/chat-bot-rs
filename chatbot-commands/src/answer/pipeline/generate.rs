@@ -1,7 +1,7 @@
 use std::future::Future;
 use std::time::Duration;
 
-use chatbot_features::parse::CommandKind;
+use chatbot_emoticon::parse::CommandKind;
 use chatbot_provider::ai::{
     CompletionRequest, CompletionResult, InputImage, Message, TokenUsage, WebSearch,
 };
@@ -125,7 +125,7 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
                 if !matches!(
                     failure,
                     GenerationFailure::Unprotected(
-                        chatbot_state::prompt::ProtectionError::Canceled
+                        chatbot_session::prompt::ProtectionError::Canceled
                     )
                 ) =>
             {

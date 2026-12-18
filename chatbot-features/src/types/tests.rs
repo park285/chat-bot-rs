@@ -242,7 +242,7 @@ fn every_pool_outcome_settles_the_inbox_under_the_same_stored_detail() {
     ];
     for outcome in outcomes {
         assert_eq!(
-            chatbot_state::inbox::Outcome::from(outcome).as_str(),
+            chatbot_inbox::Outcome::from(outcome).as_str(),
             outcome.as_str()
         );
     }

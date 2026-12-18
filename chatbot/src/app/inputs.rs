@@ -1,10 +1,10 @@
 use std::pin::Pin;
 use std::sync::Arc;
 
-use chatbot_features::mentioninbox::{PruneSettings, StateRepository};
-use chatbot_platform::health::ProbeError;
-use chatbot_platform::observability::Metrics;
-use chatbot_platform::valkey::{InfoSource, run_sampler};
+use chatbot_mentioninbox::{PruneSettings, StateRepository};
+use chatbot_observability::Metrics;
+use chatbot_valkey::health::ProbeError;
+use chatbot_valkey::{InfoSource, run_sampler};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 

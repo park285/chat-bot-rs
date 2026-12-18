@@ -2,14 +2,14 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
+use chatbot_claude::{Client, Settings};
 use chatbot_features::persona::PersonaId;
 use chatbot_features::promptcomposer::Composer;
 use chatbot_provider::ai::exchange::fixture::{Reply, Stub, http, policy};
 use chatbot_provider::ai::{CompletionRequest, Message};
-use chatbot_provider::claude::{Client, Settings};
-use chatbot_state::prompt::Store;
-use chatbot_state::session::memoryv2::memtypes::{Role, Timestamp};
-use chatbot_state::session::{Session, Turn};
+use chatbot_session::memoryv2::memtypes::{Role, Timestamp};
+use chatbot_session::prompt::Store;
+use chatbot_session::{Session, Turn};
 use chatbot_state::testsupport::guard;
 use serde_json::Value;
 use tokio::time::Instant;
@@ -70,7 +70,7 @@ async fn composed_prompts_stay_within_the_cache_breakpoint_limit() {
     let composer =
         Composer::new(Arc::new(prompts), &personas, SKILL, guard(true, None)).expect("composer");
     let history = Session {
-        revision: chatbot_state::session::SessionRevision::default(),
+        revision: chatbot_session::SessionRevision::default(),
         summary: "earlier summary".to_owned(),
         turns: vec![
             turn(Role::User, "first question"),

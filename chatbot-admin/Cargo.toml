@@ -12,9 +12,12 @@ path = "src/lib.rs"
 
 [dependencies]
 base64ct = { version = "1.8.3", features = ["alloc"] }
+chatbot-observability = { path = "../chatbot-observability" }
 chatbot-platform = { path = "../chatbot-platform" }
 chatbot-provider = { path = "../chatbot-provider" }
+chatbot-session = { path = "../chatbot-session" }
 chatbot-state = { path = "../chatbot-state" }
+chatbot-valkey = { path = "../chatbot-valkey" }
 http = "1.6.0"
 httputil = { package = "iris-shared-httputil", version = "0.2.2" }
 serde = { version = "1.0.229", features = ["derive"] }
@@ -31,6 +34,7 @@ zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
 test-support = []
 
 [dev-dependencies]
+chatbot-session = { path = "../chatbot-session", features = ["test-support"] }
 chatbot-state = { path = "../chatbot-state", features = ["test-support"] }
 tokio = { version = "1.54.2", features = ["macros", "rt", "test-util"] }
 

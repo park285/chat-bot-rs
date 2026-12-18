@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use chatbot_platform::health::{Dependency, ready_status_text};
+use chatbot_valkey::health::{Dependency, ready_status_text};
 use http::StatusCode;
 use tokio::time::Instant;
 

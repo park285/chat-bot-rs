@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use chatbot_state::messages::Catalog;
+use chatbot_session::messages::Catalog;
 
 use crate::question::{
     Dashboard, Layout, STATUS_UNAVAILABLE, StatusSnapshot, on_off, sanitized_status_name,

@@ -6,9 +6,9 @@ use chatbot_admin::{
     AnalyticsSource, AuditTrail, Authorizer, Backend, DependencySnapshot, Handler, Role,
     RuntimeSummary, SessionTargets, StatusResponse, StatusSource, Target, TargetError,
 };
-use chatbot_platform::analytics::{ReadError, Repository, Snapshot, Window};
-use chatbot_platform::observability::Metrics;
-use chatbot_state::session::Session;
+use chatbot_observability::Metrics;
+use chatbot_observability::analytics::{ReadError, Repository, Snapshot, Window};
+use chatbot_session::Session;
 use http::{HeaderMap, Request, Response, StatusCode};
 use tokio_util::bytes::Bytes;
 

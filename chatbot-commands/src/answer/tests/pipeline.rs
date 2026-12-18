@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use chatbot_features::irisreply::DeliveryOutcome;
 use chatbot_features::types::MessageContext;
-use chatbot_features::usage::{Answer, Content, ReplyState, StoredReply, Tokens};
 use chatbot_provider::ai::{CompletionResult, GenerationError, StatusError, TokenUsage};
+use chatbot_quota::usage::{Answer, Content, ReplyState, StoredReply, Tokens};
 use chatbot_state::testsupport::logs::Logs;
 use tokio::time::Instant;
 
@@ -383,7 +383,7 @@ async fn generation_error_replies_once_and_stages_nothing() {
 async fn output_repeating_protected_instructions_is_blocked() {
     let system = super::support::composer(super::support::fixed_clock, "");
     drop(system);
-    let leaked = chatbot_state::prompt::Store::from_yaml(super::support::PROMPTS)
+    let leaked = chatbot_session::prompt::Store::from_yaml(super::support::PROMPTS)
         .expect("prompts")
         .instruction("bot.structured.developer")
         .expect("developer prompt");

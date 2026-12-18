@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use chatbot_state::session::Session;
+use chatbot_session::Session;
 use http::StatusCode;
 
 use super::super::query::MAX_QUERY_BYTES;
@@ -128,7 +128,7 @@ async fn audit_pages_are_capped() {
 fn chat_session_render_is_capped() {
     let content = "a".repeat(16 << 10);
     let session = Session {
-        revision: chatbot_state::session::SessionRevision::default(),
+        revision: chatbot_session::SessionRevision::default(),
         summary: String::new(),
         turns: (0..2_000)
             .map(|_| turn("assistant", &content, "2026-03-13T01:00:00Z"))

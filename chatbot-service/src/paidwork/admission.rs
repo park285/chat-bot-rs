@@ -1,7 +1,7 @@
 use chatbot_features::irisreply::ReplyTransport;
 use chatbot_features::types::{ExecutionLane, MessageContext, PaidWork};
+use chatbot_observability::Event;
 use chatbot_platform::digest::log_ref;
-use chatbot_platform::observability::Event;
 
 use super::{Limiter, PaidWorkError, partition_for};
 use crate::reply::Replies;

@@ -12,8 +12,8 @@ use chatbot_features::response::{self, AssistantResponse};
 use chatbot_provider::ai::{
     CompletionRequest, CompletionResult, Failure, Message, VideoProcessing, provider_failure,
 };
-use chatbot_state::prompt::GenerationProtection;
-use chatbot_state::session::{Session, SessionRevision, StoreError};
+use chatbot_session::prompt::GenerationProtection;
+use chatbot_session::{Session, SessionRevision, StoreError};
 use tokio::time::{Instant, timeout_at};
 
 use super::context::insert_context;
@@ -202,7 +202,7 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
         input_tokens: Option<i64>,
     ) -> Result<Prepared, GenerationFailure> {
         let protection = self.protect(messages).await?;
-        if self.question.kind == chatbot_features::parse::CommandKind::AskImage
+        if self.question.kind == chatbot_emoticon::parse::CommandKind::AskImage
             || self.controller.parts.grounder.is_none()
         {
             self.begin_generation().await?;
@@ -245,7 +245,7 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
         revision: &mut SessionRevision,
     ) -> Result<(Vec<Message>, Option<i64>), GenerationFailure> {
         let inputs = self.video_inputs()?;
-        if inputs.is_none() && self.question.kind == chatbot_features::parse::CommandKind::AskImage
+        if inputs.is_none() && self.question.kind == chatbot_emoticon::parse::CommandKind::AskImage
         {
             return Ok((pinned, None));
         }

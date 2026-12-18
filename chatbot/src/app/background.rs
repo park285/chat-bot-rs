@@ -1,6 +1,6 @@
 use std::fmt;
 
-use chatbot_state::inbox::panic_message;
+use chatbot_inbox::panic_message;
 use tokio::sync::Mutex;
 use tokio::task::{AbortHandle, JoinHandle};
 use tokio::time::Instant;

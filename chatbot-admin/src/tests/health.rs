@@ -3,9 +3,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use chatbot_state::testsupport::logs::Logs;
+use chatbot_valkey::health::{Dependency, DependencyFuture, ProbeError};
 
 use super::super::{DependencySnapshot, DependencyStatus, Probes, StatusSource, ready_status_text};
-use chatbot_platform::health::{Dependency, DependencyFuture, ProbeError};
 
 #[derive(Clone, Copy)]
 enum Answer {

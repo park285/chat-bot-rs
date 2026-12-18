@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use chatbot_features::usage::ReplyState;
+use chatbot_quota::usage::ReplyState;
 use tokio::time::Instant;
 
 use super::pipeline::ask;

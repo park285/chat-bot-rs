@@ -1,7 +1,7 @@
 use std::num::NonZeroU32;
 use std::time::Duration;
 
-use chatbot_state::messages::Catalog;
+use chatbot_session::messages::Catalog;
 use iris_client::RecentMessage;
 
 use super::support::{message, now_unix};

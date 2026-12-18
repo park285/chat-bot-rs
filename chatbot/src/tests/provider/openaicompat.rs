@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use chatbot_provider::openaicompat::{Client, OPENAI_BASE_URL, Settings};
+use chatbot_openaicompat::{Client, OPENAI_BASE_URL, Settings};
 
 use super::smoke;
 

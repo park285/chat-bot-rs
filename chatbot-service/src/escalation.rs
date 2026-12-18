@@ -4,12 +4,12 @@ use std::sync::Arc;
 use chatbot_features::abuse::{self, StateTracker};
 use chatbot_features::irisreply::ReplyTransport;
 use chatbot_features::types::MessageContext;
-use chatbot_platform::digest::log_ref;
-use chatbot_platform::observability::labels::EscalationStage;
-use chatbot_platform::observability::{Event, Metrics};
-use chatbot_platform::promptguard::{
+use chatbot_guard::promptguard::{
     BlockedError, BlockingGuard, CheckError, Decision, Enforcement, Source,
 };
+use chatbot_observability::labels::EscalationStage;
+use chatbot_observability::{Event, Metrics};
+use chatbot_platform::digest::log_ref;
 
 use super::reply::Replies;
 

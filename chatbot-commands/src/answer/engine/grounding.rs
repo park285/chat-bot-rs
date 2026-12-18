@@ -1,8 +1,8 @@
+use chatbot_observability::labels;
 use chatbot_platform::errorchain::Chain;
-use chatbot_platform::observability::labels;
 use chatbot_provider::ai::{Citation, CompletionRequest, CompletionResult, Message, Role};
 use chatbot_provider::websearch::{Grounding, GroundingStatus};
-use chatbot_state::prompt::{ContextTitle, untrusted_context_message};
+use chatbot_session::prompt::{ContextTitle, untrusted_context_message};
 use tokio::time::{Instant, timeout_at};
 
 use super::Engine;

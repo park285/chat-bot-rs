@@ -1,9 +1,9 @@
 use chatbot_features::irisreply::{ReplyTransport, TextReply, client_request_id};
-use chatbot_features::longtext::{EventReader, Resolver, is_candidate};
 use chatbot_features::types::{IncomingMessage, MessageContext, ReplyCommand, ReplyPolicy};
-use chatbot_features::usage::{Content, Reply, ReplyState, Repository, StoredReply};
+use chatbot_inbox::Outcome;
+use chatbot_media::longtext::{EventReader, Resolver, is_candidate};
 use chatbot_platform::irisrequest::LONG_TEXT_ERROR;
-use chatbot_state::inbox::Outcome;
+use chatbot_quota::usage::{Content, Reply, ReplyState, Repository, StoredReply};
 use chatbot_state::storage::webhook_inbox::CommandEffect;
 
 use crate::reply::{Replies, ReplyError, confirmed};
@@ -111,7 +111,7 @@ impl<T: ReplyTransport, E: EventReader> LongText<'_, T, E> {
             reply_text: self.replies.message(UNAVAILABLE_KEY, &[]),
             content: Content::Notice,
         };
-        let submission = chatbot_features::usage::Submission {
+        let submission = chatbot_quota::usage::Submission {
             claim: meta.inbox_claim.clone(),
             ..reply.into()
         };
@@ -159,8 +159,8 @@ impl<T: ReplyTransport, E: EventReader> LongText<'_, T, E> {
             .ledger
             .transition(
                 &meta.canonical_message_id,
-                chatbot_features::usage::QuestionSettlement::Delivered,
-                chatbot_features::usage::SettlementOptions {
+                chatbot_quota::usage::QuestionSettlement::Delivered,
+                chatbot_quota::usage::SettlementOptions {
                     claim: meta.inbox_claim.clone(),
                     write: WriteOptions::default(),
                 },
@@ -188,8 +188,8 @@ impl<T: ReplyTransport, E: EventReader> LongText<'_, T, E> {
             .ledger
             .transition(
                 &meta.canonical_message_id,
-                chatbot_features::usage::QuestionSettlement::Cleared,
-                chatbot_features::usage::SettlementOptions {
+                chatbot_quota::usage::QuestionSettlement::Cleared,
+                chatbot_quota::usage::SettlementOptions {
                     claim: meta.inbox_claim.clone(),
                     write: WriteOptions::default(),
                 },

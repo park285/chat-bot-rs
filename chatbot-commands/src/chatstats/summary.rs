@@ -6,10 +6,10 @@ mod prompt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chatbot_platform::observability::Metrics;
-use chatbot_platform::promptguard::BlockingGuard;
+use chatbot_guard::promptguard::BlockingGuard;
+use chatbot_observability::Metrics;
 use chatbot_provider::ai::Generator;
-use chatbot_state::prompt::Store;
+use chatbot_session::prompt::Store;
 
 use super::cursor::SummaryCursors;
 

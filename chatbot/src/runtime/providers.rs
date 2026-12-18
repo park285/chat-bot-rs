@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use chatbot_openaicompat::OPENAI_BASE_URL;
 use chatbot_provider::config::Config;
-use chatbot_provider::openaicompat::OPENAI_BASE_URL;
 use reqwest::header::{AUTHORIZATION, HeaderValue};
 use reqwest::redirect::Policy;
 use zeroize::Zeroizing;

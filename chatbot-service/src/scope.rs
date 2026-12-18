@@ -2,7 +2,7 @@ use std::future::Future;
 use std::sync::OnceLock;
 
 use chatbot_features::types::{Handoff, HandoffGuard, MessageContext};
-use chatbot_state::inbox::{Outcome, Processing};
+use chatbot_inbox::{Outcome, Processing};
 use tokio::time::Instant;
 
 use super::command::CommandStage;

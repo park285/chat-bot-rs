@@ -1,6 +1,6 @@
-use chatbot_platform::promptguard::{BlockingGuard, Enforcement, Source};
+use chatbot_guard::promptguard::{BlockingGuard, Enforcement, Source};
 use chatbot_provider::ai::{Message, Role};
-use chatbot_state::session::Session;
+use chatbot_session::Session;
 
 use super::ComposeError;
 

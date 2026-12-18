@@ -1,10 +1,10 @@
 use chatbot_commands::image::observed::ObservedError;
 use chatbot_commands::image::{self, Origin, url_sources};
-use chatbot_features::media::ImageSource;
-use chatbot_features::parse::{Command, CommandKind};
+use chatbot_emoticon::parse::{Command, CommandKind};
 use chatbot_features::types::{IncomingMessage, MessageContext};
+use chatbot_inbox::{Outcome, Processing};
+use chatbot_media::ImageSource;
 use chatbot_platform::offload::{Canceled, Offload};
-use chatbot_state::inbox::{Outcome, Processing};
 
 use super::assembly::Service;
 use super::observation::{AttachedImages, store_outcome};

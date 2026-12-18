@@ -1,4 +1,4 @@
-use chatbot_state::messages::Catalog;
+use chatbot_session::messages::Catalog;
 
 use crate::question::{Dashboard, Layout, StatusSnapshot, sanitized_status_name};
 

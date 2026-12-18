@@ -430,11 +430,11 @@ async fn unknown_admin_paths_spend_budget_then_miss() {
 
 #[tokio::test]
 async fn status_reports_live_draw_counters_from_metrics() {
-    let metrics = std::sync::Arc::new(chatbot_platform::observability::Metrics::default());
+    let metrics = std::sync::Arc::new(chatbot_observability::Metrics::default());
     let admin = handler(Fake::default(), 10).with_metrics(std::sync::Arc::clone(&metrics));
-    metrics.observe_draw(chatbot_platform::observability::DrawOutcome::Accepted);
-    metrics.observe_draw(chatbot_platform::observability::DrawOutcome::Accepted);
-    metrics.observe_draw(chatbot_platform::observability::DrawOutcome::QueueFull);
+    metrics.observe_draw(chatbot_observability::DrawOutcome::Accepted);
+    metrics.observe_draw(chatbot_observability::DrawOutcome::Accepted);
+    metrics.observe_draw(chatbot_observability::DrawOutcome::QueueFull);
     let response = admin
         .handle(request("GET", "/admin/status", Some("admin-1"), ""))
         .await;

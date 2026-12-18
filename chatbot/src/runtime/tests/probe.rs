@@ -7,7 +7,7 @@ use chatbot_admin::{
     Authorizer, Role, RuntimeSummary, SessionTargets, Target as AdminTarget, TargetError,
 };
 use chatbot_provider::config::{Config, Secret};
-use chatbot_state::session::Session;
+use chatbot_session::Session;
 use http::StatusCode;
 
 use super::super::probe::{

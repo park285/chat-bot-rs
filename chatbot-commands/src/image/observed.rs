@@ -9,8 +9,8 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aws_lc_rs::digest::{SHA256, digest};
-use chatbot_features::media::ImageSource;
 use chatbot_features::types::MessageContext;
+use chatbot_media::ImageSource;
 use chatbot_state::storage::statedb::{StateDb, Tx, unix_ms};
 use sqlitedb::WriteOptions;
 use sqlitedb::rusqlite::{OptionalExtension, params};

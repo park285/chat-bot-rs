@@ -1,4 +1,4 @@
-use chatbot_features::parse::{AdminCommand, Command, EmoticonCommand};
+use chatbot_emoticon::parse::{AdminCommand, Command, EmoticonCommand};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QuestionRoute {

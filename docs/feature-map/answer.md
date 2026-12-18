@@ -8,7 +8,7 @@
 
 ## 사용자 경로
 
-`!질문 짧은 답을 주세요`. 카카오 답장으로 원문을 지정하거나 글 안에 지원 영상 URL과 시간 구간을 넣을 수 있다. 장문 미리보기 수신은 같은 원본 ID·세대와 원문을 확인한 뒤 파싱한다. [파서](../../chatbot-features/src/parse/question.rs) · [장문 경계](../../chatbot-features/src/longtext.rs) · [전달·정산](../../chatbot-service/src/staged.rs).
+`!질문 짧은 답을 주세요`. 카카오 답장으로 원문을 지정하거나 글 안에 지원 영상 URL과 시간 구간을 넣을 수 있다. 장문 미리보기 수신은 같은 원본 ID·세대와 원문을 확인한 뒤 파싱한다. [파서](../../chatbot-emoticon/src/parse/question.rs) · [장문 경계](../../chatbot-media/src/longtext.rs) · [전달·정산](../../chatbot-service/src/staged.rs).
 
 ## verify 스크립트로 구동
 

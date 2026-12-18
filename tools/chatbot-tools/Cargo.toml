@@ -19,7 +19,7 @@ path = "tests/scripts/main.rs"
 [dependencies]
 bytes = "1.12.2"
 chatbot-admin = { path = "../../chatbot-admin" }
-chatbot-features = { path = "../../chatbot-features" }
+chatbot-media = { path = "../../chatbot-media" }
 chatbot-platform = { path = "../../chatbot-platform" }
 chatbot-state = { path = "../../chatbot-state" }
 envutil = { package = "iris-shared-envutil", version = "0.2.1" }

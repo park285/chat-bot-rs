@@ -1,5 +1,5 @@
 use chatbot_platform::plaintext::{MAX_DISPLAY_NAME_SCAN_BYTES, strip_bidi_controls};
-use chatbot_state::messages::{Catalog, fill};
+use chatbot_session::messages::{Catalog, fill};
 
 pub const STATUS_UNAVAILABLE: &str = "확인 불가";
 const DEFAULT_STATUS_NAME: &str = "사용자";

@@ -6,19 +6,19 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use chatbot_features::profile::{HistoryEntry, Lookup, LookupError, Member, NicknameMatch};
 use chatbot_features::types::{
     ChildJob, ExecutionLane, JobOutcome, JobRuntime, MessageContext, PaidWork, PolicyReplier,
     ReplyPolicy,
 };
-use chatbot_platform::observability::{Metrics, Moment, Scrape};
-use chatbot_platform::promptguard::{BlockingGuard, OnEvaluation, Source};
+use chatbot_guard::promptguard::{BlockingGuard, OnEvaluation, Source};
+use chatbot_inbox::{Outcome, Processing};
+use chatbot_media::profile::{HistoryEntry, Lookup, LookupError, Member, NicknameMatch};
+use chatbot_observability::{Metrics, Moment, Scrape};
 use chatbot_provider::ai::{
     CompletionRequest, CompletionResult, Generation, GenerationError, Generator,
 };
-use chatbot_state::inbox::{Outcome, Processing};
-use chatbot_state::messages::Catalog;
-use chatbot_state::prompt::Store;
+use chatbot_session::messages::Catalog;
+use chatbot_session::prompt::Store;
 use chatbot_state::storage::statedb::StateDb;
 use chatbot_state::testsupport::guard;
 use iris_client::webhook::SignatureVersionDiagnostics;

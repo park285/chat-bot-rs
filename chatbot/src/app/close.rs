@@ -134,8 +134,8 @@ impl Step {
 
 fn timed_out(error: &StepError) -> bool {
     error.is::<tokio::time::error::Elapsed>()
-        || error.is::<chatbot_state::inbox::CloseError>()
-        || error.is::<chatbot_state::session::CloseError>()
+        || error.is::<chatbot_inbox::CloseError>()
+        || error.is::<chatbot_session::CloseError>()
         || matches!(
             error.downcast_ref::<super::listener::ShutdownError>(),
             Some(super::listener::ShutdownError::Deadline)

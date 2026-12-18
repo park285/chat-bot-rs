@@ -7,11 +7,11 @@ use std::time::Duration;
 
 use chatbot_features::irisreply::{Confirmed, Delivery, Unconfirmed};
 use chatbot_features::types::{MessageContext, PolicyReplier, ReplyPolicy};
-use chatbot_features::usage::{self, ReplyState, StoredReply};
-use chatbot_platform::observability::Metrics;
-use chatbot_platform::promptguard::{CheckError, Guard};
+use chatbot_guard::promptguard::{CheckError, Guard};
+use chatbot_observability::Metrics;
 use chatbot_provider::ai::ContextWindowResolver;
-use chatbot_state::session::{
+use chatbot_quota::usage::{self, ReplyState, StoredReply};
+use chatbot_session::{
     CompactionSettings, Exchange, MemoryOptions, MetadataRepo, PreGeneration, Session,
     SessionError, SessionId, Store, StoreError,
 };

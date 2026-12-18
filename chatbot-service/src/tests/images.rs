@@ -1,20 +1,20 @@
 use chatbot_commands::image::{Commands as _, Runtime as _};
-use chatbot_features::draw::{self, Base, Creator, ImageSettings, ImageState};
-use chatbot_features::media::{DownloadError, UrlError};
-use chatbot_features::media::{DownloadLimit, ImageSource, MediaRef, MediaRefParts};
+use chatbot_draw::{Base, Creator, ImageSettings, ImageState};
 use chatbot_features::types::{GuardReporter as _, ImageDownloadResult, QueueNotifier as _};
 use chatbot_features::types::{IncomingMessage, JobOutcome, MessageContext};
-use chatbot_provider::openaicompat::fixture::{self as provider, Reply, Server};
-use chatbot_state::inbox::{Dispatcher, Job, ProcessingTiming};
-use chatbot_state::inbox::{Outcome, Processing};
+use chatbot_inbox::{Dispatcher, Job, ProcessingTiming};
+use chatbot_inbox::{Outcome, Processing};
+use chatbot_media::{DownloadError, UrlError};
+use chatbot_media::{DownloadLimit, ImageSource, MediaRef, MediaRefParts};
+use chatbot_openaicompat::fixture::{self as provider, Reply, Server};
 use chatbot_state::testsupport::logs::Logs;
 use iris_client::webhook::MESSAGE_TYPE_REPLY;
 
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use chatbot_guard::promptguard::CheckError;
 use chatbot_platform::errorchain::Chain;
-use chatbot_platform::promptguard::CheckError;
 
 use super::fixture::{ANSWER, Fixture, ROOM, Setup, gif, message, photo};
 use crate::access::AccessLists;
@@ -243,7 +243,7 @@ async fn runtime_notices_reach_the_room_and_draw_falls_back_without_a_controller
             .await,
         Ok(false)
     ));
-    let command = draw::Command {
+    let command = chatbot_draw::Command {
         prompt: "고양이".to_owned(),
         base: Base::Previous,
     };
@@ -295,13 +295,13 @@ async fn draw_bases_from_media_capabilities_load_through_the_broker() {
     let handle = &fixture.service.handle;
     let meta = context("901");
     for kind in ["2", "18", "27"] {
-        let loaded = draw::Runtime::load_image(handle, &meta, &capability(kind, 0, 1))
+        let loaded = chatbot_draw::Runtime::load_image(handle, &meta, &capability(kind, 0, 1))
             .await
             .expect("capability loads");
         assert_eq!(loaded.data, gif(101));
         assert_eq!(loaded.mime_type, "image/gif");
     }
-    let partial = draw::Runtime::load_image(handle, &meta, &capability("27", 0, 2))
+    let partial = chatbot_draw::Runtime::load_image(handle, &meta, &capability("27", 0, 2))
         .await
         .expect_err("one item of a two-photo set is not a whole source set");
     assert!(
@@ -362,7 +362,7 @@ fn image_settings() -> ImageSettings {
         edit_model: "image-edit-model".to_owned(),
         size: "1024x1536".to_owned(),
         aspect_ratio: String::new(),
-        thinking_level: chatbot_provider::vertexai::ImageThinkingLevel::Medium,
+        thinking_level: chatbot_vertexai::ImageThinkingLevel::Medium,
         quality: "high".to_owned(),
         moderation: "low".to_owned(),
         grounding_timeout: Duration::from_secs(5),
@@ -416,13 +416,13 @@ async fn draws_and_previous_draw_lookups_reach_the_draw_controller() {
         edit_count: 0,
         stored_at: SystemTime::now(),
     };
-    draw::StateStore::new(Arc::clone(&fixture.state.db))
+    chatbot_draw::StateStore::new(Arc::clone(&fixture.state.db))
         .store(state, &meta)
         .await
         .expect("previous draw stored");
     assert!(matches!(commands.has_previous_draw(&meta).await, Ok(true)));
     let fresh = context("832");
-    let command = draw::Command {
+    let command = chatbot_draw::Command {
         prompt: "보라색 고양이".to_owned(),
         base: Base::Previous,
     };

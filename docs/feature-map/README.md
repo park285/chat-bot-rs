@@ -1,6 +1,6 @@
 # ChatBotRs 기능 검증 지도
 
-카카오 대화와 관리 HTTP에서 보이는 결과를 실제 `chat-bot` 바이너리로 확인한다. 각 페이지의 「사용자 경로」는 제품 표면이고 「verify 스크립트로 구동」은 그중 격리해서 재현하는 경로다. 명령의 적용 범위는 [파서](../../chatbot-features/src/parse.rs), 공개 HTTP는 [라우터](../../chatbot/src/app/routes.rs)가 정본이다.
+카카오 대화와 관리 HTTP에서 보이는 결과를 실제 `chat-bot` 바이너리로 확인한다. 각 페이지의 「사용자 경로」는 제품 표면이고 「verify 스크립트로 구동」은 그중 격리해서 재현하는 경로다. 명령의 적용 범위는 [파서](../../chatbot-emoticon/src/parse.rs), 공개 HTTP는 [라우터](../../chatbot/src/app/routes.rs)가 정본이다.
 
 ## 시작 조건
 

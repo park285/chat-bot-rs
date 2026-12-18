@@ -1,0 +1,40 @@
+[package]
+name = "chatbot-emoticon"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "chatbot_emoticon"
+path = "src/lib.rs"
+
+[features]
+test-support = ["chatbot-state/test-support", "dep:tempfile"]
+
+[dependencies]
+cache = { package = "iris-shared-cache", version = "0.1.1", features = ["tokio"] }
+chatbot-features = { path = "../chatbot-features" }
+chatbot-observability = { path = "../chatbot-observability" }
+chatbot-platform = { path = "../chatbot-platform" }
+chatbot-state = { path = "../chatbot-state" }
+iris-client = { package = "iris-client-rs", version = "0.3.5" }
+jpeg-encoder = { version = "0.7.1", default-features = false, features = ["std"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+sqlitedb = { package = "iris-shared-sqlitedb", version = "0.3.2" }
+tempfile = { version = "3.27.0", optional = true }
+tiny-skia = { version = "0.12.0", default-features = false, features = ["png-format", "simd", "std"] }
+tokio = { version = "1.54.2", features = ["macros", "rt", "sync", "time"] }
+tokio-util = { version = "0.7.20", features = ["rt"] }
+tracing = "0.1.44"
+
+[dev-dependencies]
+chatbot-features = { path = "../chatbot-features", features = ["test-support"] }
+chatbot-state = { path = "../chatbot-state", features = ["test-support"] }
+tempfile = "3.27.0"
+tokio = { version = "1.54.2", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "test-util"] }
+
+[lints]
+workspace = true

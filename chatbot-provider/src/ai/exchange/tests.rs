@@ -2,7 +2,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chatbot_platform::analytics::{Observation, Outcome, Provider};
+use chatbot_observability::analytics::{Observation, Outcome, Provider};
 
 use super::fixture::{Recorded, Reply, Stub, http};
 use super::{

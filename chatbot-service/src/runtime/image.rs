@@ -2,10 +2,9 @@ use std::future::Future;
 
 use chatbot_commands::answer::{Ask, ImagePreparation};
 use chatbot_commands::image::{self, UrlDownload};
-use chatbot_features::draw;
-use chatbot_features::media::DownloadLimit;
 use chatbot_features::types::{JobOutcome, MessageContext};
-use chatbot_state::inbox::{Outcome, Processing};
+use chatbot_inbox::{Outcome, Processing};
+use chatbot_media::DownloadLimit;
 
 use crate::assembly::Generation;
 
@@ -48,7 +47,7 @@ impl<P: Ports> image::Commands for Generation<P> {
         &self,
         processing: &Processing,
         context: &MessageContext,
-        command: draw::Command,
+        command: chatbot_draw::Command,
     ) {
         if let Some(controller) = &self.draw {
             controller.handle(processing, context, command).await;
@@ -59,7 +58,10 @@ impl<P: Ports> image::Commands for Generation<P> {
         }
     }
 
-    async fn has_previous_draw(&self, context: &MessageContext) -> Result<bool, draw::StateError> {
+    async fn has_previous_draw(
+        &self,
+        context: &MessageContext,
+    ) -> Result<bool, chatbot_draw::StateError> {
         match &self.draw {
             Some(controller) => controller.has_previous_state(context).await,
             None => Ok(false),

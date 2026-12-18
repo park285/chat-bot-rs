@@ -21,7 +21,7 @@ use admission::{Board, Refusal, Ticket};
 use chatbot_features::types::{
     ChildJob, Finalization, JobOutcome, JobRun, JobSettle, MessageContext, PaidWork,
 };
-use chatbot_state::inbox::{Outcome, Processing};
+use chatbot_inbox::{Outcome, Processing};
 
 use super::command::CommandStage;
 use super::scope::Attribution;
@@ -407,7 +407,7 @@ impl Shared {
 
 fn report_failed_settle(settling: &Settling, error: tokio::task::JoinError) {
     if let Ok(panic) = error.try_into_panic() {
-        tracing::error!(kind = settling.kind, outcome = settling.outcome.as_str(), panic = %chatbot_state::inbox::panic_message(panic), "managed_worker_finalize_panicked");
+        tracing::error!(kind = settling.kind, outcome = settling.outcome.as_str(), panic = %chatbot_inbox::panic_message(panic), "managed_worker_finalize_panicked");
     } else {
         tracing::warn!(
             kind = settling.kind,
@@ -436,7 +436,7 @@ fn joined_outcome(lane: &str, error: Option<tokio::task::JoinError>) -> JobOutco
     match error {
         None => JobOutcome::Success,
         Some(error) if error.is_panic() => {
-            tracing::error!(lane, panic = %chatbot_state::inbox::panic_message(error.into_panic()), "managed_worker_job_panicked");
+            tracing::error!(lane, panic = %chatbot_inbox::panic_message(error.into_panic()), "managed_worker_job_panicked");
             JobOutcome::Panic
         }
         Some(_) => JobOutcome::Canceled,

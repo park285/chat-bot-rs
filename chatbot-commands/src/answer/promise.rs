@@ -1,8 +1,8 @@
 use std::sync::LazyLock;
 
+use chatbot_guard::outputguard::Restricted;
 use chatbot_platform::jsonstrict::{self, JsonObject};
-use chatbot_platform::outputguard::Restricted;
-use chatbot_state::prompt::GenerationProtection;
+use chatbot_session::prompt::GenerationProtection;
 use regex::Regex;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;

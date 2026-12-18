@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chatbot_features::types::{MessageContext, normalize_string_set};
+use chatbot_observability::{Event, Metrics};
 use chatbot_platform::digest::log_ref;
-use chatbot_platform::observability::{Event, Metrics};
 
 pub type RoomScoped<V> = HashMap<String, HashMap<String, V>>;
 

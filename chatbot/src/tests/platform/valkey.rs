@@ -1,9 +1,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use chatbot_platform::observability::{Metrics, Moment};
-use chatbot_platform::valkey::{InfoSource, Retry, Settings, Target, connect, run_sampler};
+use chatbot_observability::{Metrics, Moment};
 use chatbot_state::testsupport::valkey as disposable;
+use chatbot_valkey::{InfoSource, Retry, Settings, Target, connect, run_sampler};
 use tokio_util::sync::CancellationToken;
 
 use crate::app::Dependency;
@@ -35,7 +35,7 @@ async fn connects_pings_and_observes_a_real_valkey() {
         async move { run_sampler(&valkey, &metrics, &cancel).await }
     });
     let scrape = || {
-        let scrape = chatbot_platform::observability::Scrape {
+        let scrape = chatbot_observability::Scrape {
             signatures: iris_client::webhook::SignatureVersionDiagnostics::default(),
             inbox: None,
             workers: None,

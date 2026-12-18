@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chatbot_platform::analytics::Provider;
+use chatbot_observability::analytics::Provider;
 use chatbot_platform::digest::log_ref;
 use chatbot_provider::ai::attempt::{self, Label, Policy};
 use chatbot_provider::ai::{

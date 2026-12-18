@@ -3,7 +3,7 @@ use super::{
 };
 use chatbot_features::irisreply::{ConflictCode, FailureClass, TransportError};
 use chatbot_features::types::MessageContext;
-use chatbot_features::usage::ReplyState;
+use chatbot_quota::usage::ReplyState;
 use chatbot_state::storage::webhook_inbox::Settlement;
 use std::time::SystemTime;
 
@@ -184,9 +184,9 @@ async fn image_failures_and_cancellation_survive_a_successful_profile_notice() {
 
 async fn assert_profile_failure(case: DeliveryCase) {
     use chatbot_features::irisreply::image_reply_command;
-    use chatbot_features::profile::Runtime;
     use chatbot_features::types::{PolicyReplier, ReplyPolicy};
-    use chatbot_state::inbox::{Outcome, Processing};
+    use chatbot_inbox::{Outcome, Processing};
+    use chatbot_media::profile::Runtime;
 
     use crate::scope::Attribution;
     let f = Fixture::start(Setup::default()).await;
@@ -226,7 +226,7 @@ async fn assert_profile_failure(case: DeliveryCase) {
     f.close().await;
 }
 
-async fn cancel_image(image: impl Future<Output = chatbot_state::inbox::Outcome>) {
+async fn cancel_image(image: impl Future<Output = chatbot_inbox::Outcome>) {
     tokio::select! {
         biased;
         _ = image => panic!("image should remain in flight"),
@@ -234,19 +234,19 @@ async fn cancel_image(image: impl Future<Output = chatbot_state::inbox::Outcome>
     }
 }
 
-fn expected_profile_failure(case: DeliveryCase) -> chatbot_state::inbox::Outcome {
+fn expected_profile_failure(case: DeliveryCase) -> chatbot_inbox::Outcome {
     if case == DeliveryCase::Permanent {
-        chatbot_state::inbox::Outcome::Permanent
+        chatbot_inbox::Outcome::Permanent
     } else {
-        chatbot_state::inbox::Outcome::Unknown
+        chatbot_inbox::Outcome::Unknown
     }
 }
 
 #[tokio::test]
 async fn confirmed_profile_with_a_failed_receipt_is_unknown_and_not_sent_again() {
     use chatbot_features::irisreply::image_reply_command;
-    use chatbot_features::profile::Runtime;
-    use chatbot_state::inbox::{Outcome, Processing};
+    use chatbot_inbox::{Outcome, Processing};
+    use chatbot_media::profile::Runtime;
 
     use crate::scope::Attribution;
     let f = Fixture::start(Setup::default()).await;
@@ -277,8 +277,8 @@ async fn confirmed_profile_with_a_failed_receipt_is_unknown_and_not_sent_again()
 #[tokio::test]
 async fn an_image_canceled_before_writer_admission_is_not_an_unknown_handoff() {
     use chatbot_features::irisreply::image_reply_command;
-    use chatbot_features::profile::Runtime;
-    use chatbot_state::inbox::{Outcome, Processing};
+    use chatbot_inbox::{Outcome, Processing};
+    use chatbot_media::profile::Runtime;
 
     use crate::scope::Attribution;
     let f = Fixture::start(Setup::default()).await;
@@ -321,7 +321,7 @@ async fn an_image_canceled_before_writer_admission_is_not_an_unknown_handoff() {
 #[tokio::test]
 async fn a_stock_card_becomes_uncertain_only_after_the_image_marker() {
     use chatbot_features::types::JobOutcome;
-    use chatbot_state::inbox::Outcome;
+    use chatbot_inbox::Outcome;
 
     use crate::command::{CommandStage, Settlement as JobSettlement};
     use crate::commands::stock::StockJob;

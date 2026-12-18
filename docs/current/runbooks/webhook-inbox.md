@@ -196,7 +196,7 @@ LIMIT 100;
 보존 시각은 수신함과 발송함에서 다르게 계산합니다. **운영 종결 직후에도 답변 본문은 남습니다.**
 
 - [수신함과 종결 메타데이터](../../../chatbot-state/src/storage/webhook_inbox/queries/prune_inbox_manual_review.sql)는 작업자 프로필의 기존 보존 기간을 사용합니다. 수동 검토로 들어갈 때의 `iris_webhook_inbox.terminal_at`은 그대로입니다. 수신함 행을 지우면 종결 메타데이터도 함께 지웁니다.
-- [발송함 정리](../../../chatbot-features/src/usage/queries/prune_replies_before.sql)는 [`AI_USAGE_RETENTION_DAYS`](../../../chatbot-provider/src/config/runtime.rs)를 따릅니다. 기본값은 30일, 최솟값은 7일입니다. `staged`와 `delivered`의 기준은 `created_at`입니다. [무재전송 종결](../../../chatbot-state/src/storage/webhook_inbox/queries/block_dead_resolution_outbox.sql)로 `staged`가 `blocked`로 바뀌면 **발송함에 새로 기록한 `terminal_at`부터** 보존 기간을 계산합니다. 이미 `blocked`인 답변의 기준 시각은 바뀌지 않습니다. 수신함 행이 사라진 뒤에도 발송함 내용이 남을 수 있습니다.
+- [발송함 정리](../../../chatbot-quota/src/usage/queries/prune_replies_before.sql)는 [`AI_USAGE_RETENTION_DAYS`](../../../chatbot-provider/src/config/runtime.rs)를 따릅니다. 기본값은 30일, 최솟값은 7일입니다. `staged`와 `delivered`의 기준은 `created_at`입니다. [무재전송 종결](../../../chatbot-state/src/storage/webhook_inbox/queries/block_dead_resolution_outbox.sql)로 `staged`가 `blocked`로 바뀌면 **발송함에 새로 기록한 `terminal_at`부터** 보존 기간을 계산합니다. 이미 `blocked`인 답변의 기준 시각은 바뀌지 않습니다. 수신함 행이 사라진 뒤에도 발송함 내용이 남을 수 있습니다.
 - 두 정리 작업은 주기와 처리량에 따라 늦어질 수 있습니다. 수신함에서 사라졌다는 이유만으로 답변까지 삭제됐다고 판단하지 마십시오.
 
 운영 종결은 대상 DB, inbox ID, 작업자와 무재전송 종결 범위에 대한 명시적 승인을 받은 뒤 수행합니다. 승인된 작업에는 [종결 명령](../../../chatbot/src/runtime/resolve.rs)만 사용합니다. [로컬 시험](../../../chatbot-state/src/storage/webhook_inbox/tests/resolution.rs)도 같은 [`resolve_dead`](../../../chatbot-state/src/storage/webhook_inbox/resolution.rs)를 실행합니다. SQL을 직접 작성해 대상 상태를 변경하지 마십시오.
@@ -294,7 +294,7 @@ ORDER BY i.status;
 
 - 0008은 요약 커서의 버전과 발송 영수증을 추가합니다. 과거 발송을 추정해 영수증을 만들지 않습니다.
 - 0009는 명령별 외부 작업 단계와 이미지 질문 여부를 저장합니다. 처음 대기열에서 거절된 것이 확실한 행은 되살릴 수 있습니다. 이때 `pending`, 시도 한 번, `last_error='rejected'`와 모순되는 영수증이 없는지 확인합니다. 이후 처리 없이 대기열에 반환되면 `retry_scheduled`만 바뀔 수 있습니다. `processing`이나 두 번 이상 시도한 행에는 이 예외를 적용하지 않습니다.
-- 0009가 비우는 것은 수신함의 `payload`입니다. 발송함의 `staged` 답변·첨부는 보존됩니다. 올바른 소유자의 미삭제 세션에 연결된 답변은 0012 이후 세션 목록이 만료돼도 한 자리를 차지하며, 수신함을 수동 검토로 옮겼다는 이유로 자동 전송하지 않습니다. 텍스트만 있는 답변은 별도로 승인된 무재전송 종결로 `blocked`가 되면 더 이상 자리를 예약하지 않습니다. 유효한 세션 목록 자체는 그대로 남습니다. 첨부가 있는 답변은 위 종결 명령의 대상이 아닙니다. [기존 보존 기한에 따른 정리](../../../chatbot-features/src/usage/queries/prune_replies_before.sql)는 대기·처리 중인 수신함에 연결된 답변을 제외합니다.
+- 0009가 비우는 것은 수신함의 `payload`입니다. 발송함의 `staged` 답변·첨부는 보존됩니다. 올바른 소유자의 미삭제 세션에 연결된 답변은 0012 이후 세션 목록이 만료돼도 한 자리를 차지하며, 수신함을 수동 검토로 옮겼다는 이유로 자동 전송하지 않습니다. 텍스트만 있는 답변은 별도로 승인된 무재전송 종결로 `blocked`가 되면 더 이상 자리를 예약하지 않습니다. 유효한 세션 목록 자체는 그대로 남습니다. 첨부가 있는 답변은 위 종결 명령의 대상이 아닙니다. [기존 보존 기한에 따른 정리](../../../chatbot-quota/src/usage/queries/prune_replies_before.sql)는 대기·처리 중인 수신함에 연결된 답변을 제외합니다.
 - 구버전 그림의 `reserved` 또는 `released`만으로는 유료 검색을 실행하지 않았다고 판정할 수 없습니다. 대기열 거절 증거가 없으면 자동 재개하지 않습니다. 기존 할당량 정리 절차가 만료된 이미지 예약분만 한 번 환불합니다. `provider_started`와 전송 완료 행의 기존 정산 규칙은 유지합니다.
 - 구버전 장문 안내는 저장된 요청 ID가 원래 ID 계산 결과와 일치할 때만 구별합니다. 거절 기록을 복원하거나 이미 적용한 그림의 중복 방지 표식을 정리할 때도 근거가 부족한 항목은 보존합니다.
 - 0010은 진행 중인 멘션 묶음의 만료 시각에 부분 인덱스를 추가합니다. 0011은 활성 세션을 다시 고른 경우까지 구별하는 16바이트 선택 식별자를 추가합니다.
@@ -303,4 +303,4 @@ ORDER BY i.status;
 
 목록의 만료와 대화 기록의 만료는 별개입니다. [주기 정리](../../../chatbot/src/app/loops.rs)는 읽기 연결에서 최대 512건을 찾고 16건씩 다시 검사해 삭제합니다. 정리 도중 쓰기 기한이 끝나면 이전에 확정한 묶음은 남고 다음 주기에 대상을 새로 고릅니다. `state_expiry_failed`의 `domain=session`이 반복되면 적체와 쓰기 대기를 함께 확인하십시오. 정리 시간을 재려고 서비스의 쓰기 연결을 점유하지 마십시오.
 
-[두 번 재기동하는 이행 시험](../../../chatbot-features/src/quota/tests/command_migration.rs)은 자동 처리 대상 보존, 불명확한 처리의 격리, 할당량 환불과 외래 키 일관성을 확인합니다.
+[두 번 재기동하는 이행 시험](../../../chatbot-quota/src/tests/command_migration.rs)은 자동 처리 대상 보존, 불명확한 처리의 격리, 할당량 환불과 외래 키 일관성을 확인합니다.

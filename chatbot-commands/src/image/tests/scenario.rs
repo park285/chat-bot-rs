@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 
-use chatbot_features::draw::Base;
+use chatbot_draw::Base;
 use chatbot_features::types::{LockScope, MessageContext};
 use serde::{Deserialize, Serialize};
 
@@ -155,7 +155,7 @@ async fn dispatch(harness: &Harness, case: &Case) -> bool {
     harness.handle(&context, &case.text, origin).await
 }
 
-fn draw_line(command: &chatbot_features::draw::Command) -> String {
+fn draw_line(command: &chatbot_draw::Command) -> String {
     let (base, source) = match &command.base {
         Base::Previous => ("previous", String::new()),
         Base::Upload(source) => ("upload", describe(source)),

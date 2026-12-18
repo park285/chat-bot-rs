@@ -6,7 +6,7 @@ use chatbot_admin::{
     Authorizer, HEADER_ADMIN_TOKEN, HEADER_ADMIN_USER_ID, MAX_BODY_BYTES, Role, RuntimeSummary,
     SessionTargets, Target, TargetError,
 };
-use chatbot_state::session::Session;
+use chatbot_session::Session;
 use http::{Method, Request, StatusCode, header};
 
 use super::super::Admin;

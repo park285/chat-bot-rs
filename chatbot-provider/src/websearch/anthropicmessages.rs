@@ -7,7 +7,7 @@ use std::error::Error as StdError;
 use std::fmt;
 use std::time::Duration;
 
-use chatbot_platform::analytics::{Observation, Provider};
+use chatbot_observability::analytics::{Observation, Provider};
 use chatbot_platform::weburl::{self, Rejection};
 use hyper::body::Bytes;
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderValue};
@@ -286,7 +286,7 @@ impl Grounder for Client {
     }
 }
 
-pub fn resolve_endpoint(base_url: &str) -> Result<(Url, Provider), EndpointError> {
+pub(crate) fn resolve_endpoint(base_url: &str) -> Result<(Url, Provider), EndpointError> {
     let trimmed = base_url.trim().trim_end_matches('/');
     let endpoint = if trimmed.ends_with(MESSAGES_PATH) {
         trimmed.to_owned()

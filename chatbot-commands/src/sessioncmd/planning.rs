@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use chatbot_features::types::{MessageContext, SessionPlan};
-use chatbot_features::usage::session_reply_allowed;
-use chatbot_state::session::planning::{Pending, SessionTarget, Work};
-use chatbot_state::session::{
+use chatbot_quota::usage::session_reply_allowed;
+use chatbot_session::planning::{Pending, SessionTarget, Work};
+use chatbot_session::{
     ActiveSelection, SessionError, SessionId, SessionMetadata, SessionOwner,
     ThreadResolutionSource, active_selection, metadata_by_ids, occupies_session_slot,
     resolve_thread,
@@ -105,12 +105,9 @@ impl Request {
 
     fn proposal(&self, tx: &Tx<'_>, other: Option<&SessionTarget>) -> Result<String, Error> {
         let reserved = match self.work {
-            Work::Draw => chatbot_features::quota::reserved_session(
-                tx,
-                &self.message,
-                &self.room,
-                &self.user,
-            )?,
+            Work::Draw => {
+                chatbot_quota::reserved_session(tx, &self.message, &self.room, &self.user)?
+            }
             Work::Ask => None,
         };
         if let Some(shared) = other.filter(|plan| plan.creating && plan.scope == self.scope) {
@@ -236,7 +233,7 @@ impl Concurrent<'_> {
 impl<R: Runtime> Controller<R> {
     pub(super) async fn change_session(
         &self,
-        binding: chatbot_state::session::ThreadBinding,
+        binding: chatbot_session::ThreadBinding,
         change: Change,
     ) -> Result<(), Error> {
         let pending = Arc::clone(&self.pending);

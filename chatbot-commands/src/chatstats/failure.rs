@@ -1,10 +1,10 @@
 use std::error::Error;
 use std::fmt;
 
+use chatbot_guard::outputguard::Restricted;
 use chatbot_platform::errorchain::Chain;
-use chatbot_platform::outputguard::Restricted;
 use chatbot_provider::ai::GenerationError;
-use chatbot_state::prompt::{PromptError, ProtectionError};
+use chatbot_session::prompt::{PromptError, ProtectionError};
 
 use super::display::without_queries;
 use super::events::MissingEventTime;
@@ -116,7 +116,7 @@ pub enum Failure {
 }
 
 impl Failure {
-    pub fn message_key(&self, catalog: &chatbot_state::messages::Catalog) -> &'static str {
+    pub fn message_key(&self, catalog: &chatbot_session::messages::Catalog) -> &'static str {
         let key = super::PENDING_SUMMARY_KEY;
         if matches!(self, Self::DeliveryPending)
             && catalog

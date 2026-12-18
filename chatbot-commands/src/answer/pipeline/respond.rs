@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use chatbot_features::promptcomposer::ComposeError;
 use chatbot_features::types::ReplyPolicy;
+use chatbot_observability::Event;
 use chatbot_platform::digest::log_ref;
-use chatbot_platform::observability::Event;
 use tokio::time::{Instant, timeout_at};
 
 use super::Inquiry;

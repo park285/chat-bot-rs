@@ -1,7 +1,7 @@
 use std::error::Error as _;
 use std::time::Duration;
 
-use chatbot_platform::analytics::Provider;
+use chatbot_observability::analytics::Provider;
 use chatbot_platform::errorchain::Chain;
 use serde_json::json;
 use tokio::time::Instant;

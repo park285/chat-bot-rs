@@ -1,10 +1,10 @@
+use chatbot_quota::usage;
+
+use chatbot_session::prune_turn_applications_before;
+use chatbot_state::storage::statedb::StateDb;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::SystemTime;
-
-use chatbot_features::{quota, usage};
-use chatbot_state::session::prune_turn_applications_before;
-use chatbot_state::storage::statedb::StateDb;
 use tokio::time::Instant;
 
 use super::prune::{PruneError, Target};
@@ -12,13 +12,14 @@ use super::prune::{PruneError, Target};
 pub fn state_targets(db: &Arc<StateDb>) -> Vec<Target> {
     vec![
         bind(db, "draw_claims", |db, _, limit, deadline| async move {
-            quota::expire_due_draw_claims(&db, limit, Some(deadline)).await
+            chatbot_quota::expire_due_draw_claims(&db, limit, Some(deadline)).await
         }),
         bind(
             db,
             "draw_operations",
             |db, before, limit, deadline| async move {
-                quota::prune_terminal_draw_operations(&db, before, limit, Some(deadline)).await
+                chatbot_quota::prune_terminal_draw_operations(&db, before, limit, Some(deadline))
+                    .await
             },
         ),
         bind(
@@ -53,7 +54,7 @@ pub fn state_targets(db: &Arc<StateDb>) -> Vec<Target> {
             db,
             "image_usage",
             |db, before, limit, deadline| async move {
-                quota::prune_usage_before(&db, before, limit, Some(deadline)).await
+                chatbot_quota::prune_usage_before(&db, before, limit, Some(deadline)).await
             },
         ),
     ]

@@ -1,6 +1,6 @@
-use chatbot_features::media::json::{array_elements, decode_string, field, member, struct_members};
-use chatbot_features::media::{ImageSource, InvalidImageSource, validate_image_source_set};
 use chatbot_features::types::{MessageContext, in_kst};
+use chatbot_media::json::{array_elements, decode_string, field, member, struct_members};
+use chatbot_media::{ImageSource, InvalidImageSource, validate_image_source_set};
 use serde::Serialize;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use chatbot_platform::offload::{Canceled, Offload};
 use chatbot_provider::ai::Message;
-use chatbot_state::prompt::{GenerationProtection, ProtectionError};
+use chatbot_session::prompt::{GenerationProtection, ProtectionError};
 
 static GUARD_WORK: Offload = Offload::new(4 << 10, 4);
 

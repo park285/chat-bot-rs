@@ -1,4 +1,4 @@
-use chatbot_features::parse::webhook_execution_partition;
+use chatbot_emoticon::parse::webhook_execution_partition;
 use chatbot_features::types::{IncomingMentionTarget, IncomingMessage};
 use chatbot_platform::jsonstrict::{self, JsonObject};
 use iris_client::EVENT_TYPE_MEMBER_NICKNAME_UPDATED;

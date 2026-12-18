@@ -2,18 +2,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use chatbot_guard::promptguard::{self, Decision, EvaluationEvent, Guard, Source};
 use chatbot_market::integrations::hangang::{self, CommentPicker, Reporter};
 use chatbot_market::integrations::tossinvest;
 use chatbot_market::stock::{CardGenerator, Renderer, Resolver, SnapshotBuilder};
-use chatbot_platform::analytics::Recorder;
-use chatbot_platform::observability::labels::{GuardDecision, GuardEvaluation, GuardSource};
-use chatbot_platform::observability::{Event, Metrics};
-use chatbot_platform::promptguard::{self, Decision, EvaluationEvent, Guard, Source};
+use chatbot_observability::analytics::Recorder;
+use chatbot_observability::labels::{GuardDecision, GuardEvaluation, GuardSource};
+use chatbot_observability::{Event, Metrics};
 use chatbot_provider::ai::attempt::Policy;
 use chatbot_provider::ai::{Generator, transport};
 use chatbot_provider::config::{ChatProvider, Config, ImageProvider, WebSearch as SearchMode};
 use chatbot_provider::websearch::anthropicmessages;
-use chatbot_provider::{claude, openaicompat, vertexai};
 use iris_client::{BaseUrlDialGuard, DialGuardOptions, TransportKind};
 
 use super::error::StageError;
@@ -25,9 +24,9 @@ pub const CREDENTIALS_ENV: &str = "GOOGLE_APPLICATION_CREDENTIALS";
 
 pub(super) fn vertex_credentials(
     path: Option<PathBuf>,
-) -> Result<vertexai::Credentials, StageError> {
+) -> Result<chatbot_vertexai::Credentials, StageError> {
     let path = path.ok_or_else(|| StageError::leaf(format!("{CREDENTIALS_ENV} is required")))?;
-    vertexai::Credentials::read(&path).map_err(StageError::transparent)
+    chatbot_vertexai::Credentials::read(&path).map_err(StageError::transparent)
 }
 
 pub type StockCards = CardGenerator<Resolver<Arc<tossinvest::Client>>, Arc<tossinvest::Client>>;
@@ -42,9 +41,9 @@ pub enum WebSearch {
 #[derive(Clone)]
 pub struct Clients {
     pub guard: Arc<Guard>,
-    pub openai: Option<Arc<openaicompat::Client>>,
-    pub image_grounding: Option<Arc<openaicompat::Client>>,
-    pub gemini_image: Option<Arc<vertexai::Client>>,
+    pub openai: Option<Arc<chatbot_openaicompat::Client>>,
+    pub image_grounding: Option<Arc<chatbot_openaicompat::Client>>,
+    pub gemini_image: Option<Arc<chatbot_vertexai::Client>>,
     pub generator: Arc<dyn Generator>,
     pub web_search: WebSearch,
     pub iris: Arc<iris_client::Client>,
@@ -134,27 +133,27 @@ impl<'a> Ai<'a> {
         &self,
         model: &str,
         header_timeout: Option<Duration>,
-    ) -> Result<openaicompat::Client, openaicompat::SettingsError> {
+    ) -> Result<chatbot_openaicompat::Client, chatbot_openaicompat::SettingsError> {
         let mut policy = self.policy;
         if let Some(header_timeout) = header_timeout {
             policy.header_timeout = header_timeout;
         }
-        let settings = openaicompat::Settings {
-            base_url: openaicompat::OPENAI_BASE_URL,
+        let settings = chatbot_openaicompat::Settings {
+            base_url: chatbot_openaicompat::OPENAI_BASE_URL,
             api_key: self.config.ai.openai_api_key.expose(),
             model,
             reasoning_effort: &self.config.ai.reasoning_effort,
             policy,
             breaker: self.config.ai.breaker,
         };
-        openaicompat::Client::new(
+        chatbot_openaicompat::Client::new(
             &settings,
             self.http.clone(),
             Some(Arc::clone(&self.recorder)),
         )
     }
 
-    fn openai(&self) -> Result<Option<Arc<openaicompat::Client>>, StageError> {
+    fn openai(&self) -> Result<Option<Arc<chatbot_openaicompat::Client>>, StageError> {
         if !self.config.requires_openai_client() {
             return Ok(None);
         }
@@ -173,7 +172,7 @@ impl<'a> Ai<'a> {
             })
     }
 
-    fn image_grounding(&self) -> Result<Option<Arc<openaicompat::Client>>, StageError> {
+    fn image_grounding(&self) -> Result<Option<Arc<chatbot_openaicompat::Client>>, StageError> {
         if !self.config.workers.draw.enabled || self.config.image.provider != ImageProvider::OpenAi
         {
             return Ok(None);
@@ -189,8 +188,8 @@ impl<'a> Ai<'a> {
 
     fn gemini_image(
         &self,
-        tokens: Option<&Arc<vertexai::Tokens>>,
-    ) -> Result<Option<Arc<vertexai::Client>>, StageError> {
+        tokens: Option<&Arc<chatbot_vertexai::Tokens>>,
+    ) -> Result<Option<Arc<chatbot_vertexai::Client>>, StageError> {
         if !self.config.workers.draw.enabled {
             return Ok(None);
         }
@@ -198,8 +197,8 @@ impl<'a> Ai<'a> {
         let model = self.config.image.generation_model.as_str();
         let client = match self.config.image.provider {
             ImageProvider::OpenAi => return Ok(None),
-            ImageProvider::Gemini => vertexai::Client::gemini(
-                vertexai::GeminiSettings::for_image(&self.config.chat.gemini, model),
+            ImageProvider::Gemini => chatbot_vertexai::Client::gemini(
+                chatbot_vertexai::GeminiSettings::for_image(&self.config.chat.gemini, model),
                 self.http.clone(),
                 self.policy,
             )
@@ -208,8 +207,8 @@ impl<'a> Ai<'a> {
                 let tokens = tokens
                     .ok_or_else(|| StageError::leaf(format!("{CREDENTIALS_ENV} is required")))
                     .map_err(|error| StageError::wrap("create vertex image client", error))?;
-                vertexai::Client::vertex(
-                    vertexai::VertexSettings::for_image(&self.config.chat.vertex, model),
+                chatbot_vertexai::Client::vertex(
+                    chatbot_vertexai::VertexSettings::for_image(&self.config.chat.vertex, model),
                     self.http.clone(),
                     self.policy,
                     Arc::clone(tokens),
@@ -223,7 +222,7 @@ impl<'a> Ai<'a> {
     fn vertex_tokens(
         &self,
         credentials: Option<PathBuf>,
-    ) -> Result<Option<Arc<vertexai::Tokens>>, StageError> {
+    ) -> Result<Option<Arc<chatbot_vertexai::Tokens>>, StageError> {
         if !self.config.requires_vertex_credentials() {
             return Ok(None);
         }
@@ -234,15 +233,15 @@ impl<'a> Ai<'a> {
                 StageError::leaf(format!("{CREDENTIALS_ENV} is required")),
             )
         })?;
-        let credentials = vertexai::Credentials::read(&path)
+        let credentials = chatbot_vertexai::Credentials::read(&path)
             .map_err(|error| wrap_vertex_error(for_chat, error))?;
-        Ok(Some(Arc::new(vertexai::Tokens::new(credentials))))
+        Ok(Some(Arc::new(chatbot_vertexai::Tokens::new(credentials))))
     }
 
     fn generator(
         &self,
-        openai: Option<&Arc<openaicompat::Client>>,
-        tokens: Option<&Arc<vertexai::Tokens>>,
+        openai: Option<&Arc<chatbot_openaicompat::Client>>,
+        tokens: Option<&Arc<chatbot_vertexai::Tokens>>,
     ) -> Result<Arc<dyn Generator>, StageError> {
         let chat = &self.config.chat;
         let model = self.config.ai.chat_model.as_str();
@@ -255,8 +254,8 @@ impl<'a> Ai<'a> {
             }
             ChatProvider::Vertex => Arc::new(self.vertex(tokens)?.with_recorder(recorder)),
             ChatProvider::Anthropic => Arc::new(
-                claude::Client::new(
-                    claude::Settings::new(&chat.anthropic, model),
+                chatbot_claude::Client::new(
+                    chatbot_claude::Settings::new(&chat.anthropic, model),
                     self.http.clone(),
                     self.policy,
                 )
@@ -264,8 +263,8 @@ impl<'a> Ai<'a> {
                 .with_recorder(recorder),
             ),
             ChatProvider::Gemini => Arc::new(
-                vertexai::Client::gemini(
-                    vertexai::GeminiSettings::new(&chat.gemini, model),
+                chatbot_vertexai::Client::gemini(
+                    chatbot_vertexai::GeminiSettings::new(&chat.gemini, model),
                     self.http.clone(),
                     self.policy,
                 )
@@ -277,18 +276,28 @@ impl<'a> Ai<'a> {
 
     fn vertex(
         &self,
-        tokens: Option<&Arc<vertexai::Tokens>>,
-    ) -> Result<vertexai::Client, StageError> {
+        tokens: Option<&Arc<chatbot_vertexai::Tokens>>,
+    ) -> Result<chatbot_vertexai::Client, StageError> {
         let tokens = tokens
             .ok_or_else(|| StageError::leaf(format!("{CREDENTIALS_ENV} is required")))
             .map_err(|error| StageError::wrap("create native vertex ai generator", error))?;
-        let settings =
-            vertexai::VertexSettings::new(&self.config.chat.vertex, &self.config.ai.chat_model);
-        vertexai::Client::vertex(settings, self.http.clone(), self.policy, Arc::clone(tokens))
-            .map_err(|error| StageError::wrap("create native vertex ai generator", error))
+        let settings = chatbot_vertexai::VertexSettings::new(
+            &self.config.chat.vertex,
+            &self.config.ai.chat_model,
+        );
+        chatbot_vertexai::Client::vertex(
+            settings,
+            self.http.clone(),
+            self.policy,
+            Arc::clone(tokens),
+        )
+        .map_err(|error| StageError::wrap("create native vertex ai generator", error))
     }
 
-    fn web_search(&self, openai: Option<&openaicompat::Client>) -> Result<WebSearch, StageError> {
+    fn web_search(
+        &self,
+        openai: Option<&chatbot_openaicompat::Client>,
+    ) -> Result<WebSearch, StageError> {
         let provider = self.config.chat.provider;
         match &self.config.web_search {
             SearchMode::Disabled => Ok(WebSearch::Disabled),

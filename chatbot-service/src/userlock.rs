@@ -6,8 +6,8 @@ use chatbot_features::types::{LockScope, Locker, MessageContext};
 use chatbot_features::userlock::{
     InMemoryLocker, LockGuard, escape_lock_key_part, normalize_lock_key_part,
 };
+use chatbot_observability::Event;
 use chatbot_platform::digest::log_ref;
-use chatbot_platform::observability::Event;
 
 use super::reply::Replies;
 

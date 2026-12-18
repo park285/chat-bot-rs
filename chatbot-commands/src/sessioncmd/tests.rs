@@ -9,9 +9,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use chatbot_features::types::{LockScope, Locker, MessageContext, PolicyReplier, ReplyPolicy};
-use chatbot_features::usage;
-use chatbot_state::messages;
-use chatbot_state::session::{
+use chatbot_quota::usage;
+use chatbot_session::messages;
+use chatbot_session::{
     Catalog, MetadataRepo, SessionError, SessionId, SessionMetadata, SessionOwner,
 };
 use chatbot_state::testsupport::TempState;

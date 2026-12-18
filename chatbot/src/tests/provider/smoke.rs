@@ -5,20 +5,16 @@ use std::time::Duration;
 
 use chatbot_features::persona::PersonaId;
 use chatbot_features::promptcomposer::Composer;
-use chatbot_platform::promptguard::{BlockingGuard, Config, Guard};
+use chatbot_guard::promptguard::{BlockingGuard, Config, Guard};
 use chatbot_provider::ai::attempt::Policy;
 use chatbot_provider::ai::{
     CompletionRequest, CompletionResult, Failure, Generator, InputImage, Message, ResponseFormat,
     Role, Video, VideoClip, VideoProcessing, WebSearch, provider_failure,
 };
-use chatbot_state::prompt::Store;
-use chatbot_state::session::Session;
-use chatbot_state::session::memoryv2::memtypes::{
-    CanonicalState, Role as TurnRole, Timestamp, Turn,
-};
-use chatbot_state::session::memoryv2::{
-    PatchGenerator, PatchInput, build_existing_index, validate_patch,
-};
+use chatbot_session::Session;
+use chatbot_session::memoryv2::memtypes::{CanonicalState, Role as TurnRole, Timestamp, Turn};
+use chatbot_session::memoryv2::{PatchGenerator, PatchInput, build_existing_index, validate_patch};
+use chatbot_session::prompt::Store;
 use chatbot_state::testsupport::guard_config;
 use serde_json::{Map, Value, json};
 use tokio::time::Instant;

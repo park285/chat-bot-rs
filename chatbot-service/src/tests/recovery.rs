@@ -6,9 +6,9 @@ mod receipts;
 
 use chatbot_commands::question::Draft;
 use chatbot_features::types::{IncomingMessage, MessageContext};
-use chatbot_features::usage::{Answer, Content, ReplyState};
-use chatbot_state::inbox::{Inbox, Parts};
-use chatbot_state::inbox::{Outcome, Processing};
+use chatbot_inbox::{Inbox, Parts};
+use chatbot_inbox::{Outcome, Processing};
+use chatbot_quota::usage::{Answer, Content, ReplyState};
 use chatbot_state::storage::webhook_inbox::{InboxPolicy, Repository};
 
 use iris_client::webhook::{WebhookRequest, decode_message};
@@ -81,9 +81,9 @@ async fn stage_answer(f: &Fixture, context: &MessageContext, delivered: bool) {
         reply_text: "저장한 응답".into(),
         content: Content::Answer(Box::new(Answer {
             storage_text: "저장한 응답".into(),
-            tokens: chatbot_features::usage::Tokens {
+            tokens: chatbot_quota::usage::Tokens {
                 total: 37,
-                ..chatbot_features::usage::Tokens::default()
+                ..chatbot_quota::usage::Tokens::default()
             },
             model: "fixture-model".into(),
             ..Answer::default()
@@ -141,8 +141,8 @@ async fn shutdown_during_stock_receipt_polling_is_unknown() {
     f.close().await;
 }
 
-fn settings() -> chatbot_state::inbox::Settings {
-    chatbot_state::inbox::Settings {
+fn settings() -> chatbot_inbox::Settings {
+    chatbot_inbox::Settings {
         workers: 1,
         queue_size: 2,
         job_timeout: Duration::from_secs(120),
@@ -163,8 +163,8 @@ fn settings() -> chatbot_state::inbox::Settings {
 
 struct Analytics;
 
-impl chatbot_platform::analytics::Recorder for Analytics {
-    fn record(&self, _: chatbot_platform::analytics::Observation) {}
+impl chatbot_observability::analytics::Recorder for Analytics {
+    fn record(&self, _: chatbot_observability::analytics::Observation) {}
 }
 
 const QUESTION: &str = "!질문 저장 응답입니다";
@@ -192,8 +192,8 @@ async fn admit(f: &Fixture, text: &str) -> (Arc<Repository>, IncomingMessage) {
         Repository::new(
             Arc::clone(&f.state.db),
             policy,
-            Arc::new(chatbot_features::quota::InboxDrawReconciler),
-            chatbot_features::parse::ordering_partition_key,
+            Arc::new(chatbot_quota::InboxDrawReconciler),
+            chatbot_emoticon::parse::ordering_partition_key,
         )
         .expect("fixture"),
     );
@@ -268,7 +268,7 @@ async fn expired_staged_and_delivered_answers_with_no_turn_proof_require_review(
 
 #[tokio::test]
 async fn provider_disconnect_is_never_replayed_by_notice_failure() {
-    use chatbot_provider::openaicompat::fixture::{
+    use chatbot_openaicompat::fixture::{
         Fixture as Provider, Reply, events, policy as provider_policy, stream,
     };
     for (question, notice) in [
@@ -325,7 +325,7 @@ async fn expire_processing(f: &Fixture) {
 
 #[tokio::test]
 async fn an_explicit_provider_rejection_remains_permanent_after_the_notice() {
-    use chatbot_provider::openaicompat::fixture::{Fixture as Provider, Reply, policy, response};
+    use chatbot_openaicompat::fixture::{Fixture as Provider, Reply, policy, response};
     for command in [QUESTION, "!요약"] {
         let body=br#"{"error":{"message":"declined","type":"invalid_request_error","code":"invalid_value"}}"#;
         let provider =

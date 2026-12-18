@@ -6,21 +6,20 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use base64ct::{Base64, Encoding};
-use chatbot_features::draw;
-use chatbot_features::media::{
-    Assembler, ChunkFetcher, DownloadError, DownloadLimit, FetchError, ImageSource, MediaRef,
-    MediaRefParts,
-};
-use chatbot_features::parse::Command;
+use chatbot_emoticon::parse::Command;
 use chatbot_features::types::{
     ChildJob, ExecutionLane, ImageDownloadResult, JobOutcome, JobRuntime, LockScope, Locker,
     MessageContext, PaidWork, PolicyReplier, ReplyPolicy,
 };
+use chatbot_guard::promptguard::{BlockingGuard, CheckError};
+use chatbot_inbox::{Outcome, Processing};
+use chatbot_media::{
+    Assembler, ChunkFetcher, DownloadError, DownloadLimit, FetchError, ImageSource, MediaRef,
+    MediaRefParts,
+};
+use chatbot_observability::{Metrics, Moment, Scrape};
 use chatbot_platform::digest::sha256_hex;
-use chatbot_platform::observability::{Metrics, Moment, Scrape};
-use chatbot_platform::promptguard::{BlockingGuard, CheckError};
-use chatbot_state::inbox::{Outcome, Processing};
-use chatbot_state::messages::Catalog;
+use chatbot_session::messages::Catalog;
 use chatbot_state::testsupport::{TempState, guard};
 use iris_client::webhook::{
     MESSAGE_TYPE_FILE, MESSAGE_TYPE_MULTI_PHOTO, MESSAGE_TYPE_PHOTO, SignatureVersionDiagnostics,
@@ -43,7 +42,7 @@ pub const SAFETY_BLOCKED: &str = "bot.errors.safety_blocked";
 pub type LockKey = (LockScope, String);
 pub type HeldKeys = Arc<Mutex<HashSet<LockKey>>>;
 pub type Download = (String, usize);
-pub type Drawn = (MessageContext, draw::Command);
+pub type Drawn = (MessageContext, chatbot_draw::Command);
 pub type ChunkCall = (i64, i64);
 
 pub fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -249,18 +248,21 @@ impl Commands for Fake {
         &self,
         _processing: &Processing,
         context: &MessageContext,
-        command: draw::Command,
+        command: chatbot_draw::Command,
     ) -> impl Future<Output = ()> + Send {
         locked(&self.draws).push((context.clone(), command));
         ready(())
     }
 
-    async fn has_previous_draw(&self, _context: &MessageContext) -> Result<bool, draw::StateError> {
+    async fn has_previous_draw(
+        &self,
+        _context: &MessageContext,
+    ) -> Result<bool, chatbot_draw::StateError> {
         let previous = *locked(&self.previous);
         match previous {
             Previous::Missing => Ok(false),
             Previous::Present => Ok(true),
-            Previous::Broken => Err(draw::StateError::Invalid("draw state")),
+            Previous::Broken => Err(chatbot_draw::StateError::Invalid("draw state")),
             Previous::Stalled => pending().await,
         }
     }

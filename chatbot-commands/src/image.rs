@@ -8,22 +8,19 @@ mod route;
 #[cfg(test)]
 mod tests;
 
-use std::future::Future;
-use std::sync::Arc;
-use std::time::Duration;
+use chatbot_media::{Assembler, ChunkFetcher, ContentTypeError, DownloadError, DownloadLimit};
 
-use chatbot_features::draw;
-use chatbot_features::media::{
-    Assembler, ChunkFetcher, ContentTypeError, DownloadError, DownloadLimit,
-};
 use chatbot_features::types::{
     GuardReporter, ImageDownloadResult, JobOutcome, JobRuntime, Locker, MessageContext,
     PolicyReplier, QueueNotifier, ReplyPolicy,
 };
-use chatbot_platform::observability::{Event, Metrics};
-use chatbot_platform::promptguard::BlockingGuard;
-use chatbot_state::inbox::{Outcome, Processing};
-use chatbot_state::messages::Catalog;
+use chatbot_guard::promptguard::BlockingGuard;
+use chatbot_inbox::{Outcome, Processing};
+use chatbot_observability::{Event, Metrics};
+use chatbot_session::messages::Catalog;
+use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
 use thiserror::Error;
 
 pub use download::{Failure, SourceKind};
@@ -48,13 +45,13 @@ pub trait Commands: Send + Sync + 'static {
         &self,
         processing: &Processing,
         context: &MessageContext,
-        command: draw::Command,
+        command: chatbot_draw::Command,
     ) -> impl Future<Output = ()> + Send;
 
     fn has_previous_draw(
         &self,
         context: &MessageContext,
-    ) -> impl Future<Output = Result<bool, draw::StateError>> + Send;
+    ) -> impl Future<Output = Result<bool, chatbot_draw::StateError>> + Send;
 }
 
 pub trait Runtime:

@@ -1,8 +1,8 @@
 use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
-use chatbot_platform::observability::{Metrics, Moment, Scrape};
-use chatbot_state::inbox::Diagnostics;
+use chatbot_inbox::Diagnostics;
+use chatbot_observability::{Metrics, Moment, Scrape};
 use http::{HeaderMap, Response, StatusCode};
 use iris_client::webhook::SignatureVersionDiagnostics;
 use tokio_util::bytes::Bytes;

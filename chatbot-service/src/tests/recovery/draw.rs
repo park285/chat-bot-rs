@@ -1,19 +1,19 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use chatbot_features::draw::Runtime;
-use chatbot_features::quota::{DrawOutcome, DrawRequest, Enforcer};
+use chatbot_draw::Runtime;
 use chatbot_features::types::MessageContext;
-use chatbot_state::inbox::Outcome;
+use chatbot_inbox::Outcome;
+use chatbot_quota::{DrawOutcome, DrawRequest, Enforcer};
 
 use super::{Fixture, ROOM, Setup, USER, assert_value, message, run};
 
 fn draw_turn(
     context: &MessageContext,
-    operation: &chatbot_features::quota::DrawOperation,
+    operation: &chatbot_quota::DrawOperation,
     answer: &str,
-) -> chatbot_features::draw::DrawTurn {
-    chatbot_features::draw::DrawTurn {
+) -> chatbot_draw::DrawTurn {
+    chatbot_draw::DrawTurn {
         context: context.clone(),
         operation: operation.clone(),
         prompt: "풍경".to_owned(),
@@ -75,8 +75,7 @@ async fn pinned_draw_session_keeps_no_unbounded_exchange_markers() {
     let f = Fixture::start(Setup::default()).await;
     let quota = Enforcer::new(Arc::clone(&f.state.db), 20);
     let sid = record_pinned(&f, &quota, 87310).await;
-    let catalog =
-        chatbot_state::session::Catalog::new(Arc::clone(&f.state.db), Duration::from_hours(1));
+    let catalog = chatbot_session::Catalog::new(Arc::clone(&f.state.db), Duration::from_hours(1));
     catalog.pin_session(&sid, None).await.expect("pin");
     for id in 87311..87322 {
         assert_eq!(record_pinned(&f, &quota, id).await, sid);
@@ -100,7 +99,7 @@ async fn pinned_draw_session_keeps_no_unbounded_exchange_markers() {
     )
     .await;
     assert_eq!(
-        chatbot_state::session::prune_turn_applications_before(
+        chatbot_session::prune_turn_applications_before(
             &f.state.db,
             SystemTime::now() + Duration::from_secs(5),
             100,
@@ -142,7 +141,7 @@ async fn record_pinned(f: &Fixture, quota: &Enforcer, id: i32) -> String {
 
 #[tokio::test]
 async fn a_delivered_draw_keeps_its_reserved_turn_without_reactivating_an_older_session() {
-    use chatbot_state::session::{Catalog, SessionOwner};
+    use chatbot_session::{Catalog, SessionOwner};
 
     for (existing, threaded) in [(false, false), (true, false), (true, true)] {
         let f = Fixture::start(Setup::default()).await;
@@ -227,7 +226,7 @@ fn threaded_draw(id: &str) -> MessageContext {
 async fn started_draw(
     f: &Fixture,
     quota: &Enforcer,
-) -> (MessageContext, chatbot_features::quota::DrawOperation) {
+) -> (MessageContext, chatbot_quota::DrawOperation) {
     let planned = f
         .service
         .handle
@@ -244,7 +243,7 @@ async fn finish_draw(
     f: &Fixture,
     quota: &Enforcer,
     context: &MessageContext,
-    operation: &chatbot_features::quota::DrawOperation,
+    operation: &chatbot_quota::DrawOperation,
 ) {
     assert!(
         f.service
@@ -462,7 +461,7 @@ async fn a_new_thread_cannot_be_redirected_while_a_draw_is_pending() {
     let quota = Enforcer::new(Arc::clone(&f.state.db), 4);
     assert!(matches!(
         quota.reserve_draw(stale, None).await,
-        Err(chatbot_features::quota::Error::TargetChanged)
+        Err(chatbot_quota::Error::TargetChanged)
     ));
     assert_value(&f, "SELECT count(*) FROM image_quota_usage", 0).await;
     f.close().await;
@@ -494,10 +493,7 @@ async fn an_eviction_during_image_preparation_rejects_the_reservation_before_cha
         .reserve_draw(request, None)
         .await
         .expect_err("evicted");
-    assert!(matches!(
-        error,
-        chatbot_features::quota::Error::TargetChanged
-    ));
+    assert!(matches!(error, chatbot_quota::Error::TargetChanged));
     assert_value(&f, "SELECT count(*) FROM draw_operations", 0).await;
     assert_value(&f, "SELECT count(*) FROM image_quota_usage", 0).await;
     f.close().await;
@@ -518,7 +514,7 @@ async fn draw_cannot_start_or_send_after_the_inbox_lease_expires_but_can_still_s
             super::expire_processing(&f).await;
             assert!(matches!(
                 quota.reserve_draw(request, None).await,
-                Err(chatbot_features::quota::Error::ClaimLost)
+                Err(chatbot_quota::Error::ClaimLost)
             ));
             assert_value(&f, "SELECT count(*) FROM draw_operations", 0).await;
         } else {
@@ -636,11 +632,8 @@ async fn staging_a_question_preserves_the_pending_image_target_before_reservatio
     f.close().await;
 }
 
-fn expect_lost(result: &Result<(), chatbot_features::quota::Error>) {
-    assert!(matches!(
-        result,
-        Err(chatbot_features::quota::Error::ClaimLost)
-    ));
+fn expect_lost(result: &Result<(), chatbot_quota::Error>) {
+    assert!(matches!(result, Err(chatbot_quota::Error::ClaimLost)));
 }
 
 #[tokio::test]
@@ -673,11 +666,7 @@ async fn a_paid_preparation_recovers_without_repeating_search_or_charging_for_an
     f.close().await;
 }
 
-async fn expire_started(
-    f: &Fixture,
-    quota: &Enforcer,
-    operation: &chatbot_features::quota::DrawOperation,
-) {
+async fn expire_started(f: &Fixture, quota: &Enforcer, operation: &chatbot_quota::DrawOperation) {
     quota.start_draw(operation, None).await.expect("start");
     quota.check_draw(operation).await.expect("current");
     super::expire_processing(f).await;
@@ -833,7 +822,7 @@ async fn unindexed_unfinished_answers_retain_their_slot_before_a_paid_draw_start
         let id = answer.active_session_id.clone();
         drop(answer);
         let catalog =
-            chatbot_state::session::Catalog::new(Arc::clone(&f.state.db), Duration::from_hours(1));
+            chatbot_session::Catalog::new(Arc::clone(&f.state.db), Duration::from_hours(1));
         catalog.pin_session(&id, None).await.expect("pin");
         f.state
             .exec("UPDATE session_catalog_index SET expires_at=1", vec![])

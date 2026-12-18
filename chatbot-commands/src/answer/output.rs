@@ -3,22 +3,22 @@ mod search;
 
 use std::time::SystemTime;
 
+use chatbot_guard::outputguard::Restricted;
 use chatbot_platform::digest::log_ref;
-use chatbot_platform::outputguard::Restricted;
 use chatbot_platform::plaintext::{lossy_string, render_math_markdown};
 
 pub use casual::{compact_casual_text, is_casual_prompt};
 pub use search::apply_search_metadata;
 use thiserror::Error;
 
+use chatbot_emoticon::parse::CommandKind;
 use chatbot_features::artifact::{self, Format, Prepared};
-use chatbot_features::parse::CommandKind;
 use chatbot_features::response::{
     self, AssistantResponse, Mode, RenderContext, Renderer, SearchStatus, resolve_locale,
 };
 use chatbot_features::types::MessageContext;
 use chatbot_provider::ai::CompletionResult;
-use chatbot_state::prompt::GenerationProtection;
+use chatbot_session::prompt::GenerationProtection;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Output {

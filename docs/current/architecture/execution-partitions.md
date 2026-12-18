@@ -59,11 +59,11 @@ repository는 이 raw key를 `sha256:<lowercase-hex>`로 변환합니다. 공용
 
 [세션 선택](../../../chatbot-commands/src/sessioncmd/planning.rs)은 소유자와 스레드, 현재 세션, 동시 작업이 확보한 자리를 확인합니다. 같은 새 스레드의 질문과 그림은 ID 하나를 공유합니다. 질문은 전송할 답변을 SQLite에 저장할 때, 그림은 전송을 확인한 뒤 턴을 기록할 때 [세션을 공개](../../../chatbot-commands/src/sessioncmd/publication.rs)합니다. 그전에는 기존 세션을 정리하지 않습니다. 작업 중 세션을 다시 불러오면 같은 세션이어도 선택 이력이 바뀝니다. 이후 그림 완료가 그 선택을 덮거나 다른 세션의 고정으로 필요한 자리가 사라지지 않도록 같은 이력을 확인합니다.
 
-[진행 중인 세션 계획](../../../chatbot-state/src/session/planning.rs)은 소유자와 작업 종류에 따라 약한 참조로 보관합니다. 세션 메타데이터가 남아 있어도 목록에 유효한 항목이 없으면 다시 한 자리가 필요합니다. 다만 미완료 답변이 있으면 [해당 세션의 자리](../../../chatbot-state/src/session/queries/occupies_session_slot.sql)를 이미 점유한 것으로 봅니다. [전체 사용량](../../../chatbot-state/src/session/queries/count_owned_sessions.sql)은 같은 세션의 여러 답변을 한 번만 세고, 다른 소유자나 삭제 표식이 있는 목록 밖 항목을 제외합니다. 동시 작업 간에 서로 다른 ID만 세고 실제로 저장할 때 끝난 작업의 보호를 해제합니다. 재시작 후에는 SQLite의 영수증과 임대 기록으로 판단합니다.
+[진행 중인 세션 계획](../../../chatbot-session/src/planning.rs)은 소유자와 작업 종류에 따라 약한 참조로 보관합니다. 세션 메타데이터가 남아 있어도 목록에 유효한 항목이 없으면 다시 한 자리가 필요합니다. 다만 미완료 답변이 있으면 [해당 세션의 자리](../../../chatbot-session/src/queries/occupies_session_slot.sql)를 이미 점유한 것으로 봅니다. [전체 사용량](../../../chatbot-session/src/queries/count_owned_sessions.sql)은 같은 세션의 여러 답변을 한 번만 세고, 다른 소유자나 삭제 표식이 있는 목록 밖 항목을 제외합니다. 동시 작업 간에 서로 다른 ID만 세고 실제로 저장할 때 끝난 작업의 보호를 해제합니다. 재시작 후에는 SQLite의 영수증과 임대 기록으로 판단합니다.
 
 ## 주기적인 세션 정리
 
-[만료 루프](../../../chatbot/src/app/loops.rs)는 시작할 때와 1분마다 각 영역에 3초씩을 배정합니다. 세션은 [상한 초과분](../../../chatbot-state/src/session/queries/list_overflow_sessions.sql)을 먼저, 남은 수만큼 [목록에서 빠진 오래된 기록](../../../chatbot-state/src/session/queries/list_stale_unindexed_sessions.sql)을 고릅니다. 한 번에 512개까지 읽고, 대상이 없으면 세션 삭제용 쓰기 작업을 넣지 않습니다. 첫 조회에 바쁜 소유자가 많이 섞이면 같은 우선순위로 더 찾아봅니다.
+[만료 루프](../../../chatbot/src/app/loops.rs)는 시작할 때와 1분마다 각 영역에 3초씩을 배정합니다. 세션은 [상한 초과분](../../../chatbot-session/src/queries/list_overflow_sessions.sql)을 먼저, 남은 수만큼 [목록에서 빠진 오래된 기록](../../../chatbot-session/src/queries/list_stale_unindexed_sessions.sql)을 고릅니다. 한 번에 512개까지 읽고, 대상이 없으면 세션 삭제용 쓰기 작업을 넣지 않습니다. 첫 조회에 바쁜 소유자가 많이 섞이면 같은 우선순위로 더 찾아봅니다.
 
 쓰기 연결은 16개씩 묶어 같은 기한 안에 처리합니다. 각 트랜잭션에서 방·사용자·세션 ID를 모두 대조하고 잠금, 고정, 활성, 삭제 표식, 보류 중인 응답·그림을 다시 확인합니다. 순위는 보존 대상이 먼저이고 나머지는 살아 있는 문맥, 목록 점수, 갱신 시각, 순번, 세션 ID의 내림차순입니다. 삭제 후보보다 먼저 보존할 행이 상한 개수만큼 있으면 그 후보는 여전히 상한 밖입니다. 후보가 바뀌면 그 항목을 건너뛰며 같은 작업에서 다른 항목으로 대체하지 않습니다. 한 묶음의 오류는 해당 트랜잭션을 롤백합니다. 다음 주기에는 현재 DB에서 다시 고릅니다.
 
@@ -105,7 +105,7 @@ edit은 다음 중 실제 image bytes가 있는 경우에만 선택합니다.
 
 metadata만 있고 bytes가 없는 state는 폐기합니다. room root의 오래된 state는 암묵적으로 재사용하지 않습니다. root에서 edit하려면 이미지 첨부나 이미지 reply 같은 명시적 연결이 필요합니다. output guard와 안전 재검사는 이 선택 정책과 별개이며 우회하지 않습니다.
 
-[그림 저장 형식](../../../chatbot-state/src/storage/draw_context/record.rs)은 좌표와 기록 시각을 검증합니다. [편집 상태 조회](../../../chatbot-features/src/draw/state/store.rs)는 한 SQLite 읽기 트랜잭션 안에서 스레드·앵커 후보의 메타데이터와 길이를 확인한 뒤 선택한 본문 하나만 가져옵니다. 다른 쓰기가 같은 스레드의 그림을 바꿔도 이미 고른 메타데이터와 본문은 같은 시점에 속합니다. 과거 저장 형식의 변환은 [0004 이행 코드](../../../chatbot-state/src/storage/statedb/draw_migration/legacy.rs)가 담당합니다.
+[그림 저장 형식](../../../chatbot-state/src/storage/draw_context/record.rs)은 좌표와 기록 시각을 검증합니다. [편집 상태 조회](../../../chatbot-draw/src/state/store.rs)는 한 SQLite 읽기 트랜잭션 안에서 스레드·앵커 후보의 메타데이터와 길이를 확인한 뒤 선택한 본문 하나만 가져옵니다. 다른 쓰기가 같은 스레드의 그림을 바꿔도 이미 고른 메타데이터와 본문은 같은 시점에 속합니다. 과거 저장 형식의 변환은 [0004 이행 코드](../../../chatbot-state/src/storage/statedb/draw_migration/legacy.rs)가 담당합니다.
 
 ## Provider envelope and breaker accounting
 

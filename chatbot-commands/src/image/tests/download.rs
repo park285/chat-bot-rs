@@ -1,7 +1,7 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use chatbot_features::media::{
+use chatbot_media::{
     ContentTypeError, DownloadError, ImageSource, MAX_IMAGE_BYTES, MediaError, UrlError,
 };
 use chatbot_state::testsupport::logs::Logs;

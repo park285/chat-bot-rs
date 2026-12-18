@@ -6,18 +6,17 @@ use chatbot_commands::answer;
 use chatbot_commands::chatstats::{self, Summarizer};
 use chatbot_commands::image::{self, observed};
 use chatbot_commands::question::{Pruner, Retention, StopError};
-use chatbot_features::draw;
-use chatbot_features::emoticon::{Emoticons, Warmup};
+use chatbot_emoticon::{Emoticons, Warmup};
 use chatbot_features::irisreply::Sender;
-use chatbot_features::longtext::Resolver;
-use chatbot_features::memberidentity;
-use chatbot_features::mentioninbox::delivery;
-use chatbot_features::mentioninbox::{AccessPolicy, StateRepository};
-use chatbot_features::profile::{self, IrisLookup, NicknameProjection, Roster};
 use chatbot_features::questionhelp::Card;
-use chatbot_platform::observability::Metrics;
-use chatbot_platform::promptguard::BlockingGuard;
-use chatbot_state::messages::Catalog;
+use chatbot_guard::promptguard::BlockingGuard;
+use chatbot_media::longtext::Resolver;
+use chatbot_media::memberidentity;
+use chatbot_media::profile::{self, IrisLookup, NicknameProjection, Roster};
+use chatbot_mentioninbox::delivery;
+use chatbot_mentioninbox::{AccessPolicy, StateRepository};
+use chatbot_observability::Metrics;
+use chatbot_session::messages::Catalog;
 use tokio::time::Instant;
 
 use super::core::{AnswerController, Handle, StartError, Wiring};
@@ -29,7 +28,7 @@ use super::reply::Replies;
 pub type Lookup<P> = IrisLookup<<P as Ports>::Iris>;
 pub type Chats<P> = chatstats::Controller<Handle<P>, <P as Ports>::Iris, Lookup<P>>;
 pub type Mentions<P> = delivery::Controller<StateRepository, Sender<<P as Ports>::Iris>, Lookup<P>>;
-pub type Draws<P> = draw::Controller<Handle<P>>;
+pub type Draws<P> = chatbot_draw::Controller<Handle<P>>;
 pub type Images<P> = image::Controller<Handle<P>, <P as Ports>::Iris>;
 type Drawn<P> = Result<Option<Arc<Draws<P>>>, StartError>;
 pub type Profiles<P> = profile::Controller<Handle<P>, Lookup<P>>;
@@ -49,7 +48,7 @@ pub struct Extras<P: Ports> {
 }
 
 pub struct Drawing {
-    pub parts: draw::Parts,
+    pub parts: chatbot_draw::Parts,
     pub exempt: Exempt,
 }
 
@@ -65,7 +64,7 @@ pub struct Banned {
 }
 
 pub struct Parts<P: Ports> {
-    pub answer: answer::Parts<chatbot_state::session::Store>,
+    pub answer: answer::Parts<chatbot_session::Store>,
     pub draw: Option<Drawing>,
     pub observed: Arc<observed::StateStore>,
     pub summarizer: Summarizer,
@@ -242,7 +241,7 @@ fn draw_controller<P: Ports>(handle: &Handle<P>, drawing: Option<Drawing>) -> Dr
         return Ok(None);
     };
     let settings = handle.options.draw_settings(drawing.exempt);
-    let controller = draw::Controller::new(drawing.parts, settings, handle.clone())
+    let controller = chatbot_draw::Controller::new(drawing.parts, settings, handle.clone())
         .map(Arc::new)
         .map_err(StartError::Draw)?;
     Ok(Some(controller))

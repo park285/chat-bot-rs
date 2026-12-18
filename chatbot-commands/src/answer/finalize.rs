@@ -1,8 +1,8 @@
 use chatbot_features::persona::PersonaId;
-use chatbot_features::usage::{StoredReply, Tokens};
-use chatbot_platform::observability::Event;
+use chatbot_observability::Event;
 use chatbot_provider::ai::TokenUsage;
-use chatbot_state::session::Exchange;
+use chatbot_quota::usage::{StoredReply, Tokens};
+use chatbot_session::Exchange;
 use tokio::time::Instant;
 
 use super::memory::Memory;

@@ -3,10 +3,10 @@ use std::sync::Arc;
 
 use chatbot_features::irisreply::{ReplyTransport, image_reply_command};
 use chatbot_features::types::MessageContext;
+use chatbot_inbox::Outcome;
 use chatbot_market::stock::{
     CardGenerator, Failure, GenerateError, MarketData, Resolution, SymbolResolver, validate_query,
 };
-use chatbot_state::inbox::Outcome;
 
 use crate::command::CommandStage;
 use crate::reply::Replies;

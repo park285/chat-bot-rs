@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use chatbot_state::inbox::{Outcome, WORKER_KIND};
+use chatbot_inbox::{Outcome, WORKER_KIND};
 use chatbot_state::storage::statedb::StateDb;
 use chatbot_state::testsupport::TempState;
 use http::StatusCode;

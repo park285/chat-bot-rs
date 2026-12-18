@@ -270,13 +270,26 @@ dependencies = [
  "aws-lc-rs",
  "base64ct",
  "chatbot-admin",
+ "chatbot-claude",
  "chatbot-commands",
+ "chatbot-draw",
+ "chatbot-emoticon",
  "chatbot-features",
+ "chatbot-guard",
+ "chatbot-inbox",
  "chatbot-market",
+ "chatbot-media",
+ "chatbot-mentioninbox",
+ "chatbot-observability",
+ "chatbot-openaicompat",
  "chatbot-platform",
  "chatbot-provider",
+ "chatbot-quota",
  "chatbot-service",
+ "chatbot-session",
  "chatbot-state",
+ "chatbot-valkey",
+ "chatbot-vertexai",
  "http",
  "http-body-util",
  "hyper",
@@ -310,9 +323,12 @@ name = "chatbot-admin"
 version = "0.1.0"
 dependencies = [
  "base64ct",
+ "chatbot-observability",
  "chatbot-platform",
  "chatbot-provider",
+ "chatbot-session",
  "chatbot-state",
+ "chatbot-valkey",
  "http",
  "iris-shared-httputil",
  "iris-shared-sqlitedb",
@@ -328,16 +344,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "chatbot-claude"
+version = "0.1.0"
+dependencies = [
+ "chatbot-observability",
+ "chatbot-platform",
+ "chatbot-provider",
+ "hyper",
+ "reqwest",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "url",
+ "zeroize",
+]
+
+[[package]]
 name = "chatbot-commands"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "base64ct",
  "chatbot-admin",
+ "chatbot-draw",
+ "chatbot-emoticon",
  "chatbot-features",
+ "chatbot-guard",
+ "chatbot-inbox",
+ "chatbot-media",
+ "chatbot-observability",
  "chatbot-platform",
  "chatbot-provider",
+ "chatbot-quota",
+ "chatbot-session",
  "chatbot-state",
+ "chatbot-vertexai",
  "iris-client-rs",
  "iris-shared-cache",
  "iris-shared-logging",
@@ -354,13 +396,63 @@ dependencies = [
 ]
 
 [[package]]
+name = "chatbot-draw"
+version = "0.1.0"
+dependencies = [
+ "chatbot-features",
+ "chatbot-guard",
+ "chatbot-inbox",
+ "chatbot-media",
+ "chatbot-observability",
+ "chatbot-openaicompat",
+ "chatbot-platform",
+ "chatbot-provider",
+ "chatbot-quota",
+ "chatbot-session",
+ "chatbot-state",
+ "chatbot-vertexai",
+ "iris-shared-sqlitedb",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "chatbot-emoticon"
+version = "0.1.0"
+dependencies = [
+ "chatbot-features",
+ "chatbot-observability",
+ "chatbot-platform",
+ "chatbot-state",
+ "iris-client-rs",
+ "iris-shared-cache",
+ "iris-shared-sqlitedb",
+ "jpeg-encoder",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tiny-skia",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
 name = "chatbot-features"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "base64ct",
+ "chatbot-guard",
+ "chatbot-inbox",
+ "chatbot-observability",
  "chatbot-platform",
  "chatbot-provider",
+ "chatbot-session",
  "chatbot-state",
  "flate2",
  "html5ever",
@@ -370,7 +462,6 @@ dependencies = [
  "iris-shared-httputil",
  "iris-shared-kakaoformat",
  "iris-shared-sqlitedb",
- "jpeg-encoder",
  "markup5ever_rcdom",
  "proptest",
  "redis",
@@ -381,12 +472,51 @@ dependencies = [
  "tempfile",
  "thiserror",
  "time",
- "tiny-skia",
  "tokio",
  "tokio-util",
  "tracing",
  "url",
  "yaml_serde",
+]
+
+[[package]]
+name = "chatbot-guard"
+version = "0.1.0"
+dependencies = [
+ "base64ct",
+ "chatbot-platform",
+ "flate2",
+ "html5ever",
+ "icu_normalizer",
+ "iris-shared-cache",
+ "regex",
+ "regex-automata",
+ "regex-syntax",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "yaml_serde",
+]
+
+[[package]]
+name = "chatbot-inbox"
+version = "0.1.0"
+dependencies = [
+ "chatbot-observability",
+ "chatbot-platform",
+ "chatbot-provider",
+ "chatbot-state",
+ "iris-client-rs",
+ "iris-shared-sqlitedb",
+ "iris-shared-workercontract",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]
@@ -411,19 +541,99 @@ dependencies = [
 ]
 
 [[package]]
+name = "chatbot-media"
+version = "0.1.0"
+dependencies = [
+ "base64ct",
+ "chatbot-features",
+ "chatbot-inbox",
+ "chatbot-platform",
+ "chatbot-session",
+ "chatbot-state",
+ "http",
+ "iris-client-rs",
+ "iris-shared-httputil",
+ "iris-shared-sqlitedb",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "time",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "chatbot-mentioninbox"
+version = "0.1.0"
+dependencies = [
+ "chatbot-features",
+ "chatbot-media",
+ "chatbot-platform",
+ "chatbot-state",
+ "iris-client-rs",
+ "iris-shared-sqlitedb",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "chatbot-observability"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "chatbot-platform",
+ "chatbot-state",
+ "iris-client-rs",
+ "iris-shared-logging",
+ "iris-shared-sqlitedb",
+ "iris-shared-workercontract",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "time",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "chatbot-openaicompat"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64ct",
+ "chatbot-observability",
+ "chatbot-platform",
+ "chatbot-provider",
+ "hyper",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "url",
+ "zeroize",
+]
+
+[[package]]
 name = "chatbot-platform"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "base64ct",
- "flate2",
- "html5ever",
  "icu_normalizer",
  "iris-client-rs",
- "iris-shared-cache",
  "iris-shared-jsonv",
  "iris-shared-kakaoformat",
- "iris-shared-logging",
  "iris-shared-sqlitedb",
  "iris-shared-workercontract",
  "redis",
@@ -441,7 +651,6 @@ dependencies = [
  "tokio-util",
  "tracing",
  "url",
- "uuid",
  "yaml_serde",
  "zeroize",
 ]
@@ -452,8 +661,9 @@ version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "base64ct",
+ "chatbot-observability",
  "chatbot-platform",
- "google-cloud-auth",
+ "chatbot-valkey",
  "http",
  "hyper",
  "iris-client-rs",
@@ -474,6 +684,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "chatbot-quota"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "chatbot-emoticon",
+ "chatbot-features",
+ "chatbot-platform",
+ "chatbot-session",
+ "chatbot-state",
+ "iris-client-rs",
+ "iris-shared-sqlitedb",
+ "proptest",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "time",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
 name = "chatbot-service"
 version = "0.1.0"
 dependencies = [
@@ -481,11 +712,23 @@ dependencies = [
  "base64ct",
  "chatbot-admin",
  "chatbot-commands",
+ "chatbot-draw",
+ "chatbot-emoticon",
  "chatbot-features",
+ "chatbot-guard",
+ "chatbot-inbox",
  "chatbot-market",
+ "chatbot-media",
+ "chatbot-mentioninbox",
+ "chatbot-observability",
+ "chatbot-openaicompat",
  "chatbot-platform",
  "chatbot-provider",
+ "chatbot-quota",
+ "chatbot-session",
  "chatbot-state",
+ "chatbot-valkey",
+ "chatbot-vertexai",
  "iris-client-rs",
  "iris-shared-sqlitedb",
  "iris-shared-workercontract",
@@ -499,13 +742,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "chatbot-session"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64ct",
+ "chatbot-guard",
+ "chatbot-platform",
+ "chatbot-provider",
+ "chatbot-state",
+ "iris-shared-sqlitedb",
+ "iris-shared-workercontract",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "time",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "yaml_serde",
+]
+
+[[package]]
 name = "chatbot-state"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "base64ct",
+ "chatbot-guard",
  "chatbot-platform",
- "chatbot-provider",
  "iris-client-rs",
  "iris-shared-sqlitedb",
  "iris-shared-workercontract",
@@ -527,7 +793,7 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "chatbot-admin",
- "chatbot-features",
+ "chatbot-media",
  "chatbot-platform",
  "chatbot-state",
  "http",
@@ -547,6 +813,51 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "url",
+]
+
+[[package]]
+name = "chatbot-valkey"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64ct",
+ "chatbot-observability",
+ "chatbot-platform",
+ "iris-client-rs",
+ "redis",
+ "rustls",
+ "serde",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "url",
+ "zeroize",
+]
+
+[[package]]
+name = "chatbot-vertexai"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64ct",
+ "chatbot-observability",
+ "chatbot-platform",
+ "chatbot-provider",
+ "google-cloud-auth",
+ "http",
+ "hyper",
+ "iris-client-rs",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "url",
+ "zeroize",
 ]
 
 [[package]]

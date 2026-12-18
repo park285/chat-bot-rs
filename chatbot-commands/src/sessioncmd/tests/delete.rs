@@ -1,6 +1,6 @@
 use chatbot_features::types::LockScope;
-use chatbot_features::usage::{Answer, Content, Error as ReplyError, Reply, ReplyState, Tokens};
-use chatbot_state::session::SessionOwner;
+use chatbot_quota::usage::{Answer, Content, Error as ReplyError, Reply, ReplyState, Tokens};
+use chatbot_session::SessionOwner;
 use sqlitedb::WriteOptions;
 
 use super::{Fixture, LIMITS, ROOM, USER, context, fail_trigger};

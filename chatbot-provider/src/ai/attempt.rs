@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, SystemTime};
 
-use chatbot_platform::analytics::Outcome;
+use chatbot_observability::analytics::Outcome;
 use http::HeaderMap;
 use http::header::RETRY_AFTER;
 use time::OffsetDateTime;
@@ -19,7 +19,7 @@ use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
 
 use super::{provider_status, provider_transport};
-pub use chatbot_platform::analytics::attempt::{Attempt, Ended, Label, Observer};
+pub use chatbot_observability::analytics::attempt::{Attempt, Ended, Label, Observer};
 
 const RETRYABLE_STATUSES: [u16; 6] = [408, 429, 500, 502, 503, 504];
 const FIRST_BACKOFF: Duration = Duration::from_millis(250);
@@ -127,7 +127,7 @@ pub struct Probe {
 }
 
 impl Probe {
-    pub(crate) fn refused(&self, error: &(dyn Error + 'static)) -> bool {
+    pub fn refused(&self, error: &(dyn Error + 'static)) -> bool {
         self.progress.borrow().refused(error)
     }
 

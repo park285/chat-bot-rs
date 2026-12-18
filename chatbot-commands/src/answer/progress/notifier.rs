@@ -2,12 +2,10 @@ use std::future::Future;
 use std::time::{Duration, SystemTime};
 
 use chatbot_features::types::{MessageContext, PolicyReplier, ReplyPolicy};
+use chatbot_observability::Metrics;
+use chatbot_observability::answermetrics::{FirstProgressObservation, FirstProgressOutcome};
 use chatbot_platform::digest::log_ref;
-use chatbot_platform::observability::Metrics;
-use chatbot_platform::observability::answermetrics::{
-    FirstProgressObservation, FirstProgressOutcome,
-};
-use chatbot_state::messages::Catalog;
+use chatbot_session::messages::Catalog;
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep, sleep_until, timeout_at};
 

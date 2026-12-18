@@ -1,5 +1,5 @@
 use chatbot_features::types::LockScope;
-use chatbot_state::session::SessionOwner;
+use chatbot_session::SessionOwner;
 use chatbot_state::testsupport::text;
 
 use super::{Fixture, LIMITS, context};
@@ -108,7 +108,7 @@ async fn targets_need_a_room_and_a_user() {
 
 #[tokio::test]
 async fn reset_preserves_memory_until_a_delivered_reply_is_finalized() {
-    use chatbot_features::usage::ReplyState;
+    use chatbot_quota::usage::ReplyState;
     use sqlitedb::WriteOptions;
     let fixture = Fixture::open(LIMITS).await;
     let session = seed_selected_with_memory(&fixture).await;
@@ -123,7 +123,7 @@ async fn reset_preserves_memory_until_a_delivered_reply_is_finalized() {
     assert!(matches!(
         result,
         Err(Error::Session(
-            chatbot_state::session::SessionError::RepliesPending
+            chatbot_session::SessionError::RepliesPending
         ))
     ));
     assert_eq!(fixture.scalar::<i64>(PARTS, &session).await, 1);

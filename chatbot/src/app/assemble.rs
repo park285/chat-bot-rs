@@ -3,14 +3,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chatbot_admin::audit::AuditLog;
-use chatbot_features::parse::ordering_partition_key;
+use chatbot_emoticon::parse::ordering_partition_key;
 use chatbot_features::userlock::InMemoryLocker;
-use chatbot_platform::analytics::{self, PRUNE_INTERVAL, Recorder};
-use chatbot_platform::health::Dependency;
-use chatbot_platform::observability::Metrics;
-use chatbot_state::inbox::{self, Dispatcher, Inbox};
+use chatbot_inbox::{Dispatcher, Inbox};
+use chatbot_observability::Metrics;
+use chatbot_observability::analytics::{self, PRUNE_INTERVAL, Recorder};
 use chatbot_state::storage::statedb::StateDb;
 use chatbot_state::storage::webhook_inbox::{InboxPolicy, Repository};
+use chatbot_valkey::health::Dependency;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use workercontract::{
@@ -171,13 +171,17 @@ fn start_inbox<D: Dispatcher>(
         repo = repo.with_admission_recorder(Arc::clone(recorder));
     }
     let analytics: Arc<dyn Recorder> = parts.writer.clone();
-    let inbox_parts = inbox::Parts {
+    let inbox_parts = chatbot_inbox::Parts {
         repo: Arc::new(repo),
         dispatcher: Arc::clone(&parts.dispatcher),
         analytics,
     };
-    Inbox::start(inbox_parts, inbox::Settings::from(&settings.inbox), runtime)
-        .map_err(StartFailure::InboxRuntime)
+    Inbox::start(
+        inbox_parts,
+        chatbot_inbox::Settings::from(&settings.inbox),
+        runtime,
+    )
+    .map_err(StartFailure::InboxRuntime)
 }
 
 fn assemble<D>(
@@ -289,7 +293,7 @@ fn seal(mut registry: RegistryBuilder, inbox: &Inbox) -> Result<Registry, StartF
     let (executor, queue, totals) = (inbox.clone(), inbox.clone(), inbox.clone());
     registry
         .register(Registration {
-            worker_id: inbox::WORKER_KIND.to_owned(),
+            worker_id: chatbot_inbox::WORKER_KIND.to_owned(),
             queue_target: QueueTarget::Sqlite(QueueScope::Shared),
             per_job_deadline_validated: false,
             executor: Some(Box::new(move || Some(executor.executor_snapshot()))),

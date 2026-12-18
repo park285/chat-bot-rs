@@ -2,9 +2,9 @@ use std::future::{Future, ready};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use chatbot_platform::analytics::{Aggregate, ReadError, Snapshot, Window};
-use chatbot_state::session::memoryv2::memtypes::{Role as TurnRole, Timestamp};
-use chatbot_state::session::{Session, Turn};
+use chatbot_observability::analytics::{Aggregate, ReadError, Snapshot, Window};
+use chatbot_session::memoryv2::memtypes::{Role as TurnRole, Timestamp};
+use chatbot_session::{Session, Turn};
 use http::Request;
 use tokio_util::bytes::Bytes;
 
@@ -113,7 +113,7 @@ impl SessionTargets for Fake {
             Err(TargetError::Failed(Box::new(BackendDetail)))
         } else {
             Ok((!self.turns.is_empty()).then(|| Session {
-                revision: chatbot_state::session::SessionRevision::default(),
+                revision: chatbot_session::SessionRevision::default(),
                 summary: String::new(),
                 turns: self.turns.clone(),
             }))

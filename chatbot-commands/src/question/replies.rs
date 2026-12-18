@@ -4,8 +4,8 @@ use chatbot_features::irisreply::{
     answer_client_request_id, artifact_client_request_id, client_request_id,
 };
 use chatbot_features::types::{MessageContext, ReplyReceipt};
-use chatbot_features::usage::{self, Content, QuestionSettlement, Reply, Repository, StoredReply};
 use chatbot_platform::digest::log_ref;
+use chatbot_quota::usage::{self, Content, QuestionSettlement, Reply, Repository, StoredReply};
 use sqlitedb::{Priority, WriteOptions};
 use tokio::time::{Instant, timeout_at};
 

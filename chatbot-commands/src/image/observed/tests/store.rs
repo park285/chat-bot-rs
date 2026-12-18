@@ -1,7 +1,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use chatbot_features::media::ImageSource;
 use chatbot_features::types::MessageContext;
+use chatbot_media::ImageSource;
 use chatbot_state::testsupport::TempState;
 use sqlitedb::WriteOptions;
 use sqlitedb::rusqlite::types::Value;

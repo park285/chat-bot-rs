@@ -1,5 +1,5 @@
 use chatbot_features::types::{LockScope, MessageContext};
-use chatbot_state::session::reset_session_memory;
+use chatbot_session::reset_session_memory;
 
 use chatbot_admin::audit::{AuditLog, Event};
 use sqlitedb::WriteOptions;

@@ -35,9 +35,9 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use chatbot_platform::observability::Metrics;
-use chatbot_platform::observability::deliverylatency::Tracker;
-use chatbot_platform::promptguard::BlockingGuard;
+use chatbot_guard::promptguard::BlockingGuard;
+use chatbot_observability::Metrics;
+use chatbot_observability::deliverylatency::Tracker;
 use serde_json::{Map, Value};
 use thiserror::Error;
 
@@ -45,20 +45,20 @@ pub use cache::{SHARED_PROMPT_CACHE_KEY, prompt_cache_key};
 pub use memory::Memory;
 pub use pipeline::{Ask, IMAGE_DETAIL, ImagePreparation, PreparedImage};
 
+use chatbot_emoticon::parse::CommandKind;
 use chatbot_features::irisreply::{Delivery, Unconfirmed};
-use chatbot_features::parse::CommandKind;
 use chatbot_features::promptcomposer::Composer;
 use chatbot_features::response::Renderer;
 use chatbot_features::types::{GuardReporter, MessageContext, PolicyReplier};
-use chatbot_features::usage::{Content, StoredReply};
 use chatbot_provider::ai::{Generator, ResponseFormat};
 use chatbot_provider::websearch::Grounder;
-use chatbot_state::messages::Catalog;
+use chatbot_quota::usage::{Content, StoredReply};
+use chatbot_session::messages::Catalog;
 
 pub const DEPENDENCY_TIMEOUT: Duration = Duration::from_secs(10);
 pub const RESPONSE_FORMAT_NAME: &str = "bot_response";
-pub const MAX_VISION_IMAGES: usize = chatbot_features::media::MAX_MEDIA_COUNT;
-pub const MAX_VISION_IMAGE_BYTES: usize = chatbot_features::media::MAX_IMAGE_BYTES;
+pub const MAX_VISION_IMAGES: usize = chatbot_media::MAX_MEDIA_COUNT;
+pub const MAX_VISION_IMAGE_BYTES: usize = chatbot_media::MAX_IMAGE_BYTES;
 
 pub trait Runtime: GuardReporter + PolicyReplier + Send + Sync + 'static {
     type OutboxError: fmt::Display + Send + Sync;
@@ -168,7 +168,7 @@ pub enum SetupError {
     ResponseSchemaRequired,
 }
 
-pub struct Controller<R, M = chatbot_state::session::Store> {
+pub struct Controller<R, M = chatbot_session::Store> {
     parts: Parts<M>,
     settings: Settings,
     response_format: ResponseFormat,

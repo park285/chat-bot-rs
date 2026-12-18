@@ -3,9 +3,9 @@ use std::future::Future;
 use chatbot_features::irisreply::{ReplyTransport, client_request_id, image_reply_command};
 use chatbot_features::questionhelp::{Card, LimitError, Limiter};
 use chatbot_features::types::{MessageContext, ReplyMetric, ReplyPolicy};
+use chatbot_inbox::Outcome;
+use chatbot_observability::Event;
 use chatbot_platform::digest::log_ref;
-use chatbot_platform::observability::Event;
-use chatbot_state::inbox::Outcome;
 
 use crate::reply::{Replies, ReplyError, reply_command};
 

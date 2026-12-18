@@ -5,12 +5,12 @@ mod tests;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use chatbot_features::parse::{AdminAction, AdminCommand};
+use chatbot_emoticon::parse::{AdminAction, AdminCommand};
 use chatbot_features::types::{
     MessageContext, PolicyReplier, ReplyPolicy, RoomId, ThreadId, UserId,
 };
 use chatbot_platform::digest::log_ref;
-use chatbot_state::messages::Catalog;
+use chatbot_session::messages::Catalog;
 
 use chatbot_admin::audit::{self, ListOptions};
 use chatbot_admin::{

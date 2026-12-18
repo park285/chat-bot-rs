@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use chatbot_state::inbox::panic_message;
+use chatbot_inbox::panic_message;
 use iris_h3::{Drained, Server};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;

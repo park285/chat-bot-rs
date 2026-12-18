@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
-use chatbot_features::profile::display_nickname;
-use chatbot_state::prompt::sanitize_context;
+use chatbot_media::profile::display_nickname;
+use chatbot_session::prompt::sanitize_context;
 use iris_client::{MemberInfo, RecentMessage};
 use serde::Serialize;
 

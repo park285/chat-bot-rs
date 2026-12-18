@@ -1,4 +1,4 @@
-use chatbot_state::prompt::{PromptError, Store};
+use chatbot_session::prompt::{PromptError, Store};
 use thiserror::Error;
 
 use super::PersonaId;

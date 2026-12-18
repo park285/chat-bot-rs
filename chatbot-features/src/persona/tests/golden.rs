@@ -1,4 +1,4 @@
-use chatbot_state::prompt::Store;
+use chatbot_session::prompt::Store;
 
 use crate::persona::{PersonaId, Registry, resolve, validate_shared_developer};
 

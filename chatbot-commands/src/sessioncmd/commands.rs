@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use chatbot_features::types::{LockScope, MessageContext};
 use chatbot_platform::digest::log_ref;
-use chatbot_state::session::{SessionError, SessionId, SessionMetadata, ThreadBinding};
+use chatbot_session::{SessionError, SessionId, SessionMetadata, ThreadBinding};
 use sqlitedb::WriteOptions;
 
 use super::planning::Change;
@@ -84,7 +84,7 @@ impl<R: Runtime> Controller<R> {
         let session_id = &metadata.session_id;
         if let Some(draw) = self
             .pending
-            .get(owner(context), chatbot_state::session::planning::Work::Draw)
+            .get(owner(context), chatbot_session::planning::Work::Draw)
             && !draw.scope.is_empty()
             && draw.scope == context.thread_id.trim()
             && draw.id != *session_id

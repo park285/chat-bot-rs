@@ -8,7 +8,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use chatbot_platform::analytics::{Observation, Outcome, Recorder, Usage};
+use chatbot_observability::analytics::{Observation, Outcome, Recorder, Usage};
 use chatbot_platform::jsonstrict::{self, JsonObject};
 use chatbot_platform::sse::{self, Decoder, Event, Limits};
 use reqwest::Response;

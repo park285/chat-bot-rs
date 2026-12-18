@@ -1,8 +1,8 @@
 use std::fmt::Write as _;
 
-use chatbot_platform::health::DependencySnapshot;
-use chatbot_state::session::memoryv2::memtypes::Timestamp;
-use chatbot_state::session::{Session, Turn};
+use chatbot_session::memoryv2::memtypes::Timestamp;
+use chatbot_session::{Session, Turn};
+use chatbot_valkey::health::DependencySnapshot;
 
 use super::access::Principal;
 use super::backend::Target;

@@ -4,12 +4,11 @@ mod loaded;
 use std::sync::Arc;
 
 use chatbot_features::questionhelp::Limiter;
-use chatbot_features::quota::InboxDrawReconciler;
 use chatbot_market::integrations::hangang::Reporter;
 use chatbot_platform::ttlwindow::ValkeyStore;
+use chatbot_quota::InboxDrawReconciler;
 use chatbot_service::assembly::Service;
 use chatbot_service::ports::Ports;
-use chatbot_state::session;
 use tokio::time::Instant;
 
 use super::assembly::{Assembly, AssemblyError, Core, Foundation};
@@ -68,7 +67,7 @@ pub(super) async fn assemble(
 fn core(
     foundation: &Foundation,
     service: Service<Bot>,
-    memory: session::Store,
+    memory: chatbot_session::Store,
 ) -> Core<Service<Bot>> {
     let mut registrations: Vec<_> = service
         .handle
@@ -87,7 +86,7 @@ fn core(
     }
 }
 
-fn drains(service: Service<Bot>, memory: session::Store) -> Vec<Drain> {
+fn drains(service: Service<Bot>, memory: chatbot_session::Store) -> Vec<Drain> {
     let quiescing = service.clone();
     vec![
         Drain::new("bot", move |deadline| {

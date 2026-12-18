@@ -2,8 +2,8 @@ use std::num::NonZeroUsize;
 use std::time::SystemTime;
 
 use chatbot_features::mentions::targets_with_prompt_names;
-use chatbot_features::profile::{HistoryEntry, Lookup, display_nickname, latest_nickname, log_ref};
 use chatbot_features::types::{IncomingMentionTarget, MessageContext};
+use chatbot_media::profile::{HistoryEntry, Lookup, display_nickname, latest_nickname, log_ref};
 use chatbot_platform::errorchain::Chain;
 use chatbot_state::storage::statedb::unix_ms;
 use iris_client::{MemberInfo, RoomEventRecord};

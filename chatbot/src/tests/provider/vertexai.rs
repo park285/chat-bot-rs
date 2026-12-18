@@ -2,10 +2,10 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chatbot_features::draw::{Creator, ImageSettings};
+use chatbot_draw::{Creator, ImageSettings};
 use chatbot_provider::ai::exchange::SharedRecorder;
 use chatbot_provider::ai::exchange::fixture::Recorded;
-use chatbot_provider::vertexai::{
+use chatbot_vertexai::{
     Client, Credentials, GeminiSettings, ImageThinkingLevel, Tokens, VertexSettings,
 };
 use tokio::time::Instant;

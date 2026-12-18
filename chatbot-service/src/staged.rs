@@ -6,10 +6,10 @@ use chatbot_features::irisreply::{
 use chatbot_features::types::{
     FileReplyCommand, MarkdownReplyCommand, MessageContext, ReplyAddress, ReplyCommand, ReplyTarget,
 };
-use chatbot_features::usage::{Content, Reply};
-use chatbot_platform::observability::Event;
-use chatbot_platform::observability::deliverylatency::Tracker;
-use chatbot_platform::observability::labels::{ArtifactFormat, ArtifactStatus};
+use chatbot_observability::Event;
+use chatbot_observability::deliverylatency::Tracker;
+use chatbot_observability::labels::{ArtifactFormat, ArtifactStatus};
+use chatbot_quota::usage::{Content, Reply};
 use thiserror::Error;
 
 use chatbot_platform::offload::{Canceled, Offload};

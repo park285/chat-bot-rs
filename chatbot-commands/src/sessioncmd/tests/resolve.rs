@@ -1,5 +1,5 @@
-use chatbot_features::usage::Error as ReplyError;
-use chatbot_state::session::{SessionId, SessionOwner};
+use chatbot_quota::usage::Error as ReplyError;
+use chatbot_session::{SessionId, SessionOwner};
 
 use super::{Fixture, LIMITS, ROOM, USER, context};
 use crate::sessioncmd::Error;

@@ -1,4 +1,4 @@
-use chatbot_platform::analytics::{Billing, TokenUsage};
+use chatbot_observability::analytics::{Billing, TokenUsage};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Citation {

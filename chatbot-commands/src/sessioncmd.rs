@@ -16,9 +16,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chatbot_features::types::{MessageContext, ReplyPolicy};
-use chatbot_features::usage;
-use chatbot_state::messages;
-use chatbot_state::session::{Catalog, MetadataRepo, SessionOwner};
+use chatbot_quota::usage;
+use chatbot_session::messages;
+use chatbot_session::{Catalog, MetadataRepo, SessionOwner};
 use chatbot_state::storage::statedb::StateDb;
 
 pub use error::Error;
@@ -44,7 +44,7 @@ pub struct Limits {
 }
 
 pub struct Controller<R> {
-    pending: Arc<chatbot_state::session::planning::Pending>,
+    pending: Arc<chatbot_session::planning::Pending>,
     stores: Stores,
     messages: Arc<messages::Catalog>,
     limits: Limits,

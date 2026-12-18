@@ -1,9 +1,7 @@
-use chatbot_platform::observability::llmmetrics::{
-    InputTokenPreflight, InputTokenPreflightOutcome,
-};
+use chatbot_observability::llmmetrics::{InputTokenPreflight, InputTokenPreflightOutcome};
 use chatbot_provider::ai::Message;
 use chatbot_provider::ai::{CompletionRequest, CompletionResult, InputTokenCounter};
-use chatbot_state::session::{PreGeneration, SessionRevision};
+use chatbot_session::{PreGeneration, SessionRevision};
 use tokio::time::{Instant, timeout_at};
 
 use super::Engine;

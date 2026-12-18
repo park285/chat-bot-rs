@@ -23,16 +23,16 @@ use std::sync::Arc;
 
 use chatbot_admin::audit::AuditLog;
 use chatbot_features::userlock::InMemoryLocker;
-use chatbot_platform::analytics;
-use chatbot_platform::observability::Metrics;
-use chatbot_state::inbox::{Dispatcher, Inbox};
+use chatbot_inbox::{Dispatcher, Inbox};
+use chatbot_observability::Metrics;
+use chatbot_observability::analytics;
 use chatbot_state::storage::statedb::StateDb;
 use chatbot_state::storage::webhook_inbox::{AdmissionRecorder, RecoveryReconciler};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use workercontract::{ProfileFileChecker, RegistryBuilder};
 
-pub use chatbot_platform::health::{Dependency, DependencyFuture, ProbeError};
+pub use chatbot_valkey::health::{Dependency, DependencyFuture, ProbeError};
 pub use close::{CloseError, CloseFailure};
 pub use console::Admin;
 pub use error::{BindError, CleanupFailure, RunError, RunFailure, StartError, StartFailure};

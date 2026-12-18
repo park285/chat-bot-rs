@@ -1,9 +1,9 @@
 use chatbot_features::types::IncomingMessage;
+use chatbot_inbox::{Job, Outcome};
+use chatbot_observability::labels::FeedDegraded;
+use chatbot_observability::{Event, Metrics};
 use chatbot_platform::irisroute::Role;
 use chatbot_platform::jsonstrict::{self, JsonObject};
-use chatbot_platform::observability::labels::FeedDegraded;
-use chatbot_platform::observability::{Event, Metrics};
-use chatbot_state::inbox::{Job, Outcome};
 use iris_client::webhook::{
     EVENT_TYPE_KAKAO_FEED, KAKAO_FEED_SCHEMA_VERSION, KAKAO_FEED_STATUS_DECODE_ERROR,
     KAKAO_FEED_STATUS_SCHEMA_ERROR, KAKAO_FEED_STATUS_UNKNOWN, Message, MessageContext,

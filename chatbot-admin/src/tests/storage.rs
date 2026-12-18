@@ -1,8 +1,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use chatbot_platform::analytics::{ReadError, Snapshot, Window};
-use chatbot_state::session::Session;
+use chatbot_observability::analytics::{ReadError, Snapshot, Window};
+use chatbot_session::Session;
 use chatbot_state::testsupport::TempState;
 use http::StatusCode;
 

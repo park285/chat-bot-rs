@@ -6,9 +6,9 @@ use std::time::{Duration, SystemTime};
 use chatbot_features::types::{
     ChildJob, ExecutionLane, Finalization, JobOutcome, MessageContext, ReplyPolicy,
 };
+use chatbot_inbox::{Outcome, Processing};
 use chatbot_platform::errorchain::Chain;
 use chatbot_provider::config::SUMMARY;
-use chatbot_state::inbox::{Outcome, Processing};
 use chatbot_state::storage::statedb::unix_ms;
 use iris_client::RecentMessage;
 use tokio::sync::oneshot;

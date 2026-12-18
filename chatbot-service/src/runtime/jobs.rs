@@ -1,18 +1,17 @@
 use chatbot_commands::chatstats::{self, Failure};
-use chatbot_features::draw;
 use chatbot_features::irisreply::ReplyTransport;
-use chatbot_features::media::{
-    BatchBudget, DownloadLimit, ImageSource, InvalidImageSource, MAX_IMAGE_BYTES, MediaError,
-    MediaKind, MediaRef, validate_image_source_set,
-};
-use chatbot_features::profile::MediaDownloader;
 use chatbot_features::types::{
     ChildJob, ExecutionLane, Handoff, HandoffGuard, ImageDownloadResult, JobRuntime,
     MessageContext, PaidWork,
 };
-use chatbot_platform::promptguard::CheckError;
-use chatbot_state::inbox::{Outcome, Processing};
-use chatbot_state::session::Session;
+use chatbot_guard::promptguard::CheckError;
+use chatbot_inbox::{Outcome, Processing};
+use chatbot_media::profile::MediaDownloader;
+use chatbot_media::{
+    BatchBudget, DownloadLimit, ImageSource, InvalidImageSource, MAX_IMAGE_BYTES, MediaError,
+    MediaKind, MediaRef, validate_image_source_set,
+};
+use chatbot_session::Session;
 use thiserror::Error;
 
 use crate::paidwork::{Limiter, Refusal};
@@ -51,7 +50,7 @@ impl<P: Ports> JobRuntime for Handle<P> {
 #[derive(Debug, Error)]
 pub enum LoadError {
     #[error("download image")]
-    Download(#[source] <chatbot_features::media::ImageDownloader as MediaDownloader>::Error),
+    Download(#[source] <chatbot_media::ImageDownloader as MediaDownloader>::Error),
     #[error("validate draw image source")]
     Source(#[source] InvalidImageSource),
     #[error("assemble draw image source")]
@@ -87,9 +86,9 @@ impl<P: Ports> Handle<P> {
     }
 }
 
-impl<P: Ports> draw::Runtime for Handle<P> {
+impl<P: Ports> chatbot_draw::Runtime for Handle<P> {
     type LoadError = LoadError;
-    type SessionError = chatbot_state::session::StoreError;
+    type SessionError = chatbot_session::StoreError;
 
     async fn resolve_session(&self, context: &MessageContext) -> Option<MessageContext> {
         self.plan_draw(context).await
@@ -137,7 +136,7 @@ impl<P: Ports> draw::Runtime for Handle<P> {
             .await;
     }
 
-    async fn finalize_draw(&self, turn: draw::DrawTurn) -> bool {
+    async fn finalize_draw(&self, turn: chatbot_draw::DrawTurn) -> bool {
         let deadline = Instant::now() + self.options.answer.append_timeout;
         match self
             .sessions
@@ -148,7 +147,7 @@ impl<P: Ports> draw::Runtime for Handle<P> {
             Err(error) => {
                 self.replies
                     .metrics()
-                    .count(chatbot_platform::observability::Event::BotSessionAppendFailure);
+                    .count(chatbot_observability::Event::BotSessionAppendFailure);
                 tracing::warn!(
                     error = &error as &(dyn std::error::Error + 'static),
                     "draw_session_record_failed"

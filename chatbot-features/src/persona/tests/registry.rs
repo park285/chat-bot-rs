@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use chatbot_state::prompt::{PromptError, Store, TemplateError};
+use chatbot_session::prompt::{PromptError, Store, TemplateError};
 
 use crate::persona::{
     DeveloperParts, PersonaId, Registry, RegistryError, SharedDeveloperError,

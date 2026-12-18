@@ -1,7 +1,7 @@
-use chatbot_features::media::json::{
+use chatbot_features::types::MessageContext;
+use chatbot_media::json::{
     Members, decode_bool, decode_integer_or_zero, decode_string, field, struct_members,
 };
-use chatbot_features::types::MessageContext;
 use chatbot_platform::key::escape_key_part;
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};

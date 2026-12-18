@@ -9,8 +9,8 @@ use std::future::{Future, ready};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use chatbot_platform::observability::answermetrics::DeliveryPhase;
-use chatbot_platform::observability::deliverylatency::{Observer, Tracker};
+use chatbot_observability::answermetrics::DeliveryPhase;
+use chatbot_observability::deliverylatency::{Observer, Tracker};
 use iris_client::{ReplyAcceptedResponse, ReplyMeta, ReplyPayload, ReplyStatusSnapshot};
 
 use super::{ConflictCode, FailureClass, ReplyTransport, TransportError};

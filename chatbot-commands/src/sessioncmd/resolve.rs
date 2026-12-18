@@ -1,7 +1,5 @@
 use chatbot_features::types::MessageContext;
-use chatbot_state::session::{
-    SessionError, SessionMetadata, ThreadResolution, ThreadResolutionSource,
-};
+use chatbot_session::{SessionError, SessionMetadata, ThreadResolution, ThreadResolutionSource};
 
 use super::{Controller, Error, Runtime, owner};
 

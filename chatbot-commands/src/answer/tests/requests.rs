@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use chatbot_features::types::MessageContext;
-use chatbot_platform::observability::Metrics;
+use chatbot_observability::Metrics;
 use chatbot_provider::ai::CompletionResult;
 use chatbot_provider::websearch::Grounding;
 

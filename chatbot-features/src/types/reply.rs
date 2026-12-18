@@ -1,7 +1,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use chatbot_platform::promptguard::CheckError;
+use chatbot_guard::promptguard::CheckError;
 use tokio_util::bytes::Bytes;
 
 use super::MessageContext;

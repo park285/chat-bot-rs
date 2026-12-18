@@ -1,7 +1,7 @@
 use chatbot_features::irisreply::ReplyTransport;
 use chatbot_features::persona::{DeveloperParts, PersonaId, Registry, resolve};
 use chatbot_features::types::{MessageContext, PolicyReplier, ReplyPolicy};
-use chatbot_state::inbox::Outcome;
+use chatbot_inbox::Outcome;
 
 use crate::reply::Replies;
 

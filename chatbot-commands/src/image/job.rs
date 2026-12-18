@@ -1,11 +1,10 @@
-use std::sync::Arc;
+use chatbot_media::ChunkFetcher;
 
-use chatbot_features::draw;
-use chatbot_features::media::ChunkFetcher;
 use chatbot_features::types::{ChildJob, ExecutionLane, LockScope, MessageContext};
+use chatbot_guard::promptguard::{Enforcement, Source};
+use chatbot_observability::Event;
 use chatbot_platform::digest::log_ref;
-use chatbot_platform::observability::Event;
-use chatbot_platform::promptguard::{Enforcement, Source};
+use std::sync::Arc;
 use tokio::time::Instant;
 
 use super::route::{self, Action, Incoming, Intent, Missing, Origin, Sources};
@@ -56,7 +55,7 @@ impl<R: Runtime, F: ChunkFetcher + Send + Sync + 'static> Controller<R, F> {
             }
             Action::Ask(sources) => self.ask(incoming, intent.prompt(), sources).await,
             Action::Draw(base) => {
-                let command = draw::Command {
+                let command = chatbot_draw::Command {
                     prompt: intent.prompt().to_owned(),
                     base,
                 };

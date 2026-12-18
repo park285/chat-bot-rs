@@ -1,10 +1,8 @@
-use chatbot_features::draw::Base;
-use chatbot_features::media::{
-    ImageSource, InvalidImageSource, MAX_MEDIA_COUNT, validate_image_source_set,
-};
-use chatbot_features::parse::Command;
+use chatbot_draw::Base;
+use chatbot_emoticon::parse::Command;
 use chatbot_features::types::MessageContext;
-use chatbot_state::inbox::Processing;
+use chatbot_inbox::Processing;
+use chatbot_media::{ImageSource, InvalidImageSource, MAX_MEDIA_COUNT, validate_image_source_set};
 
 use super::{
     DOWNLOAD_FAILED, DRAW_REFERENCE_UNAVAILABLE, IMAGE_REFERENCE_UNAVAILABLE, MULTIPLE_REFERENCES,

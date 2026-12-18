@@ -2,8 +2,8 @@ use std::collections::HashSet;
 use std::fmt::{self, Write as _};
 use std::mem;
 
-use chatbot_features::profile::{HistoryEntry, normalize_event_timestamp};
 use chatbot_features::types::in_kst;
+use chatbot_media::profile::{HistoryEntry, normalize_event_timestamp};
 use time::OffsetDateTime;
 
 use super::display::display_or;

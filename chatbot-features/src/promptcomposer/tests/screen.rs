@@ -1,5 +1,5 @@
-use chatbot_platform::promptguard::{CheckError, Source};
-use chatbot_state::session::memoryv2::memtypes::Role;
+use chatbot_guard::promptguard::{CheckError, Source};
+use chatbot_session::memoryv2::memtypes::Role;
 use chatbot_state::testsupport::guard;
 
 use super::{composer_with, recorded, recording_guard, session};

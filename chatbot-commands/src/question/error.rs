@@ -1,4 +1,4 @@
-use chatbot_features::usage;
+use chatbot_quota::usage;
 use thiserror::Error as DeriveError;
 
 #[derive(Debug, DeriveError)]

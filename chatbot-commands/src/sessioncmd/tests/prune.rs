@@ -1,7 +1,7 @@
 use std::time::{Duration, SystemTime};
 
-use chatbot_features::usage::{Answer, Content, Reply, Tokens};
-use chatbot_state::session::{SessionId, SessionMetadata, SessionOwner};
+use chatbot_quota::usage::{Answer, Content, Reply, Tokens};
+use chatbot_session::{SessionId, SessionMetadata, SessionOwner};
 use chatbot_state::storage::statedb::unix_ms;
 use chatbot_state::testsupport::text;
 use sqlitedb::WriteOptions;

@@ -1,9 +1,9 @@
-use chatbot_features::media::json::{self, Members};
-use chatbot_features::media::{
+use chatbot_features::types::IncomingMessage;
+use chatbot_media::json::{self, Members};
+use chatbot_media::{
     CapabilityIdentity, ImageSource, MAX_MEDIA_COUNT, MediaKind, attachment_declares,
     parse_referenced_sources,
 };
-use chatbot_features::types::IncomingMessage;
 use iris_client::webhook::{
     MAX_REFERENCED_IMAGE_URL_BYTES, MESSAGE_TYPE_FILE, MESSAGE_TYPE_MULTI_PHOTO,
     MESSAGE_TYPE_PHOTO, MESSAGE_TYPE_REPLY, MESSAGE_TYPE_TEXT,

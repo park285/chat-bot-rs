@@ -1,7 +1,7 @@
 use std::time::{Duration, UNIX_EPOCH};
 
-use chatbot_features::media::{ImageSource, MediaRef, MediaRefParts};
 use chatbot_features::types::MessageContext;
+use chatbot_media::{ImageSource, MediaRef, MediaRefParts};
 use chatbot_state::testsupport::TempState;
 use iris_client::webhook::MESSAGE_TYPE_PHOTO;
 use sqlitedb::rusqlite::OptionalExtension;

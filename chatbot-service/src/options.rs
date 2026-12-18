@@ -6,7 +6,6 @@ use std::time::Duration;
 
 use chatbot_commands::answer;
 use chatbot_commands::sessioncmd::Limits;
-use chatbot_features::draw;
 use chatbot_platform::workerbudget::{BudgetError, validate_ask_timeout, validate_image_timeout};
 use chatbot_provider::config::{Command, Draw, Pool};
 
@@ -227,9 +226,9 @@ impl Options {
             .saturating_add(USER_LOCK_SLACK)
     }
 
-    pub fn draw_settings(&self, exempt: Exempt) -> draw::Settings {
+    pub fn draw_settings(&self, exempt: Exempt) -> chatbot_draw::Settings {
         let pool = &self.draw.pool;
-        draw::Settings {
+        chatbot_draw::Settings {
             job_timeout: pool.attempt_timeout,
             max_queue_age: pool.max_queue_age,
             quota_lease: pool

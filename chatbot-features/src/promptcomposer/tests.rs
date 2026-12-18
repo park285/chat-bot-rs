@@ -5,11 +5,11 @@ mod screen;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use chatbot_platform::promptguard::{BlockingGuard, EvaluationEvent, OnEvaluation};
+use chatbot_guard::promptguard::{BlockingGuard, EvaluationEvent, OnEvaluation};
 use chatbot_provider::ai::Message;
-use chatbot_state::prompt::Store;
-use chatbot_state::session::memoryv2::memtypes::{Role, Timestamp};
-use chatbot_state::session::{Session, Turn};
+use chatbot_session::memoryv2::memtypes::{Role, Timestamp};
+use chatbot_session::prompt::Store;
+use chatbot_session::{Session, Turn};
 use chatbot_state::testsupport::guard;
 
 use super::Composer;
@@ -78,7 +78,7 @@ fn recorded(events: &Events) -> Vec<EvaluationEvent> {
 
 fn session(summary: &str, turns: &[(Role, &str)]) -> Session {
     Session {
-        revision: chatbot_state::session::SessionRevision::default(),
+        revision: chatbot_session::SessionRevision::default(),
         summary: summary.to_owned(),
         turns: turns
             .iter()

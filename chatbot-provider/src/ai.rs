@@ -12,7 +12,7 @@ mod response;
 #[cfg(test)]
 mod tests;
 
-pub use chatbot_platform::analytics::TokenUsage;
+pub use chatbot_observability::analytics::TokenUsage;
 pub use context_window::{ContextWindow, ContextWindowResolver, ContextWindowSource};
 pub use error::{
     DeadlineExceeded, Failure, StatusError, TransportError, is_deadline_exceeded, provider_failure,

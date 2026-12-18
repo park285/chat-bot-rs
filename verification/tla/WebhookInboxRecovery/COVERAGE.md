@@ -8,7 +8,7 @@
 
 `seal.sha256`이 모델·설정과 아래 대응표의 구현 파일과 고정 의존성 버전을 봉인한다. 봉인한 파일이 바뀌면 `verify-tools.sh formal`이 실패하므로, 대응을 다시 확인한 뒤 `formal --update-seal`로 갱신한다.
 
-`chatbot-state/src/storage/webhook_inbox/queries/`의 SQL과 `chatbot-state/src/storage/webhook_inbox`, `chatbot-state/src/inbox`의 정산·복구를 대조합니다. 수락과 HTTP 응답은 [WebhookInbox](../WebhookInbox/COVERAGE.md), 이미지 할당량과 호출은 [DrawQuota](../DrawQuota/COVERAGE.md)에서 검사합니다. 이 모델은 원장, 발송 기록, 커서, 턴과 사용량의 조합을 메시지별 증거 값 하나로 나타냅니다. 하나의 메시지가 여러 실행 명령을 동시에 나타내지 않는다고 가정합니다.
+`chatbot-state/src/storage/webhook_inbox/queries/`의 SQL과 `chatbot-state/src/storage/webhook_inbox`, `chatbot-inbox/src`의 정산·복구를 대조합니다. 수락과 HTTP 응답은 [WebhookInbox](../WebhookInbox/COVERAGE.md), 이미지 할당량과 호출은 [DrawQuota](../DrawQuota/COVERAGE.md)에서 검사합니다. 이 모델은 원장, 발송 기록, 커서, 턴과 사용량의 조합을 메시지별 증거 값 하나로 나타냅니다. 하나의 메시지가 여러 실행 명령을 동시에 나타내지 않는다고 가정합니다.
 
 ## 실행
 
@@ -21,7 +21,7 @@ TLC_WORKERS=2 bash scripts/ci/verify-tools.sh tlc verification/tla/WebhookInboxR
 TLC 2.19에서 생성 상태 68,144,909개, 고유 상태 9,257,041개, 깊이 23, 남은 상태 0개로 종료 코드 0을 확인했습니다. 이전 모델의 고유 상태 수는 5,571,049개였습니다. `bash scripts/ci/verify-tools.sh formal`은 정상 설정과 변이 11개를 검사합니다. 구현 대조에는 아래 시험도 사용합니다.
 
 ```sh
-cargo test --locked -p chatbot-service -p chatbot-state --lib -- storage::webhook_inbox::tests::recovery storage::webhook_inbox::tests::settle tests::recovery:: inbox::tests::diagnostics::
+cargo test --locked -p chatbot-service -p chatbot-state -p chatbot-inbox --lib -- storage::webhook_inbox::tests::recovery storage::webhook_inbox::tests::settle tests::recovery:: tests::diagnostics::
 ```
 
 ## 규칙과 위반 시 피해
@@ -41,13 +41,13 @@ SQL의 기준 경로는 `chatbot-state/src/storage/webhook_inbox/queries/`, Rust
 
 | 동작 | 한 단계에 해당하는 소스 지점 |
 |---|---|
-| `Claim` | `chatbot-state/src/inbox/consume.rs`의 poll → `chatbot-state/src/storage/webhook_inbox.rs:Repository::claim` → `chatbot-state/src/storage/webhook_inbox/store.rs:claim`이 한 트랜잭션에서 `claim_candidates.sql`과 `claim_inbox.sql`을 실행한다. 파티션별로 `pending`·`processing` 행 중 `min(id)`인 선두가 `pending`일 때만 선점하고, `attempts`를 1 올리며 새 토큰(16바이트 난수)과 lease를 쓴다. `available_at`, 배치 한도, 빈 슬롯은 추상화해 언제든 선점할 수 있게 둔다. |
+| `Claim` | `chatbot-inbox/src/consume.rs`의 poll → `chatbot-state/src/storage/webhook_inbox.rs:Repository::claim` → `chatbot-state/src/storage/webhook_inbox/store.rs:claim`이 한 트랜잭션에서 `claim_candidates.sql`과 `claim_inbox.sql`을 실행한다. 파티션별로 `pending`·`processing` 행 중 `min(id)`인 선두가 `pending`일 때만 선점하고, `attempts`를 1 올리며 새 토큰(16바이트 난수)과 lease를 쓴다. `available_at`, 배치 한도, 빈 슬롯은 추상화해 언제든 선점할 수 있게 둔다. |
 | `EvidenceProgress` | `0009_inbox_command_effect.sql`의 뷰, 질문 발송함, `chat_summary_deliveries`, 그림 원장, 팩콘 영수증을 추상화합니다. 저장한 답변은 `waiting`, 결과가 확인되지 않은 생성·발송은 `started`, 살아 있는 그림 예약은 `live`입니다. 수신자가 확인된 그림과 로컬에서 마칠 수 있는 답변·요약은 `done`입니다. 확정 거절은 `permanent`입니다. |
-| `HandlerDone` | `chatbot-state/src/inbox/processing.rs`가 상위 작업과 등록된 자식 결과를 합칩니다. 결과 불명이 우선합니다. `chatbot-state/src/inbox/item.rs`는 실행 결과와 정산을 분리합니다. `chatbot-state/src/storage/webhook_inbox/settle.rs::command_decision`은 생성 증거가 불명확하거나 후속 저장이 남은 성공 보고를 검토 대상으로 바꿉니다. 작업 통계와 분석 기록은 정산에서 확정한 결과를 사용합니다. |
-| `NotRun` | 처리기가 돌지 않은 경우다. 큐 거절이나 종료로 처리기가 돌지 않았으면 `chatbot-state/src/inbox/settle.rs`가 `Settlement::Unattempted`로 바꾼다(`unattempted`). claim 커밋 뒤 종료가 시작되면 `chatbot-state/src/inbox/consume.rs`의 `dispatch_claimed`가 남은 행을 띄우지 않고 `release_cancelled`로 `finalize(…, Outcome::Shutdown, false)`를 불러 같은 `unattempted` 정산을 한다. 강제 종료나 반납 대기 시간 초과면 정산 없이 lease 회수로 넘어간다. `chatbot-state/src/inbox/item.rs`의 `run`에서 큐 대기 시간이 이미 지났거나 대기 중 만료되면 `stale`이다. |
+| `HandlerDone` | `chatbot-inbox/src/processing.rs`가 상위 작업과 등록된 자식 결과를 합칩니다. 결과 불명이 우선합니다. `chatbot-inbox/src/item.rs`는 실행 결과와 정산을 분리합니다. `chatbot-state/src/storage/webhook_inbox/settle.rs::command_decision`은 생성 증거가 불명확하거나 후속 저장이 남은 성공 보고를 검토 대상으로 바꿉니다. 작업 통계와 분석 기록은 정산에서 확정한 결과를 사용합니다. |
+| `NotRun` | 처리기가 돌지 않은 경우다. 큐 거절이나 종료로 처리기가 돌지 않았으면 `chatbot-inbox/src/settle.rs`가 `Settlement::Unattempted`로 바꾼다(`unattempted`). claim 커밋 뒤 종료가 시작되면 `chatbot-inbox/src/consume.rs`의 `dispatch_claimed`가 남은 행을 띄우지 않고 `release_cancelled`로 `finalize(…, Outcome::Shutdown, false)`를 불러 같은 `unattempted` 정산을 한다. 강제 종료나 반납 대기 시간 초과면 정산 없이 lease 회수로 넘어간다. `chatbot-inbox/src/item.rs`의 `run`에서 큐 대기 시간이 이미 지났거나 대기 중 만료되면 `stale`이다. |
 | `Settle` | `Repository::settle`은 `complete_inbox.sql`, `release_inbox_at.sql`, `defer_inbox_until.sql`, `manual_review_inbox.sql`에서 범위, 행 ID, 메시지 ID, 처리 토큰, `processing` 상태, `lease_until > now`를 확인합니다. 기한이 지난 소유자의 쓰기는 적용하지 않습니다. 증거 확인과 상태·메타데이터 갱신은 한 번의 쓰기 트랜잭션입니다. |
 | `LeaseExpires` | 실행 중 언제든 임대가 끝날 수 있습니다. `lease_until == now`일 때 정산은 불가능하며, `select_expired_inbox.sql`의 `lease_until < now`가 참이 될 때 복구합니다. 모델에서 이 간격은 상태 변화가 없는 시간입니다. |
-| `RecoverExpired` | `chatbot-state/src/inbox/maintain.rs`와 `chatbot-state/src/storage/webhook_inbox/recovery.rs`가 기한과 ID로 페이지를 이동합니다. `InboxDrawReconciler`는 살아 있는 예약을 제외하고 만료된 할당량을 정리합니다. `classify_inbox.sql`이 명령 상태를 읽고 `apply_inbox_recovery.sql`과 로컬 완료 처리가 같은 트랜잭션에서 실행됩니다. `waiting`과 `none`은 한도 안에서만 재시도합니다. |
+| `RecoverExpired` | `chatbot-inbox/src/maintain.rs`와 `chatbot-state/src/storage/webhook_inbox/recovery.rs`가 기한과 ID로 페이지를 이동합니다. `InboxDrawReconciler`는 살아 있는 예약을 제외하고 만료된 할당량을 정리합니다. `classify_inbox.sql`이 명령 상태를 읽고 `apply_inbox_recovery.sql`과 로컬 완료 처리가 같은 트랜잭션에서 실행됩니다. `waiting`과 `none`은 한도 안에서만 재시도합니다. |
 | `SweepStalePending` | 오래된 대기 행은 `select_stale_inbox.sql`로 고릅니다. `started`, `permanent`, `waiting`은 수동 검토로 보냅니다. `none`은 대기 만료로 끝내고 `done`은 남은 로컬 처리를 함께 커밋합니다. |
 
 ## 모델과 구현의 차이
@@ -109,7 +109,7 @@ SQL의 기준 경로는 `chatbot-state/src/storage/webhook_inbox/queries/`, Rust
 | `done` | 확인된 이미지 인계, 반영된 커서, 확정된 요약 영수증, 세션·턴·사용량이 일치하는 전달 완료 답변 | 필요한 커서 반영과 발송함 정리를 같은 쓰기 트랜잭션 안에서 마칩니다. |
 | `permanent` | 팩콘 실패, 제공자의 명시적 거절, 요약 인계 거절, 차단된 발송함, 긴 글 오류 안내 | 영구 실패로 남깁니다. 긴 글은 고유 요청 ID가 일치할 때만 구버전 안내로 복구합니다. |
 
-`ExpiredCannotSettle`은 상태 변경을 검사합니다. 실제 토큰·메시지 ID 대조, 잔여 본문, 트랜잭션 롤백, 영수증과 사용량의 사용자·금액 대조는 SQLite 시험에서 확인합니다. `chatbot-service/src/tests/recovery`는 생성 중 임대 상실, 전송 여부가 갈리는 경우와 커서 저장 재개를 다룹니다. `chatbot-features/src/quota/tests/command_migration.rs`는 구버전 변환을 다룹니다. `chatbot-state/src/inbox/tests/diagnostics.rs`는 저장소가 판정을 바꿨을 때 시도 횟수와 분석 결과를 확인합니다. 이 시험은 외부 제공자의 과금이나 네트워크 단절 뒤 실제 인계 횟수를 보증하지 않습니다.
+`ExpiredCannotSettle`은 상태 변경을 검사합니다. 실제 토큰·메시지 ID 대조, 잔여 본문, 트랜잭션 롤백, 영수증과 사용량의 사용자·금액 대조는 SQLite 시험에서 확인합니다. `chatbot-service/src/tests/recovery`는 생성 중 임대 상실, 전송 여부가 갈리는 경우와 커서 저장 재개를 다룹니다. `chatbot-quota/src/tests/command_migration.rs`는 구버전 변환을 다룹니다. `chatbot-inbox/src/tests/diagnostics.rs`는 저장소가 판정을 바꿨을 때 시도 횟수와 분석 결과를 확인합니다. 이 시험은 외부 제공자의 과금이나 네트워크 단절 뒤 실제 인계 횟수를 보증하지 않습니다.
 
 `permanent`에 해당하는 공급자 거절은 `chatbot-provider/src/ai/attempt.rs`의 모든 시도와 응답 헤더, `chatbot-provider/src/ai/generator.rs`의 이전 작업 여부를 함께 봅니다. 시간 초과 뒤 보조 요청만 거절되거나, 검색·보정 요청 전에 이미 외부 작업이 있었거나, HTTP 성공 뒤 스트림에 4xx가 실렸다면 `started`에 해당합니다. 모형은 HTTP 응답을 해석하지 않습니다. 이 구분은 제공자별 실제 응답 형식의 로컬 시험과 `chatbot-commands/src/answer/tests/generation.rs`에서 확인합니다.
 
@@ -117,9 +117,9 @@ SQL의 기준 경로는 `chatbot-state/src/storage/webhook_inbox/queries/`, Rust
 
 ### 실행 정보의 소유권
 
-`chatbot-platform/src/analytics/attempt.rs`와 `chatbot-platform/src/inbox_status.rs`가 관측 자료와 영구 사유 이름을 정의합니다. 병렬 시도와 재시도 판단은 `chatbot-provider/src/ai/attempt.rs`, 토큰·기한 확인과 종결은 `chatbot-state/src/storage/webhook_inbox`가 담당합니다. 단일 writer의 시각과 커밋 결과는 `chatbot-platform/src/sqlite.rs`에서 전달합니다.
+`chatbot-observability/src/analytics/attempt.rs`와 `chatbot-platform/src/inbox_status.rs`가 관측 자료와 영구 사유 이름을 정의합니다. 병렬 시도와 재시도 판단은 `chatbot-provider/src/ai/attempt.rs`, 토큰·기한 확인과 종결은 `chatbot-state/src/storage/webhook_inbox`가 담당합니다. 단일 writer의 시각과 커밋 결과는 `chatbot-platform/src/sqlite.rs`에서 전달합니다.
 
-`chatbot-state/src/session/planning.rs`의 비영속 계획을 복구 근거로 쓰지 않습니다. 응답이나 그림이 저장되기 전에 재시작한 경우 영수증과 현재 임대로 판정합니다. 진행 중인 그림과 재선택한 세션, 다시 색인할 세션의 경합은 `chatbot-service/src/tests/recovery/draw.rs`에서 확인합니다. 0011의 선택 세대와 0012의 인덱스와 미완료 답변 뷰, 주기 정리의 조회·삭제 비용은 이 모형의 상태 공간에 포함하지 않습니다.
+`chatbot-session/src/planning.rs`의 비영속 계획을 복구 근거로 쓰지 않습니다. 응답이나 그림이 저장되기 전에 재시작한 경우 영수증과 현재 임대로 판정합니다. 진행 중인 그림과 재선택한 세션, 다시 색인할 세션의 경합은 `chatbot-service/src/tests/recovery/draw.rs`에서 확인합니다. 0011의 선택 세대와 0012의 인덱스와 미완료 답변 뷰, 주기 정리의 조회·삭제 비용은 이 모형의 상태 공간에 포함하지 않습니다.
 
 ### 외부 작업 직전과 복구 시점
 
@@ -131,6 +131,6 @@ SQL의 기준 경로는 `chatbot-state/src/storage/webhook_inbox/queries/`, Rust
 
 `EvidenceProgress`는 입력 가능한 증거를 넓게 허용합니다. 그 증거를 누가 기록했는지와 승인 후 실제 발송까지의 구간은 [ReplyOwnership](../ReplyOwnership/COVERAGE.md)에서 분리해 검사합니다. 기존 복구 모델의 증거 범위와 시도 한도를 유지합니다.
 
-실행 경로의 답변·요약 영수증, 턴 추가, 팩콘 전이는 쓰기 트랜잭션에서 메시지와 처리권을 다시 대조합니다. 복구 작업은 영속 증거와 현재 복구 권한을 사용합니다. 질문 전송 확인 뒤 호출자가 중단돼도 `chatbot-state/src/inbox/processing.rs`와 `chatbot-service/src/lane.rs`가 등록된 정산 결과를 기다립니다. 긴 사용량 쓰기 대기로 정리 예산을 넘지 않도록 접수 기한을 제한합니다. 이행 전에는 `verify-state-backup`에서 수신함의 미처리 작업을 확인합니다. 백업의 정합성과 0009의 변환 자체는 Rust 시험에서 별도로 다룹니다.
+실행 경로의 답변·요약 영수증, 턴 추가, 팩콘 전이는 쓰기 트랜잭션에서 메시지와 처리권을 다시 대조합니다. 복구 작업은 영속 증거와 현재 복구 권한을 사용합니다. 질문 전송 확인 뒤 호출자가 중단돼도 `chatbot-inbox/src/processing.rs`와 `chatbot-service/src/lane.rs`가 등록된 정산 결과를 기다립니다. 긴 사용량 쓰기 대기로 정리 예산을 넘지 않도록 접수 기한을 제한합니다. 이행 전에는 `verify-state-backup`에서 수신함의 미처리 작업을 확인합니다. 백업의 정합성과 0009의 변환 자체는 Rust 시험에서 별도로 다룹니다.
 
-`chatbot-state/src/inbox/consume.rs`는 강제 종료 신호가 오면 대기 중인 선점 조회를 우선 취소합니다. 읽기 풀에 여유가 생긴 뒤 새 처리권을 얻고 아무도 작업하지 않는 상황을 `chatbot-state/src/inbox/tests/shutdown.rs`에서 재현했습니다. 수정 전에는 시도 횟수 1인 `processing`, 수정 후에는 시도 횟수 0인 `pending`으로 남습니다. 모델은 읽기 풀 포화와 종료 시간 자체를 다루지 않습니다.
+`chatbot-inbox/src/consume.rs`는 강제 종료 신호가 오면 대기 중인 선점 조회를 우선 취소합니다. 읽기 풀에 여유가 생긴 뒤 새 처리권을 얻고 아무도 작업하지 않는 상황을 `chatbot-inbox/src/tests/shutdown.rs`에서 재현했습니다. 수정 전에는 시도 횟수 1인 `processing`, 수정 후에는 시도 횟수 0인 `pending`으로 남습니다. 모델은 읽기 풀 포화와 종료 시간 자체를 다루지 않습니다.

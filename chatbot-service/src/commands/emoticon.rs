@@ -1,12 +1,12 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use chatbot_features::emoticon::{Emoticons, Request, Response, SelectedImage, StoredDelivery};
+use chatbot_emoticon::parse::EmoticonCommand;
+use chatbot_emoticon::{Emoticons, Request, Response, SelectedImage, StoredDelivery};
 use chatbot_features::irisreply::ReplyTransport;
-use chatbot_features::parse::EmoticonCommand;
 use chatbot_features::types::{ImageReplyCommand, MessageContext, PolicyReplier, ReplyPolicy};
+use chatbot_inbox::Outcome;
 use chatbot_platform::digest::log_ref;
-use chatbot_state::inbox::Outcome;
 
 use crate::reply::Replies;
 use crate::reply::delivery_outcome;
@@ -173,7 +173,7 @@ async fn record_send(
     emoticons: &Emoticons,
     meta: &MessageContext,
     outcome: Outcome,
-) -> Result<Outcome, chatbot_features::emoticon::Error> {
+) -> Result<Outcome, chatbot_emoticon::Error> {
     let state = match outcome {
         Outcome::Success => "handoff_completed",
         Outcome::Permanent => "failed",

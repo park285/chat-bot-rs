@@ -1,8 +1,8 @@
-use chatbot_features::media::{
+use chatbot_features::types::MessageContext;
+use chatbot_media::{
     BatchBudget, ChunkFetcher, ContentTypeError, DownloadError, DownloadLimit, FetchError,
     ImageSource, MAX_IMAGE_BYTES, MediaError, MediaKind, MediaRef,
 };
-use chatbot_features::types::MessageContext;
 use chatbot_platform::digest::log_ref;
 use chatbot_platform::workerbudget::REFERENCED_IMAGE_DOWNLOAD_BUDGET;
 use thiserror::Error;

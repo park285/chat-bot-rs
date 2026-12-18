@@ -8,23 +8,23 @@ use chatbot_admin::audit::{self, ListOptions, ListPage};
 use chatbot_admin::{AuditTrail, SessionTargets, Target, TargetError};
 use chatbot_commands::sessioncmd;
 use chatbot_features::irisreply::DeliveryError;
-use chatbot_features::profile::MediaDownloader;
 use chatbot_features::types::{
     Handoff, ImageDownloadResult, ImageReplyCommand, LockScope, Locker, MessageContext,
     PolicyReplier, ReplyPolicy, ReplySender,
 };
 use chatbot_features::userlock::LockGuard;
+use chatbot_media::profile::MediaDownloader;
 use chatbot_platform::digest::log_ref;
-use chatbot_platform::health::DependencySnapshot;
-use chatbot_platform::health::StatusSource;
-use chatbot_state::session::Session;
+use chatbot_session::Session;
+use chatbot_valkey::health::DependencySnapshot;
+use chatbot_valkey::health::StatusSource;
 
 use super::core::Handle;
 use super::mention::canonical_nickname;
 use super::ports::Ports;
 
 pub use answer::{ErrorReply, settle_detached};
-pub use chatbot_features::usage::QuestionSettlement;
+pub use chatbot_quota::usage::QuestionSettlement;
 pub use jobs::{admit_reported, refusal_outcome};
 
 const GENERATION_FAILED_KEY: &str = "bot.errors.generation_failed";
@@ -62,7 +62,7 @@ impl<P: Ports> ReplySender for Handle<P> {
         let attempt = super::scope::ReplyAttempt::start();
         let result = self.replies.sender().send_image_reply(command).await;
         attempt.finish(result.as_ref().err().map_or(
-            chatbot_state::inbox::Outcome::Success,
+            chatbot_inbox::Outcome::Success,
             super::reply::delivery_outcome,
         ));
         result
@@ -79,26 +79,26 @@ impl<P: Ports> ReplySender for Handle<P> {
             .send_guarded_image(attempt.handoff(handoff.command))
             .await;
         attempt.finish(match &result {
-            None => chatbot_state::inbox::Outcome::Failed,
+            None => chatbot_inbox::Outcome::Failed,
             Some(Err(error)) => super::reply::delivery_outcome(error),
-            Some(Ok(())) => chatbot_state::inbox::Outcome::Success,
+            Some(Ok(())) => chatbot_inbox::Outcome::Success,
         });
         result
     }
 }
 
-impl<P: Ports> chatbot_features::profile::Runtime for Handle<P> {
+impl<P: Ports> chatbot_media::profile::Runtime for Handle<P> {
     async fn send_profile_image(
         &self,
         meta: &MessageContext,
         command: ImageReplyCommand,
-    ) -> chatbot_state::inbox::Outcome {
+    ) -> chatbot_inbox::Outcome {
         self.replies.send_command_image(meta, &command).await
     }
 }
 
 impl<P: Ports> MediaDownloader for Handle<P> {
-    type Error = <chatbot_features::media::ImageDownloader as MediaDownloader>::Error;
+    type Error = <chatbot_media::ImageDownloader as MediaDownloader>::Error;
 
     async fn download_profile_media(&self, url: &str) -> Result<ImageDownloadResult, Self::Error> {
         self.media.download_profile_media(url).await
@@ -132,7 +132,7 @@ fn target_context(target: &Target) -> MessageContext {
 fn target_error(error: sessioncmd::Error) -> TargetError {
     match error {
         sessioncmd::Error::TargetBusy(_)
-        | sessioncmd::Error::Session(chatbot_state::session::SessionError::RepliesPending) => {
+        | sessioncmd::Error::Session(chatbot_session::SessionError::RepliesPending) => {
             TargetError::Busy
         }
         sessioncmd::Error::Audit(error) => TargetError::Audit(Box::new(error)),
@@ -174,7 +174,7 @@ impl<P: Ports> Handle<P> {
         &self,
         context: &MessageContext,
         failure_log: &'static str,
-    ) -> Option<chatbot_state::inbox::Outcome> {
+    ) -> Option<chatbot_inbox::Outcome> {
         let nickname = canonical_nickname(&self.lookup, context).await;
         self.replies
             .send_mention(context, &nickname, failure_log)
@@ -239,7 +239,7 @@ impl<P: Ports> Handle<P> {
     pub async fn load_session(
         &self,
         session_id: &str,
-    ) -> Result<Session, chatbot_state::session::StoreError> {
+    ) -> Result<Session, chatbot_session::StoreError> {
         self.memory.load(session_id).await
     }
 }

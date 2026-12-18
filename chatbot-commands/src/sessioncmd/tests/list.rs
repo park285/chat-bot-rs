@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
-use chatbot_state::session::memoryv2::memtypes::Timestamp;
-use chatbot_state::session::{SessionMetadata, SessionRef};
+use chatbot_session::memoryv2::memtypes::Timestamp;
+use chatbot_session::{SessionMetadata, SessionRef};
 
 use super::{Fixture, LIMITS, context};
 use crate::sessioncmd::list::render;

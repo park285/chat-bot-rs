@@ -48,7 +48,7 @@ pub fn normalized_targets(targets: &[IncomingMentionTarget]) -> Vec<IncomingMent
     }))
 }
 
-pub(crate) fn normalized_webhook(targets: &[WebhookMention]) -> Vec<IncomingMentionTarget> {
+pub fn normalized_webhook(targets: &[WebhookMention]) -> Vec<IncomingMentionTarget> {
     normalize(targets.iter().map(|t| {
         (
             t.user_id.as_str(),

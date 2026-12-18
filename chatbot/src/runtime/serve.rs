@@ -1,12 +1,12 @@
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use chatbot_features::mentioninbox::{AdmissionMetrics, MAX_CLAIM_ITEMS, Policy, PruneSettings};
-use chatbot_platform::observability::Metrics;
-use chatbot_platform::valkey::{self, Retry, Target};
+use chatbot_mentioninbox::{AdmissionMetrics, MAX_CLAIM_ITEMS, Policy, PruneSettings};
+use chatbot_observability::Metrics;
 use chatbot_provider::config::Config;
 use chatbot_state::storage::statedb::{self, StateDb};
 use chatbot_state::storage::webhook_inbox::AdmissionRecorder;
+use chatbot_valkey::{Retry, Target};
 use envutil::Env;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -100,10 +100,10 @@ async fn foundation(
 async fn bootstrap_valkey(
     config: &Config,
     shutdown: &CancellationToken,
-) -> Result<valkey::Valkey, StageError> {
-    let target =
-        Target::parse(&valkey::Settings::from(&config.valkey)).map_err(bootstrap_valkey_failed)?;
-    valkey::connect(&target, Retry::default(), shutdown)
+) -> Result<chatbot_valkey::Valkey, StageError> {
+    let target = Target::parse(&chatbot_valkey::Settings::from(&config.valkey))
+        .map_err(bootstrap_valkey_failed)?;
+    chatbot_valkey::connect(&target, Retry::default(), shutdown)
         .await
         .map_err(bootstrap_valkey_failed)
 }
@@ -146,7 +146,7 @@ async fn release(foundation: &Foundation) {
     let _ = foundation.db.close().await;
 }
 
-async fn launch<D: chatbot_state::inbox::Dispatcher + 'static>(
+async fn launch<D: chatbot_inbox::Dispatcher + 'static>(
     foundation: Foundation,
     core: Core<D>,
 ) -> Result<App, StageError> {

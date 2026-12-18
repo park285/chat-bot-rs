@@ -2,9 +2,9 @@ use std::fmt;
 
 use chatbot_admin::TargetError;
 use chatbot_admin::audit;
-use chatbot_features::parse::AdminAction;
+use chatbot_emoticon::parse::AdminAction;
 use chatbot_platform::errorchain::Chain;
-use chatbot_state::messages::Catalog;
+use chatbot_session::messages::Catalog;
 
 #[derive(Debug)]
 pub(super) enum Failure {

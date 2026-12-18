@@ -13,7 +13,7 @@ mod util;
 
 pub use crate::mentions::IncomingMentionTarget;
 pub use chatbot_platform::identity::{RoomId, ThreadId, UserId};
-pub use chatbot_state::session::SessionPlan;
+pub use chatbot_session::SessionPlan;
 pub use context::ReplyReceipt;
 pub use context::{MessageContext, OutboundThread, ReplyAddress, ReplyTarget};
 pub use event_query::{event_cursor, event_limit};

@@ -1,8 +1,8 @@
 use std::process::ExitCode;
 use std::time::Duration;
 
-use chatbot_features::media::ImageDownloader;
-use chatbot_features::profile::MediaDownloader;
+use chatbot_media::ImageDownloader;
+use chatbot_media::profile::MediaDownloader;
 use chatbot_platform::errorchain::Chain;
 use envutil::Env;
 use iris_client::{BaseUrlDialGuard, Client, DialGuardOptions, MemberListResponse, TransportKind};

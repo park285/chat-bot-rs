@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use chatbot_features::types::{MessageContext, in_kst};
 use chatbot_platform::plaintext::display_name;
-use chatbot_state::session::memoryv2::memtypes::Timestamp;
-use chatbot_state::session::{SessionMetadata, SessionRef};
+use chatbot_session::memoryv2::memtypes::Timestamp;
+use chatbot_session::{SessionMetadata, SessionRef};
 use time::OffsetDateTime;
 
 use super::{Controller, Runtime, owner};

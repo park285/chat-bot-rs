@@ -1,7 +1,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use chatbot_state::session::{Exchange, PreGeneration, Session, SessionError, Store, StoreError};
+use chatbot_session::{Exchange, PreGeneration, Session, SessionError, Store, StoreError};
 use chatbot_state::storage::webhook_inbox::EffectClaim;
 use tokio::time::Instant;
 

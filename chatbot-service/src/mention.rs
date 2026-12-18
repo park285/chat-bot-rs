@@ -1,6 +1,6 @@
 use chatbot_features::irisreply::client_request_id;
-use chatbot_features::profile::Lookup;
 use chatbot_features::types::{MentionTarget, ReplyAddress, ReplyCommand};
+use chatbot_media::profile::Lookup;
 use chatbot_platform::plaintext::strip_bidi_controls;
 
 use super::reply::reply_command;

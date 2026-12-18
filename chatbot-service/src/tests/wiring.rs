@@ -5,11 +5,11 @@ use chatbot_commands::question::{self, Draft, Replies, Timeouts};
 use chatbot_features::types::{
     ChildJob, ExecutionLane, ExecutionPartition, IncomingMessage, MessageContext,
 };
-use chatbot_features::usage::{self, Content, ReplyState, Repository};
-use chatbot_platform::observability::Event;
-use chatbot_platform::observability::labels::ThreadBindingCode;
-use chatbot_state::inbox::{Outcome, Processing};
-use chatbot_state::session::SessionError;
+use chatbot_inbox::{Outcome, Processing};
+use chatbot_observability::Event;
+use chatbot_observability::labels::ThreadBindingCode;
+use chatbot_quota::usage::{self, Content, ReplyState, Repository};
+use chatbot_session::SessionError;
 use chatbot_state::testsupport::TempState;
 use chatbot_state::testsupport::logs::Logs;
 use tokio::sync::mpsc;
@@ -250,7 +250,7 @@ async fn oversized_reference_attachments_parse_off_the_runtime_like_inline() {
 
 #[test]
 fn rejected_command_jobs_count_under_the_previous_metric_name() {
-    let metrics = chatbot_platform::observability::Metrics::default();
+    let metrics = chatbot_observability::Metrics::default();
     let (logs, _guard) = Logs::capture();
     crate::jobs::observe_command_queue_full(&metrics, "ask", &meta("full-1"));
     assert_eq!(
@@ -443,7 +443,7 @@ async fn paid_work_refusals_reach_the_lane_settlement() {
 
 #[test]
 fn service_events_render_under_the_previous_metric_names() {
-    let metrics = chatbot_platform::observability::Metrics::default();
+    let metrics = chatbot_observability::Metrics::default();
     let names = [
         (Event::BotIgnored, "chat_bot_bot_ignored_total"),
         (Event::BotUsageReply, "chat_bot_bot_usage_replies_total"),

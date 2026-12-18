@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use chatbot_provider::claude::{Client, Settings};
+use chatbot_claude::{Client, Settings};
 
 use crate::tests::provider::smoke;
 

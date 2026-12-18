@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
-use chatbot_platform::observability::Event;
-use chatbot_platform::promptguard::{Enforcement, Source};
+use chatbot_guard::promptguard::{Enforcement, Source};
+use chatbot_observability::Event;
 use chatbot_provider::ai::{CompletionRequest, Message, Role};
 use tokio::time::{Instant, timeout_at};
 
@@ -19,7 +19,7 @@ const USER_KEY: &str = "chat_summary.user";
 
 pub(super) struct Prepared {
     request: CompletionRequest,
-    protection: std::sync::Arc<chatbot_state::prompt::GenerationProtection>,
+    protection: std::sync::Arc<chatbot_session::prompt::GenerationProtection>,
     messages: usize,
 }
 
@@ -203,7 +203,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use chatbot_platform::observability::Metrics;
+    use chatbot_observability::Metrics;
     use chatbot_provider::ai::{CompletionResult, Generation, Generator};
     use chatbot_state::testsupport::{TempState, guard};
     use iris_client::RecentMessage;

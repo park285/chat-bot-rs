@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use chatbot_features::emoticon::import::discover_packs;
-use chatbot_features::emoticon::{SyncReport, sync_dir};
+use chatbot_emoticon::import::discover_packs;
+use chatbot_emoticon::{SyncReport, sync_dir};
 use chatbot_platform::errorchain::Chain;
 use chatbot_state::storage::statedb;
 use serde::Serialize;

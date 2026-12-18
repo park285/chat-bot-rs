@@ -14,34 +14,33 @@ use chatbot_commands::chatstats::{EventPage, JobLimits, Summarizer, SummaryCurso
 use chatbot_commands::image::observed;
 use chatbot_commands::question::{self, Policy, Retention, Rotation, Timeouts, state_targets};
 use chatbot_commands::sessioncmd::{self, Limits};
+use chatbot_draw::Creator;
+use chatbot_emoticon::{Emoticons, Settings as EmoticonSettings};
 use chatbot_features::abuse::StateTracker;
-use chatbot_features::draw::{self, Creator};
-use chatbot_features::emoticon::{Emoticons, Settings as EmoticonSettings};
 use chatbot_features::irisreply::{ReplyTransport, TransportError};
-use chatbot_features::longtext::EventReader;
-use chatbot_features::media::{ChunkFetcher, FetchError, ImageDownloader};
-use chatbot_features::profile::{NicknameProjection, RoomDirectory};
 use chatbot_features::promptcomposer::Composer;
-use chatbot_features::quota::Enforcer;
 use chatbot_features::response::{LabelCatalog, Renderer};
 use chatbot_features::types::IncomingMessage;
-use chatbot_features::usage;
+use chatbot_guard::promptguard::{BlockingGuard, Config, Guard};
 use chatbot_market::stock::GenerateError;
-use chatbot_platform::health::Probes;
-use chatbot_platform::observability::Metrics;
-use chatbot_platform::promptguard::{BlockingGuard, Config, Guard};
+use chatbot_media::longtext::EventReader;
+use chatbot_media::profile::{NicknameProjection, RoomDirectory};
+use chatbot_media::{ChunkFetcher, FetchError, ImageDownloader};
+use chatbot_observability::Metrics;
 use chatbot_provider::ai::{
     CompletionRequest, CompletionResult, ContextWindowResolver, Generation, Generator,
 };
 use chatbot_provider::config::{Command, Draw, GuardEscalation, Pool};
-use chatbot_state::messages::Catalog;
-use chatbot_state::prompt::Store;
-use chatbot_state::session::{
-    self, Catalog as SessionCatalog, CompactionSettings, MemoryOptions, MetadataRepo,
-};
+use chatbot_quota::Enforcer;
+use chatbot_quota::usage;
+use chatbot_session::messages::Catalog;
+use chatbot_session::prompt::Store;
+use chatbot_session::{Catalog as SessionCatalog, CompactionSettings, MemoryOptions, MetadataRepo};
 use chatbot_state::storage::statedb::StateDb;
 use chatbot_state::storage::userprefs;
 use chatbot_state::testsupport::{TempState, guard_config};
+use chatbot_valkey::health::Probes;
+use chatbot_valkey::health::{Dependency, DependencyFuture, ProbeError};
 use iris_client::webhook::ROOM_TYPE_DIRECT_CHAT;
 use iris_client::{
     MediaChunkRequest, MediaChunkResponse, MemberInfo, MemberListResponse,
@@ -62,7 +61,6 @@ use crate::core::{Stores, Wiring};
 use crate::options::{Exempt, Options};
 use crate::ports::Ports;
 use crate::queuefull::Windows;
-use chatbot_platform::health::{Dependency, DependencyFuture, ProbeError};
 
 const PROMPTS: &str = include_str!("../../../configs/prompts.ko.yml");
 const PERSONAS: &str = include_str!("../../../configs/personas.yml");
@@ -423,7 +421,7 @@ fn fixed_clock() -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(1_784_416_141)
 }
 
-fn memory(state: &TempState) -> session::Store {
+fn memory(state: &TempState) -> chatbot_session::Store {
     let options = MemoryOptions {
         generator: None,
         patch_model: "patch-model".to_owned(),
@@ -433,7 +431,7 @@ fn memory(state: &TempState) -> session::Store {
         context_windows: ContextWindowResolver::new(&BTreeMap::new(), None),
         compaction: CompactionSettings::from(&pool()),
     };
-    session::Store::start(Arc::clone(&state.db), Duration::from_hours(1), options)
+    chatbot_session::Store::start(Arc::clone(&state.db), Duration::from_hours(1), options)
         .expect("session memory")
 }
 
@@ -504,7 +502,7 @@ impl Common {
         }
     }
 
-    fn answer(&self) -> answer::Parts<session::Store> {
+    fn answer(&self) -> answer::Parts<chatbot_session::Store> {
         let prompts = Arc::new(Store::from_yaml(PROMPTS).expect("prompts"));
         let personas = Store::from_yaml(PERSONAS).expect("personas");
         let composer = Composer::new(prompts, &personas, "", shared_guard()).expect("composer");
@@ -546,9 +544,9 @@ impl Common {
 
     fn drawing(&self, creator: Creator) -> Drawing {
         Drawing {
-            parts: draw::Parts {
+            parts: chatbot_draw::Parts {
                 creator: Arc::new(creator),
-                states: draw::StateStore::new(self.db()),
+                states: chatbot_draw::StateStore::new(self.db()),
                 quota: Arc::new(Enforcer::new(self.db(), 5)),
                 prompts: Arc::new(Store::from_yaml(PROMPTS).expect("prompts")),
                 guard: shared_guard(),

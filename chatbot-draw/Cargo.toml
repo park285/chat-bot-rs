@@ -1,0 +1,44 @@
+[package]
+name = "chatbot-draw"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "chatbot_draw"
+path = "src/lib.rs"
+
+[dependencies]
+chatbot-features = { path = "../chatbot-features" }
+chatbot-guard = { path = "../chatbot-guard" }
+chatbot-inbox = { path = "../chatbot-inbox" }
+chatbot-media = { path = "../chatbot-media" }
+chatbot-observability = { path = "../chatbot-observability" }
+chatbot-openaicompat = { path = "../chatbot-openaicompat" }
+chatbot-platform = { path = "../chatbot-platform" }
+chatbot-provider = { path = "../chatbot-provider" }
+chatbot-quota = { path = "../chatbot-quota" }
+chatbot-session = { path = "../chatbot-session" }
+chatbot-state = { path = "../chatbot-state" }
+chatbot-vertexai = { path = "../chatbot-vertexai" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+sqlitedb = { package = "iris-shared-sqlitedb", version = "0.3.2" }
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["macros", "rt", "sync", "time"] }
+tokio-util = { version = "0.7.20", features = ["rt"] }
+tracing = "0.1.44"
+
+[dev-dependencies]
+chatbot-features = { path = "../chatbot-features", features = ["test-support"] }
+chatbot-inbox = { path = "../chatbot-inbox", features = ["test-support"] }
+chatbot-openaicompat = { path = "../chatbot-openaicompat", features = ["test-support"] }
+chatbot-provider = { path = "../chatbot-provider", features = ["test-support"] }
+chatbot-session = { path = "../chatbot-session", features = ["test-support"] }
+chatbot-state = { path = "../chatbot-state", features = ["test-support"] }
+tokio = { version = "1.54.2", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "test-util"] }
+
+[lints]
+workspace = true

@@ -19,8 +19,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use chatbot_features::irisreply::{FailureClass, ReplyTransport, Sender, TransportError};
 use chatbot_features::types::MessageContext;
-use chatbot_platform::observability::{Metrics, Moment, Scrape};
-use chatbot_state::messages::Catalog;
+use chatbot_observability::{Metrics, Moment, Scrape};
+use chatbot_session::messages::Catalog;
 use iris_client::webhook::SignatureVersionDiagnostics;
 use iris_client::{ReplyAcceptedResponse, ReplyMeta, ReplyPayload, ReplyStatusSnapshot};
 

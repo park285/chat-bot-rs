@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
-use chatbot_features::draw::{Creator, ImageSettings};
+use chatbot_draw::{Creator, ImageSettings};
 use chatbot_features::promptcomposer::Composer;
 use chatbot_features::questionhelp::Help;
 use chatbot_features::response::{LabelCatalog, Renderer};
 use chatbot_provider::config::{self, Config, ImageProvider};
-use chatbot_state::prompt::SchemaStore;
+use chatbot_session::prompt::SchemaStore;
 use serde_json::{Map, Value};
 
 use super::builder::Builder;
@@ -132,7 +132,7 @@ fn structured_failed<E: std::error::Error + Send + Sync + 'static>(
 #[cfg(test)]
 mod tests {
     use crate::runtime::tests::clients::{build, fixture, load};
-    use chatbot_platform::observability::Metrics;
+    use chatbot_observability::Metrics;
     use std::sync::Arc;
 
     #[tokio::test]

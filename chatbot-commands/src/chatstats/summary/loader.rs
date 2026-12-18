@@ -1,6 +1,6 @@
 use std::num::NonZeroU32;
 
-use chatbot_features::parse::Command;
+use chatbot_emoticon::parse::Command;
 use iris_client::{QueryRecentMessagesRequest, RecentMessage};
 
 use super::REPLY_HEADING;

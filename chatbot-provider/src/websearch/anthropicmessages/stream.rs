@@ -1,7 +1,7 @@
 use std::error::Error as StdError;
 use std::fmt;
 
-use chatbot_platform::analytics::Usage;
+use chatbot_observability::analytics::Usage;
 use chatbot_platform::jsonstrict::JsonObject;
 use reqwest::header::{CONTENT_TYPE, HeaderMap};
 use serde::Deserialize;

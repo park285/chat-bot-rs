@@ -1,8 +1,8 @@
 use chatbot_commands::chatstats::Analytics;
 use chatbot_features::irisreply::ReplyTransport;
-use chatbot_features::longtext::EventReader;
-use chatbot_features::media::ChunkFetcher;
-use chatbot_features::profile::RoomDirectory;
+use chatbot_media::ChunkFetcher;
+use chatbot_media::longtext::EventReader;
+use chatbot_media::profile::RoomDirectory;
 
 use super::commands::hangang::HangangReport;
 use super::commands::help::CardGate;

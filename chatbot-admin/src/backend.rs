@@ -1,10 +1,10 @@
 use std::fmt;
 use std::future::Future;
 
-use chatbot_platform::analytics::{ReadError, Repository, Snapshot, Window};
-use chatbot_platform::health::StatusSource;
+use chatbot_observability::analytics::{ReadError, Repository, Snapshot, Window};
 use chatbot_platform::identity::{RoomId, ThreadId, UserId};
-use chatbot_state::session::Session;
+use chatbot_session::Session;
+use chatbot_valkey::health::StatusSource;
 
 use super::audit::{self, AuditLog, ListOptions, ListPage};
 

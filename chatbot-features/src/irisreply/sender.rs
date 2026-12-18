@@ -1,4 +1,4 @@
-use chatbot_platform::observability::deliverylatency::Tracker;
+use chatbot_observability::deliverylatency::Tracker;
 use iris_client::{ReplyFile, ReplyPayload};
 use tokio_util::bytes::Bytes;
 

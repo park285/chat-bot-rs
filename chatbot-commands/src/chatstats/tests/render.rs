@@ -1,4 +1,4 @@
-use chatbot_features::profile::HistoryEntry;
+use chatbot_media::profile::HistoryEntry;
 use chatbot_platform::plaintext::display_name;
 use iris_client::{MemberStats, StatsResponse};
 

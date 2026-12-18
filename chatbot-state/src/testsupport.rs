@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chatbot_platform::promptguard::{BlockingGuard, Config, Guard, OnEvaluation};
+use chatbot_guard::promptguard::{BlockingGuard, Config, Guard, OnEvaluation};
 use sqlitedb::WriteOptions;
 use sqlitedb::rusqlite::{self, params_from_iter, types::Value};
 use tempfile::TempDir;

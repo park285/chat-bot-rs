@@ -1,4 +1,4 @@
-use chatbot_features::media::InvalidImageSource;
+use chatbot_media::InvalidImageSource;
 use sqlitedb::WriteError;
 use sqlitedb::rusqlite;
 use thiserror::Error;

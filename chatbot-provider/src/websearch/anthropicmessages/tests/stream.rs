@@ -1,4 +1,4 @@
-use chatbot_platform::analytics::{Outcome, Provider, Usage};
+use chatbot_observability::analytics::{Outcome, Provider, Usage};
 use chatbot_platform::errorchain::Chain;
 
 use super::super::{Error, StreamError};

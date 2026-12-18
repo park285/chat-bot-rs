@@ -263,10 +263,14 @@ type Library = (&'static str, &'static str, &'static str);
 const LIBRARIES: &[Library] = &[
     ("chatbot", "runtime", "app"),
     ("chatbot-commands", "image", "answer"),
-    ("chatbot-features", "draw", "quota"),
+    ("chatbot-draw", "controller", "state"),
+    ("chatbot-features", "irisreply", "artifact"),
+    ("chatbot-guard", "promptguard", "guardtext"),
     ("chatbot-market", "adapter", "stock"),
-    ("chatbot-provider", "claude", "ai"),
-    ("chatbot-state", "session", "storage"),
+    ("chatbot-media", "longtext", "json"),
+    ("chatbot-provider", "websearch", "ai"),
+    ("chatbot-session", "prompt", "messages"),
+    ("chatbot-state", "testsupport", "storage"),
 ];
 
 #[test]

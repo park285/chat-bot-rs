@@ -2,8 +2,8 @@ use std::sync::{Arc, PoisonError};
 
 use chatbot_admin::fixture::{Fake, SessionFault, entry, turn};
 use chatbot_admin::{Role, RuntimeSummary};
-use chatbot_features::parse::Command;
-use chatbot_state::messages::Catalog;
+use chatbot_emoticon::parse::Command;
+use chatbot_session::messages::Catalog;
 
 use super::{MESSAGES, Runtime, authorizer, context, rooms};
 use crate::adminchat::{Chat, Controller};
