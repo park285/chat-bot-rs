@@ -3,19 +3,18 @@ mod loaded;
 
 use std::sync::Arc;
 
+use chatbot_features::questionhelp::Limiter;
+use chatbot_market::integrations::hangang::Reporter;
+use chatbot_platform::ttlwindow::ValkeyStore;
+use chatbot_quota::InboxDrawReconciler;
+use chatbot_service::assembly::Service;
+use chatbot_service::ports::Ports;
 use tokio::time::Instant;
 
 use super::assembly::{Assembly, AssemblyError, Core, Foundation};
 use super::clients::{Clients, StockCards};
 use super::workers;
 use crate::app::{Drain, ProbeError};
-use crate::bot::questionhelp::Limiter;
-use crate::bot::quota::InboxDrawReconciler;
-use crate::bot::service::assembly::Service;
-use crate::bot::service::ports::Ports;
-use crate::integrations::hangang::Reporter;
-use crate::platform::ttlwindow::ValkeyStore;
-use crate::session;
 
 use builder::Builder;
 use loaded::Loaded;
@@ -68,7 +67,7 @@ pub(super) async fn assemble(
 fn core(
     foundation: &Foundation,
     service: Service<Bot>,
-    memory: session::Store,
+    memory: chatbot_session::Store,
 ) -> Core<Service<Bot>> {
     let mut registrations: Vec<_> = service
         .handle
@@ -87,7 +86,7 @@ fn core(
     }
 }
 
-fn drains(service: Service<Bot>, memory: session::Store) -> Vec<Drain> {
+fn drains(service: Service<Bot>, memory: chatbot_session::Store) -> Vec<Drain> {
     let quiescing = service.clone();
     vec![
         Drain::new("bot", move |deadline| {

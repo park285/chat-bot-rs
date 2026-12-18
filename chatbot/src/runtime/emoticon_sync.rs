@@ -1,14 +1,14 @@
 use std::path::{Path, PathBuf};
 
+use chatbot_emoticon::import::discover_packs;
+use chatbot_emoticon::{SyncReport, sync_dir};
+use chatbot_platform::errorchain::Chain;
+use chatbot_state::storage::statedb;
 use serde::Serialize;
 
 use super::cli::{Invocation, finish_state};
 use super::flags::{Kind, Spec};
 use super::report;
-use crate::bot::emoticon::import::discover_packs;
-use crate::bot::emoticon::{SyncReport, sync_dir};
-use crate::platform::errorchain::Chain;
-use crate::storage::statedb::StateDb;
 
 pub(super) const COMMAND: &str = "sync-emoticons";
 
@@ -87,10 +87,10 @@ async fn sync_with_owner(
             db_path.display()
         ));
     }
-    let db = StateDb::open(db_path)
+    let db = statedb::open(db_path)
         .await
         .map_err(|error| format!("open state database: {error}", error = Chain(&error)))?;
-    let outcome = match db.read_origin().await {
+    let outcome = match statedb::read_origin(&db).await {
         Ok(_) => sync_dir(&db, dir, only_pack)
             .await
             .map_err(|error| Chain(&error).to_string()),
@@ -104,7 +104,7 @@ async fn sync_attached(
     dir: &Path,
     only_pack: Option<&str>,
 ) -> Result<Vec<SyncReport>, String> {
-    let db = StateDb::attach(db_path)
+    let db = statedb::attach(db_path)
         .await
         .map_err(|error| format!("attach state database: {error}", error = Chain(&error)))?;
     let outcome = sync_dir(&db, dir, only_pack)

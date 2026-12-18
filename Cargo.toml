@@ -1,5 +1,29 @@
 [workspace]
-members = ["chatbot", "tools/chatbot-tools"]
+members = [
+    "chatbot",
+    "chatbot-admin",
+    "chatbot-claude",
+    "chatbot-commands",
+    "chatbot-draw",
+    "chatbot-emoticon",
+    "chatbot-features",
+    "chatbot-guard",
+    "chatbot-inbox",
+    "chatbot-market",
+    "chatbot-media",
+    "chatbot-mentioninbox",
+    "chatbot-observability",
+    "chatbot-openaicompat",
+    "chatbot-platform",
+    "chatbot-provider",
+    "chatbot-quota",
+    "chatbot-service",
+    "chatbot-session",
+    "chatbot-state",
+    "chatbot-valkey",
+    "chatbot-vertexai",
+    "tools/chatbot-tools",
+]
 resolver = "3"
 
 [profile.release]

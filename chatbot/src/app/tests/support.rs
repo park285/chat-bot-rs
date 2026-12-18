@@ -5,6 +5,14 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
+use chatbot_admin::audit::AuditLog;
+use chatbot_inbox::{Dispatcher, Job, Outcome};
+use chatbot_observability::Metrics;
+use chatbot_observability::analytics;
+use chatbot_provider::config::{self, Config};
+use chatbot_state::storage::statedb::{self, StateDb, Tx};
+use chatbot_state::storage::webhook_inbox::{BoxError, DrawEvidence, RecoveryReconciler};
+use chatbot_state::testsupport::TempState;
 use envutil::Env;
 use http::{HeaderMap, Method, Request, StatusCode, header};
 use iris_client::HEADER_IRIS_MESSAGE_ID;
@@ -25,19 +33,12 @@ use super::super::{
     App, Dependency, DependencyFuture, MetricsSettings, Parts, ProbeError, Settings,
 };
 use super::cert::{self, Identity};
-use crate::admin::audit::AuditLog;
-use crate::config::{self, Config};
-use crate::inbox::{Dispatcher, Job, Outcome};
-use crate::platform::analytics;
-use crate::platform::observability::Metrics;
-use crate::storage::statedb::{StateDb, Tx};
-use crate::storage::webhook_inbox::{BoxError, DrawEvidence, RecoveryReconciler};
-use crate::tests::support::TempState;
 
 pub const WEBHOOK_TOKEN: &str = "test-webhook-token";
 pub const METRICS_TOKEN: &str = "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm";
 pub const PATIENCE: Duration = Duration::from_secs(5);
-const PROFILE: &str = include_str!("../../config/testdata/stack-worker-profile.json");
+const PROFILE: &str =
+    include_str!("../../../../chatbot-provider/src/config/testdata/stack-worker-profile.json");
 
 #[derive(Default)]
 pub struct Dispatched {
@@ -272,7 +273,9 @@ impl Harness {
         let mut settings = settings(&identity);
         adjust(&mut settings);
         let state = TempState::open().await;
-        state.db.record_fresh_origin().await.expect("record origin");
+        statedb::record_fresh_origin(&state.db)
+            .await
+            .expect("record origin");
         let dispatched = Arc::new(Dispatched::default());
         let clients = Clients::default();
         let mut parts = parts(&state.db, &dispatched, &clients, directory.path());

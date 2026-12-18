@@ -1,5 +1,6 @@
 use std::io::{BufWriter, Cursor};
 
+use chatbot_state::storage::statedb;
 use sqlitedb::WriteOptions;
 use tokio_util::sync::CancellationToken;
 
@@ -8,7 +9,6 @@ use super::super::flags::FlagSet;
 use super::super::resolve::{DECISIVE_IDS, parse_ids};
 use super::super::{Environment, Invocation, Logging, Production, execute};
 use super::support::{Fixture, command};
-use crate::storage::statedb::StateDb;
 
 fn main_usage() -> String {
     FlagSet {
@@ -33,10 +33,10 @@ async fn fresh_install_records_the_origin_once() {
         "{}",
         second.stderr
     );
-    let db = StateDb::open(fixture.state_db_path().into())
+    let db = statedb::open(fixture.state_db_path().into())
         .await
         .expect("open state");
-    let origin = db.read_origin().await.expect("read origin");
+    let origin = statedb::read_origin(&db).await.expect("read origin");
     db.close().await.expect("close state");
     assert_eq!(
         (origin.disposition.as_str(), origin.source_target_id),
@@ -72,7 +72,7 @@ async fn fresh_install_hides_configuration_detail() {
 #[tokio::test]
 async fn resolve_dead_attaches_beside_a_running_bot() {
     let fixture = Fixture::new();
-    let running = StateDb::open(fixture.state_db_path().into())
+    let running = statedb::open(fixture.state_db_path().into())
         .await
         .expect("open state");
     let invalid = command(
@@ -230,7 +230,7 @@ fn id_lists_keep_only_the_ids_that_decide_the_outcome() {
 #[tokio::test]
 async fn oversized_id_lists_are_rejected_by_the_resolution_limit() {
     let fixture = Fixture::new();
-    let running = StateDb::open(fixture.state_db_path().into())
+    let running = statedb::open(fixture.state_db_path().into())
         .await
         .expect("open state");
     let ids = format!(
@@ -265,7 +265,7 @@ async fn oversized_id_lists_are_rejected_by_the_resolution_limit() {
 async fn sync_emoticons_imports_idempotently_with_migrate_and_attached_modes() {
     let fixture = Fixture::new();
     let source = tempfile::tempdir().expect("source dir");
-    crate::bot::emoticon::tests::support::sample_pack().write(source.path());
+    chatbot_emoticon::fixture::sample_pack().write(source.path());
     let dir_arg = format!("-dir={}", source.path().display());
 
     let missing_dir = command(fixture.env(), &["chat-bot", "sync-emoticons"]).await;
@@ -295,7 +295,7 @@ async fn sync_emoticons_imports_idempotently_with_migrate_and_attached_modes() {
     );
     assert!(first.stdout.contains("\"revision\": 1"), "{}", first.stdout);
 
-    let running = StateDb::open(fixture.state_db_path().into())
+    let running = statedb::open(fixture.state_db_path().into())
         .await
         .expect("open state");
     let second = command(
@@ -361,7 +361,7 @@ async fn profile_check_requires_a_complete_flushed_report() {
 #[tokio::test]
 async fn resolution_output_failure_reports_the_commit_and_allows_an_idempotent_check() {
     let fixture = Fixture::new();
-    let db = StateDb::open(fixture.state_db_path().into())
+    let db = statedb::open(fixture.state_db_path().into())
         .await
         .expect("open state");
     db.write(WriteOptions::default(), |tx| {
@@ -411,9 +411,9 @@ async fn resolution_output_failure_reports_the_commit_and_allows_an_idempotent_c
 async fn pack_sync_flush_failure_keeps_the_committed_revision() {
     let fixture = Fixture::new();
     let source = tempfile::tempdir().expect("temporary directory");
-    crate::bot::emoticon::tests::support::sample_pack().write(source.path());
+    chatbot_emoticon::fixture::sample_pack().write(source.path());
     let dir = format!("-dir={}", source.path().display());
-    let db = StateDb::open(fixture.state_db_path().into())
+    let db = statedb::open(fixture.state_db_path().into())
         .await
         .expect("open state");
     let args = ["chat-bot", "sync-emoticons", &dir];

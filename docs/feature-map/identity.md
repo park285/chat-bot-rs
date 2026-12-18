@@ -8,7 +8,7 @@
 
 ## 사용자 경로
 
-`!내아이디`, `!룸아이디`를 추가 인자 없이 보낸다. [명령 처리](../../chatbot/src/bot/service/dispatch.rs) · [방별 공개 범위](../../chatbot/src/bot/service/tests/wiring.rs).
+`!내아이디`, `!룸아이디`를 추가 인자 없이 보낸다. [명령 처리](../../chatbot-service/src/dispatch.rs) · [방별 공개 범위](../../chatbot-service/src/tests/wiring.rs).
 
 ## verify 스크립트로 구동
 

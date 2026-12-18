@@ -7,9 +7,9 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
-use chatbot::integrations::tossinvest::pinned_routes;
-use chatbot::platform::digest::sha256_hex;
-use chatbot::platform::jsonstrict::{self, JsonObject};
+use chatbot_market::integrations::tossinvest::pinned_routes;
+use chatbot_platform::digest::sha256_hex;
+use chatbot_platform::jsonstrict::{self, JsonObject};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use time::OffsetDateTime;

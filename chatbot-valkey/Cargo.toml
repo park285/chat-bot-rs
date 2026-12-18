@@ -1,0 +1,34 @@
+[package]
+name = "chatbot-valkey"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "chatbot_valkey"
+path = "src/lib.rs"
+
+[dependencies]
+chatbot-observability = { path = "../chatbot-observability" }
+chatbot-platform = { path = "../chatbot-platform" }
+iris-client = { package = "iris-client-rs", version = "0.3.5" }
+redis = { version = "1.8.5", default-features = false, features = ["connection-manager", "tokio-rustls-comp"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
+serde = { version = "1.0.230", features = ["derive"] }
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["macros", "net", "rt", "sync", "time"] }
+tokio-util = { version = "0.7.20", features = ["rt"] }
+tracing = "0.1.45"
+url = { version = "2.5.9", default-features = false }
+zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
+
+[dev-dependencies]
+aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys"] }
+base64ct = { version = "1.8.3", features = ["alloc"] }
+tempfile = "3.27.0"
+tokio = { version = "1.54.2", features = ["macros", "rt", "test-util"] }
+
+[lints]
+workspace = true

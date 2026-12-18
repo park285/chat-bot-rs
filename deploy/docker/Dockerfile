@@ -17,6 +17,27 @@ FROM toolchain AS build
 COPY --link deploy/docker/check-glibc.sh /usr/local/bin/check-glibc
 COPY --link Cargo.toml Cargo.lock ./
 COPY --link chatbot ./chatbot
+COPY --link chatbot-admin ./chatbot-admin
+COPY --link chatbot-claude ./chatbot-claude
+COPY --link chatbot-commands ./chatbot-commands
+COPY --link chatbot-draw ./chatbot-draw
+COPY --link chatbot-emoticon ./chatbot-emoticon
+COPY --link chatbot-features ./chatbot-features
+COPY --link chatbot-guard ./chatbot-guard
+COPY --link chatbot-inbox ./chatbot-inbox
+COPY --link chatbot-market ./chatbot-market
+COPY --link chatbot-media ./chatbot-media
+COPY --link chatbot-mentioninbox ./chatbot-mentioninbox
+COPY --link chatbot-observability ./chatbot-observability
+COPY --link chatbot-openaicompat ./chatbot-openaicompat
+COPY --link chatbot-platform ./chatbot-platform
+COPY --link chatbot-provider ./chatbot-provider
+COPY --link chatbot-quota ./chatbot-quota
+COPY --link chatbot-service ./chatbot-service
+COPY --link chatbot-session ./chatbot-session
+COPY --link chatbot-state ./chatbot-state
+COPY --link chatbot-valkey ./chatbot-valkey
+COPY --link chatbot-vertexai ./chatbot-vertexai
 COPY --link tools/chatbot-tools ./tools/chatbot-tools
 COPY --link configs ./configs
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \

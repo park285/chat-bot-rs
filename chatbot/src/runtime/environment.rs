@@ -1,7 +1,6 @@
+use chatbot_platform::errorchain::Chain;
+use chatbot_provider::config::{self, Config, DOTENV_ENABLE_KEY, DOTENV_PATH_KEY};
 use envutil::{DotenvOptions, Env};
-
-use crate::config::{self, Config, DOTENV_ENABLE_KEY, DOTENV_PATH_KEY};
-use crate::platform::errorchain::Chain;
 
 #[derive(Clone)]
 pub enum Environment {

@@ -1,0 +1,35 @@
+[package]
+name = "chatbot-guard"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "chatbot_guard"
+path = "src/lib.rs"
+
+[dependencies]
+base64ct = { version = "1.8.3", features = ["alloc"] }
+cache = { package = "iris-shared-cache", version = "0.1.1", features = ["tokio"] }
+chatbot-platform = { path = "../chatbot-platform" }
+flate2 = "1.1.11"
+html5ever = "0.40.1"
+icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+regex = "1.13.2"
+regex-automata = "0.4.19"
+regex-syntax = "0.8.12"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["macros", "net", "rt", "sync", "time"] }
+tracing = "0.1.45"
+yaml_serde = "0.10.7"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.54.2", features = ["macros", "rt", "test-util"] }
+
+[lints]
+workspace = true

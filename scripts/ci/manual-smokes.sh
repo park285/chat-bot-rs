@@ -31,12 +31,12 @@ if (( $# != 1 )); then
 fi
 
 case "$1" in
-  claude-live) live_smoke RUN_CLAUDE_LIVE_SMOKE claude::tests::live::claude_live_smoke ;;
-  openai-live) live_smoke RUN_OPENAI_LIVE_SMOKE openaicompat::tests::live::openai_responses_live_smoke ;;
-  vertex-live) live_smoke RUN_VERTEX_LIVE_SMOKE vertexai::tests::live::vertex_live_smoke ;;
-  gemini-live) live_smoke RUN_GEMINI_LIVE_SMOKE vertexai::tests::live::gemini_api_live_smoke ;;
-  gemini-image-live) live_smoke RUN_GEMINI_IMAGE_LIVE_SMOKE vertexai::tests::live::gemini_image_live_smoke ;;
-  vertex-image-live) live_smoke RUN_VERTEX_IMAGE_LIVE_SMOKE vertexai::tests::live::vertex_image_live_smoke ;;
+  claude-live) live_smoke RUN_CLAUDE_LIVE_SMOKE tests::provider::claude::claude_live_smoke ;;
+  openai-live) live_smoke RUN_OPENAI_LIVE_SMOKE tests::provider::openaicompat::openai_responses_live_smoke ;;
+  vertex-live) live_smoke RUN_VERTEX_LIVE_SMOKE tests::provider::vertexai::vertex_live_smoke ;;
+  gemini-live) live_smoke RUN_GEMINI_LIVE_SMOKE tests::provider::vertexai::gemini_api_live_smoke ;;
+  gemini-image-live) live_smoke RUN_GEMINI_IMAGE_LIVE_SMOKE tests::provider::vertexai::gemini_image_live_smoke ;;
+  vertex-image-live) live_smoke RUN_VERTEX_IMAGE_LIVE_SMOKE tests::provider::vertexai::vertex_image_live_smoke ;;
   -h|--help) usage ;;
   *)
     usage >&2

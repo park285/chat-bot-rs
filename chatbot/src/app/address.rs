@@ -1,7 +1,7 @@
 use std::io;
 use std::net::{Ipv6Addr, SocketAddr, ToSocketAddrs};
 
-use crate::platform::errorchain::Chain;
+use chatbot_platform::errorchain::Chain;
 
 pub(super) fn resolve(address: &str) -> io::Result<SocketAddr> {
     if let Some(port) = address.strip_prefix(':') {

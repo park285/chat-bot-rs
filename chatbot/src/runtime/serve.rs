@@ -1,6 +1,12 @@
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use chatbot_mentioninbox::{AdmissionMetrics, MAX_CLAIM_ITEMS, Policy, PruneSettings};
+use chatbot_observability::Metrics;
+use chatbot_provider::config::Config;
+use chatbot_state::storage::statedb::{self, StateDb};
+use chatbot_state::storage::webhook_inbox::AdmissionRecorder;
+use chatbot_valkey::{Retry, Target};
 use envutil::Env;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -12,12 +18,6 @@ use super::environment::Loaded;
 use super::error::StageError;
 use super::workers;
 use crate::app::{App, Dependency, MentionPrune, Parts, RunError, Sampler, Settings};
-use crate::bot::mentioninbox::{AdmissionMetrics, MAX_CLAIM_ITEMS, Policy, PruneSettings};
-use crate::config::Config;
-use crate::platform::observability::Metrics;
-use crate::platform::valkey::{self, Retry, Target};
-use crate::storage::statedb::StateDb;
-use crate::storage::webhook_inbox::AdmissionRecorder;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Logging {
@@ -100,10 +100,10 @@ async fn foundation(
 async fn bootstrap_valkey(
     config: &Config,
     shutdown: &CancellationToken,
-) -> Result<valkey::Valkey, StageError> {
-    let target =
-        Target::parse(&valkey::Settings::from(&config.valkey)).map_err(bootstrap_valkey_failed)?;
-    valkey::connect(&target, Retry::default(), shutdown)
+) -> Result<chatbot_valkey::Valkey, StageError> {
+    let target = Target::parse(&chatbot_valkey::Settings::from(&config.valkey))
+        .map_err(bootstrap_valkey_failed)?;
+    chatbot_valkey::connect(&target, Retry::default(), shutdown)
         .await
         .map_err(bootstrap_valkey_failed)
 }
@@ -116,7 +116,7 @@ fn bootstrap_valkey_failed<E: std::error::Error + Send + Sync + 'static>(error: 
 }
 
 async fn open_state(config: &Config) -> Result<Arc<StateDb>, StageError> {
-    let db = StateDb::open(config.state_db_path.clone())
+    let db = statedb::open(config.state_db_path.clone())
         .await
         .map_err(|error| {
             StageError::wrap(
@@ -124,7 +124,7 @@ async fn open_state(config: &Config) -> Result<Arc<StateDb>, StageError> {
                 StageError::wrap("open state database", error),
             )
         })?;
-    if let Err(error) = db.read_origin().await {
+    if let Err(error) = statedb::read_origin(&db).await {
         return Err(match db.close().await {
             Ok(()) => StageError::wrap(
                 "prepare bot init",
@@ -146,7 +146,7 @@ async fn release(foundation: &Foundation) {
     let _ = foundation.db.close().await;
 }
 
-async fn launch<D: crate::inbox::Dispatcher + 'static>(
+async fn launch<D: chatbot_inbox::Dispatcher + 'static>(
     foundation: Foundation,
     core: Core<D>,
 ) -> Result<App, StageError> {

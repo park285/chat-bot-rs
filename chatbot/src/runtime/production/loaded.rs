@@ -1,14 +1,14 @@
 use std::sync::Arc;
 
+use chatbot_draw::{Creator, ImageSettings};
+use chatbot_features::promptcomposer::Composer;
+use chatbot_features::questionhelp::Help;
+use chatbot_features::response::{LabelCatalog, Renderer};
+use chatbot_provider::config::{self, Config, ImageProvider};
+use chatbot_session::prompt::SchemaStore;
 use serde_json::{Map, Value};
 
 use super::builder::Builder;
-use crate::bot::draw::{Creator, ImageSettings};
-use crate::bot::promptcomposer::Composer;
-use crate::bot::questionhelp::Help;
-use crate::bot::response::{LabelCatalog, Renderer};
-use crate::config::{self, Config, ImageProvider};
-use crate::prompt::SchemaStore;
 use crate::runtime::Clients;
 use crate::runtime::error::StageError;
 
@@ -131,8 +131,8 @@ fn structured_failed<E: std::error::Error + Send + Sync + 'static>(
 
 #[cfg(test)]
 mod tests {
-    use crate::platform::observability::Metrics;
     use crate::runtime::tests::clients::{build, fixture, load};
+    use chatbot_observability::Metrics;
     use std::sync::Arc;
 
     #[tokio::test]

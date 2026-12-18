@@ -1,0 +1,40 @@
+[package]
+name = "chatbot-session"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "chatbot_session"
+path = "src/lib.rs"
+
+[features]
+test-support = []
+
+[dependencies]
+aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys"] }
+chatbot-guard = { path = "../chatbot-guard" }
+chatbot-platform = { path = "../chatbot-platform" }
+chatbot-provider = { path = "../chatbot-provider" }
+chatbot-state = { path = "../chatbot-state" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+sqlitedb = { package = "iris-shared-sqlitedb", version = "0.3.2" }
+thiserror = "2.0.21"
+time = { version = "0.3.55", features = ["formatting", "parsing"] }
+tokio = { version = "1.54.2", features = ["macros", "rt", "sync", "time"] }
+tokio-util = { version = "0.7.20", features = ["rt"] }
+tracing = "0.1.45"
+workercontract = { package = "iris-shared-workercontract", version = "0.2.2" }
+yaml_serde = "0.10.7"
+
+[dev-dependencies]
+base64ct = { version = "1.8.3", features = ["alloc"] }
+chatbot-state = { path = "../chatbot-state", features = ["test-support"] }
+tempfile = "3.27.0"
+tokio = { version = "1.54.2", features = ["macros", "rt", "test-util"] }
+
+[lints]
+workspace = true

@@ -1,6 +1,6 @@
 # ChatBotRs 기능 검증 지도
 
-카카오 대화와 관리 HTTP에서 보이는 결과를 실제 `chat-bot` 바이너리로 확인한다. 각 페이지의 「사용자 경로」는 제품 표면이고 「verify 스크립트로 구동」은 그중 격리해서 재현하는 경로다. 명령의 적용 범위는 [파서](../../chatbot/src/bot/parse.rs), 공개 HTTP는 [라우터](../../chatbot/src/app/routes.rs)가 정본이다.
+카카오 대화와 관리 HTTP에서 보이는 결과를 실제 `chat-bot` 바이너리로 확인한다. 각 페이지의 「사용자 경로」는 제품 표면이고 「verify 스크립트로 구동」은 그중 격리해서 재현하는 경로다. 명령의 적용 범위는 [파서](../../chatbot-emoticon/src/parse.rs), 공개 HTTP는 [라우터](../../chatbot/src/app/routes.rs)가 정본이다.
 
 ## 시작 조건
 
@@ -18,7 +18,7 @@ cat "$run/step-1/webhook.json" "$run/step-1/admission.txt" "$run/step-1/replies.
 cat "$run/step-1/inbox.txt" "$run/preferences.txt" "$run/exit-codes.txt" "$run/cleanup.log"
 ```
 
-1. 빈 SQLite 상태 DB에서 origin 영수증 없는 기동 거절을 확인한 뒤 `--fresh-install`로 `fresh` 영수증을 기록한다. 저장소의 `chatbot/src/config/testdata/stack-worker-profile.json`과 `configs`로 새 바이너리를 띄운다. OpenAI 호스트명은 이 실행의 TLS 대역으로만 해석한다. provider 체크에서는 모델 목록을, 질문에서는 고정된 구조화 SSE 답변을 받는다.
+1. 빈 SQLite 상태 DB에서 origin 영수증 없는 기동 거절을 확인한 뒤 `--fresh-install`로 `fresh` 영수증을 기록한다. 저장소의 `chatbot-provider/src/config/testdata/stack-worker-profile.json`과 `configs`로 새 바이너리를 띄운다. OpenAI 호스트명은 이 실행의 TLS 대역으로만 해석한다. provider 체크에서는 모델 목록을, 질문에서는 고정된 구조화 SSE 답변을 받는다.
 2. doctor는 `GET /admin/status`에서 관리자 42와 `ready`인 `chatbotrs-test`를 읽는다. `build.txt`와 `binaries.sha256`가 빌드 식별 자료다. 포트가 열렸다는 사실만으로 진행하지 않는다.
 3. 실제 H3 입력에 `chatbot-tools http3-webhook-smoke`가 v3 서명을 붙인다. 반환 코드, canonical ID가 일치하는 inbox의 종단 행, 별도 Iris 대역이 받은 방·본문·영수증을 비교한다. `preference`는 추가로 상태 DB의 `42|0`이 아니면 실패한다. 요청은 재전송하지 않는다.
 4. 각 실행은 성공·실패 시 자기 컨테이너 ID와 브리지만 제거한다. 마지막 stdout 한 줄이 증거 경로다. `drive=0`과 `cleanup=0`을 확인한다. 임시 인프라 삭제 뒤에도 `/tmp/c1-chatbotrs-evidence.*`의 자료는 남는다. `message`는 한 채팅, `scenario`는 순서 있는 합성 이벤트 묶음, `api`는 같은 인스턴스에 대한 관리자 H3 요청이다. 성공한 다른 진입점으로 실패를 덮지 않는다.

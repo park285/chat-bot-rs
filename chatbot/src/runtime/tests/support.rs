@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
+use chatbot_provider::config::{self, Config};
 use envutil::Env;
 use tempfile::TempDir;
 use workercontract::PROFILE_FILE_ENV;
@@ -9,9 +10,9 @@ use workercontract::PROFILE_FILE_ENV;
 use tokio_util::sync::CancellationToken;
 
 use super::super::{Assembly, Environment, Invocation, Logging, Production, execute};
-use crate::config::{self, Config};
 
-const PROFILE: &str = include_str!("../../config/testdata/stack-worker-profile.json");
+const PROFILE: &str =
+    include_str!("../../../../chatbot-provider/src/config/testdata/stack-worker-profile.json");
 
 pub struct Fixture {
     pub vars: BTreeMap<String, String>,

@@ -8,7 +8,7 @@
 
 ## 사용자 경로
 
-이미지를 첨부하거나 그 이미지에 답장해 `!질문 내용을 설명해줘`를 보낸다. `!질문 이미지 설명해줘`, `!질문 사진 설명해줘`는 명시적 이미지 질문이다. 관찰 route에서 앞서 수신한 이미지도 같은 방·스레드와 보존 기간 조건을 만족해야 한다. [파서](../../chatbot/src/bot/parse/question.rs) · [스레드 참조](../../chatbot/src/bot/service/referenced.rs).
+이미지를 첨부하거나 그 이미지에 답장해 `!질문 내용을 설명해줘`를 보낸다. `!질문 이미지 설명해줘`, `!질문 사진 설명해줘`는 명시적 이미지 질문이다. 관찰 route에서 앞서 수신한 이미지도 같은 방·스레드와 보존 기간 조건을 만족해야 한다. [파서](../../chatbot-emoticon/src/parse/question.rs) · [스레드 참조](../../chatbot-service/src/referenced.rs).
 
 ## verify 스크립트로 구동
 

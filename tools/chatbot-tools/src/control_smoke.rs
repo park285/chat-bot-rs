@@ -2,10 +2,10 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use chatbot_platform::errorchain::Chain;
 use http::{Method, Request};
 
 use crate::h3::{self, Target};
-use chatbot::platform::errorchain::Chain;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 const BODY_LIMIT: usize = 4096;
@@ -53,7 +53,7 @@ async fn run() -> Result<(), String> {
         .map_err(|_| {
             format!(
                 "GET /ready over HTTP/3: timed out after {}",
-                chatbot::platform::duration::format(TIMEOUT)
+                chatbot_platform::duration::format(TIMEOUT)
             )
         })?
         .map_err(|error| format!("GET /ready over HTTP/3: {error}", error = Chain(&error)))?;

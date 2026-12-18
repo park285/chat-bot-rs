@@ -8,7 +8,7 @@
 
 ## 사용자 경로
 
-`!질문`, `!도움`, `!도움 질문`은 상태와 카드를 요청한다. `!도움 질문 텍스트`는 텍스트 경로다. [도움말 파서](../../chatbot/src/bot/parse.rs) · [전송](../../chatbot/src/bot/service/commands/help.rs).
+`!질문`, `!도움`, `!도움 질문`은 상태와 카드를 요청한다. `!도움 질문 텍스트`는 텍스트 경로다. [도움말 파서](../../chatbot-emoticon/src/parse.rs) · [전송](../../chatbot-service/src/commands/help.rs).
 
 ## verify 스크립트로 구동
 

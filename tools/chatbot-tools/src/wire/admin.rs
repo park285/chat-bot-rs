@@ -3,13 +3,13 @@ use std::path::Path;
 use std::time::Duration;
 
 use bytes::Bytes;
-use chatbot::admin::{HEADER_ADMIN_TOKEN, HEADER_ADMIN_USER_ID};
+use chatbot_admin::{HEADER_ADMIN_TOKEN, HEADER_ADMIN_USER_ID};
+use chatbot_platform::errorchain::Chain;
 use http::header::CONTENT_TYPE;
 use http::{Method, Request};
 
 use super::fixture::JSON;
 use crate::h3::{self, Target};
-use chatbot::platform::errorchain::Chain;
 
 const ORIGIN: &str = "https://127.0.0.1:31001";
 const TIMEOUT: Duration = Duration::from_secs(3);
@@ -59,7 +59,7 @@ pub async fn request(method: &str, path: &str, body: &str) -> Result<(), String>
         .map_err(|_| {
             format!(
                 "request local route: timed out after {}",
-                chatbot::platform::duration::format(TIMEOUT)
+                chatbot_platform::duration::format(TIMEOUT)
             )
         })?
         .map_err(|error| format!("request local route: {error}", error = Chain(&error)))?;

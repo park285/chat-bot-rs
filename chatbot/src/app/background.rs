@@ -1,11 +1,10 @@
 use std::fmt;
 
+use chatbot_inbox::panic_message;
 use tokio::sync::Mutex;
 use tokio::task::{AbortHandle, JoinHandle};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
-
-use crate::inbox::panic_message;
 
 #[derive(Debug)]
 pub struct LoopTimeout {

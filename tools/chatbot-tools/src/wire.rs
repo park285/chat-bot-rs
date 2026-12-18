@@ -6,7 +6,8 @@ pub mod provider;
 pub mod record;
 mod state;
 
-use chatbot::platform::errorchain::Chain;
+use chatbot_platform::errorchain::Chain;
+
 use std::process::ExitCode;
 
 const CERT_FILE: &str = "/work/cert.pem";

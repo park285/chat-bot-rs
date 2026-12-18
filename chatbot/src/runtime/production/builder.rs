@@ -2,46 +2,44 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use chatbot_admin::RuntimeSummary;
+use chatbot_commands::adminchat;
+use chatbot_commands::answer;
+use chatbot_commands::chatstats::{JobLimits, Summarizer, SummaryCursors};
+use chatbot_commands::image::observed;
+use chatbot_commands::question::{self, Policy, Retention, SaturationObserver, Timeouts};
+use chatbot_commands::sessioncmd::{self, Limits};
+use chatbot_draw::Creator;
+use chatbot_emoticon::Emoticons;
+use chatbot_features::abuse::StateTracker;
+use chatbot_features::questionhelp::{DEFAULT_WINDOW, Help, Limiter};
+use chatbot_features::types::normalize_string_set;
+use chatbot_guard::promptguard::BlockingGuard;
+use chatbot_media::ImageDownloader;
+use chatbot_media::profile::{NicknameProjection, Roster};
+use chatbot_mentioninbox::AccessPolicy;
+use chatbot_platform::ttlwindow::ValkeyStore;
+use chatbot_provider::config::{self, Config};
+use chatbot_provider::websearch::Grounder;
+use chatbot_quota::Enforcer;
+use chatbot_quota::usage;
+use chatbot_service::access::AccessLists;
+use chatbot_service::assembly::{
+    self as service, Banned, Drawing, Extras, MentionInbox, Parts, Service,
+};
+use chatbot_service::core::{StartError, Stores, Wiring};
+use chatbot_service::options::{Attached, Exempt, Options};
+use chatbot_session::{Catalog as SessionCatalog, CompactionSettings, MemoryOptions, MetadataRepo};
+use chatbot_state::storage::statedb::StateDb;
+use chatbot_state::storage::userprefs;
+use chatbot_valkey::health::Probes;
 use serde_json::{Map, Value};
 
 use super::Bot;
 use super::loaded::Loaded;
-use crate::admin::RuntimeSummary;
 use crate::app::{Dependency, Origin};
-use crate::bot::abuse::StateTracker;
-use crate::bot::adminchat;
-use crate::bot::answer;
-use crate::bot::chatstats::{JobLimits, Summarizer, SummaryCursors};
-use crate::bot::draw::{self, Creator};
-use crate::bot::emoticon::{self, Emoticons};
-use crate::bot::image::observed;
-use crate::bot::media::ImageDownloader;
-use crate::bot::mentioninbox::AccessPolicy;
-use crate::bot::profile::{NicknameProjection, Roster};
-use crate::bot::question::{self, Policy, Retention, SaturationObserver, Timeouts};
-use crate::bot::questionhelp::{DEFAULT_WINDOW, Help, Limiter};
-use crate::bot::quota::Enforcer;
-use crate::bot::service::access::AccessLists;
-use crate::bot::service::assembly::{
-    self as service, Banned, Drawing, Extras, MentionInbox, Parts, Service,
-};
-use crate::bot::service::core::{StartError, Stores, Wiring};
-use crate::bot::service::options::{Attached, Exempt, Options};
-use crate::bot::sessioncmd::{self, Limits};
-use crate::bot::types::normalize_string_set;
-use crate::bot::usage;
-use crate::config::{self, Config};
-use crate::platform::health::Probes;
-use crate::platform::promptguard::BlockingGuard;
-use crate::platform::ttlwindow::ValkeyStore;
 use crate::runtime::error::StageError;
 use crate::runtime::{Assets, Clients, WebSearch};
-use crate::session::{
-    self, Catalog as SessionCatalog, CompactionSettings, MemoryOptions, MetadataRepo,
-};
-use crate::storage::statedb::StateDb;
-use crate::storage::userprefs;
-use crate::websearch::Grounder;
 
 const GUARD_PERMIT_WAIT: Duration = Duration::from_secs(10);
 
@@ -89,7 +87,7 @@ impl<'a> Builder<'a> {
         Arc::clone(&self.foundation.db)
     }
 
-    pub(super) fn memory(&self) -> Result<session::Store, StageError> {
+    pub(super) fn memory(&self) -> Result<chatbot_session::Store, StageError> {
         let config = self.config();
         let options = MemoryOptions {
             generator: Some(Arc::clone(&self.clients.generator)),
@@ -97,13 +95,13 @@ impl<'a> Builder<'a> {
             default_model: config.ai.chat_model.clone(),
             patch_timeout: config.ai.timeout,
             guard: self.clients.guard.clone(),
-            context_windows: crate::ai::ContextWindowResolver::new(
+            context_windows: chatbot_provider::ai::ContextWindowResolver::new(
                 &config.ai.context_windows,
                 config.ai.context_window_fallback,
             ),
             compaction: CompactionSettings::from(&config.workers.compaction),
         };
-        session::Store::start(self.db(), config.session.ttl, options).map_err(|error| {
+        chatbot_session::Store::start(self.db(), config.session.ttl, options).map_err(|error| {
             StageError::wrap(
                 "build bot core",
                 StageError::wrap("configure session compaction worker", error),
@@ -114,7 +112,7 @@ impl<'a> Builder<'a> {
     pub(super) fn service(
         &self,
         mut loaded: Loaded,
-        memory: &session::Store,
+        memory: &chatbot_session::Store,
     ) -> Result<Service<Bot>, StageError> {
         let options = self.options(std::mem::take(&mut loaded.schema));
         let attached = Attached {
@@ -189,7 +187,7 @@ impl<'a> Builder<'a> {
 
     fn stores(
         &self,
-        memory: &session::Store,
+        memory: &chatbot_session::Store,
         metadata: &Arc<MetadataRepo>,
         quota: Option<Arc<Enforcer>>,
     ) -> Stores {
@@ -262,7 +260,7 @@ impl<'a> Builder<'a> {
     fn parts(
         &self,
         loaded: Loaded,
-        memory: session::Store,
+        memory: chatbot_session::Store,
         quota: Option<&Arc<Enforcer>>,
     ) -> Result<Parts<Bot>, StageError> {
         Ok(Parts {
@@ -281,10 +279,10 @@ impl<'a> Builder<'a> {
 
     fn answer(
         &self,
-        composer: Arc<crate::bot::promptcomposer::Composer>,
-        renderer: Arc<crate::bot::response::Renderer>,
-        memory: session::Store,
-    ) -> answer::Parts<session::Store> {
+        composer: Arc<chatbot_features::promptcomposer::Composer>,
+        renderer: Arc<chatbot_features::response::Renderer>,
+        memory: chatbot_session::Store,
+    ) -> answer::Parts<chatbot_session::Store> {
         answer::Parts {
             generator: Arc::clone(&self.clients.generator),
             composer,
@@ -306,9 +304,9 @@ impl<'a> Builder<'a> {
         let (creator, quota) = (creator?, quota?);
         let exempt = &self.config().image.quota;
         Some(Drawing {
-            parts: draw::Parts {
+            parts: chatbot_draw::Parts {
                 creator,
-                states: draw::StateStore::new(self.db()),
+                states: chatbot_draw::StateStore::new(self.db()),
                 quota: Arc::clone(quota),
                 prompts: Arc::clone(&self.assets().prompts),
                 guard: self.guard.clone(),
@@ -394,11 +392,11 @@ impl<'a> Builder<'a> {
     }
 
     fn emoticons(&self) -> Emoticons {
-        let settings = emoticon::Settings {
-            stat_interval: emoticon::DEFAULT_STAT_CHECK_INTERVAL,
-            ..emoticon::Settings::default()
+        let settings = chatbot_emoticon::Settings {
+            stat_interval: chatbot_emoticon::DEFAULT_STAT_CHECK_INTERVAL,
+            ..chatbot_emoticon::Settings::default()
         };
-        let observer: Arc<dyn emoticon::Observer> = self.foundation.metrics.clone();
+        let observer: Arc<dyn chatbot_emoticon::Observer> = self.foundation.metrics.clone();
         Emoticons::open(Arc::clone(&self.foundation.db), settings, Some(observer))
     }
 

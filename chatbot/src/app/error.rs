@@ -1,20 +1,19 @@
 use std::error::Error;
 use std::{fmt, io};
 
+use chatbot_platform::errorchain::Chain;
+use chatbot_state::storage::webhook_inbox;
+use chatbot_valkey::health::ProbeError;
 use thiserror::Error as DeriveError;
 
 use super::close::CloseError;
-use crate::inbox;
-use crate::platform::errorchain::Chain;
-use crate::platform::health::ProbeError;
-use crate::storage::webhook_inbox;
 
 #[derive(Debug, DeriveError)]
 pub enum StartFailure {
     #[error("create durable webhook inbox repository")]
     InboxRepository(#[source] webhook_inbox::Error),
     #[error("create durable webhook inbox runtime")]
-    InboxRuntime(#[source] inbox::StartError),
+    InboxRuntime(#[source] chatbot_inbox::StartError),
     #[error("create iris webhook handler")]
     WebhookHandler(#[source] iris_client::Error),
     #[error("register webhook inbox worker")]
@@ -25,7 +24,7 @@ pub enum StartFailure {
 
 #[derive(Debug)]
 pub enum CleanupFailure {
-    Inbox(inbox::CloseError),
+    Inbox(chatbot_inbox::CloseError),
     Drain {
         name: &'static str,
         error: ProbeError,

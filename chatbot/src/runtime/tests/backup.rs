@@ -2,11 +2,11 @@ use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 
+use chatbot_state::storage::statedb::{migrations, options};
 use envutil::Env;
 use sqlitedb::{Db, DbPath, WriteOptions};
 
 use super::support::{Fixture, Outcome, command};
-use crate::storage::statedb::{migrations, options};
 
 const ORIGIN: &str = "INSERT INTO chatbot_state_origin (singleton,disposition,source_target_id,recorded_at,counts) VALUES (1,'imported','fixture',?1,'{}')";
 const INBOX: &str = "INSERT INTO iris_webhook_inbox(scope,message_id,ordering_key,payload,status,attempts,available_at,created_at,updated_at) VALUES('chatbotrs','fixture','key','{}','pending',1,1,1,1)";

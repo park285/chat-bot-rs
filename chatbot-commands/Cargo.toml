@@ -1,0 +1,55 @@
+[package]
+name = "chatbot-commands"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "chatbot_commands"
+path = "src/lib.rs"
+
+[dependencies]
+aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys"] }
+cache = { package = "iris-shared-cache", version = "0.1.1", features = ["tokio"] }
+chatbot-admin = { path = "../chatbot-admin" }
+chatbot-draw = { path = "../chatbot-draw" }
+chatbot-emoticon = { path = "../chatbot-emoticon" }
+chatbot-features = { path = "../chatbot-features" }
+chatbot-guard = { path = "../chatbot-guard" }
+chatbot-inbox = { path = "../chatbot-inbox" }
+chatbot-media = { path = "../chatbot-media" }
+chatbot-observability = { path = "../chatbot-observability" }
+chatbot-platform = { path = "../chatbot-platform" }
+chatbot-provider = { path = "../chatbot-provider" }
+chatbot-quota = { path = "../chatbot-quota" }
+chatbot-session = { path = "../chatbot-session" }
+chatbot-state = { path = "../chatbot-state" }
+iris-client = { package = "iris-client-rs", version = "0.3.5" }
+regex = "1.13.2"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+sqlitedb = { package = "iris-shared-sqlitedb", version = "0.3.2" }
+thiserror = "2.0.21"
+time = { version = "0.3.55", features = ["formatting", "parsing"] }
+tokio = { version = "1.54.2", features = ["macros", "rt", "sync", "time"] }
+tokio-util = { version = "0.7.20", features = ["rt"] }
+tracing = "0.1.45"
+
+[dev-dependencies]
+base64ct = { version = "1.8.3", features = ["alloc"] }
+chatbot-admin = { path = "../chatbot-admin", features = ["test-support"] }
+chatbot-emoticon = { path = "../chatbot-emoticon", features = ["test-support"] }
+chatbot-features = { path = "../chatbot-features", features = ["test-support"] }
+chatbot-inbox = { path = "../chatbot-inbox", features = ["test-support"] }
+chatbot-provider = { path = "../chatbot-provider", features = ["test-support"] }
+chatbot-quota = { path = "../chatbot-quota", features = ["test-support"] }
+chatbot-session = { path = "../chatbot-session", features = ["test-support"] }
+chatbot-state = { path = "../chatbot-state", features = ["test-support"] }
+logging = { package = "iris-shared-logging", version = "0.2.3" }
+tempfile = "3.27.0"
+tokio = { version = "1.54.2", features = ["macros", "rt", "test-util"] }
+
+[lints]
+workspace = true

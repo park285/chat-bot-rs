@@ -4,13 +4,13 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use bytes::Bytes;
+use chatbot_platform::errorchain::Chain;
 use http::{Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Limited};
 use iris_h3::{RequestBody, Server, ServerOptions};
 
 use super::fixture::{self, BODY_LIMIT, JSON};
 use super::record;
-use chatbot::platform::errorchain::Chain;
 
 const ADDRESS: &str = "127.0.0.1:3001";
 const BODY_READ_TIMEOUT: Duration = Duration::from_secs(10);

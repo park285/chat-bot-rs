@@ -10,7 +10,8 @@ mod wire;
 #[cfg(test)]
 mod tests;
 
-use chatbot::platform::errorchain::Chain;
+use chatbot_platform::errorchain::Chain;
+
 use std::fs::File;
 use std::future::Future;
 use std::io::{self, Read, Write};

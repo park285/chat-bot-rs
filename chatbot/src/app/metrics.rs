@@ -1,6 +1,8 @@
 use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
+use chatbot_inbox::Diagnostics;
+use chatbot_observability::{Metrics, Moment, Scrape};
 use http::{HeaderMap, Response, StatusCode};
 use iris_client::webhook::SignatureVersionDiagnostics;
 use tokio_util::bytes::Bytes;
@@ -8,8 +10,6 @@ use workercontract::Registry;
 
 use super::auth::BearerToken;
 use super::response;
-use crate::inbox::Diagnostics;
-use crate::platform::observability::{Metrics, Moment, Scrape};
 
 pub(super) type SignatureSource = Box<dyn Fn() -> SignatureVersionDiagnostics + Send + Sync>;
 pub(super) type InboxSource = Box<dyn Fn() -> Diagnostics + Send + Sync>;

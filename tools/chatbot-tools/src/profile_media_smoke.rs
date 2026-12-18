@@ -1,13 +1,13 @@
 use std::process::ExitCode;
 use std::time::Duration;
 
-use chatbot::bot::media::ImageDownloader;
-use chatbot::bot::profile::MediaDownloader;
+use chatbot_media::ImageDownloader;
+use chatbot_media::profile::MediaDownloader;
+use chatbot_platform::errorchain::Chain;
 use envutil::Env;
 use iris_client::{BaseUrlDialGuard, Client, DialGuardOptions, MemberListResponse, TransportKind};
 
 use crate::flags::{self, Flag, Nanos, Options};
-use chatbot::platform::errorchain::Chain;
 
 #[cfg(test)]
 mod tests;
@@ -101,7 +101,7 @@ async fn run(options: SmokeOptions) -> Result<(), String> {
             .unwrap_or_else(|_| {
                 Err(format!(
                     "timed out after {}",
-                    chatbot::platform::duration::format(timeout)
+                    chatbot_platform::duration::format(timeout)
                 ))
             });
         if let Err(error) = checked {

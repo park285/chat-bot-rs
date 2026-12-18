@@ -1,0 +1,42 @@
+[package]
+name = "chatbot-provider"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "chatbot_provider"
+path = "src/lib.rs"
+
+[dependencies]
+chatbot-observability = { path = "../chatbot-observability" }
+chatbot-platform = { path = "../chatbot-platform" }
+chatbot-valkey = { path = "../chatbot-valkey" }
+envutil = { package = "iris-shared-envutil", version = "0.2.1" }
+http = "1.6.0"
+hyper = { version = "1.13.1", default-features = false }
+iris-client = { package = "iris-client-rs", version = "0.3.5" }
+logging = { package = "iris-shared-logging", version = "0.2.3" }
+regex = "1.13.2"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+thiserror = "2.0.21"
+time = { version = "0.3.55", features = ["formatting", "parsing"] }
+tokio = { version = "1.54.2", features = ["macros", "rt", "sync", "time"] }
+tracing = "0.1.45"
+url = { version = "2.5.9", default-features = false }
+workercontract = { package = "iris-shared-workercontract", version = "0.2.2" }
+zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
+
+[features]
+test-support = ["tokio/io-util", "tokio/net"]
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.54.2", features = ["io-util", "macros", "net", "rt", "test-util"] }
+
+[lints]
+workspace = true

@@ -1,6 +1,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use chatbot_inbox::{Outcome, WORKER_KIND};
+use chatbot_state::storage::statedb::StateDb;
+use chatbot_state::testsupport::TempState;
 use http::StatusCode;
 
 use workercontract::{
@@ -13,9 +16,6 @@ use super::cert;
 use super::support::{
     Clients, Dispatched, Harness, PATIENCE, body, h3_client, parts, send, settings, signed,
 };
-use crate::inbox::{Outcome, WORKER_KIND};
-use crate::storage::statedb::StateDb;
-use crate::tests::support::TempState;
 
 const INBOX_ROW: &str = "SELECT inbox.status, inbox.attempts, metadata.last_error FROM iris_webhook_inbox AS inbox JOIN chatbot_webhook_inbox_metadata AS metadata ON metadata.inbox_id = inbox.id WHERE inbox.message_id = 'message:child-1'";
 

@@ -1,15 +1,15 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use chatbot_inbox::{Diagnostics, TransitionLabel};
+use chatbot_observability::{Metrics, WebhookObserver};
+use chatbot_state::storage::webhook_inbox::DeadReason;
 use http::header::{AUTHORIZATION, CONTENT_TYPE};
 use http::{HeaderMap, HeaderValue, StatusCode};
 use iris_client::webhook::{Metrics as _, SignatureVersionDiagnostics};
 
 use super::super::auth::BearerToken;
 use super::super::metrics::Exposition;
-use crate::inbox::{Diagnostics, TransitionLabel};
-use crate::platform::observability::{Metrics, WebhookObserver};
-use crate::storage::webhook_inbox::DeadReason;
 
 fn diagnostics() -> Diagnostics {
     let counts = [3, 1, 2, 0, 0, 4, 0];

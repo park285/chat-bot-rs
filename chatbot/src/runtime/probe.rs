@@ -1,6 +1,11 @@
 use std::net::IpAddr;
 use std::time::Duration;
 
+use chatbot_admin::{Authorizer, HEADER_ADMIN_TOKEN, HEADER_ADMIN_USER_ID};
+use chatbot_platform::errorchain::Chain;
+use chatbot_platform::hostport;
+use chatbot_platform::jsonstrict::{self, JsonObject};
+use chatbot_provider::config::{Config, Secret};
 use http::{HeaderValue, Method, Request, StatusCode, Uri};
 use iris_h3::{Client, ClientOptions, QuicSettings};
 use serde::{Deserialize, Serialize};
@@ -8,11 +13,6 @@ use tokio::time::Instant;
 
 use super::cli::Invocation;
 use super::report;
-use crate::admin::{Authorizer, HEADER_ADMIN_TOKEN, HEADER_ADMIN_USER_ID};
-use crate::config::{Config, Secret};
-use crate::platform::errorchain::Chain;
-use crate::platform::hostport;
-use crate::platform::jsonstrict::{self, JsonObject};
 
 pub(super) const COMMAND: &str = "probe-ready-runtime";
 const PATH: &str = "/ready/runtime";

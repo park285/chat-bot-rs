@@ -1,4 +1,4 @@
-use chatbot::platform::jsonstrict::{self, JsonObject};
+use chatbot_platform::jsonstrict::{self, JsonObject};
 use iris_client::ReplyAcceptedResponse;
 use serde::{Deserialize, Deserializer, Serialize};
 

@@ -1,19 +1,19 @@
 use std::pin::Pin;
 use std::sync::Arc;
 
+use chatbot_admin::audit::{self, AuditLog, ListOptions, ListPage};
+use chatbot_admin::{
+    AnalyticsSource, AuditTrail, Authorizer, Backend, DependencySnapshot, Handler, Role,
+    RuntimeSummary, SessionTargets, StatusResponse, StatusSource, Target, TargetError,
+};
+use chatbot_observability::Metrics;
+use chatbot_observability::analytics::{ReadError, Repository, Snapshot, Window};
+use chatbot_session::Session;
 use http::{HeaderMap, Request, Response, StatusCode};
 use tokio_util::bytes::Bytes;
 
 use super::readiness::Readiness;
 use super::response;
-use crate::admin::audit::{self, AuditLog, ListOptions, ListPage};
-use crate::admin::{
-    AnalyticsSource, AuditTrail, Authorizer, Backend, DependencySnapshot, Handler, Role,
-    RuntimeSummary, SessionTargets, StatusResponse, StatusSource, Target, TargetError,
-};
-use crate::platform::analytics::{ReadError, Repository, Snapshot, Window};
-use crate::platform::observability::Metrics;
-use crate::session::Session;
 
 pub(super) type Routed<'a> = Pin<Box<dyn Future<Output = Response<Bytes>> + Send + 'a>>;
 

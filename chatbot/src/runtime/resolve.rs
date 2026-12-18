@@ -1,12 +1,13 @@
 use std::fmt;
 use std::num::ParseIntError;
 
+use chatbot_platform::errorchain::Chain;
+use chatbot_state::storage::statedb;
+use chatbot_state::storage::webhook_inbox::resolve_dead;
+
 use super::cli::{Invocation, finish_state};
 use super::flags::{Kind, Spec};
 use super::report;
-use crate::platform::errorchain::Chain;
-use crate::storage::statedb::StateDb;
-use crate::storage::webhook_inbox::resolve_dead;
 
 pub(super) const COMMAND: &str = "resolve-webhook-inbox-dead";
 pub(super) const DECISIVE_IDS: usize = 9;
@@ -75,7 +76,7 @@ pub(super) async fn run(args: &[String], invocation: &mut Invocation<'_>) -> u8 
         }
     };
     let path = invocation.state_path();
-    let db = match StateDb::attach(path).await {
+    let db = match statedb::attach(path).await {
         Ok(db) => db,
         Err(error) => {
             report::stage(invocation.stderr, "attach state database", &error);
