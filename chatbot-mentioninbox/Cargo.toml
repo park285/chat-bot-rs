@@ -16,12 +16,12 @@ chatbot-media = { path = "../chatbot-media" }
 chatbot-platform = { path = "../chatbot-platform" }
 chatbot-state = { path = "../chatbot-state" }
 iris-client = { package = "iris-client-rs", version = "0.3.5" }
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 sqlitedb = { package = "iris-shared-sqlitedb", version = "0.3.2" }
 thiserror = "2.0.21"
 tokio = { version = "1.54.2", features = ["macros", "rt", "sync", "time"] }
-tracing = "0.1.44"
+tracing = "0.1.45"
 url = { version = "2.5.9", default-features = false }
 
 [dev-dependencies]

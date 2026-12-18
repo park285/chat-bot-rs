@@ -16,17 +16,17 @@ chatbot-platform = { path = "../chatbot-platform" }
 chatbot-valkey = { path = "../chatbot-valkey" }
 envutil = { package = "iris-shared-envutil", version = "0.2.1" }
 http = "1.6.0"
-hyper = { version = "1.13.0", default-features = false }
+hyper = { version = "1.13.1", default-features = false }
 iris-client = { package = "iris-client-rs", version = "0.3.5" }
 logging = { package = "iris-shared-logging", version = "0.2.3" }
 regex = "1.13.2"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting", "parsing"] }
 tokio = { version = "1.54.2", features = ["macros", "rt", "sync", "time"] }
-tracing = "0.1.44"
+tracing = "0.1.45"
 url = { version = "2.5.9", default-features = false }
 workercontract = { package = "iris-shared-workercontract", version = "0.2.2" }
 zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }

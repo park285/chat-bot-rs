@@ -28,14 +28,14 @@ chatbot-session = { path = "../chatbot-session" }
 chatbot-state = { path = "../chatbot-state" }
 iris-client = { package = "iris-client-rs", version = "0.3.5" }
 regex = "1.13.2"
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 sqlitedb = { package = "iris-shared-sqlitedb", version = "0.3.2" }
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting", "parsing"] }
 tokio = { version = "1.54.2", features = ["macros", "rt", "sync", "time"] }
 tokio-util = { version = "0.7.20", features = ["rt"] }
-tracing = "0.1.44"
+tracing = "0.1.45"
 
 [dev-dependencies]
 base64ct = { version = "1.8.3", features = ["alloc"] }

@@ -9,7 +9,7 @@ export GOOGLE_CLOUD_LOCATION="${GOOGLE_CLOUD_LOCATION:-global}"
 export CHAT_MODEL="${CHAT_MODEL:-gemini-4-neon}"
 export VERTEX_THINKING_LEVEL="${VERTEX_THINKING_LEVEL:-low}"
 export PROMPTFOO_DISABLE_TELEMETRY=1
-PACKAGE=promptfoo@0.127.0
+PACKAGE=promptfoo@0.128.0
 PROMPTFOO=(npx --yes "$PACKAGE")
 
 usage() {
@@ -39,7 +39,7 @@ case "$mode" in
 esac
 
 read_evaluation_yaml() {
-  if command -v js-yaml >/dev/null && [[ "$(js-yaml --version)" == 5.5.0 ]]; then
+  if command -v js-yaml >/dev/null && [[ "$(js-yaml --version)" == 5.6.0 ]]; then
     js-yaml "$DIR/$config"
   else
     npx --offline --ignore-scripts --yes --package="$PACKAGE" -- js-yaml "$DIR/$config"

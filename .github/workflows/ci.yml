@@ -105,7 +105,7 @@ jobs:
 
       - name: Prepare the evaluation YAML parser
         if: ${{ needs.changes.outputs.persona == 'true' }}
-        run: npm install --prefix "$RUNNER_TEMP/persona" --ignore-scripts --no-save --no-package-lock --no-audit --no-fund js-yaml@5.5.0
+        run: npm install --prefix "$RUNNER_TEMP/persona" --ignore-scripts --no-save --no-package-lock --no-audit --no-fund js-yaml@5.6.0
 
       - name: Persona JavaScript syntax and offline loading
         id: persona

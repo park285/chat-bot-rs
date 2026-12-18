@@ -19,7 +19,7 @@ kakaoformat = { package = "iris-shared-kakaoformat", version = "0.2.1" }
 redis = { version = "1.8.5", default-features = false, features = ["connection-manager", "tokio-rustls-comp"] }
 regex = "1.13.2"
 ryu = "1.0.23"
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 sqlitedb = { package = "iris-shared-sqlitedb", version = "0.3.2" }
 thiserror = "2.0.21"

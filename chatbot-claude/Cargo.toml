@@ -14,12 +14,12 @@ path = "src/lib.rs"
 chatbot-observability = { path = "../chatbot-observability" }
 chatbot-platform = { path = "../chatbot-platform" }
 chatbot-provider = { path = "../chatbot-provider" }
-hyper = { version = "1.13.0", default-features = false }
+hyper = { version = "1.13.1", default-features = false }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.2", features = ["macros", "rt", "sync", "time"] }
-tracing = "0.1.44"
+tracing = "0.1.45"
 url = { version = "2.5.9", default-features = false }
 zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
 
