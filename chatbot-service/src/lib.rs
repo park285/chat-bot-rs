@@ -5,6 +5,7 @@ pub mod commands;
 pub mod core;
 pub mod dispatch;
 pub mod escalation;
+pub mod failure;
 pub mod images;
 pub mod incoming;
 pub mod jobs;

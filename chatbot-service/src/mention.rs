@@ -1,11 +1,7 @@
-use chatbot_features::irisreply::client_request_id;
-use chatbot_features::types::{MentionTarget, ReplyAddress, ReplyCommand};
+use chatbot_features::types::{MentionTarget, ReplyAddress};
 use chatbot_media::profile::Lookup;
 use chatbot_platform::plaintext::strip_bidi_controls;
 
-use super::reply::reply_command;
-
-const ANONYMOUS_NICKNAME: &str = "사용자";
 const MENTION_SEPARATOR: &str = "\n\n";
 
 pub fn mention_target(meta: &impl ReplyAddress, canonical_nickname: &str) -> Option<MentionTarget> {
@@ -24,26 +20,8 @@ pub fn mention_target(meta: &impl ReplyAddress, canonical_nickname: &str) -> Opt
     })
 }
 
-fn visible_nickname(target: &MentionTarget) -> String {
+pub(super) fn visible_nickname(target: &MentionTarget) -> String {
     strip_bidi_controls(&target.nickname).trim().to_owned()
-}
-
-pub fn mention_reply_command(
-    meta: &impl ReplyAddress,
-    canonical_nickname: &str,
-) -> Option<ReplyCommand> {
-    let target = mention_target(meta, canonical_nickname)?;
-    let visible = visible_nickname(&target);
-    let visible = if visible.is_empty() {
-        ANONYMOUS_NICKNAME
-    } else {
-        visible.as_str()
-    };
-    Some(ReplyCommand {
-        client_request_id: client_request_id(meta, "mention", 0).unwrap_or_default(),
-        mention: Some(target),
-        ..reply_command(meta, &format!("@{visible} "))
-    })
 }
 
 pub fn prepare_mentioned_answer(

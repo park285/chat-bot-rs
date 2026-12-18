@@ -2,6 +2,7 @@ mod admission;
 mod consume;
 mod diagnostics;
 mod item;
+mod ledger;
 mod maintain;
 mod outcome;
 mod processing;

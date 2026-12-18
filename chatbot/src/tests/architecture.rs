@@ -262,15 +262,27 @@ fn cycles(edges: &[Edge]) -> Vec<String> {
 type Library = (&'static str, &'static str, &'static str);
 const LIBRARIES: &[Library] = &[
     ("chatbot", "runtime", "app"),
+    ("chatbot-admin", "handler", "paging"),
+    ("chatbot-claude", "echo", "request"),
     ("chatbot-commands", "image", "answer"),
     ("chatbot-draw", "controller", "state"),
+    ("chatbot-emoticon", "store", "cache"),
     ("chatbot-features", "irisreply", "artifact"),
     ("chatbot-guard", "promptguard", "guardtext"),
+    ("chatbot-inbox", "consume", "item"),
     ("chatbot-market", "adapter", "stock"),
     ("chatbot-media", "longtext", "json"),
+    ("chatbot-mentioninbox", "admission", "delivery"),
+    ("chatbot-observability", "attempts", "analytics"),
+    ("chatbot-openaicompat", "exchange", "wire"),
+    ("chatbot-platform", "irisrequest", "digest"),
     ("chatbot-provider", "websearch", "ai"),
+    ("chatbot-quota", "draws", "ledger"),
+    ("chatbot-service", "commands", "reply"),
     ("chatbot-session", "prompt", "messages"),
     ("chatbot-state", "testsupport", "storage"),
+    ("chatbot-valkey", "bootstrap", "target"),
+    ("chatbot-vertexai", "image", "request"),
 ];
 
 #[test]

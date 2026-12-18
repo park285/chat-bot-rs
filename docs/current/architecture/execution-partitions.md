@@ -84,7 +84,7 @@ command.ask_timeout_ms >= AI_STREAM_TIMEOUT + command.cleanup_timeout_ms + groun
 
 전송을 확인한 후 저장을 맡긴 영수증은 처리 중인 명령이나 수신함 작업에 등록합니다. 쓰기 대기 기한은 사용량 쓰기 한도와 해당 작업의 정리 한도 중 짧은 값입니다. 명령 작업은 영수증을 기다리는 시간을 최종 처리 예산에 포함합니다. 시작한 쓰기는 커밋 결과를 확인한 뒤 처리권을 놓습니다.
 
-[명령 실행 단계](../../../chatbot-service/src/command.rs)와 실제 전송 결과를 함께 사용합니다. 실행 전 시간 초과·패닉은 별도 정리 예산으로 안내할 수 있습니다. 외부 호출이 시작됐으나 결과를 모르면 `outcome_unknown`으로 처리합니다. 명확한 영구 거절은 `permanent`로 처리합니다. 재시도 가능 여부를 결정할 때는 [영속 기록](../../../chatbot-state/src/storage/webhook_inbox/settle.rs)을 대조합니다. 안내 전송 성공만으로 불명확한 원래 작업을 성공 처리할 수 없습니다.
+[명령 실행 단계](../../../chatbot-service/src/command.rs)와 실제 전송 결과를 함께 사용합니다. 실행 전 시간 초과·패닉은 별도 정리 예산으로 [안내](../../../chatbot-service/src/failure.rs)할 수 있습니다. 외부 호출이 시작됐으나 결과를 모르면 `outcome_unknown`으로 처리합니다. 명확한 영구 거절은 `permanent`로 처리합니다. 재시도 가능 여부를 결정할 때는 [영속 기록](../../../chatbot-state/src/storage/webhook_inbox/settle.rs)을 대조합니다. 안내 전송 성공만으로 불명확한 원래 작업을 성공 처리할 수 없습니다.
 
 [작업 실행기](../../../chatbot-service/src/lane.rs)는 작업마다 정산 함수를 한 번 호출합니다. 승인된 정산의 대기 포함 예산은 `cleanup_timeout × ceil(finalize_capacity / finalize_concurrency)`입니다. 정산 자체에는 남은 예산과 개별 정리 기한 중 짧은 쪽을 적용합니다. 허용량을 모두 쓴 상태의 제출 거절도 호출자 쪽에서 직접 정산합니다.
 

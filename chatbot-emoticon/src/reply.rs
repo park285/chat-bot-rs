@@ -1,7 +1,7 @@
 use std::fmt::Write as _;
 use std::time::Duration;
 
-use super::catalog::{CatalogSummary, CategorySummary, KeySummary};
+use super::summary::{CatalogSummary, CategorySummary, KeySummary};
 
 const COMMAND_PREFIX: &str = "!";
 const MAX_UNKNOWN_QUERY_CHARS: usize = 24;

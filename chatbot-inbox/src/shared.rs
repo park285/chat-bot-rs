@@ -12,7 +12,7 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use workercontract::{Counters, ExecutorTracker, QueueSampler, QueueValues};
 
-use super::diagnostics::Ledger;
+use super::ledger::Ledger;
 use super::settings::Settings;
 use chatbot_state::storage::webhook_inbox::{Error, InboxPolicy, Repository};
 

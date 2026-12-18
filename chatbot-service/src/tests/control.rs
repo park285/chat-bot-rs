@@ -15,8 +15,9 @@ use chatbot_state::testsupport::guard;
 use chatbot_state::testsupport::logs::Logs;
 
 use crate::access::{AccessLists, Banned};
-use crate::command::{CommandStage, FailureNotice, ReplyLedger, Settlement};
+use crate::command::{CommandStage, Settlement};
 use crate::escalation::{Escalation, Tracker, escalation_key};
+use crate::failure::{FailureNotice, ReplyLedger};
 use crate::paidwork::{Limiter, Limits, Refusal};
 use crate::queuefull::{Notice, QueueFullNotices, Windows, queue_full_notice_key};
 use crate::routing::feed_type;

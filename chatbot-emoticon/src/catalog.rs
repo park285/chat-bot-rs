@@ -7,6 +7,7 @@ use chatbot_platform::plaintext::lower;
 use super::Error;
 use super::reply::{category_inline_list, format_category};
 use super::root::clean_relative;
+use super::summary::{CatalogSummary, CategorySummary, KeySummary};
 
 const RESERVED_TOKENS: [&str; 6] = ["목록", "리스트", "카테고리", "분류", "도움", "사용법"];
 
@@ -16,30 +17,6 @@ pub fn normalize_token(raw: &str) -> String {
 
 pub fn is_reserved(raw: &str) -> bool {
     RESERVED_TOKENS.contains(&normalize_token(raw).as_str())
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct KeySummary {
-    pub key: String,
-    pub count: usize,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CategorySummary {
-    pub command: String,
-    pub name: String,
-    pub aliases: Vec<String>,
-    pub image_count: usize,
-    pub keys: Vec<KeySummary>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CatalogSummary {
-    pub pack: String,
-    pub command: String,
-    pub total_count: usize,
-    pub key_count: usize,
-    pub categories: Vec<CategorySummary>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

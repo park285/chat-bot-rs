@@ -7,7 +7,8 @@ use chatbot_inbox::{Outcome, Processing};
 use chatbot_observability::{Event, Metrics};
 use chatbot_platform::digest::log_ref;
 
-use crate::command::{FailureNotice, Settlement};
+use crate::command::Settlement;
+use crate::failure::FailureNotice;
 use crate::scope::Attribution;
 
 use super::assembly::Service;

@@ -14,10 +14,11 @@ use chatbot_session::messages::{Catalog, Param};
 use chatbot_state::storage::webhook_inbox::CommandEffect;
 use thiserror::Error;
 
-use super::mention::mention_reply_command;
+use super::mention::{mention_target, visible_nickname};
 use super::scope::{Attribution, ReplyGuard};
 
 const DEFAULT_FAILURE_LOG: &str = "send_reply_failed";
+const ANONYMOUS_NICKNAME: &str = "사용자";
 
 pub fn reply_command(
     meta: &impl chatbot_features::types::ReplyAddress,
@@ -31,6 +32,24 @@ pub fn reply_command(
         thread_id: meta.thread_id.to_owned(),
         mention: None,
     }
+}
+
+pub fn mention_reply_command(
+    meta: &impl chatbot_features::types::ReplyAddress,
+    canonical_nickname: &str,
+) -> Option<ReplyCommand> {
+    let target = mention_target(meta, canonical_nickname)?;
+    let visible = visible_nickname(&target);
+    let visible = if visible.is_empty() {
+        ANONYMOUS_NICKNAME
+    } else {
+        visible.as_str()
+    };
+    Some(ReplyCommand {
+        client_request_id: client_request_id(meta, "mention", 0).unwrap_or_default(),
+        mention: Some(target),
+        ..reply_command(meta, &format!("@{visible} "))
+    })
 }
 
 #[derive(Debug, Error)]

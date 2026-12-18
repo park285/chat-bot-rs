@@ -14,11 +14,10 @@ use chatbot_state::storage::statedb::StateDb;
 use sqlitedb::rusqlite::OptionalExtension;
 
 use super::cache::{Admit, Image, ImageCache, Key};
-use super::catalog::{
-    Catalog, CatalogSummary, CategoryRecord, CategorySummary, ItemRecord, Scope, normalize_token,
-};
+use super::catalog::{Catalog, CategoryRecord, ItemRecord, Scope, normalize_token};
 use super::import::is_safe_pack_name;
 use super::reply::format_catalog;
+use super::summary::{CatalogSummary, CategorySummary};
 use super::{
     CachePath, DEFAULT_MAX_CACHE_BYTES, DEFAULT_MAX_CACHE_ENTRIES, Error, LoadOutcome, Observer,
 };

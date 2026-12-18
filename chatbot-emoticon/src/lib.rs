@@ -11,6 +11,7 @@ mod reply;
 mod respond;
 mod root;
 mod store;
+mod summary;
 #[cfg(test)]
 mod tests;
 mod transcode;
@@ -19,7 +20,7 @@ use std::fmt;
 use std::time::Duration;
 
 pub use cache::StatsSnapshot;
-pub use catalog::{CatalogSummary, CategorySummary, KeySummary, is_reserved, normalize_token};
+pub use catalog::{is_reserved, normalize_token};
 pub use import::{
     PreparedPack, SyncReport, SyncStatus, delete_pack, is_safe_pack_name, sync_dir, sync_pack,
 };
@@ -30,6 +31,7 @@ pub use reply::{
 };
 pub use respond::{Emoticons, Request, Response, TextReply, Warmup};
 pub use store::{SelectedImage, Selection, Settings, Store, StoredDelivery};
+pub use summary::{CatalogSummary, CategorySummary, KeySummary};
 
 pub const PACK_PACKCON: &str = "packcon";
 pub const DEFAULT_STAT_CHECK_INTERVAL: Duration = Duration::from_secs(2);
