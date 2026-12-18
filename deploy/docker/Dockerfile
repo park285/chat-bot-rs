@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
-FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS toolchain
+FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.100.1-slim-trixie@sha256:996ea1f6b13cbc7c6af06cca5e109a178aadc9717bfcd58ca64240f9bbc15e7c AS toolchain
 
 ARG TARGETARCH
 ARG CARGO_AUDITABLE_VERSION=0.7.8
@@ -33,7 +33,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     done && \
     check-glibc "$READELF" 2.39 /out/chat-bot /out/healthcheck
 
-FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS config-assets
+FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.100.1-slim-trixie@sha256:996ea1f6b13cbc7c6af06cca5e109a178aadc9717bfcd58ca64240f9bbc15e7c AS config-assets
 
 COPY --link configs/ /out/configs/
 RUN find /out/configs -type d -exec chmod 0755 {} + && \
@@ -41,7 +41,7 @@ RUN find /out/configs -type d -exec chmod 0755 {} + && \
     printf 'app:x:1000:1000:app:/tmp:/sbin/nologin\n' > /out/passwd && \
     printf 'app:x:1000:\n' > /out/group
 
-FROM gcr.io/distroless/cc-debian13@sha256:d3060f1f46d2e4b2e11b5dfc1244df4402ec9f3e3cc2ecca5eae6bd1ee76890a AS bot
+FROM gcr.io/distroless/cc-debian13@sha256:6a1c55cc3c7f42a62b6d4ee219e6aedd988e79761ecfb7c2ecb09c7542febee9 AS bot
 
 ARG VERSION=dev
 ARG REVISION=unknown
