@@ -78,7 +78,7 @@ function checkMode(mode, config) {
   console.log(JSON.stringify(result));
 }
 
-assert.equal(execFileSync('js-yaml', ['--version'], offline).trim(), '5.5.0');
+assert.equal(execFileSync('js-yaml', ['--version'], offline).trim(), '5.6.0');
 const main = document('promptfooconfig.yaml');
 checkMode('ab', main);
 checkMode('p0', main);
