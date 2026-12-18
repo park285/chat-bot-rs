@@ -379,7 +379,6 @@ dependencies = [
  "chatbot-quota",
  "chatbot-session",
  "chatbot-state",
- "chatbot-vertexai",
  "iris-client-rs",
  "iris-shared-cache",
  "iris-shared-logging",
@@ -458,15 +457,11 @@ dependencies = [
  "html5ever",
  "http",
  "iris-client-rs",
- "iris-shared-cache",
- "iris-shared-httputil",
  "iris-shared-kakaoformat",
  "iris-shared-sqlitedb",
  "markup5ever_rcdom",
- "proptest",
  "redis",
  "regex",
- "reqwest",
  "serde",
  "serde_json",
  "tempfile",
@@ -630,7 +625,6 @@ version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "base64ct",
- "icu_normalizer",
  "iris-client-rs",
  "iris-shared-jsonv",
  "iris-shared-kakaoformat",
@@ -638,29 +632,21 @@ dependencies = [
  "iris-shared-workercontract",
  "redis",
  "regex",
- "regex-automata",
- "regex-syntax",
- "rustls",
  "ryu",
  "serde",
  "serde_json",
- "tempfile",
  "thiserror",
  "time",
  "tokio",
  "tokio-util",
- "tracing",
  "url",
  "yaml_serde",
- "zeroize",
 ]
 
 [[package]]
 name = "chatbot-provider"
 version = "0.1.0"
 dependencies = [
- "aws-lc-rs",
- "base64ct",
  "chatbot-observability",
  "chatbot-platform",
  "chatbot-valkey",
@@ -784,7 +770,6 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
- "yaml_serde",
 ]
 
 [[package]]
@@ -849,7 +834,6 @@ dependencies = [
  "http",
  "hyper",
  "iris-client-rs",
- "regex",
  "reqwest",
  "serde",
  "serde_json",

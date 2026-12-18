@@ -26,7 +26,6 @@ chatbot-provider = { path = "../chatbot-provider" }
 chatbot-quota = { path = "../chatbot-quota" }
 chatbot-session = { path = "../chatbot-session" }
 chatbot-state = { path = "../chatbot-state" }
-chatbot-vertexai = { path = "../chatbot-vertexai" }
 iris-client = { package = "iris-client-rs", version = "0.3.5" }
 regex = "1.13.2"
 serde = { version = "1.0.229", features = ["derive"] }

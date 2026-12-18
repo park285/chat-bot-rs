@@ -19,7 +19,6 @@ google-cloud-auth = { version = "1.19.0", default-features = false, features = [
 http = "1.6.0"
 hyper = { version = "1.13.0", default-features = false }
 iris-client = { package = "iris-client-rs", version = "0.3.5" }
-regex = "1.13.2"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }

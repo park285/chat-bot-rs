@@ -1,3 +1,4 @@
+use chatbot_commands::chatstats::PENDING_SUMMARY_KEY;
 use chatbot_commands::question::Draft;
 use chatbot_features::types::MessageContext;
 use chatbot_quota::usage::Content;
@@ -475,10 +476,7 @@ async fn summary_notices_in_message_history_never_release_an_unconfirmed_range()
     let mut replies = f.bodies();
     assert_eq!(replies.len(), 4);
     let catalog = super::super::catalog();
-    assert_eq!(
-        replies[3],
-        catalog.get("bot.chat_summary.delivery_pending", &[])
-    );
+    assert_eq!(replies[3], catalog.get(PENDING_SUMMARY_KEY, &[]));
     replies.push(catalog.get("bot.chat_summary.empty", &[]));
     append_history(&f, replies);
     assert_eq!(

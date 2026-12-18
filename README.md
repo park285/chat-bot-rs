@@ -127,7 +127,7 @@ Iris 웹훅(Webhook) 기반의 카카오톡 챗봇 애플리케이션입니다.
   ├─ HMAC 서명 검사 → 상태 DB nonce 예약 → 상태 DB inbox 수락 또는 중복 판정
   ├─ 사용자 입력 명령어 파싱 (예: !질문, !리셋, !관리자 등)
   ├─ SQLite 상태 DB에서 해당 대화의 세션 문맥 로드
-  ├─ 내장 v3 보안 룰팩 검증(`chatbot_platform::promptguard`) -> 최종 프롬프트 빌드 -> 선택한 Vertex AI, Gemini API, Claude 또는 OpenAI로 직접 답변 생성
+  ├─ 내장 v3 보안 룰팩 검증(`chatbot_guard::promptguard`) -> 최종 프롬프트 빌드 -> 선택한 Vertex AI, Gemini API, Claude 또는 OpenAI로 직접 답변 생성
   └─ Iris /reply 엔드포인트 호출을 통한 답변 전달 -> 세션 최신화
 ```
 
@@ -201,7 +201,7 @@ CHATBOTRS_LOAD_DOTENV=true cargo run --locked -p chat-bot --bin chat-bot
 * **로그 값 경계:** aggregate 원문 대신 같은 키 아래 최소 scalar/group·개수를 투영합니다. 미지원 객체·LogValuer 해소 실패·8단계 초과 group은 공통 sink에서 고정 사유로 차단합니다. PrivacyKeys와 error 정제를 유지하며, 무표식 문자열 비밀의 완전 탐지는 보장하지 않습니다.
 * **출력 미완료:** strict JSON/schema 검사 후의 표시 필드도 보안 decode가 미완료이면 발송·outbox·artifact/session 저장을 거부합니다. rule hit가 없다는 이유로 `decode_incomplete`를 허용하지 않습니다. Responses의 terminal refusal은 empty/refusal sentinel 모두와 일치하며, 선행 delta는 반환하지 않고 breaker 실패 집계에서도 제외합니다.
 * **인바운드/아웃바운드 토큰 분리:** 안전한 호출 제어를 위해 `IRIS_WEBHOOK_TOKEN`(인바운드 웹훅 검증용)과 `IRIS_BOT_TOKEN`(아웃바운드 `/reply` 서명용)은 별도의 값으로 분리해 관리하십시오. `IRIS_BOT_TOKEN`은 `iris-client`의 bot-control 서명에만 넘깁니다. `iris-client`는 Iris `/config*`(Inbound 역할) API를 제공하지 않으므로 이 토큰이 그 서명에 쓰이지 않습니다.
-* **미디어·장문 CDN 다운로드 방어:** `chatbot-features`의 `media/download`와 `longtext/download`는 `PublicDnsResolver`(`reqwest::dns::Resolve`)로 해석된 모든 주소의 사설·루프백·링크로컬·CGNAT·예약 IP 및 빈 응답을 연결 전 fail-closed로 차단하고, `VerifiedUrl` 타입 경계·`https_only(true)`·TLS 1.2+·5초 연결 제한·본문 수신 전 `Content-Length` 상한 검사를 강제합니다.
+* **미디어·장문 CDN 다운로드 방어:** `chatbot-media`의 `download`와 `longtext/download`는 `PublicDnsResolver`(`reqwest::dns::Resolve`)로 해석된 모든 주소의 사설·루프백·링크로컬·CGNAT·예약 IP 및 빈 응답을 연결 전 fail-closed로 차단하고, `VerifiedUrl` 타입 경계·`https_only(true)`·TLS 1.2+·5초 연결 제한·본문 수신 전 `Content-Length` 상한 검사를 강제합니다.
 * **Webhook HMAC 필수 계약:** Iris webhook은 항상 HMAC 서명을 요구합니다.
 * **H3 본문 수신 예산:** webhook은 기존 `HTTP_READ_TIMEOUT`을 총 본문 수신 제한으로도 사용합니다. FIN을 보류하거나 조금씩 보내도 예산은 연장되지 않으며, 본문 완료 뒤 응답 쓰기·요청 context의 수명은 제한하지 않습니다.
 * **발송 형식:** thread 이미지는 항상 Iris graft 경로로 thread를 보존해 보내고, 새 Markdown 답변은 오픈채팅이면 RichText, 그 밖의 방이면 평문으로 발송하며, 질문 답변은 structured output만 씁니다. 구형 저장 답변은 기존 평문 형식을 유지합니다.
