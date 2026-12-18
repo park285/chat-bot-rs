@@ -62,7 +62,7 @@ RUN find /out/configs -type d -exec chmod 0755 {} + && \
     printf 'app:x:1000:1000:app:/tmp:/sbin/nologin\n' > /out/passwd && \
     printf 'app:x:1000:\n' > /out/group
 
-FROM gcr.io/distroless/cc-debian13@sha256:6a1c55cc3c7f42a62b6d4ee219e6aedd988e79761ecfb7c2ecb09c7542febee9 AS bot
+FROM gcr.io/distroless/cc-debian13@sha256:d3060f1f46d2e4b2e11b5dfc1244df4402ec9f3e3cc2ecca5eae6bd1ee76890a AS bot
 
 ARG VERSION=dev
 ARG REVISION=unknown
