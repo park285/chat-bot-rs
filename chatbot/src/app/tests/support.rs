@@ -38,7 +38,7 @@ pub const WEBHOOK_TOKEN: &str = "test-webhook-token";
 pub const METRICS_TOKEN: &str = "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm";
 pub const PATIENCE: Duration = Duration::from_secs(5);
 const PROFILE: &str =
-    include_str!("../../../../chatbot-provider/src/config/testdata/stack-worker-profile.json");
+    include_str!("../../../../crates/provider/src/config/testdata/stack-worker-profile.json");
 
 #[derive(Default)]
 pub struct Dispatched {

@@ -4,7 +4,7 @@ Before changing webhook admission, worker dispatch, paid-work admission, timeout
 
 ## Execution ordering
 
-- Use `ExecutionLane`, `ExecutionPartition`, and `ExecutionPartition::resolve` in `chatbot-features/src/types/execution_partition.rs` as the canonical execution-partition model.
+- Use `ExecutionLane`, `ExecutionPartition`, and `ExecutionPartition::resolve` in `crates/features/src/types/execution_partition.rs` as the canonical execution-partition model.
 - Do not make room/thread the default serialization unit for work with a reliable user identity.
 - Preserve the concurrency matrix: cross-user standard work is parallel, one user's standard and draw work is parallel, and one user's same-lane work is ordered.
 - Preserve the identity-less room/thread fallback. Do not synthesize a user identity to bypass it.

@@ -1,0 +1,41 @@
+[package]
+name = "chatbot-admin"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "chatbot_admin"
+path = "src/lib.rs"
+
+[dependencies]
+base64ct = { workspace = true, features = ["alloc"] }
+chatbot-observability.workspace = true
+chatbot-platform.workspace = true
+chatbot-provider.workspace = true
+chatbot-session.workspace = true
+chatbot-state.workspace = true
+http.workspace = true
+httputil.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+sqlitedb.workspace = true
+thiserror.workspace = true
+time = { workspace = true, features = ["formatting", "parsing"] }
+tokio-util = { workspace = true, features = ["rt"] }
+tracing.workspace = true
+workercontract.workspace = true
+zeroize = { workspace = true, features = ["alloc"] }
+
+[features]
+test-support = []
+
+[dev-dependencies]
+chatbot-session = { workspace = true, features = ["test-support"] }
+chatbot-state = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+
+[lints]
+workspace = true

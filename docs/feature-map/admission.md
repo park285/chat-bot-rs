@@ -9,7 +9,7 @@ Iris가 수신 성공을 받는 시점과 사용자가 답장을 받는 시점�
 
 ## 사용자 경로
 
-Iris가 `POST /webhook/iris`로 HMAC v3 서명 본문과 `X-Iris-Message-Id`를 전송한다. `chatbotrs` 및 빈 route는 주 경로, `chatbotrs-observer`는 멘션·이미지 관찰 경로다. `kakao_feed`는 주 경로에서 별도 관측하며 명령으로 다시 실행하지 않는다. [등록](../../chatbot/src/app/ingress.rs) · [분기](../../chatbot-platform/src/irisroute.rs) · [피드](../../chatbot-service/src/routing.rs).
+Iris가 `POST /webhook/iris`로 HMAC v3 서명 본문과 `X-Iris-Message-Id`를 전송한다. `chatbotrs` 및 빈 route는 주 경로, `chatbotrs-observer`는 멘션·이미지 관찰 경로다. `kakao_feed`는 주 경로에서 별도 관측하며 명령으로 다시 실행하지 않는다. [등록](../../chatbot/src/app/ingress.rs) · [분기](../../crates/platform/src/irisroute.rs) · [피드](../../crates/service/src/routing.rs).
 
 ## verify 스크립트로 구동
 

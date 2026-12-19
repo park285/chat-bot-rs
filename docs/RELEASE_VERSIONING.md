@@ -63,7 +63,7 @@ ChatBotRs의 현재 릴리즈 버전 단일 기준은 저장소 루트의 `VERSI
   pre-push와 같은 `--audit` 경로를 실행합니다.
 - SQL 검사는 `cargo run -q -p chatbot-tools --locked -- check-sql` 한 경로에서 migration 번호·위험한 `SET NOT NULL`,
   runtime SQL의 DDL, 그리고 inbox 소유 구현
-  (`chatbot-state/src/storage/webhook_inbox/queries/`) 밖의 inbox 직접 쓰기를 확인합니다. SQL 자산은 하위 디렉터리까지
+  (`crates/state/src/storage/webhook_inbox/queries/`) 밖의 inbox 직접 쓰기를 확인합니다. SQL 자산은 하위 디렉터리까지
   순회하고, 소스의 인라인 SQL 문자열 리터럴도
   읽습니다. SQL 식별자·문자열·중첩 주석을 구분하며 migration의 dollar 본문만 내부를 검사합니다.
   동적으로 조립되는 SQL 전체를 증명하는 검사기는 아니며, 실제 DB 계약 테스트는 유지합니다.

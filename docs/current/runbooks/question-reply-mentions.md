@@ -2,7 +2,7 @@
 
 ## 멘션 계약
 
-`!질문`의 텍스트 답변은 `chatbot-service/src/mention.rs`에서 canonical 사용자 ID와
+`!질문`의 텍스트 답변은 `crates/service/src/mention.rs`에서 canonical 사용자 ID와
 닉네임을 조회하고, 렌더링된 답변 앞에 `@닉네임`과 빈 줄을 붙인다.
 닉네임의 bidi 제어 문자는 제거하고 줄바꿈이 있는 닉네임은 기존 정책에 따라
 멘션을 붙이지 않는다. 본문은 기존 답변 렌더러가 소유한다.
@@ -81,12 +81,12 @@ LLM 생성 성공 로그와 저장된 답변이 있어도 사용자에게 전달
 
 ## 회귀 검증
 
-- `chatbot-features/src/irisreply/tests/reply.rs`의 `rich_markdown_escapes_only_the_leading_mention`,
+- `crates/features/src/irisreply/tests/reply.rs`의 `rich_markdown_escapes_only_the_leading_mention`,
   `literal_mention_keeps_non_ascii_names_intact`: 선두 멘션만 이스케이프하고 비ASCII 닉네임을 보존.
-- `chatbot-service/src/tests/handlers.rs`의 `only_the_first_answer_part_carries_the_mention`과
-  `chatbot-service/src/tests/replies.rs`의 `mention_reply_targets_sender_with_mention_identity`:
+- `crates/service/src/tests/handlers.rs`의 `only_the_first_answer_part_carries_the_mention`과
+  `crates/service/src/tests/replies.rs`의 `mention_reply_targets_sender_with_mention_identity`:
   멘션 대상과 분할 답변의 멘션 위치 확인.
-- `chatbot-service/src/tests/replies.rs`의 `failed_part_stops_delivery_and_counts_one_failure`:
+- `crates/service/src/tests/replies.rs`의 `failed_part_stops_delivery_and_counts_one_failure`:
   실패가 성공으로 바뀌지 않고 `send_answer_failed`를 한 번 기록하는지 확인.
 - 기존 Rust `markdown_mentions_require_literal_nickname_in_wire_data`는 구형 Markdown
   계약을 계속 검증한다. 새 RichText 경로는 SDK의 실제 요청을 Rust 렌더러와

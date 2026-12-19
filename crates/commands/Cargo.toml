@@ -1,0 +1,55 @@
+[package]
+name = "chatbot-commands"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "chatbot_commands"
+path = "src/lib.rs"
+
+[dependencies]
+aws-lc-rs = { workspace = true, features = ["aws-lc-sys"] }
+cache = { workspace = true, features = ["tokio"] }
+chatbot-admin.workspace = true
+chatbot-draw.workspace = true
+chatbot-emoticon.workspace = true
+chatbot-features.workspace = true
+chatbot-guard.workspace = true
+chatbot-inbox.workspace = true
+chatbot-media.workspace = true
+chatbot-observability.workspace = true
+chatbot-platform.workspace = true
+chatbot-provider.workspace = true
+chatbot-quota.workspace = true
+chatbot-session.workspace = true
+chatbot-state.workspace = true
+iris-client.workspace = true
+regex.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+sqlitedb.workspace = true
+thiserror.workspace = true
+time = { workspace = true, features = ["formatting", "parsing"] }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }
+tracing.workspace = true
+
+[dev-dependencies]
+base64ct = { workspace = true, features = ["alloc"] }
+chatbot-admin = { workspace = true, features = ["test-support"] }
+chatbot-emoticon = { workspace = true, features = ["test-support"] }
+chatbot-features = { workspace = true, features = ["test-support"] }
+chatbot-inbox = { workspace = true, features = ["test-support"] }
+chatbot-provider = { workspace = true, features = ["test-support"] }
+chatbot-quota = { workspace = true, features = ["test-support"] }
+chatbot-session = { workspace = true, features = ["test-support"] }
+chatbot-state = { workspace = true, features = ["test-support"] }
+logging.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+
+[lints]
+workspace = true

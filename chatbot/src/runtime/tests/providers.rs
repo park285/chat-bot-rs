@@ -12,7 +12,7 @@ const OPENAI_KEY: &str = "openai-readiness-canary";
 const PRIVATE_BODY: &str = "readiness-private-body-canary";
 const REDIRECT_SECRET: &str = "redirect-secret-canary";
 const PROFILE: &str =
-    include_str!("../../../../chatbot-provider/src/config/testdata/stack-worker-profile.json");
+    include_str!("../../../../crates/provider/src/config/testdata/stack-worker-profile.json");
 const DRAW_ENABLED: &str = "\"draw\": {\n      \"executor\": {\"enabled\": true";
 const DRAW_DISABLED: &str = "\"draw\": {\n      \"executor\": {\"enabled\": false";
 

@@ -12,7 +12,7 @@ use tokio_util::sync::CancellationToken;
 use super::super::{Assembly, Environment, Invocation, Logging, Production, execute};
 
 const PROFILE: &str =
-    include_str!("../../../../chatbot-provider/src/config/testdata/stack-worker-profile.json");
+    include_str!("../../../../crates/provider/src/config/testdata/stack-worker-profile.json");
 
 pub struct Fixture {
     pub vars: BTreeMap<String, String>,

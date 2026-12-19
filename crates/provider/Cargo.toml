@@ -1,0 +1,41 @@
+[package]
+name = "chatbot-provider"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "chatbot_provider"
+path = "src/lib.rs"
+
+[dependencies]
+chatbot-observability.workspace = true
+chatbot-platform.workspace = true
+envutil.workspace = true
+http.workspace = true
+hyper.workspace = true
+iris-client.workspace = true
+logging.workspace = true
+regex.workspace = true
+reqwest = { workspace = true, features = ["rustls"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+thiserror.workspace = true
+time = { workspace = true, features = ["formatting", "parsing"] }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tracing.workspace = true
+url.workspace = true
+workercontract.workspace = true
+zeroize = { workspace = true, features = ["alloc"] }
+
+[features]
+test-support = ["tokio/io-util", "tokio/net"]
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "test-util"] }
+
+[lints]
+workspace = true

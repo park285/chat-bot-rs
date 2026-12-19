@@ -8,12 +8,12 @@
 
 ## 구현 대응
 
-경로는 저장소 루트 기준이다. `chatbot-emoticon/src/store/delivery.rs`의 DB 트랜잭션이 끝나는 지점과 `chatbot-service/src/commands/emoticon.rs`의 외부 호출을 분리한다.
+경로는 저장소 루트 기준이다. `crates/emoticon/src/store/delivery.rs`의 DB 트랜잭션이 끝나는 지점과 `crates/service/src/commands/emoticon.rs`의 외부 호출을 분리한다.
 
 | 전이 | 구현과 관찰 |
 |---|---|
 | `Read` | `emoticon`에서 `Store::load_delivery`가 기존 영수증을 읽는다. 없으면 이미지를 고르고, 준비된 영수증은 저장된 명령으로 복원한다. 종결 상태면 전송 없이 결과만 보고한다. |
-| `Prepare` | `prepare_delivery`는 `chatbot-features/src/irisreply/identity.rs`에서 이미지 요청 ID를 만든다. `insert_command_reply.sql`의 충돌 무시와 `read_command_reply.sql` 재조회를 같은 쓰기 트랜잭션으로 실행한다. 두 실행이 모두 빈 행을 읽었어도 먼저 저장된 선택을 사용한다. |
+| `Prepare` | `prepare_delivery`는 `crates/features/src/irisreply/identity.rs`에서 이미지 요청 ID를 만든다. `insert_command_reply.sql`의 충돌 무시와 `read_command_reply.sql` 재조회를 같은 쓰기 트랜잭션으로 실행한다. 두 실행이 모두 빈 행을 읽었어도 먼저 저장된 선택을 사용한다. |
 | `PrepareFailure` | 준비 트랜잭션이 반영되지 않은 오류에서 발신하지 않는다. 반영됐지만 응답을 받지 못한 경우는 `Prepare` 뒤 `Abandon`으로 표현한다. |
 | `Dispatch` | `send_prepared`가 저장된 이미지와 요청 ID를 `send_image`에 전달한다. 영수증을 읽은 뒤 발신하기 전에 다른 실행이 정산할 수 있다. |
 | `Settle` | `record_send`와 `settle_command_reply.sql`은 `prepared`인 행만 바꾼다. 재시도 가능하면 본문을 유지하고, `handoff_completed`·`outcome_unknown`·`failed`면 본문을 비운다. 재조회 결과가 최종 판정을 정한다. |
@@ -54,14 +54,14 @@ cargo test --locked -p chatbot-service -p chatbot-state --lib -- tests::emoticon
 
 ## r1.0.45 구현 대조
 
-팩콘이 일반 명령과 같은 발송 판정 함수를 사용합니다. 준비된 영수증을 읽은 다음에도 인계 전 실패만 재시도하며, 인계 여부가 불분명하면 기존 영수증을 유지합니다. `chatbot-service/src/reply.rs`의 `delivery_outcome`과 `chatbot-features/src/irisreply/transport.rs`의 인계 전 충돌 판정을 검증 대상에 포함했습니다.
+팩콘이 일반 명령과 같은 발송 판정 함수를 사용합니다. 준비된 영수증을 읽은 다음에도 인계 전 실패만 재시도하며, 인계 여부가 불분명하면 기존 영수증을 유지합니다. `crates/service/src/reply.rs`의 `delivery_outcome`과 `crates/features/src/irisreply/transport.rs`의 인계 전 충돌 판정을 검증 대상에 포함했습니다.
 
 ## 1a76e37e 기준 작업 트리의 전송 판정
 
-`711c1587` 이후 `chatbot-features/src/irisreply/{sender,delivery,failure}.rs`, `chatbot-service/src/commands/emoticon.rs`와 `chatbot-state/src/storage/webhook_inbox/queries/classify_inbox.sql`을 대조했습니다. 요청 ID와 선택한 이미지의 저장, 최종 영수증의 단방향 전이는 유지합니다. Iris가 인계 전 거절을 반복해 재발급 횟수를 소진한 경우와 인계 여부가 불확실한 경우를 구분합니다. `failed`는 영구 실패, `outcome_unknown`은 재전송 없이 검토, `handoff_completed`는 완료입니다. 실제 상태 조회 실패 및 처리 중단은 Rust 시험에서 다룹니다. 모델은 외부 수신자의 실제 표시 횟수나 응답을 보장하지 않습니다.
+`711c1587` 이후 `crates/features/src/irisreply/{sender,delivery,failure}.rs`, `crates/service/src/commands/emoticon.rs`와 `crates/state/src/storage/webhook_inbox/queries/classify_inbox.sql`을 대조했습니다. 요청 ID와 선택한 이미지의 저장, 최종 영수증의 단방향 전이는 유지합니다. Iris가 인계 전 거절을 반복해 재발급 횟수를 소진한 경우와 인계 여부가 불확실한 경우를 구분합니다. `failed`는 영구 실패, `outcome_unknown`은 재전송 없이 검토, `handoff_completed`는 완료입니다. 실제 상태 조회 실패 및 처리 중단은 Rust 시험에서 다룹니다. 모델은 외부 수신자의 실제 표시 횟수나 응답을 보장하지 않습니다.
 
-프로필과 주식 카드의 전송 시도 범위는 `chatbot-service/src/reply.rs`에서 각 명령의 외부 작업 표식 저장 이후에 시작합니다. 팩콘은 공통 전송 판정을 쓰지만 `chatbot-service/src/commands/emoticon.rs`의 별도 요청 ID와 준비한 이미지 재사용 절차를 유지합니다. 두 종류의 표식을 혼용하지 않습니다.
+프로필과 주식 카드의 전송 시도 범위는 `crates/service/src/reply.rs`에서 각 명령의 외부 작업 표식 저장 이후에 시작합니다. 팩콘은 공통 전송 판정을 쓰지만 `crates/service/src/commands/emoticon.rs`의 별도 요청 ID와 준비한 이미지 재사용 절차를 유지합니다. 두 종류의 표식을 혼용하지 않습니다.
 
 ## r1.0.50에서의 팩콘 처리권
 
-`chatbot-emoticon/src/store/delivery.rs`의 이미지 준비와 전송 정산은 각각 같은 쓰기 트랜잭션에서 현재 수신함 처리권을 검사합니다. 교체된 담당자가 이미지 바이트를 지우는 경우를 `chatbot-service/src/tests/recovery/ownership.rs`가 검사합니다. 모델은 여러 실행이 준비된 결과를 읽고 경쟁하는 순서를 계속 허용합니다. 실제 구현보다 넓은 경합 범위에서 선택과 최종 영수증의 불변성을 검사하기 위해서입니다. 임대 만료·교체 전후의 승인은 [ReplyOwnership](../ReplyOwnership/COVERAGE.md)을 함께 확인하십시오.
+`crates/emoticon/src/store/delivery.rs`의 이미지 준비와 전송 정산은 각각 같은 쓰기 트랜잭션에서 현재 수신함 처리권을 검사합니다. 교체된 담당자가 이미지 바이트를 지우는 경우를 `crates/service/src/tests/recovery/ownership.rs`가 검사합니다. 모델은 여러 실행이 준비된 결과를 읽고 경쟁하는 순서를 계속 허용합니다. 실제 구현보다 넓은 경합 범위에서 선택과 최종 영수증의 불변성을 검사하기 위해서입니다. 임대 만료·교체 전후의 승인은 [ReplyOwnership](../ReplyOwnership/COVERAGE.md)을 함께 확인하십시오.

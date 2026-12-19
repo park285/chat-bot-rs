@@ -1,27 +1,27 @@
 [workspace]
 members = [
     "chatbot",
-    "chatbot-admin",
-    "chatbot-claude",
-    "chatbot-commands",
-    "chatbot-draw",
-    "chatbot-emoticon",
-    "chatbot-features",
-    "chatbot-guard",
-    "chatbot-inbox",
-    "chatbot-market",
-    "chatbot-media",
-    "chatbot-mentioninbox",
-    "chatbot-observability",
-    "chatbot-openaicompat",
-    "chatbot-platform",
-    "chatbot-provider",
-    "chatbot-quota",
-    "chatbot-service",
-    "chatbot-session",
-    "chatbot-state",
-    "chatbot-valkey",
-    "chatbot-vertexai",
+    "crates/admin",
+    "crates/claude",
+    "crates/commands",
+    "crates/draw",
+    "crates/emoticon",
+    "crates/features",
+    "crates/guard",
+    "crates/webhook-inbox",
+    "crates/market",
+    "crates/media",
+    "crates/mention-inbox",
+    "crates/observability",
+    "crates/openai-compat",
+    "crates/platform",
+    "crates/provider",
+    "crates/quota",
+    "crates/service",
+    "crates/session",
+    "crates/state",
+    "crates/valkey",
+    "crates/vertex-ai",
     "tools/chatbot-tools",
 ]
 resolver = "3"
@@ -36,6 +36,62 @@ edition = "2024"
 rust-version = "1.100.1"
 license = "Apache-2.0"
 publish = false
+
+[workspace.dependencies]
+chatbot-admin = { path = "crates/admin" }
+chatbot-claude = { path = "crates/claude" }
+chatbot-commands = { path = "crates/commands" }
+chatbot-draw = { path = "crates/draw" }
+chatbot-emoticon = { path = "crates/emoticon" }
+chatbot-features = { path = "crates/features" }
+chatbot-guard = { path = "crates/guard" }
+chatbot-inbox = { path = "crates/webhook-inbox" }
+chatbot-market = { path = "crates/market" }
+chatbot-media = { path = "crates/media" }
+chatbot-mentioninbox = { path = "crates/mention-inbox" }
+chatbot-observability = { path = "crates/observability" }
+chatbot-openaicompat = { path = "crates/openai-compat" }
+chatbot-platform = { path = "crates/platform" }
+chatbot-provider = { path = "crates/provider" }
+chatbot-quota = { path = "crates/quota" }
+chatbot-service = { path = "crates/service" }
+chatbot-session = { path = "crates/session" }
+chatbot-state = { path = "crates/state" }
+chatbot-valkey = { path = "crates/valkey" }
+chatbot-vertexai = { path = "crates/vertex-ai" }
+aws-lc-rs = { version = "1.20.0", default-features = false }
+base64ct = "1.8.3"
+cache = { package = "iris-shared-cache", version = "0.1.1" }
+envutil = { package = "iris-shared-envutil", version = "0.2.1" }
+flate2 = "1.1.11"
+html5ever = "0.40.1"
+http = "1.6.0"
+http-body-util = "0.1.5"
+httputil = { package = "iris-shared-httputil", version = "0.2.2" }
+hyper = { version = "1.13.1", default-features = false }
+hyper-util = { version = "0.1.22", default-features = false }
+iris-client = { package = "iris-client-rs", version = "0.3.5" }
+iris-h3 = { package = "iris-shared-h3", version = "0.3.3" }
+kakaoformat = { package = "iris-shared-kakaoformat", version = "0.2.1" }
+logging = { package = "iris-shared-logging", version = "0.2.3" }
+redis = { version = "1.8.5", default-features = false }
+regex = "1.13.2"
+reqwest = { version = "0.13.5", default-features = false }
+rustls = { version = "0.23.49", default-features = false }
+serde = "1.0.230"
+serde_json = "1.0.157"
+sqlitedb = { package = "iris-shared-sqlitedb", version = "0.3.2" }
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+time = "0.3.55"
+tiny-skia = { version = "0.12.0", default-features = false }
+tokio = "1.54.2"
+tokio-util = "0.7.20"
+tracing = "0.1.45"
+url = { version = "2.5.9", default-features = false }
+workercontract = { package = "iris-shared-workercontract", version = "0.2.2" }
+yaml_serde = "0.10.7"
+zeroize = { version = "1.9.2", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

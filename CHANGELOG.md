@@ -6,6 +6,7 @@
 
 ## 미출시
 
+- 라이브러리 21개를 `crates/`로 옮기고 내부 경로와 공유 의존성 버전을 루트 `Cargo.toml`에 모았습니다. 설정과 상태 확인을 연결 구현에서 분리해 Valkey 클라이언트를 수정할 때 모델 연동과 명령 처리기를 다시 빌드하지 않습니다. 기존 패키지명과 실행 파일명은 유지했습니다.
 - 상위 모듈에 의존하지 않던 `chatbot/src/platform`과 `mention_digest`를 새 작업공간 크레이트 `chatbot-platform`으로 분리했습니다. 실행 동작과 배포 바이너리 구성은 같으며, 공통 계층이 봇·앱 코드를 참조하지 못하는 규칙은 아키텍처 시험 대신 크레이트 경계가 강제합니다.
 - 남은 `chatbot` 라이브러리에서 설정·모델 연동(`chatbot-provider`), SQLite 상태·수신함·세션(`chatbot-state`), 봇 기능 모듈(`chatbot-features`), 주식·외부 시세 연동(`chatbot-market`)을 크레이트로 분리했습니다. 실행 동작과 배포 바이너리 구성은 같습니다. 실제 provider 스모크 시험은 `tests::provider`로 옮겼고 `scripts/ci/manual-smokes.sh` 사용법은 그대로입니다.
 - `chatbot`에 남아 있던 관리 HTTP와 감사 기록을 `chatbot-admin`, 질문·요약·이미지·세션·관리자 명령 처리기를 `chatbot-commands`, 메시지 처리 흐름을 `chatbot-service`로 분리했습니다. `chatbot`에는 앱 조립과 실행만 남으며 실행 동작과 배포 바이너리 구성은 같습니다. 관리 코드가 봇·앱 코드를 참조하지 못하는 규칙은 ast-grep 규칙과 아키텍처 시험 대신 크레이트 경계가 강제합니다. 이번 분리를 모두 마친 뒤 1줄 수정의 `clippy --workspace --all-targets`는 15.6~15.8초에서 7.9~8.0초로 줄었고, `chat-bot` 바이너리는 3.9% 커졌습니다.

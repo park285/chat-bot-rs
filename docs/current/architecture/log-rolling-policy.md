@@ -18,12 +18,12 @@ hololive-bot의 로그 롤링 기준을 동일하게 반영한 ChatBotRs 로그 
 
 ## ChatBotRs 적용 지점
 
-- 로거: shared-rs `logging` 크레이트(`chatbot/Cargo.toml`이 crates.io 버전으로 고정)의 tracing JSON lane. `chatbot-provider/src/config/shared.rs`가 `LOG_*` 값을 `logging::Config`로 읽는다.
+- 로거: shared-rs `logging` 크레이트(루트 `Cargo.toml`이 crates.io 버전으로 고정)의 tracing JSON lane. `crates/provider/src/config/shared.rs`가 `LOG_*` 값을 `logging::Config`로 읽는다.
   - stdout lane은 drop-on-full 비동기 writer(큐 256줄, stdout fd 정체 방어)이고, 파일 쓰기와 회전은 전용 스레드가 맡는다. 로그를 남기는 스레드는 파일 대기열(256줄)이 찼을 때만 기다린다.
   - 민감 키 마스킹이 함께 적용되고, ChatBotRs 전용 가림 키(`room`, `thread_id`, `session_thread_id`)는 `logging::Policy`로 넘긴다.
   - 회전값이 0 이하면 부팅 에러(config validate와 logging 설정의 이중 가드).
-- env 로드: `chatbot-provider/src/config/shared.rs` `LOG_MAX_*` (hololive-shared와 동일 키·기본값).
-- 인코딩: `LOG_FORMAT`(기본 `json`)이 `chatbot-provider/src/config/shared.rs`를 거쳐 stdout·파일 두 lane에
+- env 로드: `crates/provider/src/config/shared.rs` `LOG_MAX_*` (hololive-shared와 동일 키·기본값).
+- 인코딩: `LOG_FORMAT`(기본 `json`)이 `crates/provider/src/config/shared.rs`를 거쳐 stdout·파일 두 lane에
   동일하게 적용된다. v0.2.0 이전에는 이 인자가 logger 생성에서 버려져 값과 무관하게 text로 기록됐고,
   v0.2.0부터 기본값 json이 실제로 반영되므로 아카이브된 과거 로그와 신규 로그의 포맷이 다르다.
   허용 값은 `json`(기본)뿐이며 `text`를 포함한 그 외 값은 config validate에서 부팅을 거부한다
@@ -51,4 +51,4 @@ ls -la logs/archive/
 
 ## 배포 전제
 
-로깅은 shared-rs `logging` 크레이트를 crates.io 버전으로 고정해 쓰므로, 로거 변경은 shared-rs에서 병합·게시한 뒤 `chatbot/Cargo.toml`의 버전을 올려 `deploy/docker/Dockerfile` 빌드에 포함한다.
+로깅은 shared-rs `logging` 크레이트를 crates.io 버전으로 고정해 쓰므로, 로거 변경은 shared-rs에서 병합·게시한 뒤 루트 `Cargo.toml`의 버전을 올려 `deploy/docker/Dockerfile` 빌드에 포함한다.
