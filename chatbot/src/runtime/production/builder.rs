@@ -2,7 +2,6 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use chatbot_admin::RuntimeSummary;
 use chatbot_commands::adminchat;
 use chatbot_commands::answer;
 use chatbot_commands::chatstats::{JobLimits, Summarizer, SummaryCursors};
@@ -133,12 +132,14 @@ impl<'a> Builder<'a> {
     fn options(&self, schema: Map<String, Value>) -> Options {
         let config = self.config();
         let workers = &config.workers;
+        let answer = self.answer_settings(schema);
+        let image_vision_timeout = answer.vision_timeout;
         Options {
             command: workers.command,
             summary: workers.summary,
             draw: workers.draw,
-            answer: self.answer_settings(schema),
-            image_vision_timeout: config.image.vision_timeout,
+            answer,
+            image_vision_timeout,
             sessions: session_limits(&config.session),
             lookup_timeout: config.ai_usage.question_status_lookup_timeout,
             mention_inbox: config.mention_inbox.enabled,
@@ -355,7 +356,7 @@ impl<'a> Builder<'a> {
             admin
                 .enabled
                 .then(|| Arc::clone(&self.foundation.authorizer)),
-            RuntimeSummary::from_config(config),
+            super::super::admin::summary(config),
         )
     }
 

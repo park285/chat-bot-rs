@@ -522,31 +522,51 @@ async fn malformed_stream_opens_breaker() {
     assert!(matches!(second, Error::BreakerOpen));
 }
 
-#[tokio::test]
+async fn wait_for_capture<T>(fixture: &Fixture, call: impl Future<Output = T>) -> T {
+    let before = fixture.server.seen();
+    let mut call = std::pin::pin!(call);
+    let started = std::time::Instant::now();
+    let captured = async {
+        while fixture.server.seen() == before {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "request not received"
+            );
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::select! {
+        () = captured => call.await,
+        _ = &mut call => panic!("call completed before the fixture received it"),
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn image_edit_honors_parent_deadline() {
     let mut short = policy(1, None);
     short.header_timeout = Duration::from_millis(10);
     let fixture = Fixture::new(short, vec![Reply::Stall(Vec::new())]).await;
     let started = tokio::time::Instant::now();
-    let error = fixture
-        .client
-        .generate_image_edit(&edit_request(), started + Duration::from_millis(150))
-        .await
-        .expect_err("deadline");
+    let error = wait_for_capture(
+        &fixture,
+        fixture
+            .client
+            .generate_image_edit(&edit_request(), started + Duration::from_millis(150)),
+    )
+    .await
+    .expect_err("deadline");
     assert!(matches!(error, Error::Deadline));
     assert!(started.elapsed() >= Duration::from_millis(150));
     assert_eq!(fixture.server.requests().len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn header_timeouts_count_against_breaker() {
     let mut silent = policy(1, None);
     silent.header_timeout = Duration::from_millis(50);
     let fixture =
         Fixture::with_breaker(silent, Some(breaker()), vec![Reply::Stall(Vec::new())]).await;
-    let first = fixture
-        .client
-        .complete(&request(), deadline())
+    let first = wait_for_capture(&fixture, fixture.client.complete(&request(), deadline()))
         .await
         .expect_err("header timeout");
     assert!(matches!(first, Error::Transport(_)), "{first:?}");
@@ -559,7 +579,7 @@ async fn header_timeouts_count_against_breaker() {
     assert_eq!(fixture.server.requests().len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn deadlines_do_not_count_against_breaker() {
     let fixture = Fixture::with_breaker(
         policy(1, None),
@@ -571,14 +591,15 @@ async fn deadlines_do_not_count_against_breaker() {
     )
     .await;
     for _ in 0..2 {
-        let error = fixture
-            .client
-            .complete(
+        let error = wait_for_capture(
+            &fixture,
+            fixture.client.complete(
                 &request(),
                 tokio::time::Instant::now() + Duration::from_millis(100),
-            )
-            .await
-            .expect_err("deadline");
+            ),
+        )
+        .await
+        .expect_err("deadline");
         assert!(error.is_deadline(), "{error:?}");
     }
     assert_eq!(fixture.server.requests().len(), 2);

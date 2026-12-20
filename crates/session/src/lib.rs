@@ -46,7 +46,7 @@ pub use thread_binding::{
 };
 pub use turn_messages::{
     Session, SessionRevision, Turn, context_messages, context_messages_for_persona,
-    normalize_turn_messages,
+    normalize_turn_messages, recent_context_messages,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

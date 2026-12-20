@@ -37,20 +37,12 @@ pub struct ChunkMetadata {
     pub total: i64,
     pub mime_type: String,
     pub sha256: String,
-    pub eof: bool,
-}
-
-impl ChunkMetadata {
-    pub fn same_media(&self, other: &Self) -> bool {
-        self.total == other.total
-            && self.mime_type == other.mime_type
-            && self.sha256 == other.sha256
-    }
 }
 
 pub struct ValidatedChunk {
     pub data: Vec<u8>,
     pub metadata: ChunkMetadata,
+    pub eof: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -67,7 +59,7 @@ pub async fn validate_chunk_response(
     request: &MediaChunkRequest,
     limits: Limits,
 ) -> Result<ValidatedChunk, MediaError> {
-    let metadata = normalize_metadata(&response, media_ref, limits)?;
+    validate_metadata(&response, media_ref, limits)?;
     let frame = Frame {
         offset: request.offset(),
         length: request.length(),
@@ -83,14 +75,22 @@ pub async fn validate_chunk_response(
             .await
             .map_err(|_| MediaError::Canceled)?
     }?;
-    Ok(ValidatedChunk { data, metadata })
+    Ok(ValidatedChunk {
+        data,
+        metadata: ChunkMetadata {
+            total: response.total_length,
+            mime_type: response.mime_type,
+            sha256: response.sha256,
+        },
+        eof: response.eof,
+    })
 }
 
-fn normalize_metadata(
+fn validate_metadata(
     response: &MediaChunkResponse,
     media_ref: &MediaRef,
     limits: Limits,
-) -> Result<ChunkMetadata, MediaError> {
+) -> Result<(), MediaError> {
     if response.total_length <= 0 || response.total_length > limits.max_total {
         return Err(MediaError::TooLarge);
     }
@@ -98,18 +98,13 @@ fn normalize_metadata(
     if response.media_count < 1 || response.media_count != expected_count {
         return Err(MediaError::Metadata);
     }
-    let mime_type = normalize_mime(&response.mime_type)
+    normalize_mime(&response.mime_type)
         .filter(|mime| !limits.image || supported_image_mime(mime))
         .ok_or(MediaError::Format)?;
     if !is_lower_sha256_hex(&response.sha256) {
         return Err(MediaError::Integrity);
     }
-    Ok(ChunkMetadata {
-        total: response.total_length,
-        mime_type: mime_type.to_owned(),
-        sha256: response.sha256.clone(),
-        eof: response.eof,
-    })
+    Ok(())
 }
 
 fn decode_payload(encoded: &str, frame: Frame) -> Result<Vec<u8>, MediaError> {
@@ -140,10 +135,7 @@ fn decode_base64_strict(value: &str) -> Result<Vec<u8>, MediaError> {
     if value.is_empty() {
         return Err(MediaError::InvalidChunkResponse);
     }
-    Base64::decode_vec(value)
-        .ok()
-        .filter(|decoded| Base64::encode_string(decoded) == value)
-        .ok_or(MediaError::InvalidChunkResponse)
+    Base64::decode_vec(value).map_err(|_| MediaError::InvalidChunkResponse)
 }
 
 fn is_mime_token(value: &str) -> bool {

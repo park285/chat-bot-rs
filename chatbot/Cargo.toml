@@ -79,7 +79,7 @@ chatbot-state = { workspace = true, features = ["test-support"] }
 proc-macro2 = "1.0.107"
 redis = { workspace = true, features = ["connection-manager", "tokio-rustls-comp"] }
 socket2 = "0.6.7"
-syn = { version = "2.0.119", features = ["full", "visit"] }
+syn = { version = "3.0.10", features = ["full", "visit"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "test-util"] }
 

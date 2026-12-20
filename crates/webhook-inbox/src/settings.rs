@@ -1,6 +1,5 @@
 use std::time::Duration;
 
-use chatbot_provider::config;
 use thiserror::Error;
 
 use chatbot_state::storage::webhook_inbox::InboxPolicy;
@@ -27,28 +26,6 @@ pub struct Settings {
     pub prune_batch_size: usize,
     pub prune_max_batches: usize,
     pub admit_timeout: Duration,
-}
-
-impl From<&config::Inbox> for Settings {
-    fn from(inbox: &config::Inbox) -> Self {
-        Self {
-            workers: inbox.workers,
-            queue_size: inbox.prefetch_capacity,
-            job_timeout: inbox.attempt_timeout,
-            max_queue_age: inbox.max_queue_age,
-            cleanup_timeout: inbox.cleanup_timeout,
-            finalize_concurrency: inbox.finalize_concurrency,
-            finalize_capacity: inbox.finalize_capacity,
-            poll_interval: inbox.poll_interval,
-            claim_batch_size: inbox.claim_batch_size,
-            retry_base_delay: inbox.retry_base_delay,
-            max_attempts: inbox.max_attempts,
-            prune_interval: inbox.prune_interval,
-            prune_batch_size: inbox.prune_batch_size,
-            prune_max_batches: inbox.prune_max_batches,
-            admit_timeout: inbox.admit_timeout,
-        }
-    }
 }
 
 impl Settings {

@@ -16,7 +16,6 @@ test-support = []
 [dependencies]
 chatbot-observability.workspace = true
 chatbot-platform.workspace = true
-chatbot-provider.workspace = true
 chatbot-state.workspace = true
 iris-client.workspace = true
 thiserror.workspace = true

@@ -334,16 +334,19 @@ impl Scanner {
         }
     }
 
-    pub async fn next(&mut self) -> Result<Option<Vec<u8>>, ScanError> {
+    pub async fn next(&mut self) -> Result<Option<&[u8]>, ScanError> {
         loop {
-            if let Some(token) = self.split()? {
-                return Ok(Some(token));
-            }
-            if self.done {
-                return Ok(self.finish());
+            if let Some((at, width)) = self.separator() {
+                return self.consume(at, width).map(Some);
             }
             if self.buffer.len() - self.start > EVENT_BYTES {
                 return Err(ScanError::TooLarge);
+            }
+            if self.done {
+                let end = self.buffer.len();
+                return (self.start != end)
+                    .then(|| self.consume(end, 0))
+                    .transpose();
             }
             self.fill().await?;
         }
@@ -397,29 +400,15 @@ impl Scanner {
         }
     }
 
-    fn split(&mut self) -> Result<Option<Vec<u8>>, ScanError> {
-        let Some((at, width)) = self.separator() else {
-            return Ok(None);
-        };
-        if at - self.start > EVENT_BYTES {
+    fn consume(&mut self, at: usize, width: usize) -> Result<&[u8], ScanError> {
+        let start = self.start;
+        if at - start > EVENT_BYTES {
             return Err(ScanError::TooLarge);
         }
-        let token = drop_cr(&self.buffer[self.start..at]).to_vec();
         self.start = at + width;
         self.lf_from = self.lf_from.max(self.start);
         self.crlf_from = self.crlf_from.max(self.start);
-        Ok(Some(token))
-    }
-
-    fn finish(&mut self) -> Option<Vec<u8>> {
-        if self.start == self.buffer.len() {
-            return None;
-        }
-        let token = drop_cr(&self.buffer[self.start..]).to_vec();
-        self.start = self.buffer.len();
-        self.lf_from = self.start;
-        self.crlf_from = self.start;
-        Some(token)
+        Ok(drop_cr(&self.buffer[start..at]))
     }
 }
 

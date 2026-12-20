@@ -196,7 +196,7 @@ impl Streamed {
             self.finish.clone_from(&candidate.finish_reason);
         }
         self.search.merge(Search::of(candidate));
-        self.text.push_str(&visible_text(candidate));
+        self.text.extend(visible_text(candidate));
         Ok(())
     }
 }
@@ -210,14 +210,13 @@ fn blocked(chunk: &Chunk) -> Result<(), Invalid> {
     }
 }
 
-fn visible_text(candidate: &Candidate) -> String {
+fn visible_text(candidate: &Candidate) -> impl Iterator<Item = &str> {
     candidate
         .content
         .iter()
         .flat_map(|content| content.parts.iter().flatten())
         .filter(|part| !part.thought)
         .map(|part| part.text.as_str())
-        .collect()
 }
 
 pub fn traffic_tier(traffic: &str) -> String {

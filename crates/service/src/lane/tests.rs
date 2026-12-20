@@ -143,6 +143,7 @@ async fn queued_job_past_its_age_goes_stale() {
         rx.recv().await.map(|(outcome, _)| outcome),
         Some(JobOutcome::Stale)
     );
+    assert_eq!(lane.0.board().queue_values(Instant::now()).0, 0);
     gate.notify_one();
     assert_eq!(
         rx.recv().await.map(|(outcome, _)| outcome),

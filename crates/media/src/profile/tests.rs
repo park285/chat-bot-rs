@@ -57,6 +57,8 @@ struct Directory {
     records: Vec<RoomEventRecord>,
     search: NicknameHistorySearchResponse,
     requests: Requests,
+    history_pair: Option<tokio::sync::Notify>,
+    fail_user: Option<i64>,
 }
 
 impl Directory {
@@ -92,15 +94,25 @@ impl RoomDirectory for Directory {
         ready(Ok(Self::members(self)))
     }
 
-    fn latest_nickname_events(
+    async fn latest_nickname_events(
         &self,
         chat_id: i64,
         user_id: i64,
         limit: u64,
-    ) -> impl Future<Output = Result<Vec<RoomEventRecord>, Self::Error>> + Send {
+    ) -> Result<Vec<RoomEventRecord>, Self::Error> {
         let (chat, user, limit) = (chat_id.to_string(), user_id.to_string(), limit.to_string());
         self.record(&["events", &chat, &user, "member_nickname_updated", &limit]);
-        ready(Ok(self.records.clone()))
+        if self.fail_user == Some(user_id) {
+            return Err(io::Error::other("history unavailable"));
+        }
+        if let Some(pair) = &self.history_pair {
+            match user_id {
+                5 => pair.notified().await,
+                6 => pair.notify_one(),
+                _ => {}
+            }
+        }
+        Ok(self.records.clone())
     }
 
     fn search_nickname_exact(

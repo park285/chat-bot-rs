@@ -14,7 +14,6 @@ path = "src/lib.rs"
 base64ct = { workspace = true, features = ["alloc"] }
 chatbot-observability.workspace = true
 chatbot-platform.workspace = true
-chatbot-provider.workspace = true
 chatbot-session.workspace = true
 chatbot-state.workspace = true
 http.workspace = true
@@ -26,7 +25,6 @@ thiserror.workspace = true
 time = { workspace = true, features = ["formatting", "parsing"] }
 tokio-util = { workspace = true, features = ["rt"] }
 tracing.workspace = true
-workercontract.workspace = true
 zeroize = { workspace = true, features = ["alloc"] }
 
 [features]

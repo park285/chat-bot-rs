@@ -6,12 +6,12 @@ use chatbot_platform::digest::sha256_hex;
 use iris_client::{MediaChunkRequest, MediaChunkResponse};
 
 use super::chunk::{
-    ChunkMetadata, Limits, normalize_mime, supported_image_mime, valid_image_magic,
+    Limits, ValidatedChunk, normalize_mime, supported_image_mime, valid_image_magic,
     validate_chunk_response,
 };
 use super::error::{FetchError, MediaError};
 use super::media_ref::{MediaKind, MediaRef};
-use super::{BROKER_TIMEOUT, MAX_CHUNK_BYTES, MAX_IMAGE_BYTES, MEDIA_WORK};
+use super::{BROKER_TIMEOUT, MAX_IMAGE_BYTES, MEDIA_WORK};
 
 pub trait ChunkFetcher: Sync {
     fn fetch_chunk(
@@ -159,13 +159,6 @@ pub struct Assembler<F> {
     fetcher: F,
 }
 
-struct Assembly<'b> {
-    data: Vec<u8>,
-    offset: i64,
-    declared: Option<ChunkMetadata>,
-    reservation: Option<Reservation<'b>>,
-}
-
 impl<F: ChunkFetcher> Assembler<F> {
     pub const fn new(fetcher: F) -> Self {
         Self { fetcher }
@@ -196,96 +189,71 @@ impl<F: ChunkFetcher> Assembler<F> {
         budget: Option<&BatchBudget>,
         limits: Limits,
     ) -> Result<Media, MediaError> {
-        let mut assembly = Assembly {
-            data: Vec::new(),
-            offset: 0,
-            declared: None,
-            reservation: None,
-        };
-        loop {
-            let request = media_ref.chunk_request(assembly.offset);
-            let response = self
-                .fetcher
-                .fetch_chunk(&request)
-                .await
-                .map_err(MediaError::Fetch)?;
-            let chunk = validate_chunk_response(response, media_ref, &request, limits).await?;
-            let eof = chunk.metadata.eof;
-            assembly.observe(media_ref, budget, chunk.metadata)?;
-            if assembly.append(&chunk.data, &request, eof)? {
-                return assembly.finalize(limits.image).await;
-            }
-        }
-    }
-}
-
-impl<'b> Assembly<'b> {
-    fn observe(
-        &mut self,
-        media_ref: &MediaRef,
-        budget: Option<&'b BatchBudget>,
-        metadata: ChunkMetadata,
-    ) -> Result<(), MediaError> {
-        if let Some(declared) = &self.declared {
-            return if declared.same_media(&metadata) {
-                Ok(())
-            } else {
-                Err(MediaError::Metadata)
-            };
-        }
-        if media_ref.kind() == MediaKind::MultiPhoto {
+        let first = self.validated_chunk(media_ref, 0, limits).await?;
+        let reservation = if media_ref.kind() == MediaKind::MultiPhoto {
             let budget = budget.ok_or(MediaError::BudgetMissing)?;
-            self.reservation = Some(budget.reserve(media_ref, metadata.total)?);
+            Some(budget.reserve(media_ref, first.metadata.total)?)
+        } else {
+            None
+        };
+        let media = self.collect_remaining(media_ref, first, limits).await?;
+        if let Some(reservation) = reservation {
+            reservation.commit();
         }
-        let capacity = usize::try_from(metadata.total)
-            .map_or(MAX_CHUNK_BYTES, |total| total.min(MAX_CHUNK_BYTES));
-        self.data = Vec::with_capacity(capacity);
-        self.declared = Some(metadata);
-        Ok(())
+        Ok(media)
     }
 
-    fn declared_total(&self) -> i64 {
-        self.declared.as_ref().map_or(0, |declared| declared.total)
+    async fn validated_chunk(
+        &self,
+        media_ref: &MediaRef,
+        offset: i64,
+        limits: Limits,
+    ) -> Result<ValidatedChunk, MediaError> {
+        let request = media_ref.chunk_request(offset);
+        let response = self
+            .fetcher
+            .fetch_chunk(&request)
+            .await
+            .map_err(MediaError::Fetch)?;
+        validate_chunk_response(response, media_ref, &request, limits).await
     }
 
-    fn append(
-        &mut self,
-        decoded: &[u8],
-        request: &MediaChunkRequest,
-        eof: bool,
-    ) -> Result<bool, MediaError> {
-        let total = self.declared_total();
-        let length = i64::try_from(decoded.len()).unwrap_or(i64::MAX);
-        if length > request.length() || self.offset > total - length {
-            return Err(MediaError::Incomplete);
+    pub(super) async fn collect_remaining(
+        &self,
+        media_ref: &MediaRef,
+        first: ValidatedChunk,
+        limits: Limits,
+    ) -> Result<Media, MediaError> {
+        let ValidatedChunk {
+            mut data,
+            metadata,
+            mut eof,
+        } = first;
+        let total = usize::try_from(metadata.total).map_err(|_| MediaError::TooLarge)?;
+        while !eof {
+            let offset = i64::try_from(data.len()).map_err(|_| MediaError::Incomplete)?;
+            let next = self.validated_chunk(media_ref, offset, limits).await?;
+            if next.metadata != metadata {
+                return Err(MediaError::Metadata);
+            }
+            if next.data.len() > data.capacity() - data.len() && data.capacity() > total / 2 {
+                data.reserve_exact(total - data.len());
+            }
+            data.extend_from_slice(&next.data);
+            eof = next.eof;
         }
-        self.data.extend_from_slice(decoded);
-        self.offset += length;
-        let complete = self.offset == total;
-        match (eof, complete) {
-            (true, true) => Ok(true),
-            (false, false) if self.offset < total => Ok(false),
-            _ => Err(MediaError::Incomplete),
-        }
-    }
-
-    async fn finalize(self, image: bool) -> Result<Media, MediaError> {
-        let declared = self.declared.ok_or(MediaError::Incomplete)?;
-        let (data, actual) = digest(self.data).await?;
-        if actual != declared.sha256 {
+        let (data, actual) = digest(data).await?;
+        if actual != metadata.sha256 {
             return Err(MediaError::Integrity);
         }
-        if image && !valid_image_magic(&declared.mime_type, &data) {
+        if limits.image && !valid_image_magic(&metadata.mime_type, &data) {
             return Err(MediaError::Format);
-        }
-        if let Some(reservation) = self.reservation {
-            reservation.commit();
         }
         Ok(Media {
             data,
-            mime_type: declared.mime_type,
+            mime_type: metadata.mime_type,
             sha256_hex: actual,
-            total: declared.total,
+            total: metadata.total,
         })
     }
 }

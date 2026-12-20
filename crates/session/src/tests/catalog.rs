@@ -367,6 +367,14 @@ fn turn_messages_skip_blank_content_and_label_the_summary() {
         ContextTitle::new("session memory"),
     ));
     assert_eq!(messages, [summary, turns[0].clone(), turns[1].clone()]);
+    for limit in 0..=4 {
+        let recent =
+            crate::recent_context_messages(&session, ContextTitle::new("session memory"), limit);
+        assert_eq!(
+            plain(recent),
+            messages[messages.len().saturating_sub(limit)..]
+        );
+    }
     let empty = Session {
         revision: crate::SessionRevision::default(),
         summary: " ".into(),

@@ -72,3 +72,19 @@ async fn vertex_skips_null_candidates_and_splits_events_at_earliest_blank_line()
     ));
     assert!(Chain(&error).to_string().contains("\"SAFETY\""));
 }
+
+#[tokio::test]
+async fn final_event_without_separator_appends_each_visible_part_once() {
+    let stream = concat!(
+        r#"data: {"candidates":[{"content":{"parts":[{"text":"first "}]}}]}"#,
+        "\r\n\r\n",
+        r#"data: {"candidates":[{"content":{"parts":[null,{"text":"눈"},{"thought":true,"text":"hidden"},{"text":"꽃"}]},"finishReason":"STOP"}]}"#,
+    );
+    let stub = Stub::start(vec![Reply::events(stream.to_owned())]).await;
+    let (client, _) = gemini(&stub.url);
+    let result = client
+        .complete(&ask("hi"), deadline(), None)
+        .await
+        .expect("final event");
+    assert_eq!(result.text, "first 눈꽃");
+}

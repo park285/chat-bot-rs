@@ -42,17 +42,17 @@ pub struct Session {
 }
 
 pub fn normalize_turn_messages(turns: &[Turn]) -> Vec<Message> {
-    normalize_turn_messages_for_persona(turns, None)
+    turn_messages(turns, None).collect()
 }
 
-fn normalize_turn_messages_for_persona(
-    turns: &[Turn],
-    active_persona: Option<&str>,
-) -> Vec<Message> {
+fn turn_messages<'a>(
+    turns: &'a [Turn],
+    active_persona: Option<&'a str>,
+) -> impl DoubleEndedIterator<Item = Message> + 'a {
     turns
         .iter()
         .filter(|turn| !turn.content.trim().is_empty())
-        .map(|turn| {
+        .map(move |turn| {
             let role = match turn.role {
                 Role::Assistant => ai::Role::Assistant,
                 Role::User => ai::Role::User,
@@ -67,11 +67,23 @@ fn normalize_turn_messages_for_persona(
             };
             Message::new(role, content)
         })
-        .collect()
 }
 
 pub fn context_messages(session: &Session, title: ContextTitle) -> Vec<Message> {
-    build_context_messages(session, title, None)
+    context_iter(session, title, None).collect()
+}
+
+pub fn recent_context_messages(
+    session: &Session,
+    title: ContextTitle,
+    limit: usize,
+) -> Vec<Message> {
+    let mut messages: Vec<_> = context_iter(session, title, None)
+        .rev()
+        .take(limit)
+        .collect();
+    messages.reverse();
+    messages
 }
 
 pub fn context_messages_for_persona(
@@ -79,25 +91,15 @@ pub fn context_messages_for_persona(
     title: ContextTitle,
     active_persona: &str,
 ) -> Vec<Message> {
-    build_context_messages(session, title, Some(active_persona))
+    context_iter(session, title, Some(active_persona)).collect()
 }
 
-fn build_context_messages(
-    session: &Session,
+fn context_iter<'a>(
+    session: &'a Session,
     title: ContextTitle,
-    active_persona: Option<&str>,
-) -> Vec<Message> {
-    let summary = session.summary.trim();
-    let mut messages: Vec<Message> = if summary.is_empty() {
-        Vec::new()
-    } else {
-        untrusted_context_message(title, summary)
-            .into_iter()
-            .collect()
-    };
-    messages.extend(normalize_turn_messages_for_persona(
-        &session.turns,
-        active_persona,
-    ));
-    messages
+    active_persona: Option<&'a str>,
+) -> impl DoubleEndedIterator<Item = Message> + 'a {
+    std::iter::once_with(move || untrusted_context_message(title, session.summary.trim()))
+        .flatten()
+        .chain(turn_messages(&session.turns, active_persona))
 }

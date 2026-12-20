@@ -53,12 +53,6 @@ fn decimal(value: u128, places: usize) -> String {
     format!("{whole}.{}", digits.trim_end_matches('0'))
 }
 
-pub fn parse_non_negative(text: &str) -> Option<Duration> {
-    parse(text)
-        .and_then(|nanos| u64::try_from(nanos).ok())
-        .map(Duration::from_nanos)
-}
-
 pub fn parse(text: &str) -> Option<i64> {
     let (negative, body) = match text.as_bytes().first() {
         Some(b'-') => (true, &text[1..]),
@@ -86,39 +80,23 @@ pub fn parse(text: &str) -> Option<i64> {
 }
 
 fn component(text: &str) -> Option<(u64, &str)> {
-    if !text.starts_with(|c: char| c == '.' || c.is_ascii_digit()) {
-        return None;
-    }
-    let (whole, rest) = leading_int(text)?;
-    let has_whole = rest.len() != text.len();
+    let (whole, rest) = leading_digits(text);
     let (fraction, rest) = rest.strip_prefix('.').map_or(("", rest), leading_digits);
-    if !has_whole && fraction.is_empty() {
+    if whole.is_empty() && fraction.is_empty() {
         return None;
     }
-    let unit_end = rest
-        .find(|c: char| c == '.' || c.is_ascii_digit())
-        .unwrap_or(rest.len());
-    let (name, rest) = rest.split_at(unit_end);
-    let unit = UNITS.iter().find(|(unit, _)| *unit == name)?.1;
-    if whole > LIMIT / unit {
-        return None;
-    }
-    let value = (whole * unit)
-        .checked_add(fraction_nanos(fraction, unit))
-        .filter(|value| *value <= LIMIT)?;
+    let (unit, rest) = UNITS
+        .into_iter()
+        .find_map(|(unit, nanos)| rest.strip_prefix(unit).map(|rest| (nanos, rest)))?;
+    let whole = if whole.is_empty() {
+        0
+    } else {
+        whole.parse::<u64>().ok()?
+    };
+    let value = whole
+        .checked_mul(unit)?
+        .checked_add(fraction_nanos(fraction, unit))?;
     Some((value, rest))
-}
-
-fn leading_int(text: &str) -> Option<(u64, &str)> {
-    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
-    let mut value: u64 = 0;
-    for byte in text[..digits].bytes() {
-        value = value
-            .checked_mul(10)?
-            .checked_add(u64::from(byte - b'0'))
-            .filter(|value| *value <= LIMIT)?;
-    }
-    Some((value, &text[digits..]))
 }
 
 fn fraction_nanos(digits: &str, unit: u64) -> u64 {

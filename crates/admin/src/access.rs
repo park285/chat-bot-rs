@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use chatbot_provider::config::{Admin, AdminRole};
 use http::header::{HeaderMap, HeaderValue, RETRY_AFTER};
 use http::{Response, StatusCode};
 use tokio_util::bytes::Bytes;
@@ -39,16 +38,6 @@ impl Role {
 
     pub fn allows(self, required: Self) -> bool {
         self >= required
-    }
-}
-
-impl From<AdminRole> for Role {
-    fn from(role: AdminRole) -> Self {
-        match role {
-            AdminRole::Viewer => Self::Viewer,
-            AdminRole::Operator => Self::Operator,
-            AdminRole::Admin => Self::Admin,
-        }
     }
 }
 
@@ -99,16 +88,6 @@ impl Authorizer {
                 .collect(),
             limiter,
         }
-    }
-
-    pub fn from_config(admin: &Admin) -> Self {
-        let admins = admin.user_ids.iter().map(|id| (id.clone(), Role::Admin));
-        let overrides = admin
-            .user_roles
-            .iter()
-            .map(|(id, role)| (id.clone(), Role::from(*role)));
-        let limiter = RateLimiter::new(admin.rate_limit, admin.rate_window);
-        Self::new(admin.token.expose(), admins.chain(overrides), limiter)
     }
 
     pub fn authorize(&self, headers: &HeaderMap, minimum: Role) -> Result<Principal, Denial> {

@@ -5,7 +5,7 @@ use crate::state::truncate_prompt;
 use chatbot_features::types::ImageDownloadResult;
 
 pub(super) const REFRESH_AFTER_EDITS: u32 = 4;
-const CONTEXT_MESSAGES: usize = 8;
+pub(super) const CONTEXT_MESSAGES: usize = 8;
 const CONTEXT_LINE_CHARS: usize = 500;
 const CONTEXT_CHARS: usize = 2000;
 const ANSWER_CHARS: usize = 1000;
@@ -95,10 +95,6 @@ pub(super) fn answer_text(text: &str, lineage: Option<&Lineage>) -> String {
     } else {
         format!("{mode}\n{text}")
     }
-}
-
-pub(super) fn recent_context(messages: &[Message]) -> &[Message] {
-    &messages[messages.len().saturating_sub(CONTEXT_MESSAGES)..]
 }
 
 pub(super) fn context_line(message: &Message) -> String {

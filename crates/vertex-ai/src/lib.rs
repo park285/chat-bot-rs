@@ -381,7 +381,7 @@ impl Client {
             .map_err(|error| provider(scan_failure(error)))?
         {
             probe.first_event();
-            let chunk = stream::decode(&token)
+            let chunk = stream::decode(token)
                 .map_err(|failure| provider(chunk_failure(failure, status)))?;
             if let Some(chunk) = chunk {
                 progress.absorb(&chunk).map_err(StreamFailure::Parse)?;

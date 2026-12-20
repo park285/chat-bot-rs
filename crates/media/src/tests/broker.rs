@@ -29,6 +29,32 @@ async fn assemble(
 }
 
 #[tokio::test]
+async fn a_single_chunk_keeps_its_decoded_buffer_through_verification() {
+    use crate::chunk::{Limits, validate_chunk_response};
+
+    let media_ref = photo_ref();
+    let limits = Limits::new(media_ref.kind(), None);
+    let data = gif_data(MAX_CHUNK_BYTES);
+    let first = validate_chunk_response(
+        chunk(&data, data.len(), true),
+        &media_ref,
+        &media_ref.chunk_request(0),
+        limits,
+    )
+    .await
+    .expect("first chunk");
+    let buffer = first.data.as_ptr();
+    let assembler = Assembler::new(Scripted::default());
+    let media = assembler
+        .collect_remaining(&media_ref, first, limits)
+        .await
+        .expect("media");
+    assert_eq!(media.data.as_ptr(), buffer);
+    assert_eq!(media.data, data);
+    assert_eq!(assembler_requests(&assembler).len(), 0);
+}
+
+#[tokio::test]
 async fn every_chunk_request_carries_the_lossless_identity() {
     let data = gif_data(2 * MAX_CHUNK_BYTES + 6);
     let media_ref = MediaRef::new(MediaRefParts {
@@ -43,6 +69,12 @@ async fn every_chunk_request_carries_the_lossless_identity() {
         .await
         .expect("assemble");
     assert_eq!(media.data, data);
+    assert!(
+        media.data.capacity() < 3 * MAX_CHUNK_BYTES,
+        "retained {} for {} bytes",
+        media.data.capacity(),
+        media.data.len(),
+    );
     let requests = assembler_requests(&assembler);
     let offsets: Vec<i64> = requests
         .iter()
@@ -116,6 +148,54 @@ fn dropped_reservations_release_their_bytes() {
         .commit();
 }
 
+struct PausedSecondChunk {
+    first: Scripted,
+    pending: tokio::sync::Notify,
+}
+
+impl crate::ChunkFetcher for PausedSecondChunk {
+    async fn fetch_chunk(
+        &self,
+        request: &iris_client::MediaChunkRequest,
+    ) -> Result<MediaChunkResponse, crate::FetchError> {
+        if request.offset() == 0 {
+            return self.first.fetch_chunk(request).await;
+        }
+        self.pending.notify_one();
+        std::future::pending().await
+    }
+}
+
+#[tokio::test]
+async fn cancelling_the_next_chunk_releases_the_photo_and_its_bytes() {
+    let photo = multi_ref(1);
+    let budget = BatchBudget::new(&photo).expect("budget");
+    let assembler = Assembler::new(PausedSecondChunk {
+        first: Scripted::new(chunks(
+            &gif_data(MAX_CHUNK_BYTES + 1),
+            MAX_CHUNK_BYTES,
+            GIF,
+            2,
+        )),
+        pending: tokio::sync::Notify::new(),
+    });
+    {
+        let assembly = assembler.assemble(&photo, Some(&budget), None);
+        tokio::pin!(assembly);
+        tokio::select! {
+            () = assembler.fetcher().pending.notified() => {}
+            result = &mut assembly => panic!("unexpected completion: {result:?}"),
+        }
+        assert!(matches!(
+            budget.reserve(&photo, 1),
+            Err(MediaError::AlreadyConsumed)
+        ));
+    }
+    budget
+        .reserve(&photo, i64::try_from(MAX_IMAGE_BYTES).expect("image limit"))
+        .expect("cancelled photo released");
+}
+
 #[tokio::test]
 async fn media_count_must_match_and_stay_stable() {
     let data = b"GIF89a payload";
@@ -131,6 +211,12 @@ async fn media_count_must_match_and_stay_stable() {
             .assemble(&multi_ref(0), Some(&budget), None)
             .await;
         assert!(matches!(result, Err(MediaError::Metadata)));
+        budget
+            .reserve(
+                &multi_ref(0),
+                i64::try_from(MAX_IMAGE_BYTES).expect("image limit"),
+            )
+            .expect("invalid photo released");
     }
 }
 
@@ -161,7 +247,7 @@ async fn a_short_final_chunk_answers_a_max_length_request() {
 
 #[tokio::test]
 async fn fetcher_contract_violations_are_classified() {
-    let cases: [MutationCase; 9] = [
+    let cases: [MutationCase; 7] = [
         (
             |r| r.sha256 = "A".repeat(64),
             |e| matches!(e, MediaError::Integrity),
@@ -187,14 +273,6 @@ async fn fetcher_contract_violations_are_classified() {
             |e| matches!(e, MediaError::Format),
         ),
         (
-            |r| r.chunk_base64 = "AAE".to_owned(),
-            |e| matches!(e, MediaError::InvalidChunkResponse),
-        ),
-        (
-            |r| r.chunk_base64 = "AAF=".to_owned(),
-            |e| matches!(e, MediaError::InvalidChunkResponse),
-        ),
-        (
             |r| {
                 r.total_length = i64::try_from(MAX_CHUNK_BYTES).expect("bytes") + 1;
                 r.eof = false;
@@ -209,6 +287,19 @@ async fn fetcher_contract_violations_are_classified() {
             .await
             .expect_err("violation");
         assert!(expected(&error), "{error:?}");
+    }
+}
+
+#[tokio::test]
+async fn malformed_or_noncanonical_base64_is_rejected() {
+    for invalid in ["", "AAE", "AB==", "AAAA AA=", "AAF=", "AA==AA=="] {
+        let mut response = chunk(b"GIF89a", 6, true);
+        invalid.clone_into(&mut response.chunk_base64);
+        let result = assemble(vec![response], &photo_ref()).await;
+        assert!(
+            matches!(result, Err(MediaError::InvalidChunkResponse)),
+            "{invalid:?}"
+        );
     }
 }
 
@@ -286,6 +377,12 @@ async fn the_largest_image_is_decoded_and_hashed_off_the_runtime_within_budget()
     assert!(yielded.load(Ordering::SeqCst));
     assert_eq!(media.sha256_hex, sha256_hex(&data));
     assert_eq!(media.data, data);
+    assert!(
+        media.data.capacity() <= MAX_IMAGE_BYTES + MAX_CHUNK_BYTES,
+        "retained {} for {} bytes",
+        media.data.capacity(),
+        media.data.len(),
+    );
     assert_eq!(
         assembler.fetcher().requests().len(),
         MAX_IMAGE_BYTES / MAX_CHUNK_BYTES

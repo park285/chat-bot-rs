@@ -126,9 +126,24 @@ async fn independent_lanes_start_before_a_blocked_job_completes() {
     fixture.close().await;
 }
 
+async fn wakeup_fixture() -> (Fixture, Settings) {
+    let fixture = Fixture::with_policy(InboxPolicy {
+        lease: Duration::from_mins(2),
+        ..POLICY
+    })
+    .await;
+    let limits = Settings {
+        poll_interval: Duration::from_hours(1),
+        max_queue_age: Duration::from_mins(1),
+        job_timeout: Duration::from_secs(40),
+        ..settings()
+    };
+    (fixture, limits)
+}
+
 #[tokio::test]
 async fn claims_only_available_local_queue_capacity() {
-    let fixture = Fixture::open().await;
+    let (fixture, limits) = wakeup_fixture().await;
     for id in ["one", "two", "three"] {
         fixture.admit(id, id).await;
     }
@@ -136,7 +151,7 @@ async fn claims_only_available_local_queue_capacity() {
     let limits = Settings {
         queue_size: 1,
         claim_batch_size: 3,
-        ..settings()
+        ..limits
     };
     let running = fixture.start(handler, limits);
     let (_, release) = next(&mut starts).await;
@@ -284,28 +299,46 @@ async fn queued_item_past_its_queue_age_is_discarded_without_running() {
 
 #[tokio::test]
 async fn full_batches_and_released_slots_continue_without_another_poll_or_admission() {
-    let fixture = Fixture::open().await;
-    for n in 0..48 {
+    let (fixture, limits) = wakeup_fixture().await;
+    for n in 0..6 {
         let id = format!("ready-{n}");
         fixture.admit(&id, &id).await;
     }
-    let (handler, mut jobs) = recorder();
+    let (handler, mut starts) = gated();
     let running = fixture.start(
         handler,
         Settings {
-            poll_interval: Duration::from_hours(1),
-            queue_size: 4,
+            queue_size: 5,
             claim_batch_size: 2,
             finalize_capacity: 4,
-            ..settings()
+            ..limits
         },
     );
-    let mut seen = std::collections::HashSet::new();
-    for _ in 0..48 {
-        assert!(seen.insert(next(&mut jobs).await.message_id));
+    let inbox = &running.inbox;
+    let mut children = std::collections::HashMap::new();
+    let drain = async {
+        wait_until("the second claim batch", || {
+            inbox.diagnostics().local_buffered_depth == 3
+                && inbox.executor_snapshot().in_flight == 1
+        })
+        .await;
+        assert_eq!(fixture.statuses("pending").await, 2);
+        for _ in 0..6 {
+            let (job, release) = starts.recv().await.expect("handler channel");
+            let (finish, child) = tokio::sync::oneshot::channel();
+            job.processing.defer(child);
+            assert!(children.insert(job.message_id, finish).is_none());
+            drop(release);
+        }
+    };
+    let started = tokio::time::timeout(super::PATIENCE, drain).await;
+    assert!(started.is_ok(), "stalled inbox: {:?}", inbox.totals());
+    assert_eq!(fixture.statuses("processing").await, 6);
+    for finish in children.into_values() {
+        finish.send(crate::Outcome::Success).expect("child");
     }
     running.close().await;
-    assert_eq!(running.inbox.totals().attempts.success, 48);
+    assert_eq!(inbox.totals().attempts.success, 6);
     fixture.close().await;
 }
 

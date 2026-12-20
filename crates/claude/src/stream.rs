@@ -37,6 +37,7 @@ pub struct Block {
     signature: String,
     input: Option<String>,
     citations: Vec<Option<Value>>,
+    dirty: bool,
 }
 
 impl Block {
@@ -57,10 +58,14 @@ impl Block {
                     citations.iter().cloned().map(Some).collect()
                 }),
             raw,
+            dirty: false,
         }
     }
 
     fn refresh(&mut self) {
+        if !std::mem::take(&mut self.dirty) {
+            return;
+        }
         for (name, value) in [
             ("text", &self.text),
             ("thinking", &self.thinking),
@@ -76,7 +81,10 @@ impl Block {
                 Ok(value) => {
                     self.raw.insert("input".to_owned(), value);
                 }
-                Err(_) if !input.is_empty() => self.input = Some("{}".to_owned()),
+                Err(_) if !input.is_empty() => {
+                    self.input = Some("{}".to_owned());
+                    self.dirty = true;
+                }
                 Err(_) => {}
             }
         }
@@ -94,8 +102,9 @@ impl Block {
             "thinking_delta" => self.thinking.push_str(text_of(delta, "thinking")),
             "signature_delta" => self.signature.push_str(text_of(delta, "signature")),
             "citations_delta" => self.citations.push(delta.get("citation").cloned()),
-            _ => {}
+            _ => return,
         }
+        self.dirty = true;
     }
 
     fn append_input(&mut self, partial: &str) {
@@ -161,8 +170,9 @@ impl Message {
             "content_block_start" => self.start_block(event)?,
             "content_block_delta" => {
                 let index = self.block_index(event)?;
-                let delta = object(event, "delta").cloned().unwrap_or_default();
-                self.content[index].delta(&delta);
+                if let Some(delta) = object(event, "delta") {
+                    self.content[index].delta(delta);
+                }
             }
             "content_block_stop" => {
                 let index = self.block_index(event)?;

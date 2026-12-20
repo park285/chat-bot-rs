@@ -1,3 +1,4 @@
+mod admin;
 mod assembly;
 mod assets;
 mod backup;

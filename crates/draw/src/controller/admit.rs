@@ -10,13 +10,13 @@ use chatbot_media::profile::log_ref;
 use chatbot_observability::Event;
 use chatbot_quota::{DrawOperation, DrawOutcome, DrawRequest, DrawState, Enforcer};
 use chatbot_session::prompt::ContextTitle;
-use chatbot_session::{Session, context_messages};
+use chatbot_session::{Session, recent_context_messages};
 use thiserror::Error;
 use tokio::time::{Instant, timeout};
 
 use super::job::Admitted;
 use super::request::{
-    Base, Command, Lineage, REFRESH_AFTER_EDITS, Request, context_line, recent_context,
+    Base, CONTEXT_MESSAGES, Command, Lineage, REFRESH_AFTER_EDITS, Request, context_line,
     with_context,
 };
 use super::{Controller, DEPENDENCY_TIMEOUT, FAILED, Notice, REFRESH_KEY, Runtime};
@@ -287,10 +287,10 @@ impl<R: Runtime> Controller<R> {
         let Some(session) = session else {
             return Ok(prompt.to_owned());
         };
-        let messages = context_messages(session, CONTEXT_TITLE);
+        let messages = recent_context_messages(session, CONTEXT_TITLE, CONTEXT_MESSAGES);
         let mut lines = Vec::new();
         let mut excluded = 0_usize;
-        for message in recent_context(&messages) {
+        for message in &messages {
             if message.content.trim().is_empty() {
                 continue;
             }

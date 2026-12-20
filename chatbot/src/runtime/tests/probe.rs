@@ -3,9 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use chatbot_admin::{
-    Authorizer, Role, RuntimeSummary, SessionTargets, Target as AdminTarget, TargetError,
-};
+use chatbot_admin::{Authorizer, Role, SessionTargets, Target as AdminTarget, TargetError};
 use chatbot_provider::config::{Config, Secret};
 use chatbot_session::Session;
 use http::StatusCode;
@@ -115,7 +113,7 @@ impl SessionTargets for NoSessions {
 fn mount(config: &Config) -> Admin {
     let users = [("user-a".to_owned(), Role::Viewer)];
     let authorizer = Arc::new(Authorizer::new(ADMIN_TOKEN, users, None));
-    Admin::new(authorizer, RuntimeSummary::from_config(config), NoSessions)
+    Admin::new(authorizer, super::super::admin::summary(config), NoSessions)
 }
 
 async fn probe(failing_valkey: bool, admin: bool) -> Report {

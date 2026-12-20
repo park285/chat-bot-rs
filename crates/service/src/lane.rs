@@ -273,8 +273,7 @@ impl Shared {
     }
 
     async fn execute(self: Arc<Self>, attempt: Attempt, run: JobRun, child: Child) {
-        let outcome = self.attempt(&attempt, child.meta.clone(), run).await;
-        self.board().leave_queue(attempt.ticket);
+        let outcome = self.attempt(&attempt, &child.meta, run).await;
         self.finalize(child, outcome, Finalizer::Reserved).await;
         self.board().release_reservation();
     }
@@ -285,10 +284,12 @@ impl Shared {
         self.board().release_reservation();
     }
 
-    async fn attempt(&self, attempt: &Attempt, meta: MessageContext, run: JobRun) -> JobOutcome {
+    async fn attempt(&self, attempt: &Attempt, meta: &MessageContext, run: JobRun) -> JobOutcome {
         let expiry = (!attempt.max_queue_age.is_zero())
             .then(|| attempt.ticket.enqueued_at + attempt.max_queue_age);
-        let permit = match self.wait_for_worker(expiry).await {
+        let waiting = self.wait_for_worker(expiry).await;
+        self.board().leave_queue(attempt.ticket);
+        let permit = match waiting {
             Wait::Worker(permit) => permit,
             Wait::Stale => return self.discard(DiscardReason::Stale),
             Wait::Shutdown => return self.discard(DiscardReason::Shutdown),
@@ -299,10 +300,9 @@ impl Shared {
         if expiry.is_some_and(|expiry| Instant::now() >= expiry) {
             return self.discard(DiscardReason::Stale);
         }
-        self.board().leave_queue(attempt.ticket);
         let running = self.executor.begin_attempt(std::time::Instant::now());
         let deadline = (!attempt.timeout.is_zero()).then(|| Instant::now() + attempt.timeout);
-        let outcome = self.run(spawn_run(run, meta), deadline).await;
+        let outcome = self.run(spawn_run(run, meta.clone()), deadline).await;
         drop(running);
         self.totals.record_attempt(attempt_outcome(outcome));
         drop(permit);

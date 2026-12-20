@@ -102,11 +102,19 @@ impl<R: Runtime, L: Lookup> Controller<R, L> {
         let Some(members) = self.who_members(lookup, meta, &targets).await else {
             return;
         };
-        let Some(results) = self.who_histories(lookup, meta, &members).await else {
-            return;
+        let results = match self.who_histories(lookup, &meta.room_id, members).await {
+            Ok(results) => results,
+            Err(error) => {
+                self.who_failed(meta, WhoStage::History, &error).await;
+                return;
+            }
         };
+        self.send_histories(meta, &results).await;
+    }
+
+    async fn send_histories(&self, meta: &MessageContext, results: &[NicknameMatch]) {
         let designated = self.roster.designated_names(&meta.room_id);
-        for message in render_who_messages(&results, designated) {
+        for message in render_who_messages(results, designated) {
             let sent = self
                 .runtime
                 .send_reply_with_policy(
@@ -154,28 +162,32 @@ impl<R: Runtime, L: Lookup> Controller<R, L> {
     async fn who_histories(
         &self,
         lookup: &L,
-        meta: &MessageContext,
-        members: &[Member],
-    ) -> Option<Vec<NicknameMatch>> {
+        room_id: &str,
+        members: Vec<Member>,
+    ) -> Result<Vec<NicknameMatch>, LookupError> {
+        let fetch = async |member: Member| {
+            let limit = self.roster.history_limit(room_id, &member.user_id);
+            let history = lookup
+                .nickname_history(room_id, &member.user_id, limit)
+                .await?;
+            Ok::<_, LookupError>(NicknameMatch {
+                user_id: member.user_id,
+                nickname: member.nickname,
+                history,
+            })
+        };
         let mut results = Vec::with_capacity(members.len());
-        for member in members {
-            let limit = self.roster.history_limit(&meta.room_id, &member.user_id);
-            match lookup
-                .nickname_history(&meta.room_id, &member.user_id, limit)
-                .await
-            {
-                Ok(history) => results.push(NicknameMatch {
-                    user_id: member.user_id.clone(),
-                    nickname: member.nickname.trim().to_owned(),
-                    history,
-                }),
-                Err(error) => {
-                    self.who_failed(meta, WhoStage::History, &error).await;
-                    return None;
-                }
+        let mut members = members.into_iter();
+        while let Some(first) = members.next() {
+            if let Some(second) = members.next() {
+                let (first, second) = tokio::try_join!(biased; fetch(first), fetch(second))?;
+                results.push(first);
+                results.push(second);
+            } else {
+                results.push(fetch(first).await?);
             }
         }
-        Some(results)
+        Ok(results)
     }
 
     async fn who_failed(&self, meta: &MessageContext, stage: WhoStage, error: &LookupError) {

@@ -1,6 +1,5 @@
 use chatbot_observability::DrawCounters;
 use chatbot_observability::health::{DependencySnapshot, DependencyStatus};
-use chatbot_provider::config::Config;
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -52,30 +51,6 @@ pub struct RuntimeSummary {
 }
 
 impl RuntimeSummary {
-    pub fn from_config(config: &Config) -> Self {
-        let workers = &config.workers;
-        let profile = &workers.profile;
-        let draw = &workers.draw.pool;
-        Self {
-            metrics_enabled: config.metrics.enabled,
-            guard_enabled: config.guard.enabled,
-            stack_worker_profile: Some(WorkerProfileSummary {
-                contract_version: workercontract::CONTRACT_VERSION,
-                profile_id: profile.profile().profile_id.clone(),
-                profile_hash: profile.hash().to_owned(),
-            }),
-            handler_timeout: chatbot_platform::duration::format(workers.inbox.attempt_timeout),
-            shutdown_timeout: chatbot_platform::duration::format(config.http.shutdown),
-            worker_shutdown_timeout: chatbot_platform::duration::format(workers.shutdown_timeout),
-            transport: config.iris.client.transport.as_str().to_owned(),
-            draw_pool: (draw.workers != 0 || draw.queue_capacity != 0).then_some(DrawPoolSummary {
-                workers_configured: draw.workers,
-                queue_size: draw.queue_capacity,
-            }),
-            draw_counters: Some(DrawCountersSummary::default()),
-        }
-    }
-
     #[must_use]
     pub fn with_draw_counters(mut self, counters: DrawCounters) -> Self {
         if self.draw_counters.is_some() {

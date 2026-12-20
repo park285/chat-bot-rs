@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::future::Future;
 use std::num::NonZeroUsize;
 
@@ -10,7 +11,7 @@ use super::{BoxError, Lookup, LookupError};
 use crate::profile::history::{HistoryEntry, Member, NicknameMatch, sort_history, sort_matches};
 use crate::profile::projection::{NicknameProjection, ProjectionStore, SearchSnapshot};
 use crate::profile::roster::MAX_HISTORY_LIMIT;
-use chatbot_features::types::{event_limit, normalize_string_set};
+use chatbot_features::types::event_limit;
 
 pub const EXACT_SEARCH_LIMIT: usize = 50;
 
@@ -239,10 +240,18 @@ impl<C: RoomDirectory, P: ProjectionStore> Lookup for IrisLookup<C, P> {
         user_ids: &[String],
     ) -> Result<Vec<Member>, LookupError> {
         let chat_id = chat_id(room_id)?;
-        let targets = normalize_string_set(user_ids);
-        if targets.is_empty() {
+        if user_ids.iter().all(|id| id.trim().is_empty()) {
             return Ok(Vec::new());
         }
+        let targets: HashSet<_> = user_ids
+            .iter()
+            .map(|id| id.trim())
+            .filter_map(|id| {
+                id.parse::<i64>()
+                    .ok()
+                    .filter(|value| value.to_string() == id)
+            })
+            .collect();
         let members = self
             .client
             .members(chat_id)
@@ -251,8 +260,8 @@ impl<C: RoomDirectory, P: ProjectionStore> Lookup for IrisLookup<C, P> {
         Ok(members
             .members
             .iter()
+            .filter(|info| targets.contains(&info.user_id))
             .map(member)
-            .filter(|member| targets.contains(&member.user_id))
             .collect())
     }
 
