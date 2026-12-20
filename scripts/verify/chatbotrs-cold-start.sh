@@ -6,6 +6,11 @@ origin_row() { state_sql "SELECT json_object('disposition', disposition, 'source
 
 initialize_state() {
   local rc=0
+  podman exec "${bot_env[@]}" "$sandbox" /work/bot templates init >"$evidence/templates-init.log" 2>&1
+  podman exec "${bot_env[@]}" "$sandbox" /work/bot templates status >"$evidence/templates-status.json"
+  jq -e '.stored_generation==1 and .applied_generation==1' "$evidence/templates-status.json" >/dev/null
+  podman exec "${bot_env[@]}" "$sandbox" /work/bot templates check >"$evidence/templates-check.json"
+  jq -e '.generation==1' "$evidence/templates-check.json" >/dev/null
   timeout 35 podman exec "${bot_env[@]}" "$sandbox" /work/bot >"$evidence/missing-origin-refusal.log" 2>&1 || rc=$?
   [[ $rc == 1 ]]
   grep -Fq 'state database has no origin receipt' "$evidence/missing-origin-refusal.log"

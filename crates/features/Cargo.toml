@@ -1,0 +1,54 @@
+[package]
+name = "chatbot-features"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "chatbot_features"
+path = "src/lib.rs"
+
+[dependencies]
+aws-lc-rs = { workspace = true, features = ["aws-lc-sys"] }
+chatbot-guard.workspace = true
+chatbot-inbox.workspace = true
+chatbot-observability.workspace = true
+chatbot-platform.workspace = true
+chatbot-provider.workspace = true
+chatbot-session.workspace = true
+chatbot-state.workspace = true
+html5ever.workspace = true
+http.workspace = true
+iris-client.workspace = true
+kakaoformat.workspace = true
+markup5ever_rcdom = "0.40.1"
+regex.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+sqlitedb.workspace = true
+thiserror.workspace = true
+time = { workspace = true, features = ["formatting", "parsing"] }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }
+tracing.workspace = true
+url.workspace = true
+yaml_serde.workspace = true
+
+[features]
+test-support = []
+
+[dev-dependencies]
+base64ct = { workspace = true, features = ["alloc"] }
+chatbot-inbox = { workspace = true, features = ["test-support"] }
+chatbot-provider = { workspace = true, features = ["test-support"] }
+chatbot-session = { workspace = true, features = ["test-support"] }
+chatbot-state = { workspace = true, features = ["test-support"] }
+flate2.workspace = true
+redis = { workspace = true, features = ["connection-manager", "tokio-rustls-comp"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "test-util"] }
+
+[lints]
+workspace = true

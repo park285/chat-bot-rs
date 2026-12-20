@@ -2,6 +2,8 @@
 
 동기화 커밋: 41147051c05f1d15f7d4450e51dd5f798c619147
 
+`crates/service/src/lane.rs`에서 작업자 대기를 마치면 대기열 표식을 한 번만 제거합니다. 폐기된 작업도 정산이 끝날 때까지 예약을 유지합니다. 작업자 허가증, 답장 전송 표식과 영수증을 기다리는 순서에는 변화가 없습니다.
+
 전송 표식이나 직전 전송의 승인을 재사용하면 새 담당자가 정산한 뒤에 이전 담당자가 또 보낼 수 있습니다. 전송을 확인한 작업이 취소되었을 때 등록된 영수증을 기다리지 않고 처리권을 놓으면, 실제로 발송한 답변을 미전송으로 남길 수 있습니다.
 
 ## 범위와 구현 대응
@@ -10,12 +12,12 @@
 
 | 전이 | 실제 코드와 한계 |
 |---|---|
-| `Stage` | `chatbot-service/src/reply.rs::send_command_image` 및 `chatbot-service/src/commands/longtext.rs`의 효과 표식과 `chatbot-quota/src/usage/repository.rs`의 답변 준비를 구분합니다. DB 실패로 발송이 불가능한 경우는 발송 전 중단에 포함합니다. |
-| `Expire`, `Replace` | `chatbot-state/src/storage/webhook_inbox/effect.rs::current_id`와 `queries/select_stale_claim.sql`에 입력되는 임대·토큰을 추상화합니다. 실제 시간 대신 기존 임대가 끝난 뒤 새 토큰이 올 수 있도록 합니다. |
-| `Authorize`, `Dispatch` | `chatbot-service/src/scope.rs::ReplyGuard`가 발송 시도와 취소 결과를 추적합니다. `chatbot-features/src/irisreply/delivery.rs::handoff`가 전송 직전에 승인을 확인합니다. 표식 저장과 승인은 별개입니다. 모델도 확인과 전송 사이의 만료를 허용합니다. |
+| `Stage` | `crates/service/src/reply.rs::send_command_image` 및 `crates/service/src/commands/longtext.rs`의 효과 표식과 `crates/quota/src/usage/repository.rs`의 답변 준비를 구분합니다. DB 실패로 발송이 불가능한 경우는 발송 전 중단에 포함합니다. |
+| `Expire`, `Replace` | `crates/state/src/storage/webhook_inbox/effect.rs::current_id`와 `queries/select_stale_claim.sql`에 입력되는 임대·토큰을 추상화합니다. 실제 시간 대신 기존 임대가 끝난 뒤 새 토큰이 올 수 있도록 합니다. |
+| `Authorize`, `Dispatch` | `crates/service/src/scope.rs::ReplyGuard`가 발송 시도와 취소 결과를 추적합니다. `crates/features/src/irisreply/delivery.rs::handoff`가 전송 직전에 승인을 확인합니다. 표식 저장과 승인은 별개입니다. 모델도 확인과 전송 사이의 만료를 허용합니다. |
 | `Response` | 인계 전 거절로 재발급하는 경우, 영수증이 필요한 경우, 불명 등 추가 인계 없이 멈추는 경우를 나눕니다. 최초 요청과 한 번의 후속 요청을 탐색합니다. |
-| `Cancel`, `CommitReceipt` | `chatbot-service/src/runtime/answer.rs::settle_detached`가 등록한 영수증은 호출자 취소 후에도 남습니다. `chatbot-commands/src/question/replies.rs::settle`와 `chatbot-quota/src/usage/repository.rs::transition`이 실제 쓰기 트랜잭션에서 소유권을 다시 확인합니다. 동기 처리하는 표식의 중단은 영수증 없이 끝날 수 있습니다. |
-| `Finalize` | `chatbot-service/src/lane.rs`의 `join_receipts` 및 `chatbot-inbox/src/processing.rs`의 자식 결과 합산에 대응합니다. 착수한 영수증의 결과를 기다린 뒤 담당 작업을 종결합니다. |
+| `Cancel`, `CommitReceipt` | `crates/service/src/runtime/answer.rs::settle_detached`가 등록한 영수증은 호출자 취소 후에도 남습니다. `crates/commands/src/question/replies.rs::settle`와 `crates/quota/src/usage/repository.rs::transition`이 실제 쓰기 트랜잭션에서 소유권을 다시 확인합니다. 동기 처리하는 표식의 중단은 영수증 없이 끝날 수 있습니다. |
+| `Finalize` | `crates/service/src/lane.rs`의 `join_receipts` 및 `crates/webhook-inbox/src/processing.rs`의 자식 결과 합산에 대응합니다. 착수한 영수증의 결과를 기다린 뒤 담당 작업을 종결합니다. |
 
 `EachGrantOwned`는 각 승인 시점에 처리권이 유효함을, `ReceiptOwned`는 다른 담당자의 영수증을 쓰지 않음을 검사합니다. `ReceiptDrained`는 대기 중인 영수증을 남겨 둔 채 최종 처리가 끝나지 않음을 검사합니다. `TypeOK`는 자료형과 탐색 범위를 확인합니다.
 
@@ -37,3 +39,5 @@ TLC 2.19는 300개 상태를 생성하고 고유 상태 164개를 깊이 13까�
 | `TrustReissue` | `EachGrantOwned`. 첫 요청이 인계 전 거절됩니다. 담당자가 바뀌어도 이전 승인을 재사용합니다. |
 | `WriteExpired`, `WriteReplaced` | `ReceiptOwned`. 영수증이 대기하는 동안 임대가 끝나거나 토큰이 바뀌어도 쓰기를 허용합니다. |
 | `SkipWait` | `ReceiptDrained`. 영수증 등록 뒤 호출자가 취소되면 영수증의 결과가 오기 전에 최종 처리를 끝냅니다. |
+
+일반 답장과 긴 글 안내는 발송 전에 요청의 방 ID로 문구를 고릅니다. 문구 조회는 메모리에 보관한 게시본을 읽으며 처리권 검사, 영수증 등록과 정산을 수행하지 않습니다.

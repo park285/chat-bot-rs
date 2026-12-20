@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use chatbot_admin::audit::AuditLog;
-use chatbot_admin::{Authorizer, RuntimeSummary, SessionTargets};
+use chatbot_admin::{Authorizer, SessionTargets};
 use chatbot_commands::question::{Rotation, state_targets};
 use chatbot_features::userlock::InMemoryLocker;
 use chatbot_inbox::Dispatcher;
@@ -105,7 +105,7 @@ impl Foundation {
                 admin.audit_max_entries,
                 admin.audit_retention,
             ),
-            authorizer: Arc::new(Authorizer::from_config(admin)),
+            authorizer: Arc::new(super::admin::authorizer(admin)),
             mentions: Arc::new(StateRepository::new(Arc::clone(&db), mention_metrics)),
             config,
             db,
@@ -122,7 +122,7 @@ impl Foundation {
         self.config.admin.enabled.then(|| {
             Admin::new(
                 Arc::clone(&self.authorizer),
-                RuntimeSummary::from_config(&self.config),
+                super::admin::summary(&self.config),
                 sessions,
             )
         })

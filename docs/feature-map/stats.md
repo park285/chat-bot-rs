@@ -8,7 +8,7 @@
 
 ## 사용자 경로
 
-`!채팅량` 또는 `!채팅 @닉네임`. 개인 통계는 같은 이벤트의 멘션 대상 user ID로 조회한다. [방 집계](../../chatbot-commands/src/chatstats/volume.rs) · [개인 집계](../../chatbot-commands/src/chatstats/stats.rs).
+`!채팅량` 또는 `!채팅 @닉네임`. 개인 통계는 같은 이벤트의 멘션 대상 user ID로 조회한다. [방 집계](../../crates/commands/src/chatstats/volume.rs) · [개인 집계](../../crates/commands/src/chatstats/stats.rs).
 
 ## verify 스크립트로 구동
 

@@ -8,5 +8,6 @@ mod loops;
 mod readiness;
 mod routes;
 mod server;
+mod settings;
 pub mod support;
 mod text;

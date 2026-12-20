@@ -1,0 +1,37 @@
+[package]
+name = "chatbot-vertexai"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "chatbot_vertexai"
+path = "src/lib.rs"
+
+[dependencies]
+base64ct = { workspace = true, features = ["alloc"] }
+chatbot-observability.workspace = true
+chatbot-platform.workspace = true
+chatbot-provider.workspace = true
+google-cloud-auth = { version = "1.20.0", default-features = false, features = ["default-rustls-provider"] }
+http.workspace = true
+hyper.workspace = true
+iris-client.workspace = true
+reqwest = { workspace = true, features = ["rustls"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tracing.workspace = true
+url.workspace = true
+zeroize = { workspace = true, features = ["alloc"] }
+
+[dev-dependencies]
+aws-lc-rs = { workspace = true, features = ["aws-lc-sys"] }
+chatbot-provider = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "test-util"] }
+
+[lints]
+workspace = true

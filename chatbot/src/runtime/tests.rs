@@ -1,3 +1,4 @@
+mod admin;
 mod assets;
 mod backup;
 mod boot;
@@ -11,3 +12,4 @@ mod report;
 mod serve;
 mod startup;
 mod support;
+mod templates;

@@ -1,0 +1,40 @@
+[package]
+name = "chatbot-emoticon"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "chatbot_emoticon"
+path = "src/lib.rs"
+
+[features]
+test-support = ["chatbot-state/test-support", "dep:tempfile"]
+
+[dependencies]
+cache = { workspace = true, features = ["tokio"] }
+chatbot-features.workspace = true
+chatbot-observability.workspace = true
+chatbot-platform.workspace = true
+chatbot-state.workspace = true
+iris-client.workspace = true
+jpeg-encoder = { version = "0.7.1", default-features = false, features = ["std"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+sqlitedb.workspace = true
+tempfile = { workspace = true, optional = true }
+tiny-skia = { workspace = true, features = ["png-format", "simd", "std"] }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }
+tracing.workspace = true
+
+[dev-dependencies]
+chatbot-features = { workspace = true, features = ["test-support"] }
+chatbot-state = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "test-util"] }
+
+[lints]
+workspace = true

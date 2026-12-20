@@ -1,0 +1,32 @@
+[package]
+name = "chatbot-valkey"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "chatbot_valkey"
+path = "src/lib.rs"
+
+[dependencies]
+chatbot-observability.workspace = true
+chatbot-platform.workspace = true
+redis = { workspace = true, features = ["connection-manager", "tokio-rustls-comp"] }
+rustls = { workspace = true, features = ["aws_lc_rs", "std"] }
+tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }
+tracing.workspace = true
+url.workspace = true
+zeroize = { workspace = true, features = ["alloc"] }
+
+[dev-dependencies]
+aws-lc-rs = { workspace = true, features = ["aws-lc-sys"] }
+base64ct = { workspace = true, features = ["alloc"] }
+iris-client.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+
+[lints]
+workspace = true

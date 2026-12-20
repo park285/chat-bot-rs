@@ -1,0 +1,37 @@
+[package]
+name = "chatbot-openaicompat"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "chatbot_openaicompat"
+path = "src/lib.rs"
+
+[dependencies]
+aws-lc-rs = { workspace = true, features = ["aws-lc-sys"] }
+base64ct = { workspace = true, features = ["alloc"] }
+chatbot-observability.workspace = true
+chatbot-platform.workspace = true
+chatbot-provider.workspace = true
+hyper.workspace = true
+regex.workspace = true
+reqwest = { workspace = true, features = ["rustls"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tracing.workspace = true
+url.workspace = true
+zeroize = { workspace = true, features = ["alloc"] }
+
+[features]
+test-support = ["tokio/io-util", "tokio/net"]
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "test-util"] }
+
+[lints]
+workspace = true

@@ -1,7 +1,7 @@
 use std::net::IpAddr;
 use std::time::Duration;
 
-use chatbot_admin::{Authorizer, HEADER_ADMIN_TOKEN, HEADER_ADMIN_USER_ID};
+use chatbot_admin::{HEADER_ADMIN_TOKEN, HEADER_ADMIN_USER_ID};
 use chatbot_platform::errorchain::Chain;
 use chatbot_platform::hostport;
 use chatbot_platform::jsonstrict::{self, JsonObject};
@@ -148,7 +148,7 @@ fn admin_identity(config: &Config) -> Result<Option<AdminHeaders>, String> {
     if !config.admin.enabled || token.is_empty() {
         return Ok(None);
     }
-    let authorizer = Authorizer::from_config(&config.admin);
+    let authorizer = super::admin::authorizer(&config.admin);
     let user = authorizer
         .viewer_user_id()
         .ok_or_else(|| format!("no configured admin user may read {PATH}"))?;

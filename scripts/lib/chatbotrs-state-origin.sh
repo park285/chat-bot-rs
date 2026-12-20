@@ -11,15 +11,37 @@ require_chatbotrs_state_db() {
     echo "[chatbotrs-redeploy] SQLite 상태 DB(${db})가 없습니다. 새 호스트는 --fresh-install로 만드십시오." >&2
     return 1
   }
+  local templates="${db%/*}/templates.db"
+  [[ -f $templates && ! -L $templates ]] || {
+    echo "[chatbotrs-redeploy] SQLite 템플릿 DB(${templates})가 없습니다. 첫 전환 전에 templates init을 실행하십시오." >&2
+    return 1
+  }
 }
 
 require_chatbotrs_state_db_absent() {
-  local db
+  local db sidecar
   db=$(chatbotrs_state_db_file)
-  [[ ! -e $db && ! -L $db ]] || {
-    echo "[chatbotrs-redeploy] SQLite 상태 DB(${db})가 이미 있습니다. --fresh-install 없이 배포하십시오." >&2
+  local templates="${db%/*}/templates.db"
+  [[ ! -e $db && ! -L $db && ! -e $templates && ! -L $templates ]] || {
+    echo "[chatbotrs-redeploy] SQLite 상태 DB(${db}) 또는 템플릿 DB가 이미 있습니다. --fresh-install 없이 배포하십시오." >&2
     return 1
   }
+  for sidecar in "$templates"-wal "$templates"-shm "$templates"-journal "$templates.lock"; do
+    if [[ -e $sidecar || -L $sidecar ]]; then
+      echo "[chatbotrs-redeploy] 기존 템플릿 DB 보조 파일을 확인하십시오. 초기화를 중단합니다." >&2
+      return 1
+    fi
+  done
+}
+
+check_chatbotrs_templates() {
+  local level
+  local -a args
+  level=$(installed_mcs_policy chatbotrs-bot) || return 1
+  chatbotrs_scoped_container_args args none 60
+  args+=(--security-opt "label=level:${level}" --env STATE_DB_PATH=/app/state/chatbotrs-state.db)
+  args+=(--volume "${CHATBOTRS_STATE_DIR}/state:/app/state:ro,idmap" --entrypoint /app/chat-bot)
+  podman "${args[@]}" "$CHATBOTRS_CANDIDATE_IMAGE_ID" templates check >/dev/null
 }
 
 run_chatbotrs_state_init() {
@@ -46,6 +68,8 @@ run_chatbotrs_state_init() {
   require_chatbotrs_writer_absent || return 1
   record_chatbotrs_fresh_install_pending || return 1
   podman "${args[@]}" --entrypoint /app/chat-bot "$CHATBOTRS_CANDIDATE_IMAGE_ID" --fresh-install 2>/dev/null || return 1
+  require_chatbotrs_writer_absent || return 1
+  podman "${args[@]}" --entrypoint /app/chat-bot "$CHATBOTRS_CANDIDATE_IMAGE_ID" templates init >/dev/null || return 1
 }
 
 record_chatbotrs_fresh_install_pending() {
@@ -75,11 +99,12 @@ complete_chatbotrs_fresh_install() {
   if ! run_chatbotrs_state_init; then
     confirm_chatbotrs_fresh_install_hold || return 1
     if [[ -e $pending ]]; then
-      echo '[chatbotrs-redeploy] SQLite 상태 초기화 결과를 확정하지 못했습니다. 상태 DB를 확인하기 전에는 재실행하지 마십시오.' >&2
+      echo '[chatbotrs-redeploy] SQLite 상태 초기화 결과를 확정하지 못했습니다. 상태 DB와 템플릿 DB를 확인하기 전에는 재실행하지 마십시오.' >&2
     fi
     return 1
   fi
   confirm_chatbotrs_fresh_install_hold && require_chatbotrs_state_db || return 1
+  check_chatbotrs_templates || return 1
   rm -- "$pending" && sync -f "$CHATBOTRS_STATE_DIR"
 }
 

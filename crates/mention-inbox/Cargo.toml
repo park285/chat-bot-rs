@@ -1,0 +1,33 @@
+[package]
+name = "chatbot-mentioninbox"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "chatbot_mentioninbox"
+path = "src/lib.rs"
+
+[dependencies]
+chatbot-features.workspace = true
+chatbot-media.workspace = true
+chatbot-platform.workspace = true
+chatbot-state.workspace = true
+iris-client.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+sqlitedb.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+chatbot-features = { workspace = true, features = ["test-support"] }
+chatbot-state = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "test-util"] }
+
+[lints]
+workspace = true

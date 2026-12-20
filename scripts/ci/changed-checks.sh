@@ -53,7 +53,7 @@ select_chatbot_checks() {
         if [[ "$path" == tools/chatbot-tools/* ]]; then checks[sql]=true; fi
         if [[ "${checks[rust_packages]}" == none ]]; then checks[rust_packages]=chatbot-tools; fi
         ;;
-      chatbot/* | chatbot-*/* | Cargo.toml | Cargo.lock)
+      chatbot/* | chatbot-*/* | crates/* | Cargo.toml | Cargo.lock)
         checks[formal]=true
         checks[sql]=true
         checks[rust_packages]=all

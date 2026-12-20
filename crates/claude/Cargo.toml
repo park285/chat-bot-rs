@@ -1,0 +1,31 @@
+[package]
+name = "chatbot-claude"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "chatbot_claude"
+path = "src/lib.rs"
+
+[dependencies]
+chatbot-observability.workspace = true
+chatbot-platform.workspace = true
+chatbot-provider.workspace = true
+hyper.workspace = true
+reqwest = { workspace = true, features = ["rustls"] }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tracing.workspace = true
+url.workspace = true
+zeroize = { workspace = true, features = ["alloc"] }
+
+[dev-dependencies]
+chatbot-provider = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "test-util"] }
+
+[lints]
+workspace = true

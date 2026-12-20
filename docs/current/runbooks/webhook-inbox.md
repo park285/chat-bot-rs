@@ -7,7 +7,7 @@ Execution lane, persisted partition encoding, paid-work admission, timeout, draw
 `POST /webhook/iris` returns `200 OK` only after the HMAC-verified original Iris webhook body is committed to the SQLite state database table `iris_webhook_inbox`. A commit failure returns `503`, so Iris keeps its existing outbox retry contract. `X-Iris-Message-Id` is the unique idempotency key. The stored payload is the Iris body itself, not an SDK struct encoding; a claim restores it with the Rust `iris-client` `webhook::decode_message`, and a row that cannot be restored goes to `manual_review` without retry.
 
 The runtime keeps all common inbox writes (admission, claims, transitions, recovery, and terminal
-pruning) in `chatbot-state/src/storage/webhook_inbox/queries/`. Every write runs in one `BEGIN IMMEDIATE` transaction on the single
+pruning) in `crates/state/src/storage/webhook_inbox/queries/`. Every write runs in one `BEGIN IMMEDIATE` transaction on the single
 writer connection. Bot-owned bounded recovery calls the required `RecoveryReconciler`
 (`quota::InboxDrawReconciler`) in the same transaction: it reads the candidates' `draw_operations`, expires
 lease-expired draws through the quota ledger `expire_draws` (the single owner of the draw expiry transition and grouped
@@ -44,7 +44,7 @@ Claim 수는 managed inbox queue의 실제 빈 slot로 제한하므로 local poo
 | 프로필·주식 이미지 `image_delivered` | 같은 이미지를 다시 보내지 않습니다. |
 | 팩콘 선택이 저장됨 | 기존 `emoticon_command_replies`의 상태와 저장된 선택을 사용합니다. |
 
-정산 시점에 유효한 토큰과 임대가 있어야 합니다. 재시도 가능 시각이 임대 종료보다 늦어도 만료 후 복구 단계에서 미시도·미완료 작업을 다시 판정합니다. 수동 검토는 자동 재발송 권한이 아닙니다. [명령 증거 뷰](../../../chatbot-state/src/storage/statedb/migrations/0009_inbox_command_effect.sql), [정산](../../../chatbot-state/src/storage/webhook_inbox/settle.rs), [임대 복구 분류](../../../chatbot-state/src/storage/webhook_inbox/queries/classify_inbox.sql)를 함께 확인하십시오.
+정산 시점에 유효한 토큰과 임대가 있어야 합니다. 재시도 가능 시각이 임대 종료보다 늦어도 만료 후 복구 단계에서 미시도·미완료 작업을 다시 판정합니다. 수동 검토는 자동 재발송 권한이 아닙니다. [명령 증거 뷰](../../../crates/state/src/storage/statedb/migrations/0009_inbox_command_effect.sql), [정산](../../../crates/state/src/storage/webhook_inbox/settle.rs), [임대 복구 분류](../../../crates/state/src/storage/webhook_inbox/queries/classify_inbox.sql)를 함께 확인하십시오.
 
 Draw recovery does not depend on dispatching an over-age message back to its handler. Expired claim
 recovery, pending stale sweeps, and token-fenced stale submissions classify its durable receipt:
@@ -189,17 +189,17 @@ LIMIT 100;
 
 ## Dead 보존 종결
 
-[SQLite 초기 스키마](../../../chatbot-state/src/storage/statedb/migrations/0001_baseline.sql)부터 `chatbot_webhook_inbox_metadata`에 `resolved_at`, `resolved_by`, `resolution_disposition` 세 필드가 있습니다. 세 필드가 모두 `NULL`이면 미종결입니다. 종결은 core `status = 'manual_review'`에서만 허용하며, 세 필드가 모두 존재하고 작업자 이름은 양끝 공백을 제거한 1~128자여야 합니다. disposition은 `closed_without_replay` 하나만 지원합니다.
+[SQLite 초기 스키마](../../../crates/state/src/storage/statedb/migrations/0001_baseline.sql)부터 `chatbot_webhook_inbox_metadata`에 `resolved_at`, `resolved_by`, `resolution_disposition` 세 필드가 있습니다. 세 필드가 모두 `NULL`이면 미종결입니다. 종결은 core `status = 'manual_review'`에서만 허용하며, 세 필드가 모두 존재하고 작업자 이름은 양끝 공백을 제거한 1~128자여야 합니다. disposition은 `closed_without_replay` 하나만 지원합니다.
 
 이 종결은 운영상 처리를 마쳤다는 기록입니다. 전송 성공이나 사용자의 미수신을 확정하지 않습니다. inbox의 `status`, `attempts`, `terminal_at`, `payload`, `message_id`와 metadata의 `last_error`와 outbox의 `reply_text`, canonical identity, `client_request_id`를 보존합니다. 재전송하거나 재시도 큐로 되돌리지 않습니다.
 
 보존 시각은 수신함과 발송함에서 다르게 계산합니다. **운영 종결 직후에도 답변 본문은 남습니다.**
 
-- [수신함과 종결 메타데이터](../../../chatbot-state/src/storage/webhook_inbox/queries/prune_inbox_manual_review.sql)는 작업자 프로필의 기존 보존 기간을 사용합니다. 수동 검토로 들어갈 때의 `iris_webhook_inbox.terminal_at`은 그대로입니다. 수신함 행을 지우면 종결 메타데이터도 함께 지웁니다.
-- [발송함 정리](../../../chatbot-quota/src/usage/queries/prune_replies_before.sql)는 [`AI_USAGE_RETENTION_DAYS`](../../../chatbot-provider/src/config/runtime.rs)를 따릅니다. 기본값은 30일, 최솟값은 7일입니다. `staged`와 `delivered`의 기준은 `created_at`입니다. [무재전송 종결](../../../chatbot-state/src/storage/webhook_inbox/queries/block_dead_resolution_outbox.sql)로 `staged`가 `blocked`로 바뀌면 **발송함에 새로 기록한 `terminal_at`부터** 보존 기간을 계산합니다. 이미 `blocked`인 답변의 기준 시각은 바뀌지 않습니다. 수신함 행이 사라진 뒤에도 발송함 내용이 남을 수 있습니다.
+- [수신함과 종결 메타데이터](../../../crates/state/src/storage/webhook_inbox/queries/prune_inbox_manual_review.sql)는 작업자 프로필의 기존 보존 기간을 사용합니다. 수동 검토로 들어갈 때의 `iris_webhook_inbox.terminal_at`은 그대로입니다. 수신함 행을 지우면 종결 메타데이터도 함께 지웁니다.
+- [발송함 정리](../../../crates/quota/src/usage/queries/prune_replies_before.sql)는 [`AI_USAGE_RETENTION_DAYS`](../../../crates/provider/src/config/runtime.rs)를 따릅니다. 기본값은 30일, 최솟값은 7일입니다. `staged`와 `delivered`의 기준은 `created_at`입니다. [무재전송 종결](../../../crates/state/src/storage/webhook_inbox/queries/block_dead_resolution_outbox.sql)로 `staged`가 `blocked`로 바뀌면 **발송함에 새로 기록한 `terminal_at`부터** 보존 기간을 계산합니다. 이미 `blocked`인 답변의 기준 시각은 바뀌지 않습니다. 수신함 행이 사라진 뒤에도 발송함 내용이 남을 수 있습니다.
 - 두 정리 작업은 주기와 처리량에 따라 늦어질 수 있습니다. 수신함에서 사라졌다는 이유만으로 답변까지 삭제됐다고 판단하지 마십시오.
 
-운영 종결은 대상 DB, inbox ID, 작업자와 무재전송 종결 범위에 대한 명시적 승인을 받은 뒤 수행합니다. 승인된 작업에는 [종결 명령](../../../chatbot/src/runtime/resolve.rs)만 사용합니다. [로컬 시험](../../../chatbot-state/src/storage/webhook_inbox/tests/resolution.rs)도 같은 [`resolve_dead`](../../../chatbot-state/src/storage/webhook_inbox/resolution.rs)를 실행합니다. SQL을 직접 작성해 대상 상태를 변경하지 마십시오.
+운영 종결은 대상 DB, inbox ID, 작업자와 무재전송 종결 범위에 대한 명시적 승인을 받은 뒤 수행합니다. 승인된 작업에는 [종결 명령](../../../chatbot/src/runtime/resolve.rs)만 사용합니다. [로컬 시험](../../../crates/state/src/storage/webhook_inbox/tests/resolution.rs)도 같은 [`resolve_dead`](../../../crates/state/src/storage/webhook_inbox/resolution.rs)를 실행합니다. SQL을 직접 작성해 대상 상태를 변경하지 마십시오.
 
 명령은 쉼표로 구분한 양의 정수 ID 1~8개(`-ids`)와 작업자(`-operator`)를 받습니다. 누락·빈 값·잘못된 ID·중복·상한 초과, 존재하지 않거나 dead가 아닌 inbox, 누락되거나 전달 완료·기타 상태인 outbox, artifact가 하나라도 남아 있는 outbox, 충돌하거나 일부만 있는 종결 메타데이터는 전체 거절합니다. 본문은 출력하지 않습니다.
 
@@ -244,7 +244,7 @@ r1.0.45의 writer가 처음 DB를 열면 `0007_emoticon_command_replies.sql`이 
 
 0007이 반영된 DB는 이력이 0006까지인 r1.0.44에서 `UnknownMigration`으로 거절됩니다. 이행 후에는 DB와 영수증을 그대로 두고 0007을 이해하는 후속 빌드로 복구합니다. 이행 완료 여부를 확인할 수 없는 경우에도 이전 이미지로 자동 전환하지 않습니다. 이력 삭제, 수동 재전송, DB 복원은 이 절차에 포함되지 않습니다.
 
-## 0008부터 0012까지 적용하기 전
+## 0008부터 0013까지 적용하기 전
 
 **0009는 과거에 시도했지만 실행 여부를 확인할 수 없는 행을 수동 검토로 전환하고 원본 본문을 `{}`로 바꿉니다.** 이 결과는 이행된 DB 안에서 되돌릴 수 없습니다. 이전 버전으로 접수를 멈추고, 처리 중인 작업과 재시도 대기열을 비운 다음 일관된 DB 백업과 복구 가능성을 확인하십시오. 새 버전이 DB를 처음 열기 전에 이행 대상을 확인해야 합니다. 이전 바이너리는 새 이력이 있는 DB를 열 수 없습니다. 운영 중 쓰기 이력과 외부 발송을 따로 되돌리면 중복이 생길 수 있으므로 자동으로 이전 DB를 덮어쓰지 마십시오.
 
@@ -258,7 +258,7 @@ r1.0.45의 writer가 처음 DB를 열면 `0007_emoticon_command_replies.sql`이 
 /app/chat-bot verify-state-backup --backup /vault/backup.db --work-dir /proof/rehearsal --expect-migrations 7
 ```
 
-`--work-dir`는 상위 디렉터리만 존재하는 절대 경로여야 합니다. 명령은 파일 링크나 WAL·SHM·저널이 딸린 백업을 거부합니다. 원본을 복사한 후 사본에서 이행 전 원장 수와 기원, 수신함 미처리 건수, 무결성과 외래 키를 검사합니다. 운영 이행 경로를 두 번 열어 기원과 수신함 행 수가 유지되는지도 확인합니다. 성공 시 `{"before":7,"after":12,"integrity":"ok","reopened":true}`를 반환합니다. 실패한 작업 디렉터리도 비공개로 유지합니다. 출력만으로는 업무 데이터별 대조를 대신할 수 없습니다.
+`--work-dir`는 상위 디렉터리만 존재하는 절대 경로여야 합니다. 명령은 파일 링크나 WAL·SHM·저널이 딸린 백업을 거부합니다. 원본을 복사한 후 사본에서 이행 전 원장 수와 기원, 수신함 미처리 건수, 무결성과 외래 키를 검사합니다. 운영 이행 경로를 두 번 열어 기원과 수신함 행 수가 유지되는지도 확인합니다. 성공 시 `{"before":7,"after":13,"integrity":"ok","reopened":true}`를 반환합니다. 실패한 작업 디렉터리도 비공개로 유지합니다. 출력만으로는 업무 데이터별 대조를 대신할 수 없습니다.
 
 이행 전에 중단했다면 원장과 파일 상태를 확인하고 기존 버전의 기동 가능성을 판단합니다. 새 버전이 DB를 연 뒤에는 이행 상태부터 확인하고, 호환되는 검증 빌드로 복구합니다. 이전 DB를 자동 복원하거나 이전 이미지로 관리 명령을 실행하지 마십시오.
 
@@ -294,13 +294,14 @@ ORDER BY i.status;
 
 - 0008은 요약 커서의 버전과 발송 영수증을 추가합니다. 과거 발송을 추정해 영수증을 만들지 않습니다.
 - 0009는 명령별 외부 작업 단계와 이미지 질문 여부를 저장합니다. 처음 대기열에서 거절된 것이 확실한 행은 되살릴 수 있습니다. 이때 `pending`, 시도 한 번, `last_error='rejected'`와 모순되는 영수증이 없는지 확인합니다. 이후 처리 없이 대기열에 반환되면 `retry_scheduled`만 바뀔 수 있습니다. `processing`이나 두 번 이상 시도한 행에는 이 예외를 적용하지 않습니다.
-- 0009가 비우는 것은 수신함의 `payload`입니다. 발송함의 `staged` 답변·첨부는 보존됩니다. 올바른 소유자의 미삭제 세션에 연결된 답변은 0012 이후 세션 목록이 만료돼도 한 자리를 차지하며, 수신함을 수동 검토로 옮겼다는 이유로 자동 전송하지 않습니다. 텍스트만 있는 답변은 별도로 승인된 무재전송 종결로 `blocked`가 되면 더 이상 자리를 예약하지 않습니다. 유효한 세션 목록 자체는 그대로 남습니다. 첨부가 있는 답변은 위 종결 명령의 대상이 아닙니다. [기존 보존 기한에 따른 정리](../../../chatbot-quota/src/usage/queries/prune_replies_before.sql)는 대기·처리 중인 수신함에 연결된 답변을 제외합니다.
+- 0009가 비우는 것은 수신함의 `payload`입니다. 발송함의 `staged` 답변·첨부는 보존됩니다. 올바른 소유자의 미삭제 세션에 연결된 답변은 0012 이후 세션 목록이 만료돼도 한 자리를 차지하며, 수신함을 수동 검토로 옮겼다는 이유로 자동 전송하지 않습니다. 텍스트만 있는 답변은 별도로 승인된 무재전송 종결로 `blocked`가 되면 더 이상 자리를 예약하지 않습니다. 유효한 세션 목록 자체는 그대로 남습니다. 첨부가 있는 답변은 위 종결 명령의 대상이 아닙니다. [기존 보존 기한에 따른 정리](../../../crates/quota/src/usage/queries/prune_replies_before.sql)는 대기·처리 중인 수신함에 연결된 답변을 제외합니다.
 - 구버전 그림의 `reserved` 또는 `released`만으로는 유료 검색을 실행하지 않았다고 판정할 수 없습니다. 대기열 거절 증거가 없으면 자동 재개하지 않습니다. 기존 할당량 정리 절차가 만료된 이미지 예약분만 한 번 환불합니다. `provider_started`와 전송 완료 행의 기존 정산 규칙은 유지합니다.
 - 구버전 장문 안내는 저장된 요청 ID가 원래 ID 계산 결과와 일치할 때만 구별합니다. 거절 기록을 복원하거나 이미 적용한 그림의 중복 방지 표식을 정리할 때도 근거가 부족한 항목은 보존합니다.
 - 0010은 진행 중인 멘션 묶음의 만료 시각에 부분 인덱스를 추가합니다. 0011은 활성 세션을 다시 고른 경우까지 구별하는 16바이트 선택 식별자를 추가합니다.
 
-- [0012](../../../chatbot-state/src/storage/statedb/migrations/0012_session_pruning.sql)는 `session_metadata.updated_at`, 진행 중인 `draw_operations.session_id`, 미완료 답변의 방·사용자·세션에 인덱스를 추가합니다. `chatbot_pending_answer_sessions` 뷰는 이미 준비하거나 전달한 답변을 반영할 세션의 자리를 예약합니다. 기존 행의 값은 바뀌지 않습니다. 생성하는 동안 단일 쓰기 연결을 점유하며 DB와 WAL에 여유 공간이 필요합니다. 복구 가능한 사본에서 이행 소요 시간과 실제 크기 증가를 먼저 측정하십시오. 활성 목록 10만 건을 넣은 합성 DB에서 갱신 시각 인덱스 하나를 추가할 때 약 2.8 MiB가 더 필요했습니다. 이 수치는 운영 DB의 필요 공간을 보장하지 않습니다.
+- [0012](../../../crates/state/src/storage/statedb/migrations/0012_session_pruning.sql)는 `session_metadata.updated_at`, 진행 중인 `draw_operations.session_id`, 미완료 답변의 방·사용자·세션에 인덱스를 추가합니다. `chatbot_pending_answer_sessions` 뷰는 이미 준비하거나 전달한 답변을 반영할 세션의 자리를 예약합니다. 기존 행의 값은 바뀌지 않습니다. 생성하는 동안 단일 쓰기 연결을 점유하며 DB와 WAL에 여유 공간이 필요합니다. 복구 가능한 사본에서 이행 소요 시간과 실제 크기 증가를 먼저 측정하십시오. 활성 목록 10만 건을 넣은 합성 DB에서 갱신 시각 인덱스 하나를 추가할 때 약 2.8 MiB가 더 필요했습니다. 이 수치는 운영 DB의 필요 공간을 보장하지 않습니다.
+- [0013](../../../crates/state/src/storage/statedb/migrations/0013_summary_notices.sql)은 `chat_summary_notices`에 방과 요약 진행·빈 대화·발송 보류 문구의 해시, 만료 시각을 저장합니다. 문구 원문은 넣지 않습니다. 7일 조회 구간과 최대 작업 시간 24시간, 초 단위 경계를 포함합니다. 유효 기간이 충분하면 쓰기 없이 읽고, 갱신할 때 만료 행을 한 번에 최대 64개씩 지웁니다. 이전 안내와 정확히 같은 문장을 사람이 보내면 구분할 수 없습니다. 0013 이관 시점에 요약 커서 또는 전송 중이거나 전송이 확인된 기록이 있는 방의 ID만 `chat_summary_legacy_rooms`에 한 번 보관합니다. 이 목록은 이후의 커서 생성이나 영수증 정리로 바뀌지 않습니다. 해당 방에서 이관 시각까지의 메시지만 최초 게시본과 대조합니다. 7일 조회 구간이 지나면 더 이상 대조하지 않으며, 안내를 갱신할 때 목록에서 최대 64건씩 삭제합니다. 같은 커서 버전의 미확인 전송이 포함하는 범위는 생성 전에 보류합니다. 메시지 저장소의 번호가 초기화된 경우에는 새 범위를 별도로 판정합니다.
 
 목록의 만료와 대화 기록의 만료는 별개입니다. [주기 정리](../../../chatbot/src/app/loops.rs)는 읽기 연결에서 최대 512건을 찾고 16건씩 다시 검사해 삭제합니다. 정리 도중 쓰기 기한이 끝나면 이전에 확정한 묶음은 남고 다음 주기에 대상을 새로 고릅니다. `state_expiry_failed`의 `domain=session`이 반복되면 적체와 쓰기 대기를 함께 확인하십시오. 정리 시간을 재려고 서비스의 쓰기 연결을 점유하지 마십시오.
 
-[두 번 재기동하는 이행 시험](../../../chatbot-quota/src/tests/command_migration.rs)은 자동 처리 대상 보존, 불명확한 처리의 격리, 할당량 환불과 외래 키 일관성을 확인합니다.
+[두 번 재기동하는 이행 시험](../../../crates/quota/src/tests/command_migration.rs)은 자동 처리 대상 보존, 불명확한 처리의 격리, 할당량 환불과 외래 키 일관성을 확인합니다.

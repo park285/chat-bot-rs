@@ -178,7 +178,7 @@ fn start_inbox<D: Dispatcher>(
     };
     Inbox::start(
         inbox_parts,
-        chatbot_inbox::Settings::from(&settings.inbox),
+        super::settings::inbox_settings(&settings.inbox),
         runtime,
     )
     .map_err(StartFailure::InboxRuntime)

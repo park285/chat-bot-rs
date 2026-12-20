@@ -91,19 +91,33 @@ case "$1" in
     [[ $2 == inspect && $4 == '{{.ID}}' && $5 == chat-bot-rs_default ]]
     printf '%064d\n' 6 ;;
   run)
+    if [[ $* == *"--entrypoint /app/chat-bot sha256:$FAKE_BOT_ID templates check" ]]; then
+      [[ $* == *"--pull=never"* && $* == *"--network none "* && $* == *"--security-opt label=level:s0:c902,c903 "* ]] || exit 95
+      [[ $* == *"--volume $state_dir/state:/app/state:ro,idmap "* && $* == *"--env STATE_DB_PATH=/app/state/chatbotrs-state.db "* ]] || exit 95
+      printf 'templates-check\n' >>"$s/events"
+      [[ ${FAKE_TEMPLATES_CHECK:-ok} == ok ]] || exit 94
+      exit 0
+    fi
     [[ $* == *"--pull=never"* && $* == *"--network $(printf '%064d' 6) "* && $* == *"--security-opt label=level:s0:c902,c903 "* ]] || exit 95
     [[ $* == *"--user $CHATBOTRS_UID:$CHATBOTRS_GID "* && $* == *"--env STATE_DB_PATH=/app/state/chatbotrs-state.db "* ]] || exit 95
-    [[ $* == *"--entrypoint /app/chat-bot sha256:$FAKE_BOT_ID --fresh-install" ]] || exit 95
     mounted=
     for arg in "$@"; do [[ $arg != *:/app/state:idmap ]] || mounted=${arg%%:*}; done
     [[ $mounted == "$state_dir/state" && -d $mounted ]] || exit 95
     [[ -e $s/bot-masked && ! -e $s/bot-active && -s $state_dir/fresh-install.pending ]] || exit 94
+    if [[ $* == *"--entrypoint /app/chat-bot sha256:$FAKE_BOT_ID templates init" ]]; then
+      [[ -f $mounted/chatbotrs-state.db && ! -e $mounted/templates.db ]] || exit 94
+      printf 'templates-init\n' >>"$s/events"
+      [[ ${FAKE_INIT_RESULT:-ok} != failed-templates ]] || exit 1
+      : >"$mounted/templates.db"
+      exit 0
+    fi
+    [[ $* == *"--entrypoint /app/chat-bot sha256:$FAKE_BOT_ID --fresh-install" ]] || exit 95
     printf 'state-init --fresh-install\n' >>"$s/events"
     case "${FAKE_INIT_RESULT:-ok}" in
       failed) exit 1 ;;
       missing-db) exit 0 ;;
       unknown) : >"$mounted/chatbotrs-state.db"; exit 125 ;;
-      ok) : >"$mounted/chatbotrs-state.db" ;;
+      ok|failed-templates) : >"$mounted/chatbotrs-state.db" ;;
       writer-returned) : >"$mounted/chatbotrs-state.db"; touch "$s/bot-active" ;;
       *) exit 95 ;;
     esac ;;

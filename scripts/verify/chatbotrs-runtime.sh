@@ -116,7 +116,7 @@ build_static
 if [[ $mode == cold-start ]]; then writer_identity_files bot bot; fi
 sha256sum "$work/bot" "$work/chatbot-tools" >"$evidence/binaries.sha256"
 cp -R configs "$work/"
-cp chatbot-provider/src/config/testdata/stack-worker-profile.json "$work/profile.json"
+cp crates/provider/src/config/testdata/stack-worker-profile.json "$work/profile.json"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=c1-fixture-ca -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' -keyout "$work/ca.key" -out "$work/ca.pem" >"$evidence/cert.log" 2>&1
 openssl req -new -newkey rsa:2048 -nodes -subj /CN=c1-fixture -keyout "$work/key.pem" -out "$work/server.csr" >>"$evidence/cert.log" 2>&1
 printf '%s\n' 'subjectAltName=IP:127.0.0.1,DNS:api.openai.com' 'basicConstraints=critical,CA:FALSE' 'keyUsage=critical,digitalSignature,keyEncipherment' 'extendedKeyUsage=serverAuth' >"$work/server.ext"

@@ -12,7 +12,7 @@ use tokio_util::sync::CancellationToken;
 use super::super::{Assembly, Environment, Invocation, Logging, Production, execute};
 
 const PROFILE: &str =
-    include_str!("../../../../chatbot-provider/src/config/testdata/stack-worker-profile.json");
+    include_str!("../../../../crates/provider/src/config/testdata/stack-worker-profile.json");
 
 pub struct Fixture {
     pub vars: BTreeMap<String, String>,
@@ -77,6 +77,16 @@ impl Fixture {
         fs::write(&path, content).expect("write fixture file");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("restrict file");
         path.to_str().expect("utf-8 path").to_owned()
+    }
+
+    pub async fn init_messages(&self) {
+        let config = self.load().expect("config");
+        chatbot_session::messages::install(
+            &config.state_db_path.with_file_name("templates.db"),
+            &config.assets.messages,
+        )
+        .await
+        .expect("install messages");
     }
 
     pub fn state_db_path(&self) -> String {

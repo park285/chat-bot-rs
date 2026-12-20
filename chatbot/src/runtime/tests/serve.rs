@@ -113,6 +113,7 @@ impl Listener {
             .await
             .expect("record origin");
         db.close().await.expect("close state");
+        fixture.init_messages().await;
         Self {
             fixture,
             identity,
@@ -254,6 +255,7 @@ async fn serving_requires_a_recorded_state_origin() {
         std::os::unix::fs::PermissionsExt::from_mode(0o700),
     )
     .expect("restrict state");
+    listener.fixture.init_messages().await;
     let outcome = serve_once(&listener).await;
     assert_eq!(outcome.code, 1, "{}", outcome.stderr);
     assert!(
