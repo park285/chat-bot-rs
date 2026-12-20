@@ -813,6 +813,87 @@ async fn permanent_summary_failure_survives_job_settlement_and_restart() {
 }
 
 #[tokio::test]
+async fn notice_edits_do_not_turn_unconfirmed_sends_into_new_conversation() {
+    use chatbot_session::messages::Catalog;
+
+    let state = TempState::open().await;
+    let mut first = Parts::new(state.db.clone());
+    first.analytics.recent = Recent::Fixed(recent(3, "대화"));
+    let controller = first.build();
+    state.exec("CREATE TRIGGER reject_receipt BEFORE UPDATE OF state ON chat_summary_deliveries BEGIN SELECT RAISE(ABORT, 'receipt'); END", vec![]).await.unwrap();
+    assert_eq!(
+        run(&controller, &meta("1", "7")).await,
+        (Outcome::Unknown, 1)
+    );
+    let sent = controller.runtime.texts();
+    assert_eq!(sent[0], PROGRESS);
+    state
+        .exec("DROP TRIGGER reject_receipt", vec![])
+        .await
+        .unwrap();
+    drop(controller);
+    for (room, new_input, expected_calls) in [("1", false, 0), ("2", false, 1), ("1", true, 1)] {
+        let mut parts = Parts::new(state.db.clone());
+        let mut page = recent(3, "대화");
+        page.push(message(4, 999, &sent[0], now_unix()));
+        page.push(message(5, 999, &sent[1], now_unix()));
+        if new_input {
+            page.push(message(6, 7, "새 대화", now_unix()));
+        }
+        parts.analytics.recent = Recent::Fixed(page);
+        let generator = Arc::clone(&parts.generator);
+        let mut controller = parts.build();
+        Arc::get_mut(&mut controller).unwrap().catalog = Arc::new(Catalog::from_yaml(
+            "bot:\n  chat_summary:\n    progress: 새 진행 알림\n    empty: 대화 없음\n    delivery_pending: 보류 중\n"
+        ).unwrap());
+        let result = run(&controller, &meta(room, "7")).await;
+        assert_eq!(generator.calls(), expected_calls);
+        let cursor = stored(&state, &Scope::new(room, "7", "")).await;
+        if expected_calls == 0 {
+            assert_eq!(result, (Outcome::Unknown, 1));
+            assert_eq!(cursor, None);
+        } else {
+            assert_eq!(result, (Outcome::Success, 1));
+            assert_eq!(cursor, Some(if new_input { 6 } else { 4 }));
+        }
+    }
+    state.close().await;
+}
+
+#[tokio::test]
+async fn a_notice_matching_the_last_message_does_not_reopen_a_pending_subset() {
+    let state = TempState::open().await;
+    let mut first = Parts::new(state.db.clone());
+    let mut page = recent(2, "대화");
+    page.push(message(3, 7, "새 안내", now_unix()));
+    first.analytics.recent = Recent::Fixed(page.clone());
+    let controller = first.build();
+    state.exec("CREATE TRIGGER reject_receipt BEFORE UPDATE OF state ON chat_summary_deliveries BEGIN SELECT RAISE(ABORT, 'receipt'); END", vec![]).await.unwrap();
+    assert_eq!(
+        run(&controller, &meta("1", "7")).await,
+        (Outcome::Unknown, 1)
+    );
+    state
+        .exec("DROP TRIGGER reject_receipt", vec![])
+        .await
+        .unwrap();
+    let mut next = Parts::new(state.db.clone());
+    next.analytics.recent = Recent::Fixed(page);
+    let generator = Arc::clone(&next.generator);
+    let mut controller = next.build();
+    Arc::get_mut(&mut controller).unwrap().catalog=Arc::new(chatbot_session::messages::Catalog::from_yaml(
+        "bot:\n  chat_summary:\n    progress: 새 안내\n    empty: 대화 없음\n    delivery_pending: 대기\n"
+    ).unwrap());
+    assert_eq!(
+        run(&controller, &meta("1", "7")).await,
+        (Outcome::Unknown, 1)
+    );
+    assert_eq!(generator.calls(), 0);
+    assert_eq!(stored(&state, &Scope::new("1", "7", "")).await, None);
+    state.close().await;
+}
+
+#[tokio::test]
 async fn same_range_with_an_unconfirmed_send_waits_for_new_messages_before_generation() {
     let state = TempState::open().await;
     let mut parts = Parts::new(state.db.clone());

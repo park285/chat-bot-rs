@@ -1,6 +1,7 @@
 use chatbot_platform::errorchain::Chain;
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
 use super::{Catalog, LoadError, fill};
@@ -271,4 +272,97 @@ fn fill_stays_linear_on_unclosed_braces() {
         "{:?}",
         started.elapsed()
     );
+}
+
+#[tokio::test]
+async fn all_bot_messages_survive_sqlite_and_interpolate_only_once() {
+    use super::specs::{OPTIONAL, REQUIRED};
+    let text = include_str!("../../../../configs/messages.ko.yml");
+    let dir = tempfile::tempdir().unwrap();
+    let yaml = dir.path().join("messages.yml");
+    let db = dir.path().join("state/templates.db");
+    fs::write(&yaml, text).unwrap();
+    super::install(&db, &yaml).await.unwrap();
+    let published = Catalog::open(&db).await.unwrap();
+    let imported = catalog(text);
+    let declarations = REQUIRED.iter().chain(OPTIONAL);
+    for &(name, vars) in declarations {
+        let values: Vec<_> = vars
+            .iter()
+            .map(|arg| format!("값-{arg}-{{Name}}"))
+            .collect();
+        let args: Vec<super::Param<'_>> = vars
+            .iter()
+            .zip(&values)
+            .map(|(&arg, value)| (arg, value as &dyn std::fmt::Display))
+            .collect();
+        assert_eq!(published.lookup(name), imported.lookup(name), "{name}");
+        assert_eq!(
+            published.get_in("81", name, &args),
+            imported.get(name, &args),
+            "{name}"
+        );
+    }
+    let error = published.get("bot.errors.template_failed", &[]);
+    assert_eq!(published.get("bot.session.pin_done", &[]), error);
+    assert_eq!(
+        published.get("bot.session.pin_done", &[("Seq", &"x".repeat(65537))]),
+        error
+    );
+}
+
+#[tokio::test]
+async fn absent_optional_templates_keep_their_existing_behavior_after_import() {
+    let source = include_str!("../../../../configs/messages.ko.yml");
+    let dir = tempfile::tempdir().unwrap();
+    let yaml = dir.path().join("older.yml");
+    let db = dir.path().join("state/templates.db");
+    let begin = source.find("    dashboard_with_help:").unwrap();
+    let end = source.find("  thread:").unwrap();
+    let mut older = source.to_owned();
+    older.replace_range(begin..end, "");
+    let usage = older.find("  profile:\n    usage:").unwrap() + "  profile:\n".len();
+    let next = usage + older[usage..].find("    unavailable:").unwrap();
+    older.replace_range(usage..next, "");
+    let pending = older
+        .lines()
+        .find(|s| s.contains("delivery_pending:"))
+        .unwrap();
+    let blank = older.replace(pending, "    delivery_pending: '  '");
+    fs::write(&yaml, blank).unwrap();
+    super::install(&db, &yaml).await.unwrap();
+    let loaded = Catalog::open(&db).await.unwrap();
+    for key in [
+        "bot.chat_summary.delivery_pending",
+        "bot.status.dashboard_with_help",
+    ] {
+        assert!(loaded.lookup(key).is_none());
+        assert!(loaded.get_if_present("81", key, &[]).is_none());
+    }
+    assert!(loaded.lookup("bot.status.dashboard").is_some());
+    assert_eq!(
+        loaded.get_in("81", "bot.profile.usage", &[]),
+        catalog(source).get("bot.profile.usage", &[])
+    );
+}
+
+#[tokio::test]
+async fn template_installation_rejects_preexisting_sqlite_companions() {
+    let dir = tempfile::tempdir().unwrap();
+    let yaml = dir.path().join("source.yml");
+    fs::write(&yaml, include_str!("../../../../configs/messages.ko.yml")).unwrap();
+    for suffix in ["", "-wal", "-shm", "-journal", ".lock"] {
+        let private = tempfile::tempdir().unwrap();
+        let private = private.path();
+        fs::set_permissions(private, fs::Permissions::from_mode(0o700)).unwrap();
+        let occupied = private.join(format!("templates.db{suffix}"));
+        let path = private.join("templates.db");
+        assert!(super::database_path(&occupied).is_err());
+        fs::write(&occupied, b"existing state").unwrap();
+        assert!(super::install(&path, &yaml).await.is_err());
+        assert_eq!(fs::read(&occupied).unwrap(), b"existing state");
+        assert_eq!(path.exists(), suffix.is_empty());
+        fs::remove_file(occupied).unwrap();
+        super::install(&path, &yaml).await.unwrap();
+    }
 }

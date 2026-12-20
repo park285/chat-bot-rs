@@ -38,7 +38,8 @@ pub async fn persona_status<T: ReplyTransport + Send + Sync>(
     let current = display_name(&stored.persona_id);
     meta.persona_id = Some(stored.persona_id);
     let choices = choice_list();
-    let message = replies.message(
+    let message = replies.messages().get_in(
+        &meta.room_id,
         "bot.persona.status",
         &[("Current", &current), ("Choices", &choices)],
     );
@@ -55,7 +56,11 @@ pub async fn persona_set<T: ReplyTransport + Send + Sync>(
 ) -> Outcome {
     let Some(persona) = resolve(prompt) else {
         let choices = choice_list();
-        let message = replies.message("bot.persona.unknown", &[("Choices", &choices)]);
+        let message = replies.messages().get_in(
+            &meta.room_id,
+            "bot.persona.unknown",
+            &[("Choices", &choices)],
+        );
         replies
             .send_reply_with_policy(
                 meta,
@@ -78,7 +83,11 @@ pub async fn persona_set<T: ReplyTransport + Send + Sync>(
     }
     meta.persona_id = Some(persona.stored().to_owned());
     let current = persona.display_name();
-    let message = replies.message("bot.persona.changed", &[("Current", &current)]);
+    let message = replies.messages().get_in(
+        &meta.room_id,
+        "bot.persona.changed",
+        &[("Current", &current)],
+    );
     let confirmed = replies
         .send_reply_with_policy(
             meta,

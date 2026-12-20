@@ -22,7 +22,8 @@ use super::speaker_nicknames;
 use crate::chatstats::analytics::Analytics;
 use crate::chatstats::controller::{Controller, Runtime, policy};
 use crate::chatstats::cursor::{
-    CursorUpdate, CursorWrite, Delivery, DeliveryChange, PendingDelivery, Receipt, Resume,
+    CursorUpdate, CursorWrite, Delivery, DeliveryChange, NoticeSet, PendingDelivery, PriorNotices,
+    Receipt, Resume,
 };
 use crate::chatstats::failure::{Failure, SummaryError, redacted};
 use crate::chatstats::{Scope, chat_id};
@@ -37,6 +38,13 @@ struct SummaryJob<'a> {
     delivery: Delivery,
     deadlines: Deadlines,
     delivering: &'a AtomicBool,
+}
+
+struct Notices {
+    progress: String,
+    empty: String,
+    pending: String,
+    prior: PriorNotices,
 }
 
 enum Phase {
@@ -243,26 +251,63 @@ impl<R: Runtime, A: Analytics, L: Sync> Controller<R, A, L> {
         let Some(_paid_work) = paid_work else {
             return Phase::Done;
         };
+        let notices = match self.notices(&job).await {
+            Ok(notices) => notices,
+            Err(error) => return Phase::Failed(error),
+        };
         let progress = ReplyPolicy {
             request_phase: "summary-progress",
             ..policy("send_chat_summary_progress_failed")
         };
         let sent = self
             .runtime
-            .send_reply_with_policy(meta, &self.catalog.get(PROGRESS_KEY, &[]), progress)
+            .send_reply_with_policy(meta, &notices.progress, progress)
             .await;
         if !sent {
             return Phase::Done;
         }
-        self.summarize_room(job).await.unwrap_or_else(Phase::Failed)
+        self.summarize_room(job, &notices)
+            .await
+            .unwrap_or_else(Phase::Failed)
     }
 
-    async fn summarize_room(&self, job: SummaryJob<'_>) -> Result<Phase, SummaryError> {
+    async fn notices(&self, job: &SummaryJob<'_>) -> Result<Notices, SummaryError> {
+        let room = &job.meta.room_id;
+        let progress = self.catalog.get_in(room, PROGRESS_KEY, &[]);
+        let empty = self.catalog.get_in(room, EMPTY_KEY, &[]);
+        let key = Failure::DeliveryPending.message_key(&self.catalog, room);
+        let pending = self.catalog.get_in(room, key, &[]);
+        let prior = self
+            .summarizer
+            .cursors
+            .notices(
+                room,
+                NoticeSet::new(
+                    [&progress, &empty, &pending],
+                    self.catalog.initial_summary_notices(),
+                ),
+                job.deadlines.generation,
+            )
+            .await
+            .map_err(|error| SummaryError::Cursor(Box::new(error)))?;
+        Ok(Notices {
+            progress,
+            empty,
+            pending,
+            prior,
+        })
+    }
+
+    async fn summarize_room(
+        &self,
+        job: SummaryJob<'_>,
+        notices: &Notices,
+    ) -> Result<Phase, SummaryError> {
         let meta = job.meta;
         let room = chat_id(&meta.room_id).ok_or(SummaryError::InvalidRoomId)?;
-        let (selected, revision) = self.selection(&job, room).await?;
+        let (selected, revision) = self.selection(&job, room, notices).await?;
         if let Some(stopped) = self
-            .stop_before_generation(&job, &selected, revision)
+            .stop_before_generation(&job, (&selected, revision), &notices.empty)
             .await?
         {
             return Ok(stopped);
@@ -300,20 +345,19 @@ impl<R: Runtime, A: Analytics, L: Sync> Controller<R, A, L> {
     async fn stop_before_generation(
         &self,
         job: &SummaryJob<'_>,
-        selected: &SelectedMessages,
-        revision: i64,
+        (selected, revision): (&SelectedMessages, i64),
+        empty: &str,
     ) -> Result<Option<Phase>, SummaryError> {
         let meta = job.meta;
         if selected.messages.is_empty() {
-            let empty = self.catalog.get(EMPTY_KEY, &[]);
-            self.reply(meta, &empty, "send_empty_chat_summary_message_failed")
+            self.reply(meta, empty, "send_empty_chat_summary_message_failed")
                 .await;
             return Ok(Some(Phase::Done));
         }
         if self
             .summarizer
             .cursors
-            .sending_range(&job.scope, revision, selected.cursor())
+            .sending_range(&job.scope, revision, selected)
             .await
             .map_err(|error| SummaryError::Cursor(Box::new(error)))?
         {
@@ -327,6 +371,7 @@ impl<R: Runtime, A: Analytics, L: Sync> Controller<R, A, L> {
         &self,
         job: &SummaryJob<'_>,
         room: i64,
+        notices: &Notices,
     ) -> Result<(SelectedMessages, i64), SummaryError> {
         let snapshot = self
             .summarizer
@@ -335,9 +380,25 @@ impl<R: Runtime, A: Analytics, L: Sync> Controller<R, A, L> {
             .await
             .map_err(|error| SummaryError::Cursor(Box::new(error)))?
             .unwrap_or_default();
-        let selected = self
-            .load_messages(job, room, snapshot.cursor.max(0))
-            .await?;
+        let now = unix_ms(SystemTime::now()).div_euclid(1000);
+        let page = self
+            .sources
+            .analytics
+            .recent_messages(&recent_messages_request(room, &job.scope, now))
+            .await
+            .map_err(|source| SummaryError::Load(Box::new(source)))?;
+        let filter = MessageFilter {
+            after: snapshot.cursor.max(0),
+            trigger_chat_log_id: &job.meta.chat_log_id,
+            progress: &notices.progress,
+        };
+        let mut selected = select_messages(page, filter, now);
+        selected.messages.retain(|message| {
+            let text = message.message.trim();
+            text != notices.empty.trim()
+                && text != notices.pending.trim()
+                && !notices.prior.contains(text, message.created_at)
+        });
         Ok((selected, snapshot.revision))
     }
 
@@ -384,39 +445,6 @@ impl<R: Runtime, A: Analytics, L: Sync> Controller<R, A, L> {
             Outcome::Permanent | Outcome::Failed => Phase::Sent(delivery, Receipt::Rejected),
             _ => Phase::Stopped(Outcome::Unknown),
         }
-    }
-
-    async fn load_messages(
-        &self,
-        job: &SummaryJob<'_>,
-        room: i64,
-        after: i64,
-    ) -> Result<SelectedMessages, SummaryError> {
-        let now = unix_ms(SystemTime::now()).div_euclid(1000);
-        let page = self
-            .sources
-            .analytics
-            .recent_messages(&recent_messages_request(room, &job.scope, now))
-            .await
-            .map_err(|source| SummaryError::Load(Box::new(source)))?;
-        let progress = self.catalog.get(PROGRESS_KEY, &[]);
-        let filter = MessageFilter {
-            after,
-            trigger_chat_log_id: &job.meta.chat_log_id,
-            progress: &progress,
-        };
-        let mut selected = select_messages(page, filter, now);
-        let notices = [
-            EMPTY_KEY,
-            Failure::DeliveryPending.message_key(&self.catalog),
-        ]
-        .map(|key| self.catalog.get(key, &[]));
-        selected.messages.retain(|message| {
-            !notices
-                .iter()
-                .any(|notice| notice.trim() == message.message.trim())
-        });
-        Ok(selected)
     }
 
     async fn summary_nicknames(

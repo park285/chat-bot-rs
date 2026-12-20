@@ -4,7 +4,7 @@
 
 동기화 커밋: 41147051c05f1d15f7d4450e51dd5f798c619147
 
-이미지 요청은 빈 발화를 제외한 문맥의 마지막 8개를 시간순으로 검사합니다. 차단된 문장을 앞선 발화로 채우지 않습니다. 작업자 대기 종료 시 대기열에서 한 번만 제거하며, 할당량 예약·호출·정산 순서와 중단 복구 조건은 동일합니다. Vertex AI의 이벤트 디코딩 시 버퍼를 빌리며 전송 횟수는 변하지 않습니다.
+이미지 요청은 빈 발화를 제외한 문맥의 마지막 8개를 시간순으로 검사합니다. 차단된 문장을 앞선 발화로 채우지 않습니다. 작업자 대기 종료 시 대기열에서 한 번만 제거하며, 할당량 예약·호출·정산 순서와 중단 복구 조건은 동일합니다. Vertex AI의 이벤트 디코딩 시 버퍼를 빌리며 전송 횟수는 변하지 않습니다. `crates/state/src/storage/statedb.rs`의 0013 이관은 별도 테이블에 요약 안내의 해시를 보관합니다. 이미지 생성 예약과 차감, 공급자 호출 또는 환불 전이를 변경하지 않습니다.
 
 `iris-shared-sqlitedb` 0.3.2는 읽기 풀에서 만료된 연결을 분리해 잠금 밖에서 닫는다. 단일 writer의 트랜잭션, 임시 데이터의 메모리 저장과 커밋 결과 분류는 유지한다.
 
@@ -115,3 +115,5 @@ TLC_WORKERS=2 bash scripts/ci/verify-tools.sh tlc verification/tla/DrawQuota/Dra
 ## r1.0.50에서의 그림 멘션과 인계
 
 `crates/draw/src/controller/job.rs`의 `DrawHandoff`는 수신함과 그림 예약의 처리권을 검사합니다. `crates/service/src/runtime/jobs.rs`에서 닉네임을 조회한 후 실제 멘션 인계와 이미지 인계에 같은 검사를 사용합니다. 전송을 재발급할 때도 `crates/features/src/irisreply/delivery.rs`에서 다시 검사합니다. 이 변경으로 공급자 호출 횟수, 예약과 환불의 기준은 달라지지 않습니다. 재발급 시점은 [ReplyOwnership](../ReplyOwnership/COVERAGE.md)과 `crates/service/src/tests/recovery/ownership.rs`에서 다룹니다. 그림·수신함 토큰의 실제 결합은 Rust 시험으로 확인합니다.
+
+그림 요청의 승인·정산 안내는 요청의 방 ID로 SQLite에서 읽어 둔 문구를 선택합니다. 예약, 사용량 기록, 환불의 판정과 트랜잭션 경계는 유지합니다.

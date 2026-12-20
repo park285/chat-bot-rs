@@ -70,8 +70,8 @@ http-body-util = "0.1.5"
 httputil = { package = "iris-shared-httputil", version = "0.2.2" }
 hyper = { version = "1.13.1", default-features = false }
 hyper-util = { version = "0.1.22", default-features = false }
-iris-client = { package = "iris-client-rs", version = "0.3.5" }
-iris-h3 = { package = "iris-shared-h3", version = "0.3.3" }
+iris-client = { package = "iris-client-rs", version = "0.3.6" }
+iris-h3 = { package = "iris-shared-h3", version = "0.3.4" }
 kakaoformat = { package = "iris-shared-kakaoformat", version = "0.2.1" }
 logging = { package = "iris-shared-logging", version = "0.2.3" }
 redis = { version = "1.8.5", default-features = false }
@@ -81,6 +81,8 @@ rustls = { version = "0.23.49", default-features = false }
 serde = "1.0.230"
 serde_json = "1.0.157"
 sqlitedb = { package = "iris-shared-sqlitedb", version = "0.3.2" }
+templates = { package = "iris-shared-templates", version = "0.1.0" }
+templates-sqlite = { package = "iris-shared-templates-sqlite", version = "0.1.0" }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 time = "0.3.55"

@@ -249,9 +249,11 @@ impl<R: Runtime, F: ChunkFetcher + Send + Sync + 'static> Controller<R, F> {
             Err(Failed {
                 failure: Failure::FileUnsupported,
                 ..
-            }) => ImagePreparation::Notice(
-                self.parts.messages.get(FILE_ANALYSIS_UNSUPPORTED_KEY, &[]),
-            ),
+            }) => ImagePreparation::Notice(self.parts.messages.get_in(
+                &context.room_id,
+                FILE_ANALYSIS_UNSUPPORTED_KEY,
+                &[],
+            )),
             Err(Failed { kind, failure }) => {
                 tracing::error!(
                     user_id = %user,
@@ -259,7 +261,11 @@ impl<R: Runtime, F: ChunkFetcher + Send + Sync + 'static> Controller<R, F> {
                     reason = failure.reason(),
                     "image_download_failed"
                 );
-                ImagePreparation::Notice(self.parts.messages.get(DOWNLOAD_FAILED.key, &[]))
+                ImagePreparation::Notice(self.parts.messages.get_in(
+                    &context.room_id,
+                    DOWNLOAD_FAILED.key,
+                    &[],
+                ))
             }
         }
     }

@@ -17,10 +17,10 @@ pub(super) enum Failure {
 }
 
 impl Failure {
-    pub(super) fn reply(&self, action: AdminAction, messages: &Catalog) -> String {
+    pub(super) fn reply(&self, action: AdminAction, messages: &Catalog, room: &str) -> String {
         let detail = match self {
-            Self::Invalid(reason) => format!("{reason}\n{}", invalid(messages)),
-            Self::Forbidden => messages.get("bot.admin.errors.forbidden", &[]),
+            Self::Invalid(reason) => format!("{reason}\n{}", invalid(messages, room)),
+            Self::Forbidden => messages.get_in(room, "bot.admin.errors.forbidden", &[]),
             _ => self.detail(),
         };
         format!("admin {} command: {detail}", action.as_str())
@@ -61,11 +61,11 @@ impl std::error::Error for Failure {
     }
 }
 
-pub(super) fn usage(messages: &Catalog) -> String {
-    messages.get("bot.admin.usage", &[])
+pub(super) fn usage(messages: &Catalog, room: &str) -> String {
+    messages.get_in(room, "bot.admin.usage", &[])
 }
 
-fn invalid(messages: &Catalog) -> String {
-    let usage = usage(messages);
-    messages.get("bot.admin.errors.invalid", &[("usage", &usage)])
+fn invalid(messages: &Catalog, room: &str) -> String {
+    let usage = usage(messages, room);
+    messages.get_in(room, "bot.admin.errors.invalid", &[("usage", &usage)])
 }

@@ -17,13 +17,36 @@
 
 ChatBotRs는 자체 Valkey를 띄우지 않습니다. 후보 앱 입력은 `VALKEY_URL=rediss://100.100.1.8:16380/0`, `VALKEY_USERNAME=chatbotrs-cache`, `VALKEY_PASSWORD_FILE=/run/chatbotrs/secrets/valkey-cache-password`, `VALKEY_TLS_CA_FILE=/run/chatbotrs/certs/iris-ca.pem`입니다. 새 principal은 도움말·큐 포화 안내에만 접근합니다. 구 `chatbotrs` 자격을 재사용하지 않습니다. Sentinel 입력, 다른 호스트·DB 번호, 평문 연결은 허용하지 않습니다. 직접 연결 전환 자체로는 복제·AOF·데이터를 해제하지 않습니다.
 
+### 메시지 템플릿
+
+운영 경로는 호스트의 `/var/lib/chat-bot-rs/state/templates.db`와 컨테이너의 `/app/state/templates.db`입니다. 서비스와 같은 UID, 볼륨과 MCS 레벨을 사용합니다. 템플릿 명령은 프로세스 환경의 절대 경로 `STATE_DB_PATH`와 선택 항목 `MESSAGES_PATH`만 사용합니다. 로컬 dotenv를 사용한다면 두 값을 명령 환경에도 지정하십시오.
+
+기존 호스트의 첫 전환은 후보 이미지의 `/app/chat-bot templates init`을 한 번 실행하고 `templates status`에서 순번 1을 확인한 뒤 진행합니다. YAML은 직전 운영 버전의 실제 문구와 일치하고 모든 필수 키를 포함해야 합니다. 요약 안내가 바뀌었으면 기존 방의 첫 전환 때 최초 게시본과 상태 DB의 이전 발송 근거를 함께 사용합니다. 저장된 템플릿이 있다면 초기화를 반복하지 마십시오. 빈 호스트의 배포 helper는 `--fresh-install`과 `templates init`을 순서대로 실행합니다. 별도로 실행하는 `--fresh-install`은 상태 DB만 담당합니다.
+
+```sh
+/app/chat-bot templates status
+/app/chat-bot templates check
+printf '%s' '답장을 이 방의 채팅창으로 보냅니다.' > /tmp/disabled.txt
+/app/chat-bot templates set 1 t-01 operator '방별 안내' bot.thread.disabled /tmp/disabled.txt 81
+/app/chat-bot templates operation t-01
+/app/chat-bot templates rollback 2 t-02 operator '원복' 1
+```
+
+`set`의 인자는 기준 순번, 고유 작업 ID, 작업자, 사유, 메시지 키, UTF-8 파일, 선택적 방 ID입니다. 방을 생략하면 전역 문구가 됩니다. 방 ID가 비어 있거나 앞뒤에 공백이 있으면 거부합니다. 변수 이름의 대소문자와 필수 인자를 지킵니다. 원문은 16 KiB, 출력은 64 KiB가 한도입니다. 편집 결과가 불명확하면 같은 ID로 조회합니다. 같은 요청만 같은 ID로 재시도할 수 있습니다. 다른 편집이 먼저 게시된 경우 최신 순번에서 변경 내용을 검토하고 새 ID를 쓰십시오. 롤백은 과거 묶음을 참조하는 새 순번을 만듭니다.
+
+`templates check`는 네트워크 없이 읽기 전용으로 이관 이력과 게시본, 방별 범위, DB·잠금 파일의 소유자와 쓰기 권한을 검사합니다. 서비스 전용 디렉터리는 0700, 파일은 0600으로 유지합니다. `templates.db`와 이름 끝에 `-wal`, `-shm`, `-journal`, `.lock`을 붙인 경로는 상태 DB로 사용하지 않습니다. 링크를 사용하지 마십시오. 편집 중이거나 복구가 필요한 보조 파일이 남으면 검사가 실패합니다. 백업을 복원할 때는 편집자를 중지하고 사본의 출처와 권한을 확인한 뒤 쓰기 가능한 사본에서 `templates status`로 정상 종료와 잠금 파일 생성을 확인합니다. 이후 읽기 전용 검사를 실행합니다.
+
+초기화가 중단되면 모든 쓰기를 멈추고 해당 파일과 보조 파일을 전용 디렉터리(0700)에 보존하십시오. 사본에서 `templates status`와 `templates operation initial`로 게시 여부를 확인합니다. 이미 게시된 DB는 복구한 사본을 검증하고 다시 사용합니다. 상태를 확인할 수 없으면 검증한 백업을 사용합니다. 첫 설치 중 게시가 전혀 없었다는 근거와 원본 YAML을 확인한 경우에만 빈 경로에 템플릿을 초기화합니다. 상태 DB에 `--fresh-install`을 반복하지 마십시오.
+
+재기동 후 새 게시본으로 요청을 처리합니다. 게시 이력은 보존됩니다. 상태 DB 백업과 별도로 템플릿 DB도 SQLite 백업 API로 보존하거나, 모두 닫은 뒤 남은 WAL과 함께 보존하십시오.
+
 ### SQLite 상태 DB
 
 bot은 SQLite 상태 DB(`/var/lib/chat-bot-rs/state/chatbotrs-state.db`, 컨테이너 `/app/state/chatbotrs-state.db`)의 origin 영수증이 `fresh` 또는 `imported`일 때만 기동합니다. `imported`는 PostgreSQL에서 한 번 이관한 운영 상태의 영수증입니다. PostgreSQL은 퇴역했으며 bot과 helper 모두 연결하지 않습니다.
 
-1. **일반 재배포**는 상태 DB 파일이 있어야 합니다. 파일이 없으면 helper는 writer를 멈추기 전에 거절하고 기존 writer를 그대로 둡니다. origin 영수증은 bot이 기동할 때 검사합니다.
-2. **새 호스트**는 `--fresh-install`을 사용합니다. 상태 DB 파일이 이미 있으면 writer를 멈추기 전에 거절합니다. helper는 writer를 정지한 뒤 후보 이미지의 `/app/chat-bot --fresh-install`을 bot과 같은 runtime 자격·마운트·MCS level로 한 번 실행해 빈 상태 DB에 `fresh` 영수증을 기록합니다. 기존 설치·빈 Valkey·미해결 시도의 재시작은 신규 초기화 근거가 아닙니다.
-3. 초기화 전에 helper는 `/var/lib/chat-bot-rs/fresh-install.pending`에 후보 이미지 ID와 초기화 선택(`fresh`)을 기록합니다. 초기화가 실패하거나 결과를 확인하지 못하면 이 파일을 남기고 writer를 기동하지 않습니다. 이 파일이 있으면 helper는 실행을 거절합니다. 상태 DB의 `chatbot_state_origin`과 writer 차단 상태를 독립 확인한 뒤 운영자가 정리합니다.
+1. **일반 재배포**는 상태 DB와 템플릿 DB 파일이 모두 있어야 합니다. 파일이 없거나 후보 이미지의 `templates check`가 실패하면 기존 writer를 그대로 둡니다. origin 영수증은 bot이 기동할 때 검사합니다.
+2. **새 호스트**는 `--fresh-install`을 사용합니다. 상태 DB나 템플릿 DB 파일이 이미 있으면 writer를 멈추기 전에 거절합니다. helper는 writer를 정지한 뒤 후보 이미지의 `/app/chat-bot --fresh-install`을 bot과 같은 runtime 자격·마운트·MCS level로 한 번 실행해 빈 상태 DB에 `fresh` 영수증을 기록합니다. 기존 설치·빈 Valkey·미해결 시도의 재시작은 신규 초기화 근거가 아닙니다.
+3. 초기화 전에 helper는 `/var/lib/chat-bot-rs/fresh-install.pending`에 후보 이미지 ID와 초기화 선택(`fresh`)을 기록합니다. 초기화 또는 초기화 직후의 `templates check`가 실패하거나 결과를 확인하지 못하면 이 파일을 남기고 writer를 기동하지 않습니다. 이 파일이 있으면 helper는 실행을 거절합니다. 상태 DB의 `chatbot_state_origin`과 writer 차단 상태를 독립 확인한 뒤 운영자가 정리합니다.
 
 운영자는 `sudo` 전에 후보 checkout의 게시 출처를 확인합니다. 후보는 신뢰할 수 있는 위치에 준비한 root 소유·타 사용자 쓰기 불가의 독립 clone이며, 외부 worktree·object alternates·config include 없이 공식 annotated tag의 detached HEAD여야 합니다. 기존 서비스 사용자 소유 checkout의 `.git`을 후보에 복사하거나 그 위치에서 root로 Git·hook·filter·스크립트를 실행하지 않습니다.
 

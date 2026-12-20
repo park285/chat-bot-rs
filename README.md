@@ -4,7 +4,7 @@
 
 ## 공통 라이브러리 경계
 
-[`chatbot/`](chatbot/)에서 실행 파일 `chat-bot`을 조립합니다. 라이브러리는 [`crates/`](crates/), 점검 도구는 [`tools/chatbot-tools/`](tools/chatbot-tools/)에 있습니다. 디렉터리와 Cargo 패키지 이름의 대응은 루트 [`Cargo.toml`](Cargo.toml)의 `[workspace.dependencies]`에서 확인할 수 있습니다. 예를 들어 웹훅 수신함은 `crates/webhook-inbox/`에 있고 `cargo test --locked -p chatbot-inbox`로 검사합니다.
+[`chatbot/`](chatbot/)에서 실행 파일 `chat-bot`을 조립합니다. 라이브러리는 [`crates/`](crates/), 점검 도구는 [`tools/chatbot-tools/`](tools/chatbot-tools/)에 있습니다. 디렉터리와 Cargo 패키지 이름의 대응은 루트 [`Cargo.toml`](Cargo.toml)의 `[workspace.dependencies]`에서 확인할 수 있습니다. 예를 들어 웹훅 수신함은 `crates/webhook-inbox/`에 있고 `cargo test --locked -p chatbot-inbox`로 검사합니다. 문구 저장소는 `iris-shared-templates`·`iris-shared-templates-sqlite`와 `iris-shared-sqlitedb`를 사용하며 봇은 SDK를 `iris-client`로 참조합니다.
 
 | 영역 | `crates/` 아래 디렉터리 |
 | --- | --- |
@@ -87,9 +87,17 @@ HTTP 관리자·adminchat·사용자 reset은 같은 관리형 session target re
 
 사용량 ledger, 임시 exact-reply outbox, 수렴한 session turn application, 지난 KST 날짜의 `image_quota_usage` 행의 보존 기간은 `AI_USAGE_RETENTION_DAYS`, 상태 조회의 전체 제한 시간은 `QUESTION_STATUS_LOOKUP_TIMEOUT`, 전송 전 staging과 전송 확인 후 확정의 DB 제한 시간은 `AI_USAGE_WRITE_TIMEOUT`이 소유합니다. 답변 전송 뒤 상태 DB에 대화 턴을 반영하는 예산은 `SESSION_APPEND_TIMEOUT`(기본 3s)입니다. 이 시간 예산들과 보존 기간의 기본값·양수 검증은 config가 소유하며, bot Service는 0 이하 값을 자체 기본값으로 바꾸지 않고 생성 시 거절합니다. 보존 기간은 durable inbox의 재시도·idempotency 범위를 덮도록 7일 이상이어야 합니다. 미해결 draw operation이 참조하는 quota 날짜의 집계는 자동 삭제하지 않습니다.
 
+### SQLite 메시지 템플릿
+
+봇은 `STATE_DB_PATH`와 같은 0700 디렉터리의 별도 파일 `templates.db`에서 한국어 안내 문구를 읽습니다. `MESSAGES_PATH`는 최초 `templates init`의 입력이며 기본값은 `configs/messages.ko.yml`입니다. 게시 이력은 템플릿 DB에 보관합니다. 상태 DB의 0013 이관은 요약 안내를 다시 대화로 집계하지 않도록 방과 안내 문구의 해시 및 만료 시각을 저장합니다. 프롬프트, 페르소나, 스킬과 답변 UI의 다국어 설정은 원래 파일에서 읽습니다.
+
+- [설치와 편집](deploy/README.md#메시지-템플릿) 후 서버를 기동할 때 마지막 게시본을 검증하고 메모리에 고정합니다. 파일이 누락되거나 손상되면 기동을 거부합니다. 게시·롤백 반영에는 재기동이 필요합니다.
+- 메시지는 같은 방의 변경, 전역 변경, 기본 문구 순으로 선택합니다. 답장 생성 중 SQL을 실행하지 않습니다. 값에 포함된 중괄호는 다시 해석하지 않습니다. 이미 준비한 답장은 원장에 저장한 본문과 요청 ID를 유지합니다.
+- 기존 설정에서 선택 항목인 도움말 포함 현황판이나 요약 전송 보류 문구를 생략한 경우 기존의 간단한 현황판 또는 생성 실패 안내를 유지합니다. 동적 렌더링이 실패하면 로그에 문구 키와 오류만 남기고 해당 방의 `bot.errors.template_failed`를 사용합니다.
+
 ### SQLite 상태 DB
 
-bot의 영속 상태는 `STATE_DB_PATH`가 가리키는 SQLite 파일 하나가 정본입니다. 웹훅 inbox·nonce, 세션·thread binding, 답변 outbox·사용량 원장, 이미지 quota·draw 원장, 멘션 inbox, 감사·제재, 분석 관측, 사용자 설정이 모두 이 파일에 있습니다. 운영 경로는 컨테이너의 `/app/state/chatbotrs-state.db`(호스트 `/var/lib/chat-bot-rs/state/`)입니다. 드라이버는 SQLite를 함께 빌드하는 `rusqlite`이고, 연결과 단일 writer는 `shared-rs`의 `sqlitedb`가 소유합니다.
+대화와 처리 원장의 정본은 `STATE_DB_PATH`가 가리키는 SQLite 파일입니다. 웹훅 inbox·nonce, 세션·thread binding, 답변 outbox·사용량 원장, 이미지 quota·draw 원장, 멘션 inbox, 감사·제재, 분석 관측, 사용자 설정이 모두 이 파일에 있습니다. 운영 경로는 컨테이너의 `/app/state/chatbotrs-state.db`(호스트 `/var/lib/chat-bot-rs/state/`)입니다. 드라이버는 SQLite를 함께 빌드하는 `rusqlite`이고, 연결과 단일 writer는 `shared-rs`의 `sqlitedb`가 소유합니다.
 
 bot은 `<경로>.lock` 파일에 flock을 잡은 뒤 쓰기 연결 하나와 `query_only` 읽기 연결 풀을 엽니다. 모든 쓰기는 `BEGIN IMMEDIATE` transaction으로 직렬 실행됩니다. 설정은 WAL, `synchronous=FULL`, `foreign_keys=ON`, busy timeout 5초입니다. 상태 디렉터리는 소유자 전용이어야 하며, 그룹·기타 권한이 있으면 기동을 거절합니다. 다른 bot 프로세스는 같은 파일을 열 수 없으므로 writer 프로세스는 항상 하나이며 HA 구성은 지원하지 않습니다. 운영 명령 `resolve-webhook-inbox-dead`는 잠금 파일 없이 붙고, 쓰기는 SQLite 파일 잠금과 busy timeout으로 bot과 직렬화됩니다. 쓰기 처리량은 이 단일 연결이 상한입니다.
 
@@ -164,8 +172,12 @@ cp .env.example .env
 # VALKEY_URL은 개발 전용 Valkey endpoint로, STATE_DB_PATH는 로컬 파일 경로로 수정
 # 운영 static-secret mirror는 로컬 dependency provider가 아님
 
-# 빈 SQLite 상태 DB를 한 번 초기화
+export STATE_DB_PATH="$PWD/.chatbotrs-state/chatbotrs-state.db"
+install -d -m 0700 "$PWD/.chatbotrs-state"
 CHATBOTRS_LOAD_DOTENV=true cargo run --locked -p chat-bot --bin chat-bot -- --fresh-install
+cargo run --locked -p chat-bot --bin chat-bot -- templates init
+cargo run --locked -p chat-bot --bin chat-bot -- templates status
+cargo run --locked -p chat-bot --bin chat-bot -- templates check
 
 # 챗봇 서버 실행
 CHATBOTRS_LOAD_DOTENV=true cargo run --locked -p chat-bot --bin chat-bot

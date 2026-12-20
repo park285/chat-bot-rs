@@ -22,6 +22,8 @@ chatbot-state.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 sqlitedb.workspace = true
+templates.workspace = true
+templates-sqlite.workspace = true
 thiserror.workspace = true
 time = { workspace = true, features = ["formatting", "parsing"] }
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }

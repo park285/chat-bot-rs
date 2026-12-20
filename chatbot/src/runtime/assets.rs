@@ -3,87 +3,10 @@ use std::sync::Arc;
 
 use chatbot_features::{persona, skill};
 use chatbot_provider::config;
-use chatbot_session::messages::Catalog;
+use chatbot_session::messages::{self, Catalog};
 use chatbot_session::prompt::Store;
 
 use super::error::StageError;
-
-const MESSAGE_KEYS: &[&str] = &[
-    "bot.usage",
-    "bot.status.dashboard",
-    "bot.thread.enabled",
-    "bot.thread.disabled",
-    "bot.thread.toggle_failed",
-    "bot.persona.status",
-    "bot.persona.changed",
-    "bot.persona.unknown",
-    "bot.persona.change_failed",
-    "bot.persona.status_failed",
-    "bot.admin.usage",
-    "bot.reset.done",
-    "bot.hangang.error",
-    "bot.stock.usage",
-    "bot.stock.disabled",
-    "bot.stock.invalid_query",
-    "bot.stock.not_found",
-    "bot.stock.ambiguous",
-    "bot.stock.insufficient_data",
-    "bot.stock.ip_forbidden",
-    "bot.stock.rate_limited",
-    "bot.stock.unavailable",
-    "bot.chat_summary.progress",
-    "bot.chat_summary.empty",
-    "bot.errors.generation_failed",
-    "bot.errors.video_generation_failed",
-    "bot.errors.queue_full",
-    "bot.errors.safety_blocked",
-    "bot.errors.template_failed",
-    "bot.errors.session_reset_failed",
-    "bot.errors.answer_blocked",
-    "bot.errors.already_processing",
-    "bot.image.usage",
-    "bot.image.waiting",
-    "bot.image.download_failed",
-    "bot.image.vision_unavailable",
-    "bot.draw.usage",
-    "bot.draw.accepted",
-    "bot.draw.edit_accepted",
-    "bot.draw.queue_full",
-    "bot.draw.unavailable",
-    "bot.draw.failed",
-    "bot.draw.no_image",
-    "bot.draw.outcome_unknown",
-    "bot.draw.quota_unavailable",
-    "bot.draw.quota_exceeded",
-    "bot.draw.quota_remaining",
-    "bot.admin.errors.disabled",
-    "bot.admin.errors.room_only",
-    "bot.admin.errors.forbidden",
-    "bot.admin.errors.invalid",
-    "bot.admin.errors.rate_limited",
-    "bot.admin.errors.unavailable",
-    "bot.notify.progress",
-    "bot.notify.progress_extended",
-    "bot.session.list_empty",
-    "bot.session.list_header",
-    "bot.session.list_footer",
-    "bot.session.load_done",
-    "bot.session.new_done",
-    "bot.session.delete_done",
-    "bot.session.pin_done",
-    "bot.session.unpin_done",
-    "bot.session.compressing",
-    "bot.session.errors.unavailable",
-    "bot.session.errors.not_found",
-    "bot.session.errors.invalid_number",
-    "bot.session.errors.already_current",
-    "bot.session.errors.list_failed",
-    "bot.session.errors.load_failed",
-    "bot.session.errors.pinned_limit",
-    "bot.session.errors.max_count",
-    "bot.session.errors.delete_retry_required",
-    "bot.session.errors.deleted_active",
-];
 
 const STATIC_PROMPTS: &[&str] = &[
     "bot.system",
@@ -115,9 +38,11 @@ pub struct Assets {
 }
 
 impl Assets {
-    pub(super) fn load(paths: &config::Assets) -> Result<Self, StageError> {
-        let (messages, prompts) =
-            stores(paths).map_err(|error| StageError::wrap("load bot stores", error))?;
+    pub(super) async fn load(config: &config::Config) -> Result<Self, StageError> {
+        let paths = &config.assets;
+        let (messages, prompts) = stores(config)
+            .await
+            .map_err(|error| StageError::wrap("load bot stores", error))?;
         let personas = personas(&paths.personas, &prompts)
             .map_err(|error| StageError::wrap("load persona registry", error))?;
         let skills = skills(&paths.skills_dir)
@@ -131,12 +56,13 @@ impl Assets {
     }
 }
 
-fn stores(paths: &config::Assets) -> Result<(Catalog, Store), StageError> {
-    let messages = Catalog::from_path(&paths.messages.to_string_lossy())
-        .map_err(|error| StageError::wrap("load messages", error))?;
-    messages
-        .require(MESSAGE_KEYS)
-        .map_err(|error| StageError::wrap("require bot messages", error))?;
+async fn stores(config: &config::Config) -> Result<(Catalog, Store), StageError> {
+    let paths = &config.assets;
+    let path = messages::database_path(&config.state_db_path)
+        .map_err(|error| StageError::wrap("resolve SQLite messages", error))?;
+    let messages = Catalog::open(&path)
+        .await
+        .map_err(|error| StageError::wrap("open SQLite messages", error))?;
     let prompts = Store::from_path(&paths.prompts)
         .map_err(|error| StageError::wrap("load prompts", error))?;
     require_prompts(&prompts)?;

@@ -307,6 +307,8 @@ dependencies = [
  "iris-shared-httputil",
  "iris-shared-logging",
  "iris-shared-sqlitedb",
+ "iris-shared-templates",
+ "iris-shared-templates-sqlite",
  "iris-shared-workercontract",
  "proc-macro2",
  "redis",
@@ -738,6 +740,8 @@ dependencies = [
  "chatbot-provider",
  "chatbot-state",
  "iris-shared-sqlitedb",
+ "iris-shared-templates",
+ "iris-shared-templates-sqlite",
  "iris-shared-workercontract",
  "serde",
  "serde_json",
@@ -1676,9 +1680,9 @@ checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
 
 [[package]]
 name = "iris-client-rs"
-version = "0.3.5"
+version = "0.3.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c2d605b3156a4225d5c87ecd363bf7c9ee3358fdd96706eed10b2ed7c31f0b5a"
+checksum = "779e9f6e93a5ec67ff55a6a6addf63746d376d1bb2ca2ac6a8d7e4a80f9310d9"
 dependencies = [
  "aws-lc-rs",
  "base64ct",
@@ -1721,9 +1725,9 @@ dependencies = [
 
 [[package]]
 name = "iris-shared-h3"
-version = "0.3.3"
+version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "11ed4a6d7d3839deede5710ac62f8b545ea7dba799b9f908bffc18c62c486441"
+checksum = "f8981e553145fa7dd7ec5d85c0681a4abca78c91ff36e142e3b055b14e01a1e7"
 dependencies = [
  "bytes",
  "h3",
@@ -1744,9 +1748,9 @@ dependencies = [
 
 [[package]]
 name = "iris-shared-healthprobe"
-version = "0.3.3"
+version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6ec5d9f3c62a3b17ee2ba80a6d6b35221ef26001ae718569ceb8f11c100eb866"
+checksum = "9d925c79ccc99575672a0564c0b1eed5091fcc8b89def639028a401619b62e3c"
 dependencies = [
  "bytes",
  "http",
@@ -1822,6 +1826,34 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "iris-shared-templates"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "323328cb741719927673a52b266264b13a43d2b36c3a10fe9e1bc17df172bf80"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "iris-shared-templates-sqlite"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "813d451ea8c61acaf70e52536521b2296077d951936127b040dc4f578e68d522"
+dependencies = [
+ "aws-lc-rs",
+ "iris-shared-sqlitedb",
+ "iris-shared-templates",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]

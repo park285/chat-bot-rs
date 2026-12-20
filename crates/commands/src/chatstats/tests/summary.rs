@@ -296,7 +296,7 @@ fn an_older_catalog_can_explain_an_unconfirmed_summary_without_leaking_a_key() {
         let raw =
             format!("bot:\n  errors:\n    generation_failed: '다시 확인해 주세요.'\n{pending}");
         let catalog = Catalog::from_yaml(&raw).expect("legacy catalog");
-        let key = Failure::DeliveryPending.message_key(&catalog);
+        let key = Failure::DeliveryPending.message_key(&catalog, "room");
         assert_eq!(catalog.get(key, &[]), "다시 확인해 주세요.");
     }
 }

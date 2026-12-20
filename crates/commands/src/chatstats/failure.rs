@@ -116,11 +116,15 @@ pub enum Failure {
 }
 
 impl Failure {
-    pub fn message_key(&self, catalog: &chatbot_session::messages::Catalog) -> &'static str {
+    pub fn message_key(
+        &self,
+        catalog: &chatbot_session::messages::Catalog,
+        room: &str,
+    ) -> &'static str {
         let key = super::PENDING_SUMMARY_KEY;
         if matches!(self, Self::DeliveryPending)
             && catalog
-                .lookup(key)
+                .get_if_present(room, key, &[])
                 .is_some_and(|notice| !notice.trim().is_empty())
         {
             key

@@ -141,16 +141,14 @@ async fn startup_handles_worker_profile_provider_checks_and_cli_rejections() {
 fn configure_serve_tls(fixture: &mut Fixture, address: &str) {
     let identity = cert::localhost(fixture.directory.path());
     fixture.set("VALKEY_URL", &format!("redis://{address}/0"));
+    fixture.set("IRIS_BASE_URL", "https://127.0.0.1:9");
+    fixture.set("IRIS_H3_CA_FILE", identity.ca_file.to_str().expect("utf-8"));
     fixture.set(
-        "IRIS_CA_CERT_FILE",
-        identity.ca_file.to_str().expect("utf-8"),
-    );
-    fixture.set(
-        "IRIS_WEBHOOK_TLS_CERT_FILE",
+        "CHATBOTRS_H3_CERT_FILE",
         identity.cert_file.to_str().expect("utf-8"),
     );
     fixture.set(
-        "IRIS_WEBHOOK_TLS_KEY_FILE",
+        "CHATBOTRS_H3_KEY_FILE",
         identity.key_file.to_str().expect("utf-8"),
     );
 }
@@ -190,6 +188,7 @@ async fn startup_serve_directory_and_schema_checks() {
 
     let mut wide_dir = Fixture::new();
     configure_serve_tls(&mut wide_dir, &address);
+    wide_dir.init_messages().await;
     std::fs::set_permissions(
         wide_dir.directory.path().join("state"),
         std::fs::Permissions::from_mode(0o755),
@@ -203,13 +202,21 @@ async fn startup_serve_directory_and_schema_checks() {
     let empty = empty_schema.directory.path().join("empty");
     std::fs::create_dir(&empty).expect("create empty dir");
     configure_serve_tls(&mut empty_schema, &address);
-    empty_schema.set("SCHEMA_DIR", empty.to_str().expect("utf-8"));
+    empty_schema.set("RESPONSE_SCHEMA_DIR", empty.to_str().expect("utf-8"));
     let seeded = invoke(&empty_schema, &["--fresh-install"]).await;
     assert_eq!(seeded.code, 0, "{}", seeded.stderr);
+    let missing = invoke(&empty_schema, &[]).await;
+    assert_eq!(missing.code, 1, "{}", missing.stderr);
+    assert!(
+        error_field(&missing.stderr).contains("open SQLite messages"),
+        "{}",
+        missing.stderr
+    );
+    empty_schema.init_messages().await;
     let schema_fail = invoke(&empty_schema, &[]).await;
     assert_eq!(schema_fail.code, 1, "{}", schema_fail.stderr);
     assert!(
-        error_field(&schema_fail.stderr).contains("build app"),
+        error_field(&schema_fail.stderr).contains("load bot schema"),
         "{}",
         schema_fail.stderr
     );

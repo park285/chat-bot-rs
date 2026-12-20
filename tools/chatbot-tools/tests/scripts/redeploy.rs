@@ -26,6 +26,8 @@ fn initializes_state_before_first_writer_start() {
             ),
             format!("systemctl mask --now {BOT_SERVICE} deployed={old}"),
             STATE_INIT.to_owned(),
+            "templates-init".to_owned(),
+            "templates-check".to_owned(),
             format!("systemctl unmask {BOT_SERVICE}"),
             format!("systemctl start {BOT_SERVICE} image={old}"),
         ],
@@ -54,17 +56,14 @@ fn stops_writer_before_image_switch() {
             format!(
                 "systemctl start chatbotrs-bot-preflight.service candidate={new} deployed={old}"
             ),
+            "templates-check".to_owned(),
             format!("systemctl mask --now {BOT_SERVICE} deployed={old}"),
             format!("systemctl unmask {BOT_SERVICE}"),
             format!("systemctl start {BOT_SERVICE} image={new}"),
         ],
     );
-    assert_eq!(
-        count(&events, STATE_INIT) + count(&events, "podman run"),
-        0,
-        "{}",
-        events.join("\n")
-    );
+    assert_eq!(count(&events, "podman run"), 1, "{}", events.join("\n"));
+    assert_eq!(count(&events, STATE_INIT), 0);
     assert_eq!(count(&events, &format!("systemctl start {BOT_SERVICE}")), 1);
     assert_eq!(flow.state_image(), new);
     assert!(!flow.exists("bot-masked"));
@@ -262,6 +261,7 @@ fn fresh_install_disposition() {
         fresh_install("", [true, true, false, false, false]),
         fresh_install("missing-db", [true, false, false, true, true]),
         fresh_install("failed", [true, false, false, true, true]),
+        fresh_install("failed-templates", [true, false, false, true, true]),
         fresh_install("unknown", [true, false, false, true, true]),
         fresh_install("writer-returned", [true, false, false, true, true]),
     ];
@@ -279,6 +279,7 @@ fn run_fresh_install(case: &FreshInstall) {
     };
     if case.state {
         write_file(&flow.state_db_path(), "", 0o600);
+        write_file(&flow.state_dir().join("state/templates.db"), "", 0o600);
     }
     let result = format!("FAKE_INIT_RESULT={}", case.result);
     let env = [image(NEW_IMAGE), result];
@@ -316,6 +317,21 @@ fn assert_followup(flow: &Flow, args: &[&str], env: &[&str], expect: Disposition
 }
 
 #[test]
+fn orphaned_template_files_stop_fresh_install_before_the_state_ledger() {
+    let flow = Flow::new();
+    let state = flow.state_dir().join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    let journal = state.join("templates.db-journal");
+    write_file(&journal, "unowned", 0o600);
+    let outcome = flow.deploy_with(&[NO_BUILD, FRESH_INSTALL], &[&image(OLD_IMAGE)]);
+    assert!(!outcome.ok(), "{}", outcome.output);
+    assert!(!flow.state_db_exists());
+    assert_eq!(count(&flow.events(), STATE_INIT), 0);
+    assert!(!flow.state_dir().join("fresh-install.pending").exists());
+    assert_eq!(read_text(&journal), "unowned");
+}
+
+#[test]
 fn refuses_fresh_install_over_deployed_state() {
     for id in [OLD_IMAGE, NEW_IMAGE] {
         let flow = Flow::new();
@@ -335,6 +351,55 @@ fn refuses_fresh_install_over_deployed_state() {
         );
         assert_eq!(flow.state(), state_before);
     }
+}
+
+#[test]
+fn missing_template_database_stops_replacement_before_the_existing_writer() {
+    let flow = Flow::new();
+    flow.must_deploy(&[&image(OLD_IMAGE)]);
+    std::fs::remove_file(flow.state_dir().join("state/templates.db")).unwrap();
+    let outcome = flow.deploy(&[&image(NEW_IMAGE)]);
+    assert!(
+        !outcome.ok() && outcome.contains("templates init"),
+        "{}",
+        outcome.output
+    );
+    assert!(flow.exists("bot-active") && !flow.exists("bot-masked"));
+    assert_eq!(count(&flow.events(), "templates-init"), 0);
+}
+
+#[test]
+fn failed_template_check_keeps_the_initial_installation_on_hold() {
+    let flow = Flow::new();
+    let failed = flow.deploy_with(
+        &[NO_BUILD, FRESH_INSTALL],
+        &[&image(NEW_IMAGE), "FAKE_TEMPLATES_CHECK=invalid"],
+    );
+    assert!(!failed.ok(), "{}", failed.output);
+    assert_order(
+        &flow.events(),
+        &[
+            STATE_INIT.to_owned(),
+            "templates-init".to_owned(),
+            "templates-check".to_owned(),
+        ],
+    );
+    assert!(flow.exists("bot-masked") && !flow.exists("bot-active"));
+    assert!(!absent(&flow.state_dir().join("fresh-install.pending")));
+}
+
+#[test]
+fn invalid_template_publication_keeps_the_previous_writer_running() {
+    let flow = Flow::new();
+    flow.must_deploy(&[&image(OLD_IMAGE)]);
+    let before = flow.state();
+    let failed = flow.deploy(&[&image(NEW_IMAGE), "FAKE_TEMPLATES_CHECK=invalid"]);
+    assert!(!failed.ok(), "{}", failed.output);
+    let events = flow.events();
+    assert_eq!(count(&events, "templates-check"), 1);
+    assert_eq!(count(&events, "systemctl mask"), 0);
+    assert!(flow.exists("bot-active") && !flow.exists("bot-masked"));
+    assert_eq!(flow.state(), before);
 }
 
 #[test]

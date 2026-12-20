@@ -133,6 +133,7 @@ pub async fn execute<A: Assembly>(mut invocation: Invocation<'_>, assembly: A) -
 async fn dispatch_subcommand(rest: &[String], invocation: &mut Invocation<'_>) -> Option<u8> {
     let (command, tail) = rest.split_first()?;
     match command.as_str() {
+        "templates" => Some(Box::pin(super::templates::run(tail, invocation)).await),
         backup::COMMAND => Some(Box::pin(backup::run(tail, invocation)).await),
         resolve::COMMAND => Some(Box::pin(resolve::run(tail, invocation)).await),
         probe::COMMAND => Some(Box::pin(probe::run(tail, invocation)).await),
@@ -246,6 +247,10 @@ pub(super) async fn check(
 }
 
 async fn fresh_install(config: &Config, invocation: &mut Invocation<'_>) -> u8 {
+    if let Err(error) = chatbot_session::messages::database_path(&config.state_db_path) {
+        report::stage(invocation.stderr, "validate state database path", &error);
+        return 1;
+    }
     let db = match statedb::open(config.state_db_path.clone()).await {
         Ok(db) => db,
         Err(error) => {

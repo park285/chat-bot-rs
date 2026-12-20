@@ -29,9 +29,12 @@ const ANSWER_BLOCKED: Notice = Notice {
 
 impl<R: Runtime, M: Memory> Controller<R, M> {
     async fn notify(&self, inquiry: &Inquiry<'_>, notice: Notice) -> bool {
-        let text = self.parts.messages.get(notice.key, &[]);
-        let policy = ReplyPolicy::new(notice.failure_log);
         let context = inquiry.question.context;
+        let text = self
+            .parts
+            .messages
+            .get_in(&context.room_id, notice.key, &[]);
+        let policy = ReplyPolicy::new(notice.failure_log);
         timeout_at(
             inquiry.deadline,
             self.runtime.send_reply_with_policy(context, &text, policy),

@@ -73,7 +73,11 @@ impl<R: Runtime> Controller<R> {
                 context.active_session_id = metadata.session_id;
                 context.session_origin_thread_id =
                     MessageContext::trimmed_non_empty(&metadata.thread_id);
-                let message = self.messages.get("bot.session.load_done", &[("Seq", &seq)]);
+                let message = self.messages.get_in(
+                    &context.room_id,
+                    "bot.session.load_done",
+                    &[("Seq", &seq)],
+                );
                 self.reply(context, &message, "send_session_load_done_message_failed")
                     .await;
             }
@@ -151,7 +155,9 @@ impl<R: Runtime> Controller<R> {
             let failure_log = "send_session_pin_error_message_failed";
             return self.reply_key(context, UNAVAILABLE, failure_log).await;
         }
-        let message = self.messages.get("bot.session.pin_done", &[("Seq", &seq)]);
+        let message =
+            self.messages
+                .get_in(&context.room_id, "bot.session.pin_done", &[("Seq", &seq)]);
         self.reply(context, &message, "send_session_pin_done_message_failed")
             .await;
     }
@@ -161,9 +167,11 @@ impl<R: Runtime> Controller<R> {
         match self.stores.metadata.count_pinned(owner(context)).await {
             Ok(count) if usize::try_from(count).is_ok_and(|count| count < max) => true,
             Ok(_) => {
-                let message = self
-                    .messages
-                    .get("bot.session.errors.pinned_limit", &[("Max", &max)]);
+                let message = self.messages.get_in(
+                    &context.room_id,
+                    "bot.session.errors.pinned_limit",
+                    &[("Max", &max)],
+                );
                 let failure_log = "send_session_pinned_limit_message_failed";
                 self.reply(context, &message, failure_log).await;
                 false
@@ -194,9 +202,9 @@ impl<R: Runtime> Controller<R> {
             let failure_log = "send_session_unpin_error_message_failed";
             return self.reply_key(context, UNAVAILABLE, failure_log).await;
         }
-        let message = self
-            .messages
-            .get("bot.session.unpin_done", &[("Seq", &seq)]);
+        let message =
+            self.messages
+                .get_in(&context.room_id, "bot.session.unpin_done", &[("Seq", &seq)]);
         self.reply(context, &message, "send_session_unpin_done_message_failed")
             .await;
     }
@@ -211,7 +219,11 @@ impl<R: Runtime> Controller<R> {
         let thread_id = context.thread_id.trim().to_owned();
         match self.create_session(context, thread_id).await {
             Ok(seq) => {
-                let message = self.messages.get("bot.session.new_done", &[("Seq", &seq)]);
+                let message = self.messages.get_in(
+                    &context.room_id,
+                    "bot.session.new_done",
+                    &[("Seq", &seq)],
+                );
                 self.reply(context, &message, "send_session_new_done_message_failed")
                     .await;
             }
@@ -238,7 +250,9 @@ impl<R: Runtime> Controller<R> {
     async fn reply_create_failure(&self, context: &MessageContext, error: &Error) {
         if let Error::MaxCount(max) = error {
             tracing::warn!(room = %context.room_id, max, "session_new_max_count_reached");
-            let message = self.messages.get(MAX_COUNT_KEY, &[("Max", max)]);
+            let message = self
+                .messages
+                .get_in(&context.room_id, MAX_COUNT_KEY, &[("Max", max)]);
             let failure_log = "send_session_new_max_count_message_failed";
             return self.reply(context, &message, failure_log).await;
         }

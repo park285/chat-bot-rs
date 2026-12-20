@@ -2,7 +2,7 @@ use std::collections::{HashSet, VecDeque};
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use chatbot_session::messages::Catalog;
+use chatbot_session::messages::{Catalog, fill};
 use iris_client::{EVENT_TYPE_MEMBER_NICKNAME_UPDATED, MemberNicknameUpdatedEvent};
 
 use crate::profile::{
@@ -16,8 +16,6 @@ mod tests;
 
 pub const DEDUPER_CAPACITY: usize = 4096;
 const NICKNAME_CHANGED_KEY: &str = "bot.profile.nickname_changed";
-const OLD_NICKNAME_PLACEHOLDER: &str = "{OldNickname}";
-const NEW_NICKNAME_PLACEHOLDER: &str = "{NewNickname}";
 const MISSING_PREVIOUS: &str = "(이전 닉 없음)";
 const MISSING_CURRENT: &str = "(현재 닉 없음)";
 const NOTIFICATION_POLICY: ReplyPolicy = ReplyPolicy {
@@ -121,24 +119,10 @@ fn decode(text: &str) -> Option<MemberNicknameUpdatedEvent> {
 }
 
 pub fn fill_nickname_template(template: &str, previous: &str, current: &str) -> String {
-    let mut filled = String::with_capacity(template.len() + previous.len() + current.len());
-    let mut rest = template;
-    while let Some(start) = rest.find('{') {
-        filled.push_str(&rest[..start]);
-        let candidate = &rest[start..];
-        if let Some(after) = candidate.strip_prefix(OLD_NICKNAME_PLACEHOLDER) {
-            filled.push_str(previous);
-            rest = after;
-        } else if let Some(after) = candidate.strip_prefix(NEW_NICKNAME_PLACEHOLDER) {
-            filled.push_str(current);
-            rest = after;
-        } else {
-            filled.push('{');
-            rest = &candidate[1..];
-        }
-    }
-    filled.push_str(rest);
-    filled
+    fill(
+        template,
+        &[("OldNickname", &previous), ("NewNickname", &current)],
+    )
 }
 
 impl<R: PolicyReplier, P: ProjectionInvalidator> Controller<R, P> {
@@ -203,9 +187,10 @@ impl<R: PolicyReplier, P: ProjectionInvalidator> Controller<R, P> {
     fn notification(&self, change: &NicknameChange<'_>, room_id: &str) -> String {
         let previous = history_display_value(change.previous, MISSING_PREVIOUS);
         let current = history_display_value(change.current, MISSING_CURRENT);
-        let mut message = self.deps.catalog.lookup(NICKNAME_CHANGED_KEY).map_or_else(
-            || NICKNAME_CHANGED_KEY.to_owned(),
-            |template| fill_nickname_template(template, &previous, &current),
+        let mut message = self.deps.catalog.get_in(
+            room_id,
+            NICKNAME_CHANGED_KEY,
+            &[("OldNickname", &previous), ("NewNickname", &current)],
         );
         let names = self.deps.roster.designated_names(room_id);
         if let Some(line) = designated_name_line(&change.user_id, change.current, names) {

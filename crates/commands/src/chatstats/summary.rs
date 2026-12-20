@@ -25,7 +25,7 @@ pub use prompt::{
 
 const REPLY_HEADING: &str = "✅ 채팅 ";
 const SEPARATOR: &str = "════════════════════";
-const MAX_JOB_DURATION: Duration = Duration::from_hours(24);
+pub(super) const MAX_JOB_DURATION: Duration = Duration::from_hours(24);
 pub const FINISH_RESERVE: Duration = Duration::from_secs(30);
 
 pub fn render_summary_reply(count: usize, summary: &str) -> String {

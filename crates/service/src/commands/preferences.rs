@@ -199,7 +199,9 @@ impl StatusBoard<'_> {
         if thread.is_some() {
             *target.thread_replies = thread;
         }
-        self.dashboard.render(target.sender_name, layout, &snapshot)
+        self.dashboard
+            .for_room(target.room_id)
+            .render(target.sender_name, layout, &snapshot)
     }
 }
 

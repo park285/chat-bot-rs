@@ -111,9 +111,15 @@ async fn reply_failure<T: ReplyTransport>(
     let message = match failure {
         Failure::Ambiguous(ambiguous) => {
             let candidates = format_candidates(&ambiguous.candidates);
-            replies.message(failure.message_key(), &[("Candidates", &candidates)])
+            replies.messages().get_in(
+                &meta.room_id,
+                failure.message_key(),
+                &[("Candidates", &candidates)],
+            )
         }
-        _ => replies.message(failure.message_key(), &[]),
+        _ => replies
+            .messages()
+            .get_in(&meta.room_id, failure.message_key(), &[]),
     };
     let policy = chatbot_features::types::ReplyPolicy::new("send_stock_error_failed");
     let sent = replies.send_reply(meta, &message, "").await;

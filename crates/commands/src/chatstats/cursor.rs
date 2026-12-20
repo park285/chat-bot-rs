@@ -1,4 +1,7 @@
 mod delivery;
+mod notices;
+
+pub(super) use notices::{NoticeSet, PriorNotices};
 
 pub(super) use delivery::{Delivery, DeliveryChange, PendingDelivery, Receipt, Resume};
 

@@ -21,7 +21,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::super::production::{self, Bot};
 use super::super::{Assembly, AssemblyError, Clients, Core, Foundation};
-use super::support::{Fixture, Outcome, run};
+use super::support::{Fixture, Outcome, command, run};
 use crate::app::tests::cert::{self, Identity};
 use crate::app::tests::support::{WEBHOOK_TOKEN, h3_client, signed};
 use iris::FakeIris;
@@ -101,6 +101,25 @@ struct Booted {
 }
 
 impl Booted {
+    async fn customize_messages(fixture: &Fixture) {
+        fixture.init_messages().await;
+        let custom = fixture.file("disabled.txt", "방 전용 설정 완료");
+        let edit = [
+            "chat-bot",
+            "templates",
+            "set",
+            "1",
+            "boot",
+            "tester",
+            "room",
+            "bot.thread.disabled",
+            &custom,
+            ROOM,
+        ];
+        let result = command(fixture.env(), &edit).await;
+        assert_eq!(result.code, 0, "{}", result.stderr);
+    }
+
     async fn prepare(valkey: &str) -> Self {
         let mut fixture = Fixture::new();
         let identity = cert::localhost(fixture.directory.path());
@@ -132,6 +151,7 @@ impl Booted {
             .await
             .expect("record origin");
         db.close().await.expect("close state");
+        Self::customize_messages(&fixture).await;
         Self {
             fixture,
             identity,
@@ -321,6 +341,13 @@ impl Booted {
             let carries = texts(&replies).iter().any(|text| text.contains(ANSWER));
             assert_eq!(carries, answered, "{}: {replies:?}", request.message_id);
         }
+        let toggle = self.event("boot-toggle", "!질문 스레드 끄기", 7107);
+        let replies = self.exchange(client, serving, &toggle).await;
+        assert!(
+            texts(&replies)
+                .iter()
+                .any(|text| text == "방 전용 설정 완료")
+        );
         assert_eq!(self.generator.images(), vec![0, 1]);
         assert_eq!(self.iris.recorded.chunks(), 1);
     }
@@ -362,7 +389,7 @@ impl Booted {
     async fn stored(&self) {
         assert_eq!(
             self.count("SELECT count(*) FROM iris_webhook_inbox WHERE status = 'completed'"),
-            7
+            8
         );
         assert!(self.count("SELECT count(*) FROM session_metadata") >= 1);
         self.until("stored turns, staged replies and usage", |booted| {

@@ -1,23 +1,38 @@
+mod bot;
+mod inspect;
 mod node;
+mod specs;
 #[cfg(test)]
 mod tests;
 
-use std::fmt;
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 
 use serde::Deserialize;
 use thiserror::Error;
 
 use node::{Node, Table};
 
-pub type Param<'a> = (&'a str, &'a dyn fmt::Display);
+pub use bot::{ContractError, check, check_scopes, contract, database_path, install};
+pub use templates::{LegacyParam as Param, fill_legacy as fill};
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct Catalog {
     root: Table,
+    published: Option<Arc<bot::Published>>,
 }
+
+impl PartialEq for Catalog {
+    fn eq(&self, other: &Self) -> bool {
+        self.root == other.root
+            && self.published.as_ref().map(|s| s.snapshot.bundle())
+                == other.published.as_ref().map(|s| s.snapshot.bundle())
+    }
+}
+
+impl Eq for Catalog {}
 
 #[derive(Debug, Error)]
 pub enum ParseError {
@@ -69,20 +84,28 @@ impl Catalog {
             return Ok(Self::default());
         };
         match Option::<Node>::deserialize(document).map_err(ParseError::Yaml)? {
-            Some(Node::Table(root)) => Ok(Self { root }),
+            Some(Node::Table(root)) => Ok(Self {
+                root,
+                published: None,
+            }),
             None => Ok(Self::default()),
             Some(Node::Text(_)) => Err(ParseError::Root("string")),
         }
     }
 
     pub fn get(&self, key: &str, params: &[Param<'_>]) -> String {
-        let Some(template) = self.lookup(key) else {
-            return key.to_owned();
-        };
-        fill(template, params)
+        self.get_in("", key, params)
+    }
+
+    pub fn get_in(&self, room: &str, key: &str, params: &[Param<'_>]) -> String {
+        self.get_if_present(room, key, params)
+            .unwrap_or_else(|| key.to_owned())
     }
 
     pub fn lookup(&self, key: &str) -> Option<&str> {
+        if let Some(published) = &self.published {
+            return published.text("", key);
+        }
         match self.resolve(key)? {
             Node::Text(text) => Some(text),
             Node::Table(_) => None,
@@ -90,6 +113,9 @@ impl Catalog {
     }
 
     pub fn child_keys(&self, key: &str) -> Option<Vec<&str>> {
+        if let Some(published) = &self.published {
+            return published.child_keys(key);
+        }
         match self.resolve(key)? {
             Node::Table(table) => Some(table.keys().map(String::as_str).collect()),
             Node::Text(_) => None,
@@ -137,32 +163,4 @@ fn clean_path(path: &str) -> String {
     } else {
         joined
     }
-}
-
-pub fn fill(template: &str, params: &[Param<'_>]) -> String {
-    let longest = params.iter().map(|(name, _)| name.len()).max().unwrap_or(0);
-    let mut text = String::with_capacity(template.len());
-    let mut rest = template;
-    while let Some(open) = rest.find('{') {
-        text.push_str(&rest[..open]);
-        let after = &rest[open + 1..];
-        let value = after
-            .bytes()
-            .take(longest + 1)
-            .position(|byte| byte == b'}')
-            .and_then(|close| {
-                let name = &after[..close];
-                let (_, value) = params.iter().find(|(candidate, _)| *candidate == name)?;
-                Some((close, value))
-            });
-        if let Some((close, value)) = value {
-            text.push_str(&value.to_string());
-            rest = &after[close + 1..];
-        } else {
-            text.push('{');
-            rest = after;
-        }
-    }
-    text.push_str(rest);
-    text
 }

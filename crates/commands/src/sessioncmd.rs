@@ -75,7 +75,7 @@ impl<R: Runtime> Controller<R> {
     }
 
     async fn reply_key(&self, context: &MessageContext, key: &str, failure_log: &'static str) {
-        let message = self.messages.get(key, &[]);
+        let message = self.messages.get_in(&context.room_id, key, &[]);
         self.reply(context, &message, failure_log).await;
     }
 }

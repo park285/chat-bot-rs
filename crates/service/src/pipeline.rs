@@ -478,10 +478,11 @@ impl<P: Ports> Service<P> {
             return Attribution::report(Outcome::Failed);
         }
         let staging = Staging {
-            reply_text: handle
-                .replies
-                .messages()
-                .get("bot.errors.thread_reference_unavailable", &[]),
+            reply_text: handle.replies.messages().get_in(
+                &meta.room_id,
+                "bot.errors.thread_reference_unavailable",
+                &[],
+            ),
             content: Content::Notice,
         };
         match answer::Runtime::stage_reply(handle, meta, staging).await {

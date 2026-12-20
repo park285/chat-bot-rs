@@ -406,7 +406,8 @@ impl<R: Runtime> Controller<R> {
     async fn quota_failed(&self, context: &MessageContext, error: &chatbot_quota::Error) {
         match error {
             chatbot_quota::Error::Exceeded { used, limit } => {
-                let message = self.parts.messages.get(
+                let message = self.parts.messages.get_in(
+                    &context.room_id,
                     "bot.draw.quota_exceeded",
                     &[("Used", used), ("Limit", limit)],
                 );

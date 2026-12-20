@@ -185,7 +185,7 @@ impl<P: Ports> chatstats::Runtime for Handle<P> {
 
     async fn chat_analytics_failed(&self, meta: &MessageContext, failure: &Failure) {
         tracing::warn!(error = failure as &(dyn std::error::Error + 'static), room = %meta.room_id, "chat_analytics_failed");
-        let key = failure.message_key(self.replies.messages());
+        let key = failure.message_key(self.replies.messages(), &meta.room_id);
         self.replies
             .send_message(meta, key, "send_chat_analytics_error_failed")
             .await;

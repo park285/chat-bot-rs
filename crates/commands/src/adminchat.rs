@@ -86,7 +86,10 @@ impl<R: Runtime> Controller<R> {
         let Ok(principal) = chat.authorize_user(&context.user_id, Role::Viewer) else {
             return;
         };
-        let (message, failure_log) = match self.execute(chat, &principal, command).await {
+        let (message, failure_log) = match self
+            .execute(chat, (&principal, &context.room_id), command)
+            .await
+        {
             Ok(message) => (message, "send_admin_message_failed"),
             Err(failure) => {
                 tracing::warn!(
@@ -96,7 +99,7 @@ impl<R: Runtime> Controller<R> {
                     user_id = %log_ref(&context.user_id),
                     "admin_chat_command_failed"
                 );
-                let reply = failure.reply(command.action, &self.messages);
+                let reply = failure.reply(command.action, &self.messages, &context.room_id);
                 (reply, "send_admin_failure_message_failed")
             }
         };
@@ -109,11 +112,11 @@ impl<R: Runtime> Controller<R> {
     async fn execute(
         &self,
         chat: &Chat,
-        principal: &Principal,
+        (principal, room): (&Principal, &str),
         command: &AdminCommand<'_>,
     ) -> Result<String, Failure> {
         match command.action {
-            AdminAction::Usage => Ok(failure::usage(&self.messages)),
+            AdminAction::Usage => Ok(failure::usage(&self.messages, room)),
             AdminAction::Status => {
                 let snapshot = self.runtime.dependency_status().await;
                 Ok(render_status_chat(principal, &snapshot, &chat.runtime))

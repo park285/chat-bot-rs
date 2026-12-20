@@ -1,5 +1,5 @@
 use chatbot_platform::plaintext::{MAX_DISPLAY_NAME_SCAN_BYTES, strip_bidi_controls};
-use chatbot_session::messages::{Catalog, fill};
+use chatbot_session::messages::{Catalog, Param};
 
 pub const STATUS_UNAVAILABLE: &str = "확인 불가";
 const DEFAULT_STATUS_NAME: &str = "사용자";
@@ -34,36 +34,44 @@ pub enum Layout {
 pub struct Dashboard<'a> {
     messages: &'a Catalog,
     help: &'a str,
+    room: &'a str,
 }
 
 impl<'a> Dashboard<'a> {
     pub const fn new(messages: &'a Catalog, help: &'a str) -> Self {
-        Self { messages, help }
+        Self {
+            messages,
+            help,
+            room: "",
+        }
+    }
+
+    #[must_use]
+    pub const fn for_room(self, room: &'a str) -> Self {
+        Self { room, ..self }
     }
 
     pub fn render(&self, sender_name: &str, layout: Layout, status: &StatusSnapshot) -> String {
-        let Some(template) = self.template(layout) else {
-            return self.help.to_owned();
-        };
         let name = sanitized_status_name(sender_name);
-        fill(
-            template,
-            &[
-                ("Name", &name),
-                ("Thread", &status.thread),
-                ("Image", &status.image),
-                ("Usage", &status.usage),
-                ("Help", &self.help),
-            ],
-        )
-    }
-
-    fn template(&self, layout: Layout) -> Option<&'a str> {
+        let params: &[Param<'_>] = &[
+            ("Name", &name),
+            ("Thread", &status.thread),
+            ("Image", &status.image),
+            ("Usage", &status.usage),
+            ("Help", &self.help),
+        ];
         let with_help = match layout {
-            Layout::WithHelp => self.messages.lookup(WITH_HELP_TEMPLATE),
+            Layout::WithHelp => self
+                .messages
+                .get_if_present(self.room, WITH_HELP_TEMPLATE, params),
             Layout::Compact => None,
         };
-        with_help.or_else(|| self.messages.lookup(COMPACT_TEMPLATE))
+        with_help
+            .or_else(|| {
+                self.messages
+                    .get_if_present(self.room, COMPACT_TEMPLATE, params)
+            })
+            .unwrap_or_else(|| self.help.to_owned())
     }
 }
 

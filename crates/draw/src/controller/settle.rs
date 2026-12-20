@@ -157,7 +157,8 @@ impl<R: Runtime> Controller<R> {
             return;
         };
         let limit = self.parts.quota.limit();
-        let message = self.parts.messages.get(
+        let message = self.parts.messages.get_in(
+            &meta.room_id,
             REMAINING_KEY,
             &[("Remaining", &remaining), ("Limit", &limit)],
         );

@@ -8,6 +8,7 @@ use sqlitedb::rusqlite::{self, params};
 use tokio::time::Instant;
 
 use super::{CursorError, CursorUpdate, Scope, SummaryCursors, owned_key, write_options};
+use crate::chatstats::SelectedMessages;
 
 const READ: &str = include_str!("../queries/read_deliveries.sql");
 const PREPARE: &str = include_str!("../queries/prepare_delivery.sql");
@@ -143,14 +144,15 @@ impl SummaryCursors {
         &self,
         scope: &Scope,
         revision: i64,
-        cursor: i64,
+        selected: &SelectedMessages,
     ) -> Result<bool, CursorError> {
         let key = owned_key(scope);
+        let (cursor, rebase) = (selected.cursor(), selected.rebase);
         self.db
             .read(move |db| {
                 db.query_row(
                     SENDING,
-                    params![key.0, key.1, key.2, revision, cursor],
+                    params![key.0, key.1, key.2, revision, cursor, rebase],
                     |row| row.get(0),
                 )
                 .map_err(CursorError::Select)

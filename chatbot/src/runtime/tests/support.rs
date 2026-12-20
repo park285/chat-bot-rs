@@ -79,6 +79,16 @@ impl Fixture {
         path.to_str().expect("utf-8 path").to_owned()
     }
 
+    pub async fn init_messages(&self) {
+        let config = self.load().expect("config");
+        chatbot_session::messages::install(
+            &config.state_db_path.with_file_name("templates.db"),
+            &config.assets.messages,
+        )
+        .await
+        .expect("install messages");
+    }
+
     pub fn state_db_path(&self) -> String {
         self.directory
             .path()

@@ -79,7 +79,8 @@ async fn foundation(
 ) -> Result<Foundation, StageError> {
     let config = Arc::new(config);
     let valkey = bootstrap_valkey(&config, shutdown).await?;
-    let assets = Assets::load(&config.assets)
+    let assets = Assets::load(&config)
+        .await
         .map_err(|error| StageError::wrap("prepare bot init", error))?;
     let db = open_state(&config).await?;
     let base = Base {

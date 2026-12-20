@@ -65,3 +65,5 @@ cargo test --locked -p chatbot-service -p chatbot-state --lib -- tests::emoticon
 ## r1.0.50에서의 팩콘 처리권
 
 `crates/emoticon/src/store/delivery.rs`의 이미지 준비와 전송 정산은 각각 같은 쓰기 트랜잭션에서 현재 수신함 처리권을 검사합니다. 교체된 담당자가 이미지 바이트를 지우는 경우를 `crates/service/src/tests/recovery/ownership.rs`가 검사합니다. 모델은 여러 실행이 준비된 결과를 읽고 경쟁하는 순서를 계속 허용합니다. 실제 구현보다 넓은 경합 범위에서 선택과 최종 영수증의 불변성을 검사하기 위해서입니다. 임대 만료·교체 전후의 승인은 [ReplyOwnership](../ReplyOwnership/COVERAGE.md)을 함께 확인하십시오.
+
+`crates/service/src/reply.rs`는 방별 문구를 선택한 뒤 기존 발송·정산 경로를 호출합니다. 이모티콘 영수증과 수신함 처리권의 검사 순서는 유지합니다.

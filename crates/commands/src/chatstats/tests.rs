@@ -1,6 +1,7 @@
 mod cursor;
 mod events;
 mod golden;
+mod notices;
 mod render;
 mod stats;
 mod summary;

@@ -414,6 +414,7 @@ write_staged_chatbotrs_host_files
 run_chatbotrs_candidate_preflights
 if (( FRESH_INSTALL == 0 )); then
   require_chatbotrs_state_db
+  check_chatbotrs_templates
 fi
 
 commit_chatbotrs_install

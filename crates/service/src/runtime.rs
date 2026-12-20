@@ -215,10 +215,11 @@ impl<P: Ports> Handle<P> {
         };
         tracing::warn!(error = &error as &(dyn std::error::Error + 'static), room = %context.room_id, user_id = %log_ref(&context.user_id), "resolve_active_session_failed");
         if let sessioncmd::Error::MaxCount(max) = error {
-            let message = self
-                .replies
-                .messages()
-                .get(sessioncmd::MAX_COUNT_KEY, &[("Max", &max)]);
+            let message = self.replies.messages().get_in(
+                &context.room_id,
+                sessioncmd::MAX_COUNT_KEY,
+                &[("Max", &max)],
+            );
             let policy = ReplyPolicy::new("send_resolve_session_max_count_message_failed");
             self.replies
                 .send_reply_with_policy(context, &message, policy)

@@ -124,7 +124,7 @@ impl<R: PolicyReplier> Notices<'_, R> {
             self.log(notice, "skipped_ctx_done");
             return false;
         }
-        let text = self.messages.get(notice.key, &[]);
+        let text = self.messages.get_in(&self.context.room_id, notice.key, &[]);
         let policy = ReplyPolicy {
             request_phase: notice.phase,
             failure_log: FAILURE_LOG,

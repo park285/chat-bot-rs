@@ -274,7 +274,7 @@ impl<T: ReplyTransport> Replies<T> {
         key: &str,
         policy: ReplyPolicy,
     ) -> bool {
-        let message = self.message(key, &[]);
+        let message = self.messages.get_in(&meta.room_id, key, &[]);
         let result = self.send_reply(meta, &message, policy.request_phase).await;
         self.settle(result, meta, policy)
     }

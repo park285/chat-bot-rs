@@ -38,9 +38,11 @@ impl<R: Runtime> Controller<R> {
         let metadata = self.list_metadata(context, &refs).await;
         let message = format!(
             "{}{}{}",
-            self.messages.get("bot.session.list_header", &[]),
+            self.messages
+                .get_in(&context.room_id, "bot.session.list_header", &[]),
             render(&refs, &metadata),
-            self.messages.get("bot.session.list_footer", &[]),
+            self.messages
+                .get_in(&context.room_id, "bot.session.list_footer", &[]),
         );
         self.reply(context, &message, "send_session_list_message_failed")
             .await;

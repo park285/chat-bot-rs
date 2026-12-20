@@ -108,7 +108,10 @@ impl<T: ReplyTransport, E: EventReader> LongText<'_, T, E> {
             thread_scope,
             client_request_id,
             rich_text: false,
-            reply_text: self.replies.message(UNAVAILABLE_KEY, &[]),
+            reply_text: self
+                .replies
+                .messages()
+                .get_in(&meta.room_id, UNAVAILABLE_KEY, &[]),
             content: Content::Notice,
         };
         let submission = chatbot_quota::usage::Submission {

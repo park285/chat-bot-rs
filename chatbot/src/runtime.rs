@@ -14,6 +14,7 @@ mod providers;
 mod report;
 mod resolve;
 mod serve;
+mod templates;
 #[cfg(test)]
 mod tests;
 mod workers;

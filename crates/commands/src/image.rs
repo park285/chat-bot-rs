@@ -187,7 +187,10 @@ impl<R: Runtime, F: ChunkFetcher + Send + Sync + 'static> Controller<R, F> {
     }
 
     async fn say(&self, context: &MessageContext, notice: Notice) -> bool {
-        let message = self.parts.messages.get(notice.key, &[]);
+        let message = self
+            .parts
+            .messages
+            .get_in(&context.room_id, notice.key, &[]);
         self.runtime
             .send_reply_with_policy(context, &message, notice.policy())
             .await

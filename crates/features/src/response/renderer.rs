@@ -4,6 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use chatbot_platform::plaintext;
 use chatbot_platform::yamldoc::first_document;
 use chatbot_provider::youtube;
+use chatbot_session::messages::fill;
 use serde::Deserialize;
 use time::OffsetDateTime;
 
@@ -200,11 +201,7 @@ impl Renderer {
         labels
             .search_status
             .get(status.as_str())
-            .map_or_default(|label| {
-                label
-                    .trim()
-                    .replace("{sourceCount}", &source_count.to_string())
-            })
+            .map_or_default(|label| fill(label.trim(), &[("sourceCount", &source_count)]))
     }
 }
 
@@ -246,7 +243,7 @@ fn kst_hms(now: SystemTime) -> (u8, u8, u8) {
 fn render_timestamp(format: &str, current_time: Option<SystemTime>) -> String {
     let (hour, minute, second) = kst_hms(current_time.unwrap_or_else(SystemTime::now));
     let clock = format!("{hour:02}:{minute:02}:{second:02}");
-    format.replace("{currentTime}", &clock)
+    fill(format, &[("currentTime", &clock)])
 }
 
 fn canonical_input_videos(raw_urls: &[String]) -> Result<Vec<String>, Error> {

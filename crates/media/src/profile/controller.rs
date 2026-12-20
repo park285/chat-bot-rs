@@ -102,7 +102,7 @@ impl<R: Runtime, L: Lookup> Controller<R, L> {
         key: &str,
         failure_log: &'static str,
     ) -> bool {
-        let message = self.catalog.get(key, &[]);
+        let message = self.catalog.get_in(&meta.room_id, key, &[]);
         self.runtime
             .send_reply_with_policy(meta, &message, policy(failure_log))
             .await

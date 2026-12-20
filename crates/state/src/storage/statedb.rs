@@ -25,7 +25,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const JOURNAL_SIZE_LIMIT: i64 = 64 << 20;
 const CHECKPOINT_INTERVAL: Duration = Duration::from_mins(5);
 
-const MIGRATIONS: [(&str, &str); 12] = [
+const MIGRATIONS: [(&str, &str); 13] = [
     (
         "0001_baseline.sql",
         include_str!("statedb/migrations/0001_baseline.sql"),
@@ -73,6 +73,10 @@ const MIGRATIONS: [(&str, &str); 12] = [
     (
         "0012_session_pruning.sql",
         include_str!("statedb/migrations/0012_session_pruning.sql"),
+    ),
+    (
+        "0013_summary_notices.sql",
+        include_str!("statedb/migrations/0013_summary_notices.sql"),
     ),
 ];
 

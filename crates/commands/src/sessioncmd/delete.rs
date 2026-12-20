@@ -37,21 +37,24 @@ impl<R: Runtime> Controller<R> {
         let mut lines = Vec::with_capacity(seqs.len());
         for seq in seqs {
             let deleted = self.delete_one(context, seq).await;
-            lines.push(self.deleted_line(&deleted));
+            lines.push(self.deleted_line(context, &deleted));
         }
         let failure_log = "send_session_delete_result_message_failed";
         self.reply(context, &lines.join("\n"), failure_log).await;
     }
 
-    fn deleted_line(&self, deleted: &Deleted) -> String {
+    fn deleted_line(&self, context: &MessageContext, deleted: &Deleted) -> String {
         match deleted {
-            Deleted::Done(seq) => self
-                .messages
-                .get("bot.session.delete_done", &[("Seq", seq)]),
-            Deleted::NotFound => self.messages.get(NOT_FOUND, &[]),
-            Deleted::Failed => self
-                .messages
-                .get("bot.session.errors.delete_retry_required", &[]),
+            Deleted::Done(seq) => {
+                self.messages
+                    .get_in(&context.room_id, "bot.session.delete_done", &[("Seq", seq)])
+            }
+            Deleted::NotFound => self.messages.get_in(&context.room_id, NOT_FOUND, &[]),
+            Deleted::Failed => self.messages.get_in(
+                &context.room_id,
+                "bot.session.errors.delete_retry_required",
+                &[],
+            ),
         }
     }
 
