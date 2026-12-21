@@ -11,7 +11,6 @@ name = "chatbot_admin"
 path = "src/lib.rs"
 
 [dependencies]
-base64ct = { workspace = true, features = ["alloc"] }
 chatbot-observability.workspace = true
 chatbot-platform.workspace = true
 chatbot-session.workspace = true

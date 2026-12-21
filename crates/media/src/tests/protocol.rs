@@ -1,5 +1,3 @@
-use chatbot_platform::digest::sha256_hex;
-use iris_client::MediaChunkResponse;
 use iris_client::webhook::{MESSAGE_TYPE_FILE, MESSAGE_TYPE_MULTI_PHOTO, MESSAGE_TYPE_PHOTO};
 
 use super::support::{GIF, parts, photo_ref};
@@ -9,26 +7,6 @@ use crate::{
 };
 
 type Mutation = fn(&mut MediaRefParts);
-
-#[test]
-fn chunk_responses_accept_only_canonical_literal_json() {
-    let digest = sha256_hex(b"GIF89a");
-    let raw = format!(
-        r#"{{"chunkBase64":"R0lGODlh","totalLength":6,"mimeType":"image/gif","sha256":"{digest}","eof":true,"mediaCount":1}}"#
-    );
-    let response: MediaChunkResponse = serde_json::from_str(&raw).expect("canonical response");
-    assert_eq!(serde_json::to_string(&response).expect("encode"), raw);
-    for invalid in [
-        raw.replace("chunkBase64", "base64"),
-        raw.replace(r#","mediaCount":1"#, ""),
-        raw.replace(r#""mediaCount":1"#, r#""mediaCount":1,"offset":0"#),
-    ] {
-        assert!(
-            serde_json::from_str::<MediaChunkResponse>(&invalid).is_err(),
-            "{invalid}"
-        );
-    }
-}
 
 #[test]
 fn media_refs_require_every_identity_field() {

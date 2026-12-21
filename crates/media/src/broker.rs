@@ -215,7 +215,7 @@ impl<F: ChunkFetcher> Assembler<F> {
             .fetch_chunk(&request)
             .await
             .map_err(MediaError::Fetch)?;
-        validate_chunk_response(response, media_ref, &request, limits).await
+        validate_chunk_response(response, media_ref, &request, limits)
     }
 
     pub(super) async fn collect_remaining(
@@ -225,11 +225,12 @@ impl<F: ChunkFetcher> Assembler<F> {
         limits: Limits,
     ) -> Result<Media, MediaError> {
         let ValidatedChunk {
-            mut data,
+            data,
             metadata,
             mut eof,
         } = first;
         let total = usize::try_from(metadata.total).map_err(|_| MediaError::TooLarge)?;
+        let mut data = Vec::from(data);
         while !eof {
             let offset = i64::try_from(data.len()).map_err(|_| MediaError::Incomplete)?;
             let next = self.validated_chunk(media_ref, offset, limits).await?;
