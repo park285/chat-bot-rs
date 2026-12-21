@@ -194,6 +194,7 @@ fn enforcement_matrix_covers_every_source_and_decision() {
             source,
             enforcement,
         });
+        let rejected = result.is_err();
         let evaluation = match result {
             Ok(evaluation) => evaluation,
             Err(CheckError::Blocked(blocked)) => blocked.evaluation,
@@ -201,19 +202,119 @@ fn enforcement_matrix_covers_every_source_and_decision() {
         };
         assert_eq!(evaluation.decision, decision, "{source:?} {enforcement:?}");
         assert_eq!(evaluation.source, Some(source));
-        let rejected = guard
-            .check(CheckRequest {
+        assert_eq!(
+            guard.rejects(CheckRequest {
                 text,
                 source,
                 enforcement,
-            })
-            .is_err();
+            }),
+            Ok(rejected)
+        );
         assert_eq!(
             rejected,
             enforcement.rejects(decision),
             "{source:?} {enforcement:?}"
         );
     }
+}
+
+#[test]
+fn decision_only_checks_keep_observations_local_to_the_current_request() {
+    let (events, on_evaluation) = recorder();
+    let guard = decision_guard(Some(on_evaluation), REVIEW_TEXT.len());
+    let request = CheckRequest {
+        text: REVIEW_TEXT,
+        source: Source::SessionContext,
+        enforcement: Enforcement::Persistent,
+    };
+    assert_eq!(guard.rejects(request), Ok(true));
+    assert_eq!(
+        guard.rejects(CheckRequest {
+            source: Source::ChatLog,
+            enforcement: Enforcement::Interactive,
+            ..request
+        }),
+        Ok(false)
+    );
+    let detailed = blocked(check(&guard, REVIEW_TEXT, Enforcement::Persistent));
+    assert_eq!(detailed.error.source, Some(Source::UserPrompt));
+    assert_eq!(detailed.evaluation.source, Some(Source::UserPrompt));
+    assert_eq!(detailed.error.rules, ["policy_bypass"]);
+    assert_eq!(
+        guard.rejects(CheckRequest {
+            text: &"x".repeat(REVIEW_TEXT.len() + 1),
+            ..request
+        }),
+        Ok(true)
+    );
+    let observed: Vec<_> = recorded(&events)
+        .into_iter()
+        .map(|event| (event.source, event.cache_hit, event.decision))
+        .collect();
+    assert_eq!(
+        observed,
+        [
+            (Some(Source::SessionContext), false, Decision::Review),
+            (Some(Source::ChatLog), true, Decision::Review),
+            (Some(Source::UserPrompt), true, Decision::Review),
+            (Some(Source::SessionContext), false, Decision::Block),
+        ]
+    );
+}
+
+fn assert_review(guard: &Guard, request: CheckRequest<'_>, detailed: bool) {
+    let rejected = request.enforcement.rejects(Decision::Review);
+    if !detailed {
+        assert_eq!(guard.rejects(request), Ok(rejected));
+        return;
+    }
+    let result = guard.check(request);
+    let evaluation = if rejected {
+        let rejection = blocked(result);
+        assert_eq!(rejection.error.source, Some(request.source));
+        rejection.evaluation
+    } else {
+        result.expect("review")
+    };
+    assert_eq!(evaluation.source, Some(request.source));
+    assert_eq!(evaluation.decision, Decision::Review);
+}
+
+#[test]
+fn concurrent_decisions_and_details_use_each_callers_source_and_enforcement() {
+    let (events, observer) = recorder();
+    let guard = decision_guard(Some(observer), 0);
+    let cases = [
+        (Source::UserPrompt, Enforcement::Persistent, true),
+        (Source::ChatLog, Enforcement::Interactive, true),
+        (Source::SessionContext, Enforcement::Persistent, false),
+        (Source::UserPrompt, Enforcement::Observe, false),
+    ];
+    let start = Barrier::new(cases.len());
+    std::thread::scope(|scope| {
+        for (source, enforcement, detailed) in cases {
+            let (guard, start) = (&guard, &start);
+            scope.spawn(move || {
+                let request = CheckRequest {
+                    text: REVIEW_TEXT,
+                    source,
+                    enforcement,
+                };
+                start.wait();
+                assert_review(guard, request, detailed);
+            });
+        }
+    });
+    let events = recorded(&events);
+    assert_eq!(events.len(), cases.len());
+    for (source, _, _) in cases {
+        let seen = events
+            .iter()
+            .filter(|event| event.source == Some(source))
+            .count();
+        assert_eq!(seen, cases.iter().filter(|case| case.0 == source).count());
+    }
+    assert_eq!(cached_entries(&guard), 1);
 }
 
 #[test]
@@ -661,12 +762,12 @@ fn panicking_detection_releases_its_inflight_slot() {
     assert!(active.inflight.is_empty());
 }
 
-fn review_evaluation() -> Evaluation {
-    Evaluation {
+fn review_evaluation() -> Arc<Evaluation> {
+    Arc::new(Evaluation {
         decision: Decision::Review,
         score: 0.75,
         ..Evaluation::default()
-    }
+    })
 }
 
 fn spawn_panicking_flight<'scope, 'env>(
@@ -674,7 +775,7 @@ fn spawn_panicking_flight<'scope, 'env>(
     active: &'env Active,
     entered: &'env Barrier,
     release: &'env Barrier,
-) -> std::thread::ScopedJoinHandle<'scope, Evaluation> {
+) -> std::thread::ScopedJoinHandle<'scope, Arc<Evaluation>> {
     scope.spawn(move || {
         active.single_flight("panic-key", || {
             entered.wait();
@@ -687,25 +788,25 @@ fn spawn_panicking_flight<'scope, 'env>(
 struct RetryProbe {
     runs: AtomicUsize,
     held_inflight: AtomicBool,
-    expected: Evaluation,
+    expected: Arc<Evaluation>,
 }
 
 impl RetryProbe {
-    fn detect(&self, active: &Active) -> Evaluation {
+    fn detect(&self, active: &Active) -> Arc<Evaluation> {
         self.runs.fetch_add(1, Ordering::SeqCst);
         self.held_inflight
             .fetch_and(!active.inflight.is_empty(), Ordering::SeqCst);
         std::thread::sleep(Duration::from_millis(30));
-        self.expected.clone()
+        Arc::clone(&self.expected)
     }
 }
 
-fn panic_first_retry(attempt: &AtomicUsize, expected: &Evaluation) -> Evaluation {
+fn panic_first_retry(attempt: &AtomicUsize, expected: &Arc<Evaluation>) -> Arc<Evaluation> {
     if attempt.fetch_add(1, Ordering::SeqCst) == 0 {
         std::thread::sleep(Duration::from_millis(20));
         panic!("retry leader failed");
     }
-    expected.clone()
+    Arc::clone(expected)
 }
 
 #[test]
@@ -737,7 +838,7 @@ fn waiting_followers_coalesce_and_recover_when_leader_panics() {
         std::thread::sleep(Duration::from_millis(20));
         leader_release.wait();
         let leader_panicked = leader.join().is_err();
-        let results: Vec<Evaluation> = followers
+        let results: Vec<Arc<Evaluation>> = followers
             .into_iter()
             .map(|handle| handle.join().expect("follower recovered"))
             .collect();
@@ -784,7 +885,7 @@ fn waiting_follower_falls_back_when_retry_leader_also_panics() {
         (leader_panicked, outcomes)
     });
 
-    let recovered: Vec<Evaluation> = outcomes.into_iter().filter_map(Result::ok).collect();
+    let recovered: Vec<Arc<Evaluation>> = outcomes.into_iter().filter_map(Result::ok).collect();
     assert!(leader_panicked);
     assert_eq!(recovered, vec![expected]);
     assert_eq!(retry_attempt.load(Ordering::SeqCst), 2);

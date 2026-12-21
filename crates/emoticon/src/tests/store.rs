@@ -11,6 +11,7 @@ use crate::fixture::{
     sync_manifest,
 };
 use crate::root::PackRoot;
+use crate::store::Picker;
 use crate::{
     Error, MAX_MANIFEST_BYTES, PreparedPack, Settings, Store, SyncStatus, delete_pack, sync_pack,
 };
@@ -66,6 +67,96 @@ async fn selection_avoids_repeating_the_previous_image_in_a_room() {
     assert_eq!(
         (image.category.as_str(), image.command.as_str()),
         ("욕설", "팩콘")
+    );
+    state.close().await;
+}
+
+fn manifest(files: &[u8]) -> String {
+    let items: Vec<_> = files
+        .iter()
+        .map(|file| {
+            serde_json::json!({
+                "key": "tag", "category": "group", "file": format!("images/00{file}.jpg")
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "version": 1, "pack": "packcon", "command": "팩콘",
+        "categories": [{"name": "group", "aliases": ["alias"]}], "items": items
+    })
+    .to_string()
+}
+
+#[tokio::test]
+async fn a_missing_previous_path_and_an_invalid_filtered_rank_choose_the_first_entry() {
+    let (state, store) = sample_store(Settings::default()).await;
+    sync_manifest(&state.db, &manifest(&[1, 2, 3])).await;
+    let store = store.with_picker(|len| if len == 3 { 0 } else { len });
+    for room in ["removed", "overflow"] {
+        assert_eq!(
+            select(&store, room, "tag").await.as_deref(),
+            Ok("images/001.jpg")
+        );
+    }
+    sync_manifest(&state.db, &manifest(&[2, 3])).await;
+    assert_eq!(
+        select(&store, "removed", "tag").await.as_deref(),
+        Ok("images/002.jpg")
+    );
+    sync_manifest(&state.db, &manifest(&[3, 1, 1, 2])).await;
+    let store = store.with_picker(|_| usize::MAX);
+    assert_eq!(
+        select(&store, "overflow", "tag").await.as_deref(),
+        Ok("images/003.jpg")
+    );
+    state.close().await;
+}
+
+#[tokio::test]
+async fn every_eligible_rank_matches_manifest_order_including_duplicate_files() {
+    let (state, mut store) = sample_store(Settings::default()).await;
+    let files = [1, 2, 1, 3, 1, 4, 4, 2];
+    let ranks: [Picker; 8] = [|_| 0, |_| 1, |_| 2, |_| 3, |_| 4, |_| 5, |_| 6, |_| 7];
+    sync_manifest(&state.db, &manifest(&files)).await;
+    let selection = store.prepare("packcon", "group").await.expect("selection");
+    for (i, last) in files.iter().enumerate() {
+        for (rank, file) in files.iter().filter(|file| *file != last).enumerate() {
+            let room = format!("{i}-{rank}");
+            store = store.with_picker(ranks[i]);
+            let first = store.select(&selection, &room).await.expect("first");
+            assert_eq!(&*first.file, format!("images/00{last}.jpg"));
+            store = store.with_picker(ranks[rank]);
+            let next = store.select(&selection, &room).await.expect("next");
+            assert_eq!(&*next.file, format!("images/00{file}.jpg"));
+        }
+    }
+    state.close().await;
+}
+
+#[tokio::test]
+async fn repeated_paths_are_excluded_in_manifest_order_across_scopes_and_reloads() {
+    let (state, store) = sample_store(Settings::default()).await;
+    let store = store.with_picker(|len| usize::from(len == 2));
+    sync_manifest(&state.db, &manifest(&[1, 1, 2, 1, 3, 1])).await;
+    for (first, second) in [("", ""), ("group", "alias"), ("tag", "TAG")] {
+        assert_eq!(
+            select(&store, "r", first).await.as_deref(),
+            Ok("images/001.jpg")
+        );
+        assert_eq!(
+            select(&store, "r", second).await.as_deref(),
+            Ok("images/003.jpg")
+        );
+    }
+    sync_manifest(&state.db, &manifest(&[2, 4])).await;
+    assert_eq!(
+        select(&store, "r", "tag").await.as_deref(),
+        Ok("images/004.jpg")
+    );
+    sync_manifest(&state.db, &manifest(&[4, 4, 4])).await;
+    assert_eq!(
+        select(&store, "r", "tag").await.as_deref(),
+        Ok("images/004.jpg")
     );
     state.close().await;
 }

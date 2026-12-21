@@ -14,7 +14,7 @@ use chatbot_state::storage::statedb::StateDb;
 use sqlitedb::rusqlite::OptionalExtension;
 
 use super::cache::{Admit, Image, ImageCache, Key};
-use super::catalog::{Catalog, CategoryRecord, ItemRecord, Scope, normalize_token};
+use super::catalog::{Candidates, Catalog, CategoryRecord, ItemRecord, Scope, normalize_token};
 use super::import::is_safe_pack_name;
 use super::reply::format_catalog;
 use super::summary::{CatalogSummary, CategorySummary};
@@ -73,7 +73,7 @@ impl Pack {
 pub struct Selection {
     pack: Arc<Pack>,
     scope: String,
-    candidates: Vec<usize>,
+    candidates: Arc<Candidates>,
 }
 
 impl Selection {
@@ -219,7 +219,7 @@ impl Store {
             Scope::Category(index) => format!("cat:{}", pack.catalog.categories[index].name),
             Scope::Key(token) => format!("key:{token}"),
         };
-        let candidates = candidates.to_vec();
+        let candidates = Arc::clone(candidates);
         Ok(Selection {
             pack,
             scope,
@@ -229,8 +229,7 @@ impl Store {
 
     pub async fn select(&self, selection: &Selection, room: &str) -> Result<SelectedImage, Error> {
         let pack = &selection.pack;
-        let chosen = match selection.candidates.as_slice() {
-            [] => return Err(Error::NotFound),
+        let chosen = match selection.candidates.items.as_ref() {
             [only] => *only,
             _ => self.pick(selection, room),
         };
@@ -350,27 +349,28 @@ impl Store {
     fn pick(&self, selection: &Selection, room: &str) -> usize {
         let pack = &selection.pack;
         let catalog = &pack.catalog;
-        let file_of = |item: usize| &catalog.files[catalog.items[item].file].path;
+        let candidates = &selection.candidates.items;
+        let ranks = selection.candidates.excluded_ranks(catalog);
         let scope = format!("{}\0{room}\0{}", pack.name, selection.scope);
         let mut picks = locked(&self.picks);
-        let last = picks.get(&scope).cloned();
-        let candidates = &selection.candidates;
-        let eligible = last.as_ref().map_or(0, |last| {
-            candidates
-                .iter()
-                .filter(|item| file_of(**item) != last)
-                .count()
-        });
-        let chosen = match last {
-            Some(last) if eligible > 0 => candidates
-                .iter()
-                .copied()
-                .filter(|item| *file_of(*item) != last)
-                .nth((self.picker)(eligible))
-                .unwrap_or(candidates[0]),
+        let excluded = picks
+            .get(&scope)
+            .map(|last| ranks.get(last).map_or(&[][..], Vec::as_slice));
+        let chosen = match excluded {
+            Some(skips) if skips.len() < candidates.len() => {
+                let eligible = candidates.len() - skips.len();
+                let rank = (self.picker)(eligible);
+                if rank < eligible {
+                    let offset = skips.partition_point(|&before| before <= rank);
+                    candidates[rank + offset]
+                } else {
+                    candidates[0]
+                }
+            }
             _ => candidates[(self.picker)(candidates.len())],
         };
-        let _ = picks.insert(scope, Arc::clone(file_of(chosen)));
+        let file = &catalog.files[catalog.items[chosen].file].path;
+        let _ = picks.insert(scope, Arc::clone(file));
         chosen
     }
 }

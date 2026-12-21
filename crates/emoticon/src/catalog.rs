@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use chatbot_platform::plaintext::lower;
 
@@ -55,7 +55,35 @@ pub enum Scope<'a> {
     Key(&'a str),
 }
 
-pub type Resolved<'a> = (Scope<'a>, &'a [usize]);
+type Resolved<'a> = (Scope<'a>, &'a Arc<Candidates>);
+type ExcludedRanks = HashMap<Arc<str>, Vec<usize>>;
+
+#[derive(Debug)]
+pub struct Candidates {
+    pub(super) items: Box<[usize]>,
+    excluded_ranks: OnceLock<ExcludedRanks>,
+}
+
+impl Candidates {
+    fn shared(items: Vec<usize>) -> Arc<Self> {
+        Arc::new(Self {
+            items: items.into_boxed_slice(),
+            excluded_ranks: OnceLock::new(),
+        })
+    }
+
+    pub(super) fn excluded_ranks(&self, catalog: &Catalog) -> &ExcludedRanks {
+        self.excluded_ranks.get_or_init(|| {
+            let mut ranks = ExcludedRanks::new();
+            for (position, &item) in self.items.iter().enumerate() {
+                let file = &catalog.files[catalog.items[item].file].path;
+                let excluded = ranks.entry(Arc::clone(file)).or_default();
+                excluded.push(position - excluded.len());
+            }
+            ranks
+        })
+    }
+}
 
 #[derive(Debug)]
 pub struct Catalog {
@@ -63,10 +91,10 @@ pub struct Catalog {
     pub categories: Vec<CategorySummary>,
     pub items: Vec<Item>,
     pub files: Vec<FileEntry>,
-    all: Vec<usize>,
+    all: Arc<Candidates>,
     by_token: HashMap<String, usize>,
-    items_by_category: Vec<Vec<usize>>,
-    items_by_key: HashMap<String, Vec<usize>>,
+    items_by_category: Vec<Arc<Candidates>>,
+    items_by_key: HashMap<String, Arc<Candidates>>,
     summary: Arc<CatalogSummary>,
     rendered_categories: Vec<Arc<str>>,
     category_inline: Arc<str>,
@@ -126,18 +154,17 @@ impl Catalog {
         self.by_token.get(&token).copied()
     }
 
-    pub fn resolve(&self, token: &str) -> Option<Resolved<'_>> {
+    pub(super) fn resolve(&self, token: &str) -> Option<Resolved<'_>> {
         if token.is_empty() {
-            return Some((Scope::All, self.all.as_slice())).filter(|(_, items)| !items.is_empty());
+            return Some((Scope::All, &self.all));
         }
-        if let Some(category) = self.by_token.get(token) {
-            let items = self.items_by_category[*category].as_slice();
-            return (!items.is_empty()).then_some((Scope::Category(*category), items));
+        if let Some(&category) = self.by_token.get(token) {
+            let group = &self.items_by_category[category];
+            return (!group.items.is_empty()).then_some((Scope::Category(category), group));
         }
         self.items_by_key
             .get_key_value(token)
-            .filter(|(_, items)| !items.is_empty())
-            .map(|(key, items)| (Scope::Key(key.as_str()), items.as_slice()))
+            .map(|(key, group)| (Scope::Key(key.as_str()), group))
     }
 }
 
@@ -290,11 +317,16 @@ impl Builder {
         Ok(id)
     }
 
-    fn finish(self, pack_name: &str, command: String) -> Catalog {
-        let mut items_by_category = vec![Vec::new(); self.categories.names.len()];
+    fn category_candidates(&self) -> Vec<Arc<Candidates>> {
+        let mut groups = vec![Vec::new(); self.categories.names.len()];
         for (index, item) in self.items.iter().enumerate() {
-            items_by_category[item.category].push(index);
+            groups[item.category].push(index);
         }
+        groups.into_iter().map(Candidates::shared).collect()
+    }
+
+    fn finish(self, pack_name: &str, command: String) -> Catalog {
+        let items_by_category = self.category_candidates();
         let categories: Vec<CategorySummary> = self
             .categories
             .names
@@ -302,11 +334,11 @@ impl Builder {
             .zip(self.categories.aliases)
             .zip(self.keys_by_category)
             .zip(&items_by_category)
-            .map(|(((name, aliases), keys), items)| CategorySummary {
+            .map(|(((name, aliases), keys), group)| CategorySummary {
                 command: command.clone(),
                 name,
                 aliases,
-                image_count: items.len(),
+                image_count: group.items.len(),
                 keys,
             })
             .collect();
@@ -325,12 +357,16 @@ impl Builder {
         Catalog {
             command,
             categories,
-            all: (0..self.items.len()).collect(),
+            all: Candidates::shared((0..self.items.len()).collect()),
             items: self.items,
             files: self.files,
             by_token: self.categories.by_token,
             items_by_category,
-            items_by_key: self.items_by_key,
+            items_by_key: self
+                .items_by_key
+                .into_iter()
+                .map(|(key, items)| (key, Candidates::shared(items)))
+                .collect(),
             summary,
             rendered_categories,
             category_inline,

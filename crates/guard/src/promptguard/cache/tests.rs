@@ -1,13 +1,14 @@
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::super::types::Evaluation;
 use super::TtlCache;
 
-fn scored(score: f64) -> Evaluation {
-    Evaluation {
+fn scored(score: f64) -> Arc<Evaluation> {
+    Arc::new(Evaluation {
         score,
         ..Evaluation::default()
-    }
+    })
 }
 
 fn score_of(cache: &TtlCache, key: &str, now: Instant) -> Option<f64> {
