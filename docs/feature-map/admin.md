@@ -8,7 +8,7 @@
 
 ## 사용자 경로
 
-- 관리 방에서 `!관리자`, `!관리자 상태`, `!관리자 감사`, `!관리자 세션`, `!관리자 세션리셋` 또는 `!관리자 세션초기화`. 감사는 `limit`, `offset`, `since`, `cursor`; 세션 조회는 `roomId`, `userId`, 선택 `threadId`와 조회 범위 옵션을 사용한다.
+- 관리 방에서 `!관리자`, `!관리자 상태`, `!관리자 감사`, `!관리자 세션`, `!관리자 세션리셋` 또는 `!관리자 세션초기화`. 감사는 `limit`, `offset`, `since`, `cursor`를 받는다. `nextCursor`는 다음 페이지의 시작 위치를 나타내는 십진 문자열이다. 비어 있지 않은 `cursor`가 `offset`보다 우선한다. 세션 조회는 `roomId`, `userId`, 선택 `threadId`와 조회 범위 옵션을 사용한다.
 - H3 `GET /admin/status`, `GET /admin/audit`, `GET /admin/sessions?roomId=81&userId=42`, `POST /admin/sessions/reset`(JSON 대상), `GET /admin/analytics?window=24h|7d|30d`, `GET /admin/metrics`(활성 시). `X-Admin-Token`과 `X-Admin-User-Id`가 필요하다. [권한·라우팅](../../crates/admin/src/handler.rs) · [분석 조회](../../crates/admin/src/handler.rs) · [관리 채팅](../../crates/emoticon/src/parse/admin.rs).
 
 ## verify 스크립트로 구동
