@@ -1705,9 +1705,9 @@ dependencies = [
 
 [[package]]
 name = "iris-shared-cache"
-version = "0.1.1"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0cde8fb3816d620fcb6d9aaba6a1bb0489c84bfa56a9e5a678538ebcee608bc5"
+checksum = "0936a657c8cef6babd5ea3c2298c2cd80767741fcdae75a46df99917895b2208"
 dependencies = [
  "tokio",
 ]

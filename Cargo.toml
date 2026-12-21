@@ -61,7 +61,7 @@ chatbot-valkey = { path = "crates/valkey" }
 chatbot-vertexai = { path = "crates/vertex-ai" }
 aws-lc-rs = { version = "1.20.0", default-features = false }
 base64ct = "1.8.3"
-cache = { package = "iris-shared-cache", version = "0.1.1" }
+cache = { package = "iris-shared-cache", version = "0.1.2" }
 envutil = { package = "iris-shared-envutil", version = "0.2.1" }
 flate2 = "1.1.11"
 html5ever = "0.40.1"
