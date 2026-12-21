@@ -16,7 +16,7 @@ const fn key(generation: u64, file: usize) -> Key {
 }
 
 #[test]
-fn entry_and_byte_limits_evict_the_least_recently_used_entry() {
+fn internal_rechecks_do_not_protect_an_entry_from_eviction_or_count_as_hits() {
     let recorder = Arc::new(Recorder::default());
     let mut cache = ImageCache::new(250, 2, Some(recorder.clone()));
     let admitted = [
@@ -24,8 +24,8 @@ fn entry_and_byte_limits_evict_the_least_recently_used_entry() {
         cache.store(key(1, 1), image(b'B', 80), Admit::EvictingOlder),
         cache.peek(key(1, 0)).is_some(),
         cache.store(key(1, 2), image(b'C', 80), Admit::EvictingOlder),
-        cache.lookup(key(1, 1), CachePath::Prewarm).is_some(),
-        cache.lookup(key(1, 0), CachePath::Request).is_some(),
+        cache.lookup(key(1, 0), CachePath::Prewarm).is_some(),
+        cache.lookup(key(1, 1), CachePath::Request).is_some(),
         cache.store(key(1, 3), image(b'D', 200), Admit::EvictingOlder),
     ];
     assert_eq!(admitted, [true, true, true, true, false, true, true]);

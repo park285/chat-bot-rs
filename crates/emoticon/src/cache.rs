@@ -70,7 +70,7 @@ impl ImageCache {
     }
 
     pub fn peek(&mut self, key: Key) -> Option<Image> {
-        self.cache.get(&key).cloned()
+        self.cache.peek_quiet(&key).cloned()
     }
 
     pub fn store(&mut self, key: Key, image: Image, admit: Admit) -> bool {
