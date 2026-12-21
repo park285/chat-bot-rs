@@ -98,6 +98,52 @@ async fn successful_job_settles_once_with_its_reports() {
 }
 
 #[tokio::test]
+async fn reports_made_while_building_the_job_stay_with_its_settlement() {
+    let lane = lane(1, 4);
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let run: JobRun = Box::new(|_| {
+        Attribution::report(Outcome::Permanent);
+        Box::pin(async {})
+    });
+    assert!(
+        lane.submit(
+            &Processing::default(),
+            &MessageContext::default(),
+            job(run, &tx, SECOND)
+        )
+        .await
+    );
+    assert_eq!(
+        rx.recv().await,
+        Some((JobOutcome::Success, Outcome::Permanent))
+    );
+    assert_eq!(lane.close(Instant::now() + SECOND).await, Ok(()));
+    assert!(rx.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn panic_while_building_the_job_settles_panic_once() {
+    let lane = lane(1, 4);
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let run: JobRun = Box::new(|_| panic!("job construction exploded"));
+    assert!(
+        lane.submit(
+            &Processing::default(),
+            &MessageContext::default(),
+            job(run, &tx, SECOND)
+        )
+        .await
+    );
+    drop(tx);
+    assert_eq!(
+        rx.recv().await.map(|(outcome, _)| outcome),
+        Some(JobOutcome::Panic)
+    );
+    assert_eq!(lane.close(Instant::now() + SECOND).await, Ok(()));
+    assert!(rx.try_recv().is_err());
+}
+
+#[tokio::test]
 async fn closed_lane_rejects_and_still_settles_once() {
     let lane = lane(1, 4);
     lane.shut();
@@ -433,6 +479,42 @@ async fn refusals_past_the_finalizer_reservations_settle_before_submit_returns()
             Some(JobOutcome::Rejected)
         );
     }
+    assert_eq!(lane.close(Instant::now() + SECOND).await, Ok(()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_settling_job_frees_its_worker_but_holds_its_finalizer_reservation() {
+    let settings = LaneSettings {
+        cleanup_timeout: LONG,
+        finalize_concurrency: 2,
+        finalize_capacity: 2,
+        ..settings(1, 4)
+    };
+    let lane = Lane::start("test", settings).unwrap_or_else(|error| panic!("{error}"));
+    let release = CancellationToken::new();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (processing, meta) = (Processing::default(), MessageContext::default());
+    assert!(
+        lane.submit(&processing, &meta, stalled(&release, &tx))
+            .await
+    );
+    let (running, gate) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let next = job(entered(&running, &gate), &tx, LONG);
+    assert!(lane.submit(&processing, &meta, next).await);
+    assert!(timeout(SECOND, running.notified()).await.is_ok());
+    assert!(
+        !lane
+            .submit(&processing, &meta, job(instant(), &tx, SECOND))
+            .await
+    );
+    assert_eq!(
+        rx.recv().await.map(|(outcome, _)| outcome),
+        Some(JobOutcome::Rejected)
+    );
+    gate.notify_one();
+    release.cancel();
+    let settled = [rx.recv().await, rx.recv().await].map(|s| s.map(|(outcome, _)| outcome));
+    assert_eq!(settled, [Some(JobOutcome::Success); 2]);
     assert_eq!(lane.close(Instant::now() + SECOND).await, Ok(()));
 }
 

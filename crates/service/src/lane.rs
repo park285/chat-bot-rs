@@ -80,6 +80,7 @@ struct Attempt {
     ticket: Ticket,
     timeout: Duration,
     max_queue_age: Duration,
+    run: JobRun,
 }
 
 #[derive(Clone, Copy)]
@@ -153,14 +154,13 @@ impl Lane {
             run,
             settle,
         } = job;
-        let recorder = CommandStage::with_cleanup_timeout(self.0.cleanup_timeout);
         let child = Child {
             kind,
             meta: meta.clone(),
             paid_work,
             settle,
             settled,
-            recorder: recorder.clone(),
+            recorder: CommandStage::with_cleanup_timeout(self.0.cleanup_timeout),
         };
         match admitted {
             Ok(ticket) => {
@@ -169,10 +169,10 @@ impl Lane {
                     ticket,
                     timeout,
                     max_queue_age,
+                    run,
                 };
-                let run = attributed(run, recorder);
                 let shared = Arc::clone(&self.0);
-                self.0.tasks.spawn(shared.execute(attempt, run, child));
+                self.0.tasks.spawn(shared.execute(attempt, child));
                 true
             }
             Err(refusal) => {
@@ -272,8 +272,8 @@ impl Shared {
         self.board.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    async fn execute(self: Arc<Self>, attempt: Attempt, run: JobRun, child: Child) {
-        let outcome = self.attempt(&attempt, &child.meta, run).await;
+    async fn execute(self: Arc<Self>, attempt: Attempt, child: Child) {
+        let outcome = self.attempt(attempt, &child.meta, &child.recorder).await;
         self.finalize(child, outcome, Finalizer::Reserved).await;
         self.board().release_reservation();
     }
@@ -284,7 +284,12 @@ impl Shared {
         self.board().release_reservation();
     }
 
-    async fn attempt(&self, attempt: &Attempt, meta: &MessageContext, run: JobRun) -> JobOutcome {
+    async fn attempt(
+        &self,
+        attempt: Attempt,
+        meta: &MessageContext,
+        recorder: &CommandStage,
+    ) -> JobOutcome {
         let expiry = (!attempt.max_queue_age.is_zero())
             .then(|| attempt.ticket.enqueued_at + attempt.max_queue_age);
         let waiting = self.wait_for_worker(expiry).await;
@@ -302,7 +307,11 @@ impl Shared {
         }
         let running = self.executor.begin_attempt(std::time::Instant::now());
         let deadline = (!attempt.timeout.is_zero()).then(|| Instant::now() + attempt.timeout);
-        let outcome = self.run(spawn_run(run, meta.clone()), deadline).await;
+        let meta = meta.clone();
+        let run = attempt.run;
+        let stage = Attribution::Job(recorder.clone());
+        let handle = tokio::spawn(stage.scope(async move { run(meta).await }));
+        let outcome = self.run(handle, deadline).await;
         drop(running);
         self.totals.record_attempt(attempt_outcome(outcome));
         drop(permit);
@@ -415,14 +424,6 @@ fn report_failed_settle(settling: &Settling, error: tokio::task::JoinError) {
             "managed_worker_finalize_canceled"
         );
     }
-}
-
-fn attributed(run: JobRun, recorder: CommandStage) -> JobRun {
-    Box::new(move |meta| Box::pin(Attribution::Job(recorder).scope(async move { run(meta).await })))
-}
-
-fn spawn_run(run: JobRun, meta: MessageContext) -> JoinHandle<()> {
-    tokio::spawn(async move { run(meta).await })
 }
 
 async fn sleep_until_some(deadline: Option<Instant>) {
