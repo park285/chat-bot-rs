@@ -38,7 +38,6 @@ tokio-util = { workspace = true, features = ["rt"] }
 tracing.workspace = true
 
 [dev-dependencies]
-base64ct = { workspace = true, features = ["alloc"] }
 chatbot-admin = { workspace = true, features = ["test-support"] }
 chatbot-emoticon = { workspace = true, features = ["test-support"] }
 chatbot-features = { workspace = true, features = ["test-support"] }

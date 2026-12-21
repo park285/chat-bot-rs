@@ -38,7 +38,6 @@ tracing.workspace = true
 workercontract.workspace = true
 
 [dev-dependencies]
-base64ct = { workspace = true, features = ["alloc"] }
 chatbot-emoticon = { workspace = true, features = ["test-support"] }
 chatbot-features = { workspace = true, features = ["test-support"] }
 chatbot-inbox = { workspace = true, features = ["test-support"] }

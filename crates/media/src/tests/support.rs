@@ -3,7 +3,6 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use base64ct::{Base64, Encoding};
 use chatbot_platform::digest::sha256_hex;
 use iris_client::webhook::{MESSAGE_TYPE_MULTI_PHOTO, MESSAGE_TYPE_PHOTO};
 use iris_client::{MediaChunkRequest, MediaChunkResponse};
@@ -49,7 +48,7 @@ pub fn gif_data(length: usize) -> Vec<u8> {
 
 pub fn chunk(data: &[u8], total: usize, eof: bool) -> MediaChunkResponse {
     let mut response = MediaChunkResponse::default();
-    response.chunk_base64 = Base64::encode_string(data);
+    response.chunk = data.to_vec().into();
     response.total_length = i64::try_from(total).expect("total");
     response.mime_type = GIF.to_owned();
     response.sha256 = sha256_hex(data);

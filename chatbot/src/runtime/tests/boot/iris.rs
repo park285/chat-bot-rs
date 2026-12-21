@@ -2,7 +2,6 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use base64ct::{Base64, Encoding};
 use chatbot_platform::digest::sha256_hex;
 use http::header::{CONTENT_TYPE, HeaderValue};
 use http::{Method, Request, Response, StatusCode};
@@ -68,7 +67,6 @@ impl Recorded {
         let request: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
         let data = gif();
         let answer = json!({
-            "chunkBase64": Base64::encode_string(&data),
             "totalLength": data.len(),
             "mimeType": "image/gif",
             "sha256": sha256_hex(&data),
@@ -79,7 +77,11 @@ impl Recorded {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(request);
-        respond(StatusCode::OK, &answer)
+        Response::builder()
+            .header(CONTENT_TYPE, "application/octet-stream")
+            .header("x-iris-media", answer.to_string())
+            .body(Bytes::from(data))
+            .expect("media response")
     }
 }
 

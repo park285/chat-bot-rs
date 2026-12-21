@@ -29,7 +29,7 @@ async fn assemble(
 }
 
 #[tokio::test]
-async fn a_single_chunk_keeps_its_decoded_buffer_through_verification() {
+async fn a_single_chunk_keeps_its_owned_buffer_through_verification() {
     use crate::chunk::{Limits, validate_chunk_response};
 
     let media_ref = photo_ref();
@@ -41,7 +41,6 @@ async fn a_single_chunk_keeps_its_decoded_buffer_through_verification() {
         &media_ref.chunk_request(0),
         limits,
     )
-    .await
     .expect("first chunk");
     let buffer = first.data.as_ptr();
     let assembler = Assembler::new(Scripted::default());
@@ -291,16 +290,18 @@ async fn fetcher_contract_violations_are_classified() {
 }
 
 #[tokio::test]
-async fn malformed_or_noncanonical_base64_is_rejected() {
-    for invalid in ["", "AAE", "AB==", "AAAA AA=", "AAF=", "AA==AA=="] {
-        let mut response = chunk(b"GIF89a", 6, true);
-        invalid.clone_into(&mut response.chunk_base64);
-        let result = assemble(vec![response], &photo_ref()).await;
-        assert!(
-            matches!(result, Err(MediaError::InvalidChunkResponse)),
-            "{invalid:?}"
-        );
-    }
+async fn empty_or_oversized_chunks_are_rejected_before_assembly() {
+    let empty = chunk(&[], 6, true);
+    assert!(matches!(
+        assemble(vec![empty], &photo_ref()).await,
+        Err(MediaError::InvalidChunkResponse)
+    ));
+    let bytes = gif_data(MAX_CHUNK_BYTES + 1);
+    let oversized = chunk(&bytes, bytes.len(), true);
+    assert!(matches!(
+        assemble(vec![oversized], &photo_ref()).await,
+        Err(MediaError::TooLarge)
+    ));
 }
 
 #[tokio::test]
@@ -362,7 +363,7 @@ async fn assembly_expires_after_the_broker_timeout() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn the_largest_image_is_decoded_and_hashed_off_the_runtime_within_budget() {
+async fn the_largest_image_is_hashed_off_the_runtime_within_budget() {
     let data = gif_data(MAX_IMAGE_BYTES);
     let assembler = Assembler::new(Scripted::new(chunks(&data, MAX_CHUNK_BYTES, GIF, 1)));
     let yielded = Arc::new(AtomicBool::new(false));

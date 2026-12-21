@@ -99,6 +99,19 @@ async fn the_next_cursor_continues_from_the_previous_page() {
     let second = fixture.list(&log, second).await;
     assert_eq!(second.items[0].user_id, "user-1");
     assert_eq!(second.total_count, 3);
+    let last = fixture
+        .list(
+            &log,
+            ListOptions {
+                limit: 1,
+                cursor: second.next_cursor,
+                ..ListOptions::default()
+            },
+        )
+        .await;
+    assert_eq!(last.items[0].user_id, "user-0");
+    assert!(!last.has_more);
+    assert_eq!(last.next_cursor, None);
     fixture.close().await;
 }
 
@@ -108,7 +121,7 @@ async fn an_invalid_cursor_is_reported_as_such() {
     let log = fixture.log(10, HOUR);
     let options = ListOptions {
         limit: 10,
-        cursor: Some("not-base64".to_owned()),
+        cursor: Some("not-a-number".to_owned()),
         ..ListOptions::default()
     };
     let error = log
@@ -172,20 +185,16 @@ fn cursors_round_trip_and_reject_malformed_input() {
     for offset in [0, 1, 50, 123_456_789] {
         assert_eq!(decode_cursor(&encode_cursor(offset)), Ok(offset));
     }
-    assert_eq!(encode_cursor(1), "b2Zmc2V0OjE");
     for (raw, want) in [
         ("", Ok(0)),
         ("  ", Ok(0)),
-        (" b2Zmc2V0OjE\n", Ok(1)),
-        ("b2Zm\r\nc2V0OjE", Ok(1)),
-        ("b2Zmc2V0OjF", Ok(1)),
-        ("b2Zmc2V0Ois1", Ok(5)),
-        ("b2Zmc2V0Oi0w", Ok(0)),
-        ("b2Zmc2V0OjE=", Err(InvalidCursor)),
-        ("b2Zmc2V0OjE+", Err(InvalidCursor)),
-        ("b2Zmc2V0Oi0x", Err(InvalidCursor)),
-        ("b2Zmc2V0Og", Err(InvalidCursor)),
-        ("not-base64", Err(InvalidCursor)),
+        (" 1\n", Ok(1)),
+        ("1\n2", Err(InvalidCursor)),
+        ("+1", Err(InvalidCursor)),
+        ("-0", Err(InvalidCursor)),
+        ("-1", Err(InvalidCursor)),
+        ("9223372036854775808", Err(InvalidCursor)),
+        ("b2Zmc2V0OjE", Err(InvalidCursor)),
     ] {
         assert_eq!(decode_cursor(raw), want, "{raw:?}");
     }
@@ -207,7 +216,7 @@ fn chat_rendering_matches_the_admin_text() {
     };
     assert_eq!(
         render_chat(&page),
-        "관리자 감사: returned=1 total=7 hasMore=true\n1. 2026-03-13T12:00:00Z session_reset admin=admin-1 room=room thread= user=\nnextCursor=b2Zmc2V0OjE"
+        "관리자 감사: returned=1 total=7 hasMore=true\n1. 2026-03-13T12:00:00Z session_reset admin=admin-1 room=room thread= user=\nnextCursor=1"
     );
     assert_eq!(
         render_chat(&ListPage::default()),

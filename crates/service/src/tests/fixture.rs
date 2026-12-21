@@ -7,7 +7,6 @@ use std::num::NonZeroUsize;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use base64ct::{Base64, Encoding};
 use chatbot_admin::audit::AuditLog;
 use chatbot_commands::answer;
 use chatbot_commands::chatstats::{EventPage, JobLimits, Summarizer, SummaryCursors};
@@ -180,10 +179,10 @@ impl ChunkFetcher for FakeIris {
         let seed = u8::try_from(request.source_log_id() % 200).unwrap_or(1);
         let data = gif(seed);
         let mut response = MediaChunkResponse::default();
-        response.chunk_base64 = Base64::encode_string(&data);
         response.total_length = i64::try_from(data.len()).unwrap_or(i64::MAX);
         response.mime_type = GIF.to_owned();
         response.sha256 = chatbot_platform::digest::sha256_hex(&data);
+        response.chunk = data.into();
         response.eof = true;
         response.media_count = 1;
         ready(Ok(response))

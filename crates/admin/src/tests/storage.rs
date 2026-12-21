@@ -124,7 +124,7 @@ async fn garbage_cursor_is_rejected_before_the_store() {
     let response = admin(&state)
         .handle(request(
             "GET",
-            "/admin/audit?cursor=b2Zmc2V0Oi0x",
+            "/admin/audit?cursor=-1",
             Some("viewer-1"),
             "",
         ))

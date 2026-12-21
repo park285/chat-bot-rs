@@ -5,7 +5,6 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
-use base64ct::{Base64, Encoding};
 use chatbot_emoticon::parse::Command;
 use chatbot_features::types::{
     ChildJob, ExecutionLane, ImageDownloadResult, JobOutcome, JobRuntime, LockScope, Locker,
@@ -317,7 +316,7 @@ impl Gallery {
         let end = offset.checked_add(length)?.min(data.len());
         let chunk = data.get(offset..end).filter(|chunk| !chunk.is_empty())?;
         let mut response = MediaChunkResponse::default();
-        response.chunk_base64 = Base64::encode_string(chunk);
+        response.chunk = chunk.to_vec().into();
         response.total_length = i64::try_from(data.len()).ok()?;
         response.mime_type = self.mime.clone();
         response.sha256 = self.digests[index].clone();

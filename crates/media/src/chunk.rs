@@ -1,9 +1,8 @@
-use base64ct::{Base64, Encoding};
 use iris_client::{MediaChunkRequest, MediaChunkResponse};
 
 use super::error::MediaError;
 use super::media_ref::{MediaKind, MediaRef};
-use super::{MAX_FILE_BYTES, MAX_IMAGE_BYTES, MEDIA_WORK};
+use super::{MAX_FILE_BYTES, MAX_IMAGE_BYTES};
 
 const MAX_MIME_BYTES: usize = 128;
 const SHA256_HEX_LEN: usize = 64;
@@ -40,43 +39,38 @@ pub struct ChunkMetadata {
 }
 
 pub struct ValidatedChunk {
-    pub data: Vec<u8>,
+    pub data: tokio_util::bytes::Bytes,
     pub metadata: ChunkMetadata,
     pub eof: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
-struct Frame {
-    offset: i64,
-    length: i64,
-    total_length: i64,
-    eof: bool,
-}
-
-pub async fn validate_chunk_response(
+pub fn validate_chunk_response(
     response: MediaChunkResponse,
     media_ref: &MediaRef,
     request: &MediaChunkRequest,
     limits: Limits,
 ) -> Result<ValidatedChunk, MediaError> {
     validate_metadata(&response, media_ref, limits)?;
-    let frame = Frame {
-        offset: request.offset(),
-        length: request.length(),
-        total_length: response.total_length,
-        eof: response.eof,
-    };
-    let encoded = response.chunk_base64;
-    let data = if MEDIA_WORK.fits_inline(encoded.len()) {
-        decode_payload(&encoded, frame)
-    } else {
-        MEDIA_WORK
-            .try_run(move || decode_payload(&encoded, frame))
-            .await
-            .map_err(|_| MediaError::Canceled)?
-    }?;
+    if response.chunk.is_empty() {
+        return Err(MediaError::InvalidChunkResponse);
+    }
+    let length = i64::try_from(response.chunk.len()).map_err(|_| MediaError::TooLarge)?;
+    if length > request.length() {
+        return Err(MediaError::TooLarge);
+    }
+    let end = request
+        .offset()
+        .checked_add(length)
+        .ok_or(MediaError::Incomplete)?;
+    if request.offset() < 0
+        || end > response.total_length
+        || response.eof != (end == response.total_length)
+        || (!response.eof && length != request.length())
+    {
+        return Err(MediaError::Incomplete);
+    }
     Ok(ValidatedChunk {
-        data,
+        data: response.chunk,
         metadata: ChunkMetadata {
             total: response.total_length,
             mime_type: response.mime_type,
@@ -105,37 +99,6 @@ fn validate_metadata(
         return Err(MediaError::Integrity);
     }
     Ok(())
-}
-
-fn decode_payload(encoded: &str, frame: Frame) -> Result<Vec<u8>, MediaError> {
-    let max_encoded = (frame.length + 2) / 3 * 4;
-    if i64::try_from(encoded.len()).unwrap_or(i64::MAX) > max_encoded {
-        return Err(MediaError::InvalidChunkResponse);
-    }
-    let decoded = decode_base64_strict(encoded)?;
-    let length = i64::try_from(decoded.len()).unwrap_or(i64::MAX);
-    if length == 0 || length > frame.length {
-        return Err(MediaError::TooLarge);
-    }
-    if frame.offset < 0 || frame.offset > i64::MAX - length {
-        return Err(MediaError::Incomplete);
-    }
-    let end = frame.offset + length;
-    let final_chunk = end == frame.total_length;
-    if end > frame.total_length
-        || frame.eof != final_chunk
-        || (!frame.eof && length != frame.length)
-    {
-        return Err(MediaError::Incomplete);
-    }
-    Ok(decoded)
-}
-
-fn decode_base64_strict(value: &str) -> Result<Vec<u8>, MediaError> {
-    if value.is_empty() {
-        return Err(MediaError::InvalidChunkResponse);
-    }
-    Base64::decode_vec(value).map_err(|_| MediaError::InvalidChunkResponse)
 }
 
 fn is_mime_token(value: &str) -> bool {
