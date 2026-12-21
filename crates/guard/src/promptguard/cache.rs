@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use cache::concurrent::ConcurrentSieveCache;
@@ -10,7 +11,7 @@ mod tests;
 
 #[derive(Debug)]
 pub struct TtlCache {
-    entries: ConcurrentSieveCache<String, Evaluation>,
+    entries: ConcurrentSieveCache<String, Arc<Evaluation>>,
 }
 
 impl TtlCache {
@@ -20,11 +21,11 @@ impl TtlCache {
         }
     }
 
-    pub fn get(&self, key: &str, now: Instant) -> Option<Evaluation> {
+    pub fn get(&self, key: &str, now: Instant) -> Option<Arc<Evaluation>> {
         self.entries.get_cloned_at(key, now)
     }
 
-    pub fn set(&self, key: String, value: Evaluation, now: Instant) {
+    pub fn set(&self, key: String, value: Arc<Evaluation>, now: Instant) {
         let _ = self.entries.insert_at(key, value, now);
     }
 

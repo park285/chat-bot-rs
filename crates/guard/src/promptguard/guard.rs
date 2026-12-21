@@ -57,10 +57,16 @@ impl fmt::Debug for Config {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Input {
+    source: Source,
+    bytes: usize,
+}
+
 struct Active {
     engine: Engine,
     cache: TtlCache,
-    inflight: SyncFlight<String, Evaluation>,
+    inflight: SyncFlight<String, Arc<Evaluation>>,
     digest: Arc<str>,
     max_input_bytes: usize,
     on_evaluation: Option<OnEvaluation>,
@@ -151,9 +157,20 @@ impl Guard {
         })
     }
 
+    pub(super) fn rejects(&self, request: CheckRequest<'_>) -> Result<bool, CheckError> {
+        let active = self.active.as_ref().ok_or(CheckError::GuardUnavailable)?;
+        Ok(
+            active.evaluate_parts(&[request.text], request.source, |evaluation| {
+                request.enforcement.rejects(evaluation.decision)
+            }),
+        )
+    }
+
     pub fn check_parts(&self, request: PartsCheckRequest<'_>) -> Result<Evaluation, CheckError> {
         let active = self.active.as_ref().ok_or(CheckError::GuardUnavailable)?;
-        let evaluation = active.evaluate_parts(request.parts, request.source);
+        let mut evaluation =
+            active.evaluate_parts(request.parts, request.source, Evaluation::clone);
+        evaluation.source = Some(request.source);
         if !request.enforcement.rejects(evaluation.decision) {
             return Ok(evaluation);
         }
@@ -189,38 +206,47 @@ fn cache_key_parts(parts: &[&str]) -> String {
 }
 
 impl Active {
-    fn evaluate_parts(&self, parts: &[&str], source: Source) -> Evaluation {
-        let input_bytes: usize = parts.iter().map(|part| part.len()).sum();
-        if input_bytes > self.max_input_bytes {
-            let evaluation = self.oversize_evaluation(source, input_bytes);
-            self.observe(&evaluation, false, input_bytes);
-            return evaluation;
+    fn evaluate_parts<T>(
+        &self,
+        parts: &[&str],
+        source: Source,
+        project: impl FnOnce(&Evaluation) -> T,
+    ) -> T {
+        let input = Input {
+            source,
+            bytes: parts.iter().map(|part| part.len()).sum(),
+        };
+        if input.bytes > self.max_input_bytes {
+            let evaluation = self.oversize_evaluation(input);
+            self.observe(&evaluation, input, false);
+            return project(&evaluation);
         }
         let key = cache_key_parts(parts);
-        if let Some(mut cached) = self.cache.get(&key, Instant::now()) {
-            cached.source = Some(source);
-            self.observe(&cached, true, input_bytes);
-            return cached;
-        }
-        let mut evaluation = self.detect_once(&key, parts);
-        evaluation.source = Some(source);
-        self.observe(&evaluation, false, input_bytes);
-        evaluation
+        let (evaluation, hit) = match self.cache.get(&key, Instant::now()) {
+            Some(cached) => (cached, true),
+            None => (self.detect_once(&key, parts), false),
+        };
+        self.observe(&evaluation, input, hit);
+        project(&evaluation)
     }
 
-    fn detect_once(&self, key: &str, parts: &[&str]) -> Evaluation {
+    fn detect_once(&self, key: &str, parts: &[&str]) -> Arc<Evaluation> {
         self.single_flight(key, || {
             if let Some(cached) = self.cache.get(key, Instant::now()) {
                 return cached;
             }
-            let evaluation = self.engine.evaluate_parts(parts);
+            let evaluation = Arc::new(self.engine.evaluate_parts(parts));
             self.cache
-                .set(key.to_owned(), evaluation.clone(), Instant::now());
+                .set(key.to_owned(), Arc::clone(&evaluation), Instant::now());
             evaluation
         })
     }
 
-    fn single_flight(&self, key: &str, mut detect: impl FnMut() -> Evaluation) -> Evaluation {
+    fn single_flight(
+        &self,
+        key: &str,
+        mut detect: impl FnMut() -> Arc<Evaluation>,
+    ) -> Arc<Evaluation> {
         if let Ok(outcome) = self.inflight.run(key.to_owned(), &mut detect) {
             return outcome.value;
         }
@@ -230,12 +256,12 @@ impl Active {
         }
     }
 
-    fn oversize_evaluation(&self, source: Source, size: usize) -> Evaluation {
+    fn oversize_evaluation(&self, input: Input) -> Evaluation {
         tracing::error!(
             reason = "input_oversize",
-            size,
+            size = input.bytes,
             max = self.max_input_bytes,
-            source = source.as_str(),
+            source = input.source.as_str(),
             "guard_input_oversize_blocked"
         );
         let policy = &self.engine.policy;
@@ -244,15 +270,14 @@ impl Active {
             score: policy.block_threshold,
             threshold: policy.block_threshold,
             review_threshold: policy.review_threshold,
-            source: Some(source),
             oversize_blocked: true,
             ..Evaluation::default()
         }
     }
 
-    fn observe(&self, evaluation: &Evaluation, cache_hit: bool, input_bytes: usize) {
+    fn observe(&self, evaluation: &Evaluation, input: Input, cache_hit: bool) {
         if evaluation.decision == Decision::Review {
-            log_review(evaluation, cache_hit);
+            log_review(evaluation, input.source, cache_hit);
         }
         let Some(on_evaluation) = self.on_evaluation.as_ref() else {
             return;
@@ -261,14 +286,14 @@ impl Active {
         rule_ids.extend(decode_incomplete_rules(evaluation));
         rule_ids.sort();
         on_evaluation(&EvaluationEvent {
-            source: evaluation.source,
+            source: Some(input.source),
             decision: evaluation.decision,
             cache_hit,
             policy_digest: Arc::clone(&self.digest),
             score: evaluation.score,
             families: distinct_positive_families(&evaluation.hits),
             rule_ids,
-            input_bytes,
+            input_bytes: input.bytes,
             decode_incomplete: evaluation.decode_incomplete,
         });
     }
@@ -282,7 +307,7 @@ fn bounded_log_values(mut values: Vec<String>) -> (Vec<String>, usize) {
     (values, truncated)
 }
 
-fn log_review(evaluation: &Evaluation, cache_hit: bool) {
+fn log_review(evaluation: &Evaluation, source: Source, cache_hit: bool) {
     let (families, families_truncated) =
         bounded_log_values(distinct_positive_families(&evaluation.hits));
     let mut rules = matched_rule_ids(&evaluation.hits);
@@ -298,7 +323,7 @@ fn log_review(evaluation: &Evaluation, cache_hit: bool) {
         cache_hit,
         families_truncated,
         rules_truncated,
-        source = evaluation.source.map_or("", Source::as_str),
+        source = source.as_str(),
         "guard_review_detected"
     );
 }

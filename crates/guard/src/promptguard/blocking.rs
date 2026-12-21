@@ -28,18 +28,17 @@ impl BlockingGuard {
     }
 
     pub async fn keeps_session_context(&self, text: &str) -> Result<bool, CheckError> {
-        match self
-            .check(
-                text.to_owned(),
-                Source::SessionContext,
-                Enforcement::Persistent,
-            )
-            .await
-        {
-            Ok(_) => Ok(true),
-            Err(CheckError::Blocked(_)) => Ok(false),
-            Err(error) => Err(error),
-        }
+        let text = text.to_owned();
+        self.run_check(Source::SessionContext, move |guard| {
+            guard
+                .rejects(CheckRequest {
+                    text: &text,
+                    source: Source::SessionContext,
+                    enforcement: Enforcement::Persistent,
+                })
+                .map(|blocked| !blocked)
+        })
+        .await
     }
 
     pub async fn check(
@@ -85,15 +84,11 @@ impl BlockingGuard {
             fields
                 .iter()
                 .map(|text| {
-                    match guard.check(CheckRequest {
+                    guard.rejects(CheckRequest {
                         text,
                         source,
                         enforcement,
-                    }) {
-                        Ok(_) => Ok(false),
-                        Err(CheckError::Blocked(_)) => Ok(true),
-                        Err(error) => Err(error),
-                    }
+                    })
                 })
                 .collect()
         })
