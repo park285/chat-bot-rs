@@ -46,7 +46,7 @@ chatbot-state.workspace = true
 chatbot-valkey.workspace = true
 chatbot-vertexai.workspace = true
 envutil.workspace = true
-healthprobe = { package = "iris-shared-healthprobe", version = "0.3.4" }
+healthprobe = { package = "iris-shared-healthprobe", version = "0.3.5" }
 templates.workspace = true
 templates-sqlite.workspace = true
 http.workspace = true
