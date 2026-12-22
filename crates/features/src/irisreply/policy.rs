@@ -41,6 +41,9 @@ impl RetryPolicy {
     }
 }
 
+const SLOW_POLL_AFTER: Duration = Duration::from_secs(3);
+const SLOW_POLL_INTERVAL: Duration = Duration::from_secs(1);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PollPolicy {
     interval: Duration,
@@ -50,15 +53,19 @@ pub struct PollPolicy {
 impl PollPolicy {
     pub const TEXT: Self = Self {
         interval: Duration::from_millis(100),
-        timeout: Duration::from_secs(12),
+        timeout: Duration::from_secs(35),
     };
     pub const IMAGE: Self = Self {
         interval: Duration::from_millis(300),
-        timeout: Duration::from_secs(12),
+        timeout: Duration::from_secs(35),
     };
 
-    pub const fn interval(&self) -> Duration {
-        self.interval
+    pub fn delay(&self, elapsed: Duration) -> Duration {
+        if elapsed < SLOW_POLL_AFTER {
+            self.interval
+        } else {
+            SLOW_POLL_INTERVAL
+        }
     }
 
     pub const fn timeout(&self) -> Duration {

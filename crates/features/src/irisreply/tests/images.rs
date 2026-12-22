@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use tokio::time::Instant;
+
 use super::{FakeTransport, accepted, conflict, status};
 use crate::irisreply::{
     ConflictCode, DeliveryError, PollPolicy, ReplyKind, Sender, batch_client_request_id,
@@ -144,16 +146,18 @@ async fn image_confirmation_uses_the_image_poll_interval() {
         [Ok(accepted("queued", "req-1"))],
         [Ok(status("req-1", "sending"))],
     ));
+    let started = Instant::now();
     let error = sender
         .send_image(&image("chatbotrs:img:0001", "a"), None)
         .await
         .expect_err("timeout");
+    assert_eq!(started.elapsed(), Duration::from_secs(35));
     assert!(matches!(
         error,
         DeliveryError::StatusTimeout(ReplyKind::Image)
     ));
     assert!(
-        sender.transport().polled() <= 41,
+        sender.transport().polled() <= 44,
         "{}",
         sender.transport().polled()
     );
@@ -161,6 +165,13 @@ async fn image_confirmation_uses_the_image_poll_interval() {
 
 #[test]
 fn poll_policies_keep_their_interval_and_timeout() {
-    assert_eq!(PollPolicy::TEXT.interval(), Duration::from_millis(100));
-    assert_eq!(PollPolicy::IMAGE.timeout(), Duration::from_secs(12));
+    assert_eq!(
+        PollPolicy::TEXT.delay(Duration::ZERO),
+        Duration::from_millis(100)
+    );
+    assert_eq!(
+        PollPolicy::TEXT.delay(Duration::from_secs(3)),
+        Duration::from_secs(1)
+    );
+    assert_eq!(PollPolicy::IMAGE.timeout(), Duration::from_secs(35));
 }

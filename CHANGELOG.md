@@ -6,6 +6,10 @@
 
 ## 미출시
 
+- Iris가 접수한 텍스트·파일·이미지 답장의 전송 확인을 12초가 아니라 35초까지 기다립니다. 12초를 넘겨 전송이 끝난 답장이 결과 불명으로 수동 검토에 남거나 여러 부분으로 나눈 답변의 뒷부분이 빠지는 일이 줄어듭니다. 상태 조회가 일시적으로 실패해 다시 조회해도 접수 시점부터 35초를 넘기지 않으며, 확인하지 못한 답장은 전처럼 다시 보내지 않습니다. 멘션 모음만 전처럼 사용자의 다음 메시지에서 같은 요청 ID로 다시 보내며 Iris가 중복을 거릅니다. 그림 앞에 보내는 멘션은 10초까지만 기다린 뒤 그림을 보냅니다. 상태 조회 간격은 처음 3초가 지나면 1초로 늘어납니다. Iris가 멈추면 답장 하나가 작업 슬롯과 방 순서를 최대 35초까지 잡을 수 있습니다. 작업별 제한 시간은 그대로입니다. 30초를 넘긴 확인 대기는 `chat_bot_answer_delivery_phase_duration_seconds`의 `+Inf` 구간에만 집계됩니다.
+- 실제 연결에 쓰지 않고 기동 검사에만 쓰던 `AI_MAX_IDLE_CONNS`를 제거했습니다. 설정해도 읽지 않으며 `AI_MAX_IDLE_CONNS_PER_HOST`만 적용합니다. r1.0.54 이하는 이 변수가 없으면 20으로 보고 `AI_MAX_IDLE_CONNS_PER_HOST`가 더 크면 기동을 거절합니다. `AI_MAX_IDLE_CONNS_PER_HOST`를 20보다 크게 쓰는 곳에서 이전 버전으로 되돌릴 수 있어야 한다면 이 변수를 남겨 두세요.
+- 답변 위에 현재 시각을 붙이는 `timestamp` 구역을 제거했습니다. 기본 `configs/response_renderer.yml`은 이 구역을 쓰지 않아 답변이 그대로입니다. `RESPONSE_RENDERER_PATH`로 지정한 파일의 `section_order`에 `timestamp`가 있으면 오류 없이 그 시각 줄만 나오지 않습니다. `timestamp_format`도 읽지 않습니다.
+- `iris-shared-healthprobe`를 0.3.5로 올려 컨테이너 점검 리스너가 연결 수락에 실패해도 끝나지 않고 1초 뒤 다시 받습니다. 이전에는 열린 파일 한도에 한 번만 걸려도 리스너가 끝나, 서비스가 정상이어도 이후 컨테이너 점검이 모두 실패했습니다. 표준 오류 메시지는 `container healthcheck listener stopped`에서 `container healthcheck accept failed`로 바뀝니다.
 - 팩콘을 보내기 전에 영수증을 읽거나 저장하지 못하면 결과 불명으로 수동 검토에 보내지 않고 다시 시도합니다. 계속 실패하면 시도 한도(`max_attempts`)로 끝납니다. 저장하지 못해 보내지 않은 이미지는 1분 2장 한도에 세지 않습니다.
 - Claude, Vertex·Gemini API와 Anthropic 검색도 오류 본문을 5초까지만 기다립니다. HTTP 상태와 `Retry-After`는 그대로 쓰므로, 본문이 멈춰도 재시도하지 않는 4xx는 결과 불명이 아니라 공급자 거절로 남습니다. 5초를 넘긴 본문의 상세 정보는 남지 않습니다.
 - Vertex·Gemini API `countTokens` 응답에 토큰 총합이 없거나 0이면 집계 오류로 처리합니다.

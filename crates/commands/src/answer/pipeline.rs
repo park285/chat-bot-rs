@@ -241,12 +241,10 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
             >,
         >,
     ) -> Result<Output, OutputError> {
-        let now = (self.parts.clock)();
         let kind = question.kind;
         if PRESENTATION.fits_inline(completion.text.len()) {
             let presenter = Presenter {
                 renderer: &self.parts.renderer,
-                now,
                 context: question.context,
                 prompt: question.prompt,
                 kind,
@@ -261,7 +259,6 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
             .try_run(move || {
                 let presenter = Presenter {
                     renderer: &renderer,
-                    now,
                     context: &context,
                     prompt: &prompt,
                     kind,

@@ -1741,9 +1741,9 @@ dependencies = [
 
 [[package]]
 name = "iris-shared-healthprobe"
-version = "0.3.4"
+version = "0.3.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d925c79ccc99575672a0564c0b1eed5091fcc8b89def639028a401619b62e3c"
+checksum = "d0e36599e80c836a22069124c104887c46d08b268fa92cae5a4d41cffa207ea0"
 dependencies = [
  "bytes",
  "http",

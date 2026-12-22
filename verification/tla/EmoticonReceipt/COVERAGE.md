@@ -67,3 +67,5 @@ cargo test --locked -p chatbot-service -p chatbot-state --lib -- tests::emoticon
 `crates/emoticon/src/store/delivery.rs`의 이미지 준비와 전송 정산은 각각 같은 쓰기 트랜잭션에서 현재 수신함 처리권을 검사합니다. 교체된 담당자가 이미지 바이트를 지우는 경우를 `crates/service/src/tests/recovery/ownership.rs`가 검사합니다. 모델은 여러 실행이 준비된 결과를 읽고 경쟁하는 순서를 계속 허용합니다. 실제 구현보다 넓은 경합 범위에서 선택과 최종 영수증의 불변성을 검사하기 위해서입니다. 임대 만료·교체 전후의 승인은 [ReplyOwnership](../ReplyOwnership/COVERAGE.md)을 함께 확인하십시오.
 
 `crates/service/src/reply.rs`는 방별 문구를 선택한 뒤 기존 발송·정산 경로를 호출합니다. 이모티콘 영수증과 수신함 처리권의 검사 순서는 유지합니다.
+
+`crates/features/src/irisreply/delivery.rs`는 전송 확인을 접수 시점부터 35초까지 기다리고, 상태 조회를 재시도해도 같은 기한을 씁니다. 기한 안에 확인하지 못한 팩콘은 전처럼 다시 보내지 않고 `outcome_unknown`으로 남깁니다. 모델은 대기 시간을 다루지 않으므로 선택한 이미지, 요청 ID와 종결 상태의 전이는 그대로입니다.

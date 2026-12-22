@@ -377,19 +377,20 @@ fn ai_timeout_syntax_error_is_reported_once() {
 }
 
 #[test]
+fn idle_connections_per_host_have_no_separate_total() {
+    let config = Fixture::new()
+        .set("AI_MAX_IDLE_CONNS_PER_HOST", "41")
+        .config();
+    assert_eq!(config.ai.max_idle_conns_per_host, 41);
+}
+
+#[test]
 fn ai_timeout_must_be_positive() {
     for value in ["0s", "-1s"] {
         let failures = Fixture::new().set("AI_TIMEOUT", value).failures();
         assert_eq!(failures, ["load AI_TIMEOUT: AI_TIMEOUT must be > 0"]);
     }
-    let problems = Fixture::new()
-        .set("AI_MAX_IDLE_CONNS_PER_HOST", "41")
-        .set("AI_BREAKER_INTERVAL", "0s")
-        .problems();
-    assert_contains(
-        &problems,
-        "AI_MAX_IDLE_CONNS_PER_HOST must be <= AI_MAX_IDLE_CONNS",
-    );
+    let problems = Fixture::new().set("AI_BREAKER_INTERVAL", "0s").problems();
     assert_contains(
         &problems,
         "AI_BREAKER_INTERVAL must be > 0 when breaker is enabled",

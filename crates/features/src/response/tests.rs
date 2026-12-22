@@ -3,8 +3,6 @@ mod parser;
 mod renderer;
 mod videos;
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
 use super::{AssistantResponse, LabelCatalog, Mode, RenderContext, Renderer, SearchStatus, Source};
 
 const LABELS: &str = include_str!("../../../../configs/ui_labels.yml");
@@ -22,14 +20,9 @@ fn renderer() -> Renderer {
     renderer_with(CONFIG, LABELS)
 }
 
-fn render_time() -> SystemTime {
-    UNIX_EPOCH + Duration::from_secs(1_775_380_278)
-}
-
 fn context(locale: &str) -> RenderContext {
     RenderContext {
         locale: locale.to_owned(),
-        current_time: Some(render_time()),
     }
 }
 

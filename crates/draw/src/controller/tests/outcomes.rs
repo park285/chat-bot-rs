@@ -1,10 +1,11 @@
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use chatbot_inbox::Outcome;
 use chatbot_media::ImageSource;
 use chatbot_openaicompat::fixture::{Reply, json};
 
-use super::{Fake, Harness, LIMIT, PROMPT, context, locked, settings};
+use super::{Fake, Harness, LIMIT, PROMPT, advance, context, locked, settings};
 use crate::controller::Base;
 use crate::tests::support::{BRIEF, empty_image_reply, grounding_reply, image_reply};
 use chatbot_features::types::{ImageDownloadResult, JobOutcome};
@@ -45,6 +46,33 @@ async fn generated_images_are_delivered_remembered_and_charged() {
     );
     assert_eq!(harness.used().await, 1);
     assert_eq!(harness.fake().held.load(Ordering::SeqCst), 0);
+    harness.close().await;
+}
+
+#[tokio::test]
+async fn unconfirmed_mentions_leave_time_to_send_the_image() {
+    let fake = Fake::default();
+    fake.hang_mention.store(true, Ordering::SeqCst);
+    let harness = Harness::with(generation(), fake).await;
+    harness.submit(Base::Previous).await;
+    let (meta, job) = harness.take_job();
+    let mut run = (job.run)(meta.clone());
+    let mentioned = || locked(&harness.fake().replies).contains(&"mention".to_owned());
+    assert!(advance(&mut run, mentioned).await);
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(12)).await;
+    tokio::time::resume();
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), run)
+            .await
+            .is_ok(),
+        "the image must not wait for the mention confirmation"
+    );
+    assert_eq!(locked(&harness.fake().images).len(), 1);
+    assert_eq!(
+        (job.settle)(meta, JobOutcome::Success).await,
+        Outcome::Success
+    );
     harness.close().await;
 }
 
@@ -162,8 +190,7 @@ async fn exhausted_quota_is_explained_before_queueing() {
     for index in 0..LIMIT {
         let mut context = context();
         context.canonical_message_id = format!("seed-{index}");
-        let request =
-            chatbot_quota::DrawRequest::new(&context, false, std::time::Duration::from_secs(60));
+        let request = chatbot_quota::DrawRequest::new(&context, false, Duration::from_secs(60));
         harness
             .quota
             .reserve_draw(request, None)

@@ -237,12 +237,60 @@ async fn confirmation_is_bounded_by_the_poll_timeout() {
         result.expect_err("timed out"),
         DeliveryError::StatusTimeout(ReplyKind::Message)
     ));
-    assert_eq!(started.elapsed(), Duration::from_secs(12));
+    assert_eq!(started.elapsed(), Duration::from_secs(35));
     assert!(
-        sender.transport().polled() <= 121,
+        sender.transport().polled() <= 64,
         "{}",
         sender.transport().polled()
     );
+    assert_eq!(sender.transport().sent().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn handoff_completed_after_twenty_seconds_is_confirmed() {
+    let statuses = (0..48)
+        .map(|_| Ok(status("req-1", "sending")))
+        .chain([Ok(status("req-1", "handoff_completed"))]);
+    let transport = FakeTransport::with([Ok(accepted("queued", "req-1"))], statuses);
+    let started = Instant::now();
+    let (result, sender) = send(transport).await;
+    assert_eq!(result.expect("delivered"), DeliveryOutcome::Fresh);
+    assert_eq!(started.elapsed(), Duration::from_secs(21));
+    assert_eq!(sender.transport().sent().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn retryable_status_failures_share_one_confirmation_deadline() {
+    let statuses = (0..6)
+        .map(|_| Err(retryable(Duration::ZERO)))
+        .chain([Ok(status("req-1", "sending"))]);
+    let transport = FakeTransport::with([Ok(accepted("queued", "req-1"))], statuses);
+    let started = Instant::now();
+    let (result, sender) = send(transport).await;
+    assert!(matches!(
+        result.expect_err("timed out"),
+        DeliveryError::StatusTimeout(ReplyKind::Message)
+    ));
+    assert_eq!(started.elapsed(), Duration::from_secs(35));
+    assert_eq!(sender.transport().sent().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn status_retry_backoff_does_not_outlive_the_confirmation_deadline() {
+    let statuses = (0..61)
+        .map(|_| Ok(status("req-1", "sending")))
+        .chain([Err(retryable(Duration::from_secs(5)))]);
+    let transport = FakeTransport::with([Ok(accepted("queued", "req-1"))], statuses);
+    let started = Instant::now();
+    let (result, sender) = send(transport).await;
+    let error = result.expect_err("unconfirmed");
+    assert!(matches!(error, DeliveryError::Status(_)));
+    assert_eq!(
+        crate::irisreply::Unconfirmed::from(&error),
+        crate::irisreply::Unconfirmed::Unknown
+    );
+    assert!(started.elapsed() <= Duration::from_secs(35));
+    assert_eq!(sender.transport().polled(), 62);
     assert_eq!(sender.transport().sent().len(), 1);
 }
 

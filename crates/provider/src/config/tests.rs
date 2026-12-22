@@ -29,7 +29,7 @@ fn configs(path: &str) -> String {
     format!("{}/../../configs/{path}", env!("CARGO_MANIFEST_DIR"))
 }
 
-const FIXED_VARS: [(&str, &str); 52] = [
+const FIXED_VARS: [(&str, &str); 51] = [
     ("LOG_LEVEL", "warn"),
     ("LOG_DIR", "test-logs"),
     ("LOG_FILE", "test.log"),
@@ -63,7 +63,6 @@ const FIXED_VARS: [(&str, &str); 52] = [
     ("IMAGE_QUOTA_EXEMPT_USER_IDS", "user-1,user-2"),
     ("OPENAI_API_KEY", "proxy-key"),
     ("GEMINI_API_KEY", "gemini-fixture-key"),
-    ("AI_MAX_IDLE_CONNS", "40"),
     ("AI_MAX_IDLE_CONNS_PER_HOST", "18"),
     ("AI_STREAM_TIMEOUT", "4m"),
     ("IMAGE_VISION_TIMEOUT", "35s"),
@@ -270,7 +269,7 @@ fn loads_room_scoped_access_and_redacts_secrets() {
     assert!(!debug.contains(ADMIN_TOKEN));
 }
 
-const OPTIONAL_KEYS: [&str; 15] = [
+const OPTIONAL_KEYS: [&str; 14] = [
     "LOG_LEVEL",
     "LOG_DIR",
     "LOG_FILE",
@@ -284,7 +283,6 @@ const OPTIONAL_KEYS: [&str; 15] = [
     "GUARD_CACHE_SIZE",
     "GUARD_CACHE_TTL",
     "GUARD_RULEPACKS_DIR",
-    "AI_MAX_IDLE_CONNS",
     "AI_MAX_IDLE_CONNS_PER_HOST",
 ];
 

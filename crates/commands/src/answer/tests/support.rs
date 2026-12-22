@@ -597,7 +597,6 @@ pub fn parts<M>(generator: &Arc<FakeGenerator>, memory: M, metrics: &Arc<Metrics
         messages: Arc::new(Catalog::from_yaml(MESSAGES).expect("messages")),
         metrics: Arc::clone(metrics),
         grounder: None,
-        clock: fixed_clock,
     }
 }
 

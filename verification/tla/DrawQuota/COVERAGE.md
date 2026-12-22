@@ -117,3 +117,5 @@ TLC_WORKERS=2 bash scripts/ci/verify-tools.sh tlc verification/tla/DrawQuota/Dra
 `crates/draw/src/controller/job.rs`의 `DrawHandoff`는 수신함과 그림 예약의 처리권을 검사합니다. `crates/service/src/runtime/jobs.rs`에서 닉네임을 조회한 후 실제 멘션 인계와 이미지 인계에 같은 검사를 사용합니다. 전송을 재발급할 때도 `crates/features/src/irisreply/delivery.rs`에서 다시 검사합니다. 이 변경으로 공급자 호출 횟수, 예약과 환불의 기준은 달라지지 않습니다. 재발급 시점은 [ReplyOwnership](../ReplyOwnership/COVERAGE.md)과 `crates/service/src/tests/recovery/ownership.rs`에서 다룹니다. 그림·수신함 토큰의 실제 결합은 Rust 시험으로 확인합니다.
 
 그림 요청의 승인·정산 안내는 요청의 방 ID로 SQLite에서 읽어 둔 문구를 선택합니다. 예약, 사용량 기록, 환불의 판정과 트랜잭션 경계는 유지합니다.
+
+`crates/features/src/irisreply/delivery.rs`는 전송 확인을 접수 시점부터 35초까지 기다리고, 상태 조회를 재시도해도 같은 기한을 씁니다. 확인하지 못한 이미지는 전처럼 `outcome_unknown`으로 정산하며 다시 생성하거나 보내지 않습니다. 그림 앞에 보내는 멘션은 `crates/draw/src/controller/job.rs`에서 10초까지만 기다린 뒤 이미지 인계 직전의 검사로 넘어갑니다. 모델은 대기 시간을 다루지 않으므로 예약, 공급자 호출과 환불의 전이는 그대로입니다.
