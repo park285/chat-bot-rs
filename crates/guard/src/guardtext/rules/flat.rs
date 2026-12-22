@@ -14,7 +14,7 @@ fn flat_reading_input_supported(input: &str) -> bool {
 fn flat_base64_readings(piece: &str, work: &mut Work) -> DecodeResult {
     let mut decoder = new_rule_context_decoder(
         vec![piece.to_owned()],
-        Matchers::contributing(Some(EVERY_READING)),
+        Matchers::contributing(EVERY_READING),
     );
     decoder.session.work = std::mem::take(work);
     decoder.visited.insert(piece.to_owned());

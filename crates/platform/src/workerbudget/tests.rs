@@ -1,9 +1,7 @@
 use std::time::Duration;
 
-use super::{
-    AskTimeoutBudget, ImageTimeoutBudget, MAX_DURATION, MAX_REFERENCED_IMAGE_COUNT,
-    validate_ask_timeout, validate_image_timeout,
-};
+use super::{AskTimeoutBudget, MAX_DURATION, validate_ask_timeout, validate_image_timeout};
+use crate::errorchain::Chain;
 
 const fn secs(value: u64) -> Duration {
     Duration::from_secs(value)
@@ -69,7 +67,7 @@ fn ask_budget_rejects_missing_terms_and_overflow() {
     let missing_cleanup =
         validate_ask_timeout(secs(615), secs(600), Duration::ZERO, Duration::ZERO).unwrap_err();
     assert!(
-        crate::errorchain::Chain(&missing_cleanup)
+        Chain(&missing_cleanup)
             .to_string()
             .contains("command.cleanup_timeout_ms must be positive")
     );
@@ -80,13 +78,6 @@ fn ask_budget_rejects_missing_terms_and_overflow() {
             .to_string()
             .contains("command.ask_timeout_ms must be positive")
     );
-}
-
-#[test]
-fn image_budget_caps_downloads() {
-    let budget = ImageTimeoutBudget::new(10, secs(15), secs(90)).unwrap();
-    assert_eq!(budget.download_budget, secs(30));
-    assert_eq!(budget.minimum, secs(135));
 }
 
 #[test]
@@ -108,15 +99,25 @@ fn image_timeout_boundary_reports_every_term() {
 }
 
 #[test]
-fn image_budget_rejects_invalid_inputs_and_overflow() {
-    for (count, download, vision) in [
-        (0, secs(1), secs(1)),
-        (MAX_REFERENCED_IMAGE_COUNT + 1, secs(1), secs(1)),
-        (1, Duration::ZERO, secs(1)),
-        (1, secs(1), Duration::ZERO),
-        (2, MAX_DURATION, secs(1)),
-        (1, secs(1), MAX_DURATION),
+fn image_timeout_reports_the_vision_term_before_the_configured_timeout() {
+    for (image, vision, expected) in [
+        (
+            Duration::ZERO,
+            Duration::ZERO,
+            "calculate command image timeout budget: IMAGE_VISION_TIMEOUT must be positive: 0s",
+        ),
+        (
+            Duration::ZERO,
+            MAX_DURATION,
+            "calculate command image timeout budget: command image timeout budget exceeds the maximum duration: download_budget=30000 IMAGE_VISION_TIMEOUT=9223372036855 execution_margin=15000",
+        ),
+        (
+            Duration::ZERO,
+            secs(90),
+            "command.image_timeout_ms must be positive; actual=0",
+        ),
     ] {
-        assert!(ImageTimeoutBudget::new(count, download, vision).is_err());
+        let error = validate_image_timeout(image, vision).unwrap_err();
+        assert_eq!(Chain(&error).to_string(), expected);
     }
 }

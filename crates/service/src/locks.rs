@@ -8,40 +8,7 @@ use chatbot_features::userlock::{InMemoryLocker, LockGuard};
 use chatbot_platform::digest::log_ref;
 
 use super::reply::Replies;
-use super::userlock::{UserLocks, user_lock_key};
-
-pub struct Basic<T> {
-    pub replies: Arc<Replies<T>>,
-    pub locks: UserLocks<T>,
-}
-
-impl<T: ReplyTransport + Send + Sync> PolicyReplier for Basic<T> {
-    async fn send_reply_with_policy(
-        &self,
-        context: &MessageContext,
-        message: &str,
-        policy: ReplyPolicy,
-    ) -> bool {
-        self.replies
-            .send_reply_with_policy(context, message, policy)
-            .await
-    }
-}
-
-impl<T: ReplyTransport + Send + Sync> Locker for Basic<T> {
-    type Guard = LockGuard;
-
-    async fn acquire_lock(
-        &self,
-        context: &MessageContext,
-        scope: LockScope,
-        ttl: Duration,
-    ) -> Option<LockGuard> {
-        self.locks.acquire_lock(context, scope, ttl).await
-    }
-}
-
-impl<T: ReplyTransport + Send + Sync> sessioncmd::Runtime for Basic<T> {}
+use super::userlock::user_lock_key;
 
 pub struct Quiet<T> {
     pub replies: Arc<Replies<T>>,
@@ -91,35 +58,3 @@ impl<T> Quiet<T> {
 }
 
 impl<T: ReplyTransport + Send + Sync> sessioncmd::Runtime for Quiet<T> {}
-
-pub struct Locking<T> {
-    replies: Arc<Replies<T>>,
-    locker: InMemoryLocker,
-}
-
-impl<T> Locking<T> {
-    pub fn new(replies: Arc<Replies<T>>) -> Self {
-        Self {
-            replies,
-            locker: InMemoryLocker::new(),
-        }
-    }
-
-    pub fn basic(&self) -> Basic<T> {
-        Basic {
-            replies: Arc::clone(&self.replies),
-            locks: UserLocks::new(self.locker.clone(), Arc::clone(&self.replies)),
-        }
-    }
-
-    pub fn quiet(&self) -> Quiet<T> {
-        Quiet {
-            replies: Arc::clone(&self.replies),
-            locker: self.locker.clone(),
-        }
-    }
-
-    pub fn locker(&self) -> InMemoryLocker {
-        self.locker.clone()
-    }
-}

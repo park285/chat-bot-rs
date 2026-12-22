@@ -19,8 +19,6 @@ pub enum Invalid {
         MAX_MARKDOWN_CHARS
     )]
     BodyTooLong,
-    #[error("mention digest markdown body hash mismatch")]
-    BodyHashMismatch,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, DeriveError)]

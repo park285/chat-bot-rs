@@ -1,20 +1,21 @@
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use chatbot_features::artifact::{self, Format, Request};
 use chatbot_features::irisreply::{answer_client_request_id, artifact_client_request_id};
 use chatbot_features::types::MessageContext;
 use chatbot_platform::digest::log_ref;
 use chatbot_quota::usage::{
-    self, Answer, Content, ReplyState, Repository, Tokens, begin_session_deletion,
-    complete_session_deletion,
+    self, Answer, Content, QuestionSettlement, ReplyState, Repository, Tokens,
+    begin_session_deletion, complete_session_deletion,
 };
 use chatbot_state::testsupport::logs::Logs;
 use chatbot_state::testsupport::{TempState, text};
 use sqlitedb::WriteOptions;
 use sqlitedb::rusqlite::types::Value;
+use tokio::time::Instant;
 
-use crate::question::{Draft, Error, Replies, ReplyStage, SettlementFailed, Timeouts};
+use crate::question::{Draft, Error, Replies, ReplyStage, SettlementFailed};
 
 const SEED_SESSION: &str = "INSERT INTO session_metadata(session_id,room_id,user_id,thread_id,seq,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,0,0)";
 
@@ -25,14 +26,10 @@ struct Fixture {
 }
 
 impl Fixture {
-    async fn open(write: Duration) -> Self {
+    async fn open(write_timeout: Duration) -> Self {
         let state = TempState::open().await;
         let repository = Repository::new(Arc::clone(&state.db));
-        let timeouts = Timeouts {
-            lookup: Duration::from_secs(5),
-            write,
-        };
-        let replies = Replies::new(repository.clone(), timeouts);
+        let replies = Replies::new(repository.clone(), write_timeout);
         Self {
             state,
             repository,
@@ -75,6 +72,16 @@ impl Fixture {
             .await
             .expect("delete session");
     }
+}
+
+async fn settle(
+    replies: &Replies,
+    meta: &MessageContext,
+    settlement: QuestionSettlement,
+) -> Result<(), SettlementFailed> {
+    replies
+        .settle(meta.into(), settlement, replies.write_deadline())
+        .await
 }
 
 fn meta(id: &str) -> MessageContext {
@@ -301,28 +308,30 @@ async fn existence_check_covers_notices_and_answers_without_restoring_content() 
 
 #[tokio::test]
 async fn settlement_behind_a_held_writer_fails_within_the_write_timeout() {
-    let fixture = Fixture::open(Duration::from_millis(100)).await;
+    let fixture = Fixture::open(Duration::from_secs(5)).await;
+    let impatient = Replies::new(fixture.repository.clone(), Duration::from_millis(100));
     let message = meta("message:held-writer");
     fixture.stage(&message, answer(7)).await.expect("stage");
     let release = fixture.state.hold_writer().await;
     let started = Instant::now();
-    assert_eq!(
-        fixture.replies.mark_delivered(&message).await,
-        Err(SettlementFailed)
-    );
-    assert_eq!(fixture.replies.clear(&message).await, Err(SettlementFailed));
+    for settlement in [QuestionSettlement::Delivered, QuestionSettlement::Cleared] {
+        assert_eq!(
+            settle(&impatient, &message, settlement).await,
+            Err(SettlementFailed)
+        );
+    }
     assert!(
         started.elapsed() < Duration::from_secs(5),
         "{:?}",
         started.elapsed()
     );
     release.send(()).expect("release writer");
-    fixture
-        .replies
-        .mark_delivered(&message)
+    settle(&fixture.replies, &message, QuestionSettlement::Delivered)
         .await
         .expect("deliver");
-    fixture.replies.clear(&message).await.expect("clear");
+    settle(&fixture.replies, &message, QuestionSettlement::Cleared)
+        .await
+        .expect("clear");
     let stored = fixture
         .repository
         .load_reply(&message.canonical_message_id)
@@ -341,17 +350,17 @@ async fn settlement_logs_each_failure_once_without_raw_user_ids() {
     let message = meta("message:conflict");
     fixture.stage(&message, answer(2)).await.expect("stage");
     let (logs, _guard) = Logs::capture();
-    fixture.replies.block(&message).await.expect("block");
+    settle(&fixture.replies, &message, QuestionSettlement::Blocked)
+        .await
+        .expect("block");
     assert_eq!(logs.count("question_reply_delivery_conflict"), 1);
     assert_eq!(
         logs.field("question_reply_delivery_conflict", "user_id"),
         log_ref("user-1")
     );
+    let missing = meta("message:missing");
     assert_eq!(
-        fixture
-            .replies
-            .mark_delivered(&meta("message:missing"))
-            .await,
+        settle(&fixture.replies, &missing, QuestionSettlement::Delivered).await,
         Err(SettlementFailed)
     );
     assert_eq!(logs.count("question_usage_record_failed"), 1);
@@ -362,7 +371,7 @@ async fn settlement_logs_each_failure_once_without_raw_user_ids() {
 #[tokio::test]
 async fn usage_status_reports_tokens_or_unavailable() {
     let fixture = Fixture::open(Duration::from_secs(5)).await;
-    let deadline = fixture.replies.lookup_deadline();
+    let deadline = Instant::now() + Duration::from_secs(5);
     assert_eq!(
         fixture.replies.usage_status("user-1", deadline).await,
         "0 토큰"

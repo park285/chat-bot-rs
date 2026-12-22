@@ -97,7 +97,6 @@ fn structured_request() -> CompletionRequest {
         input_images: vec![InputImage {
             data: b"png-bytes".to_vec().into(),
             mime_type: "image/png".to_owned(),
-            detail: String::new(),
         }],
         web_search: WebSearch::Allowed,
         max_tool_calls: NonZeroU32::new(2),

@@ -1,32 +1,24 @@
 mod write;
 
-use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use chatbot_state::storage::statedb::{StateDb, Tx, unix_ms};
-use sqlitedb::rusqlite::{self, Connection, Row, params};
+use sqlitedb::rusqlite::{self, params};
 use sqlitedb::{WriteError, WriteOptions};
 use thiserror::Error;
 
-pub use write::{EventRow, event_rows, source_log_id};
+use super::history::NicknameMatch;
 
-use super::history::{HistoryEntry, NicknameMatch, sort_matches};
-use crate::profile::display::normalize_event_timestamp;
-
-const LOOKUP_PROJECTION: &str = include_str!("projection/lookup_projection.sql");
 const NEGATIVE_LOOKUP: &str = include_str!("queries/negative_lookup.sql");
 const ADVANCE_PROJECTION_HEAD: &str = include_str!("queries/advance_projection_head.sql");
 const DELETE_NEGATIVE_QUERIES_BY_ROOM: &str =
     include_str!("queries/delete_negative_queries_by_room.sql");
 
-pub const STATUS_FRESH: &str = "fresh";
-pub const PROJECTION_TTL: Duration = Duration::from_mins(5);
+pub const NEGATIVE_QUERY_TTL: Duration = Duration::from_mins(5);
 pub const NEGATIVE_QUERY_MAX_CHARS: usize = 100;
 pub const NEGATIVE_QUERY_ROOM_CAP: i64 = 256;
-pub const HISTORY_PER_USER: i64 = 50;
-pub const MAX_LOOKUP_ROWS: usize = 10_000;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SearchSnapshot {
@@ -44,8 +36,6 @@ pub enum ProjectionError {
     Sql(&'static str, #[source] rusqlite::Error),
     #[error("nickname projection commit outcome unknown")]
     CommitUnknown(#[source] rusqlite::Error),
-    #[error("encode projection user scope")]
-    Encode(#[source] serde_json::Error),
 }
 
 impl ProjectionError {
@@ -66,12 +56,6 @@ impl ProjectionError {
 }
 
 pub trait ProjectionStore: Sync {
-    fn lookup(
-        &self,
-        room_id: &str,
-        name: &str,
-    ) -> impl Future<Output = Result<Option<Vec<NicknameMatch>>, ProjectionError>> + Send;
-
     fn negative_lookup(
         &self,
         room_id: &str,
@@ -137,20 +121,6 @@ impl NicknameProjection {
 }
 
 impl ProjectionStore for NicknameProjection {
-    async fn lookup(
-        &self,
-        room_id: &str,
-        name: &str,
-    ) -> Result<Option<Vec<NicknameMatch>>, ProjectionError> {
-        let Some((room_id, name)) = scoped(room_id, name) else {
-            return Ok(None);
-        };
-        let now_ms = unix_ms(SystemTime::now());
-        self.db
-            .read(move |connection| read_lookup(connection, &room_id, &name, now_ms))
-            .await
-    }
-
     async fn negative_lookup(&self, room_id: &str, query: &str) -> Result<bool, ProjectionError> {
         let Some((room_id, query)) = scoped(room_id, query) else {
             return Ok(false);
@@ -179,95 +149,4 @@ impl ProjectionStore for NicknameProjection {
         self.write(move |tx| write::apply(tx, &room_id, &snapshot))
             .await
     }
-}
-
-struct LookupRow {
-    valid: bool,
-    user_id: Option<String>,
-    entry: HistoryEntry,
-}
-
-impl LookupRow {
-    fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
-        let previous: Option<String> = row.get(2)?;
-        let current: Option<String> = row.get(3)?;
-        let created_at: Option<i64> = row.get(4)?;
-        Ok(Self {
-            valid: row.get(0)?,
-            user_id: row.get(1)?,
-            entry: HistoryEntry::new(
-                previous.as_deref().unwrap_or_default(),
-                current.as_deref().unwrap_or_default(),
-                normalize_event_timestamp(created_at.unwrap_or_default()),
-            ),
-        })
-    }
-}
-
-#[derive(Default)]
-struct Grouped {
-    users: Vec<NicknameMatch>,
-    positions: HashMap<String, usize>,
-}
-
-impl Grouped {
-    fn push(&mut self, row: LookupRow) {
-        let Some(user_id) = row
-            .user_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-        else {
-            return;
-        };
-        let position = *self.positions.entry(user_id.to_owned()).or_insert_with(|| {
-            self.users.push(NicknameMatch {
-                user_id: user_id.to_owned(),
-                ..NicknameMatch::default()
-            });
-            self.users.len() - 1
-        });
-        if !row.entry.is_blank() {
-            self.users[position].history.push(row.entry);
-        }
-    }
-
-    fn into_matches(self) -> Vec<NicknameMatch> {
-        let mut matches: Vec<NicknameMatch> = self
-            .users
-            .into_iter()
-            .map(|user| NicknameMatch::from_history(user.user_id, user.history))
-            .collect();
-        sort_matches(&mut matches);
-        matches
-    }
-}
-
-fn read_lookup(
-    connection: &Connection,
-    room_id: &str,
-    name: &str,
-    now_ms: i64,
-) -> Result<Option<Vec<NicknameMatch>>, ProjectionError> {
-    let mut statement = connection
-        .prepare_cached(LOOKUP_PROJECTION)
-        .map_err(ProjectionError::sql("query projection lookup"))?;
-    let rows = statement
-        .query_map(
-            params![room_id, name, STATUS_FRESH, HISTORY_PER_USER, now_ms],
-            LookupRow::read,
-        )
-        .map_err(ProjectionError::sql("query projection lookup"))?;
-    let mut grouped = Grouped::default();
-    let mut valid = false;
-    for (index, row) in rows.enumerate() {
-        if index >= MAX_LOOKUP_ROWS {
-            tracing::info!(room = %room_id, rows = index, "nickname_projection_lookup_bounded");
-            return Ok(None);
-        }
-        let row = row.map_err(ProjectionError::sql("scan projection lookup"))?;
-        valid = row.valid;
-        grouped.push(row);
-    }
-    Ok(valid.then(|| grouped.into_matches()))
 }

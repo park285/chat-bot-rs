@@ -49,6 +49,11 @@ LOG_ROOT=$(pwd)/logs LOG_ROLLUP_DATE=$(date -d yesterday +%F) scripts/logs/daily
 ls -la logs/archive/
 ```
 
+실패했을 때:
+
+- 겹친 실행은 `LOG_ROLLUP_LOCK_DIR`(기본값은 `LOG_ROLLUP_STATE_DIR` 아래의 `lock`이며, 둘 다 지정하지 않으면 `.tmp/daily-rollup/lock`) 디렉터리에 건 `flock`으로 막습니다. 프로세스가 끝나면 잠금이 풀리므로, 디렉터리가 남아 있어도 지울 필요가 없습니다. 디렉터리의 존재로 실행 여부를 판단하는 r1.0.54 이하의 스크립트로 되돌릴 때만 실행 중인 롤업이 없는지 확인한 뒤 이 디렉터리를 지우십시오.
+- 오류에 `preserved staging at <경로>`가 나오면 원본 로그가 이미 비워졌을 수 있습니다. 그 경로(`LOG_ROLLUP_STATE_DIR/stage-<service>.*`)의 사본을 확인하고 필요한 로그를 옮긴 뒤 디렉터리를 지우십시오. 다음 실행은 이 디렉터리를 읽거나 지우지 않습니다.
+
 ## 배포 전제
 
 로깅은 shared-rs `logging` 크레이트를 crates.io 버전으로 고정해 쓰므로, 로거 변경은 shared-rs에서 병합·게시한 뒤 루트 `Cargo.toml`의 버전을 올려 `deploy/docker/Dockerfile` 빌드에 포함한다.

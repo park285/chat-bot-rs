@@ -53,7 +53,6 @@ impl BitOrAssign for DecodeStatus {
 pub struct DecodeResult {
     pub candidates: Vec<String>,
     pub status: DecodeStatus,
-    pub(super) standalone_base64: bool,
     pub(super) max_depth: usize,
 }
 
@@ -211,22 +210,12 @@ pub(super) fn has_explicit_decode_syntax(input: &str) -> bool {
         || escapes::contains_hex_fold(input)
 }
 
-fn classify_potential_decode_surface(input: &str) -> (bool, bool) {
-    if has_explicit_decode_syntax(input) {
-        return (true, false);
-    }
-    base64::candidates(input)
-        .find(|candidate| {
+pub(super) fn has_potential_decode_surface(input: &str) -> bool {
+    has_explicit_decode_syntax(input)
+        || base64::candidates(input).any(|candidate| {
             candidate.len() >= MIN_BASE64_CANDIDATE_LEN
                 && !semantic::declared_non_text_data_payload(input, candidate.start)
         })
-        .map_or((false, false), |candidate| {
-            (true, candidate.start == 0 && candidate.end == input.len())
-        })
-}
-
-pub(super) fn has_potential_decode_surface(input: &str) -> bool {
-    classify_potential_decode_surface(input).0
 }
 
 pub(super) fn base64_spans_at_least(input: &str, minimum: usize) -> Vec<Span> {
@@ -302,15 +291,11 @@ impl Expansion {
 }
 
 pub(super) fn decode_candidates(input: &str) -> DecodeResult {
-    let (potential, standalone_base64) = classify_potential_decode_surface(input);
-    if !potential {
+    if !has_potential_decode_surface(input) {
         return DecodeResult::default();
     }
     let mut expansion = Expansion {
-        result: DecodeResult {
-            standalone_base64,
-            ..DecodeResult::default()
-        },
+        result: DecodeResult::default(),
         queue: VecDeque::from([(input.to_owned(), 0)]),
         visited: HashSet::from([input.to_owned()]),
         total: 0,

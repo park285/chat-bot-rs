@@ -8,8 +8,7 @@ use tokio::time::Instant;
 
 use super::super::Client;
 use super::super::{
-    ClientError, DEFAULT_MAX_USES, DEFAULT_TIMEOUT, EndpointError, Error, GROUNDING_SYSTEM,
-    ResponseError, resolve_endpoint,
+    ClientError, EndpointError, Error, GROUNDING_SYSTEM, ResponseError, resolve_endpoint,
 };
 use super::{API_KEY, MODEL, QUERY, client, settings, stream_of};
 use crate::ai::Citation;
@@ -246,7 +245,6 @@ async fn ground_applies_the_configured_timeout() {
     configured.timeout = Duration::from_millis(50);
     let client = Client::new(configured, http(), policy(1, None)).expect("client");
     let error = client.ground(QUERY, deadline()).await.expect_err("timeout");
-    assert_eq!(error.search_requests, 0);
     assert_eq!(
         Chain(&error).to_string(),
         "ground web search: do anthropic messages request: deadline exceeded"
@@ -355,7 +353,7 @@ fn endpoint_host_selects_the_analytics_provider() {
 }
 
 #[tokio::test]
-async fn client_requires_key_and_model_and_applies_defaults() {
+async fn client_requires_key_model_and_query() {
     let mut blank_key = settings("https://example.com");
     blank_key.api_key = " ";
     assert_eq!(
@@ -374,12 +372,7 @@ async fn client_requires_key_and_model_and_applies_defaults() {
         Client::new(blank_model, http(), policy(1, None)).err(),
         Some(ClientError::EmptyModel)
     );
-    let client = client("https://example.com");
-    assert_eq!(
-        (client.max_uses, client.timeout),
-        (DEFAULT_MAX_USES, DEFAULT_TIMEOUT)
-    );
-    let error = client
+    let error = client("https://example.com")
         .ground_until("   ", deadline())
         .await
         .expect_err("empty query");

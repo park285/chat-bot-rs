@@ -3,7 +3,7 @@ use std::future::{Future, ready};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
-use super::super::{Controller, Disposition, MAX_CLAIM_RELOADS, Store};
+use super::super::{ClaimLocks, Controller, Disposition, MAX_CLAIM_RELOADS, Store};
 use super::{Fixture, Names, guard, returning, sample_claim};
 use crate::{Claim, Digest, Error, Item, SendFailure, SendResult};
 use chatbot_features::irisreply::Sender;
@@ -40,6 +40,10 @@ fn unused<T: Send>() -> impl Future<Output = Result<T, Error>> + Send {
 }
 
 impl Store for Shifting {
+    fn claim_locks(&self) -> ClaimLocks {
+        ClaimLocks::default()
+    }
+
     fn load_active_claim(
         &self,
         _: &str,

@@ -3,8 +3,10 @@ use std::time::Duration;
 
 use chatbot_observability::analytics::{ReadError, Snapshot, Window};
 use chatbot_session::Session;
+use chatbot_state::storage::statedb::StateDb;
 use chatbot_state::testsupport::TempState;
 use http::StatusCode;
+use sqlitedb::WriteOptions;
 
 use super::super::audit::{self, AuditLog, ListOptions, ListPage};
 use super::super::{
@@ -15,6 +17,7 @@ use crate::fixture::{Fake, body_text, request};
 
 struct Stored {
     fake: Fake,
+    db: Arc<StateDb>,
     audit: AuditLog,
 }
 
@@ -34,19 +37,18 @@ impl SessionTargets for Stored {
         target: &Target,
         event: audit::Event,
     ) -> Result<(), TargetError> {
-        self.audit
-            .append_audit(event.clone())
+        let (audit, appended) = (self.audit.clone(), event.clone());
+        self.db
+            .write(WriteOptions::default(), move |tx| {
+                audit.append_in_transaction(tx, appended)
+            })
             .await
-            .map_err(|error| TargetError::Audit(Box::new(error)))?;
+            .expect("append audit entry");
         self.fake.reset_session_target(target, event).await
     }
 }
 
 impl AuditTrail for Stored {
-    async fn append_audit(&self, event: audit::Event) -> Result<(), audit::Error> {
-        self.audit.append_audit(event).await
-    }
-
     async fn list_audit(&self, options: ListOptions) -> Result<ListPage, audit::Error> {
         self.audit.list_audit(options).await
     }
@@ -62,6 +64,7 @@ fn admin(state: &TempState) -> super::super::Handler<Stored> {
     let audit = AuditLog::new(Arc::clone(&state.db), 50, Duration::from_hours(24));
     let stored = Stored {
         fake: Fake::default(),
+        db: Arc::clone(&state.db),
         audit,
     };
     super::super::Handler::new(

@@ -101,9 +101,7 @@ pub struct Exchange<'a> {
     pub content_type: &'a str,
     pub model: &'a str,
     pub operation: &'a str,
-    pub format: &'a str,
     pub required_search: bool,
-    pub exempt_bad_request: bool,
 }
 
 impl Exchange<'_> {
@@ -157,11 +155,7 @@ impl Client {
             probe.abandonment(),
         );
         let result = self
-            .guarded(
-                run(&mut meter.receipt),
-                exchange.exempt_bad_request,
-                probe.abandonment(),
-            )
+            .guarded(run(&mut meter.receipt), probe.abandonment())
             .await
             .and_then(|value| exchange.observed(&meter.receipt).map(|()| value));
         meter.finish(result.is_ok());
@@ -171,7 +165,6 @@ impl Client {
     async fn guarded<T>(
         &self,
         exchange: impl Future<Output = Result<T, Error>>,
-        exempt_bad_request: bool,
         abandonment: Abandonment,
     ) -> Result<T, Error> {
         let permit = match &self.breaker {
@@ -180,7 +173,7 @@ impl Client {
         };
         let result = exchange.await;
         if let Some(permit) = permit {
-            permit.settle(verdict(&result, exempt_bad_request));
+            permit.settle(verdict(&result));
         }
         result
     }
@@ -234,9 +227,9 @@ impl Client {
                 let mut stream = EditStream::new(receipt);
                 let outcome = drive(&mut events, &mut order, &mut stream).await;
                 log_refused("image_edit_refused", stream.refusal.as_deref());
-                return stream.finish(outcome, exchange.format);
+                return stream.finish(outcome);
             }
-            let mut stream = ImageStream::new(receipt, exchange.format);
+            let mut stream = ImageStream::new(receipt);
             let outcome = drive(&mut events, &mut order, &mut stream).await;
             log_refused("image_generation_refused", stream.refusal.as_deref());
             stream.finish(outcome)
@@ -286,13 +279,10 @@ async fn drive(
     Ok(())
 }
 
-fn verdict<T>(result: &Result<T, Error>, exempt_bad_request: bool) -> Verdict {
+const fn verdict<T>(result: &Result<T, Error>) -> Verdict {
     match result {
         Ok(_) => Verdict::Success,
         Err(Error::Output(_) | Error::NoImage | Error::Refused(_) | Error::OutputTooLarge) => {
-            Verdict::Excluded
-        }
-        Err(Error::Status(status)) if exempt_bad_request && status.status == 400 => {
             Verdict::Excluded
         }
         Err(_) => Verdict::Failure,

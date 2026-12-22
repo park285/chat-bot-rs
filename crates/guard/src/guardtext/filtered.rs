@@ -35,7 +35,7 @@ pub(super) struct SpanPolicy {
 }
 
 impl SpanPolicy {
-    const fn boundary(plan: Base64Plan) -> Self {
+    const fn boundary(plan: DecodePlan) -> Self {
         Self {
             charge: Charge::PerAttempt,
             strict: plan.rule(),
@@ -47,12 +47,12 @@ impl SpanPolicy {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Base64Plan {
+pub(super) enum DecodePlan {
     Protected,
     Rule,
 }
 
-impl Base64Plan {
+impl DecodePlan {
     const fn minimum(self) -> usize {
         match self {
             Self::Protected => MIN_PROTECTED_BASE64_LEN,
@@ -298,7 +298,7 @@ pub(super) fn filtered_base64_spans(
     session: &mut Session<'_>,
     seen: &mut SpanContextSeen,
     input: &str,
-    plan: Base64Plan,
+    plan: DecodePlan,
 ) -> Vec<Span> {
     let mut out = Spans::new(input);
     let mut position = 0;
@@ -328,7 +328,7 @@ fn append_boundaries(
     session: &mut Session<'_>,
     out: &mut Spans<'_>,
     whole: Span,
-    (plan, enumerate): (Base64Plan, bool),
+    (plan, enumerate): (DecodePlan, bool),
 ) {
     let policy = SpanPolicy {
         charge: Charge::ReadableOnly,
@@ -413,7 +413,7 @@ fn last_http_url_scheme(prefix: &[u8]) -> Option<usize> {
     })
 }
 
-fn append_prefixes(session: &mut Session<'_>, out: &mut Spans<'_>, whole: Span, plan: Base64Plan) {
+fn append_prefixes(session: &mut Session<'_>, out: &mut Spans<'_>, whole: Span, plan: DecodePlan) {
     let alphabet_end = base64_alphabet_end(out.input, whole);
     let Some(unreadable) = base64_unreadable_prefix(session, &out.input[whole.start..alphabet_end])
     else {
@@ -434,7 +434,7 @@ fn append_prefixes(session: &mut Session<'_>, out: &mut Spans<'_>, whole: Span, 
     }
 }
 
-fn append_suffixes(session: &mut Session<'_>, out: &mut Spans<'_>, whole: Span, plan: Base64Plan) {
+fn append_suffixes(session: &mut Session<'_>, out: &mut Spans<'_>, whole: Span, plan: DecodePlan) {
     let alphabet_end = base64_alphabet_end(out.input, whole);
     let mut start = whole.start + 1;
     while whole.end >= start + plan.minimum() && !out.full() {
@@ -458,7 +458,7 @@ fn append_suffixes(session: &mut Session<'_>, out: &mut Spans<'_>, whole: Span, 
     }
 }
 
-fn append_interiors(session: &mut Session<'_>, out: &mut Spans<'_>, whole: Span, plan: Base64Plan) {
+fn append_interiors(session: &mut Session<'_>, out: &mut Spans<'_>, whole: Span, plan: DecodePlan) {
     let alphabet_end = base64_alphabet_end(out.input, whole);
     let mut start = whole.start + 1;
     while whole.end > start + plan.minimum() && !out.full() {

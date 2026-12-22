@@ -154,16 +154,6 @@ fn snapshot(query: &str, response: &NicknameHistorySearchResponse) -> SearchSnap
 }
 
 impl<C: RoomDirectory, P: ProjectionStore> IrisLookup<C, P> {
-    async fn projected(&self, room_id: &str, target: &str) -> Option<Vec<NicknameMatch>> {
-        match self.projection.as_ref()?.lookup(room_id, target).await {
-            Ok(found) => found.filter(|results| !results.is_empty()),
-            Err(error) => {
-                tracing::warn!(room = %room_id, error = &error as &(dyn std::error::Error + 'static), "nickname_projection_lookup_failed");
-                None
-            }
-        }
-    }
-
     async fn known_absent(&self, room_id: &str, target: &str) -> bool {
         let Some(projection) = self.projection.as_ref() else {
             return false;
@@ -301,9 +291,6 @@ impl<C: RoomDirectory, P: ProjectionStore> Lookup for IrisLookup<C, P> {
         let target = nickname.trim();
         if target.is_empty() {
             return Ok(Vec::new());
-        }
-        if let Some(results) = self.projected(room_id, target).await {
-            return Ok(results);
         }
         if self.known_absent(room_id, target).await {
             return Ok(Vec::new());

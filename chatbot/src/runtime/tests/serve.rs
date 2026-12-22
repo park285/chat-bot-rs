@@ -7,6 +7,7 @@ use chatbot_state::storage::statedb::{self, Tx};
 use chatbot_state::storage::webhook_inbox::{BoxError, DrawEvidence, RecoveryReconciler};
 use chatbot_state::testsupport::valkey;
 use http::Request;
+use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio_util::bytes::Bytes;
 use tokio_util::sync::CancellationToken;
@@ -16,6 +17,7 @@ use workercontract::{
 };
 
 use super::super::Production;
+use super::super::serve::admission;
 use super::super::{Assembly, AssemblyError, Core, Foundation};
 use super::support::{Fixture, Outcome, run};
 use crate::app::Drain;
@@ -198,6 +200,64 @@ async fn cancelled_bootstrap_names_the_failed_stage_once() {
         "{}",
         outcome.stderr
     );
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct MentionWiring {
+    recorder: bool,
+    delivery: bool,
+}
+
+struct InspectMentions {
+    wiring: oneshot::Sender<MentionWiring>,
+    shutdown: CancellationToken,
+}
+
+impl Assembly for InspectMentions {
+    type Dispatcher = <Production as Assembly>::Dispatcher;
+
+    async fn assemble(
+        self,
+        foundation: &Foundation,
+    ) -> Result<Core<Self::Dispatcher>, AssemblyError> {
+        let recorder = admission(foundation)?.is_some();
+        let core = Production.assemble(foundation).await?;
+        let delivery = core.dispatcher.controllers.mentions.is_some();
+        self.wiring
+            .send(MentionWiring { recorder, delivery })
+            .expect("report mention wiring");
+        self.shutdown.cancel();
+        Ok(core)
+    }
+}
+
+#[tokio::test]
+async fn mention_inbox_switch_decides_whether_recorder_and_delivery_are_wired() {
+    if valkey::connect().await.is_none() {
+        return;
+    }
+    let address = std::env::var("TEST_VALKEY_ADDR").expect("valkey address");
+    for enabled in [false, true] {
+        let mut listener = Listener::prepare(&address).await;
+        listener
+            .fixture
+            .set("MENTION_INBOX_ENABLED", &enabled.to_string());
+        let (wiring, wired) = oneshot::channel();
+        let shutdown = CancellationToken::new();
+        let assembly = InspectMentions {
+            wiring,
+            shutdown: shutdown.clone(),
+        };
+        let outcome = run(listener.fixture.env(), &["chat-bot"], assembly, shutdown).await;
+        assert_eq!((outcome.code, outcome.stderr.as_str()), (0, ""));
+        assert_eq!(
+            wired.await.expect("assembled"),
+            MentionWiring {
+                recorder: enabled,
+                delivery: enabled,
+            }
+        );
+    }
 }
 
 async fn serve_once(listener: &Listener) -> Outcome {

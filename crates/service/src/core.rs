@@ -23,11 +23,12 @@ use super::access::AccessLists;
 use super::commands::preferences::Preferences;
 use super::escalation::Escalation;
 use super::lane::{CloseError, Lane};
-use super::locks::{Basic, Locking, Quiet};
+use super::locks::Quiet;
 use super::options::{Lanes, Options};
 use super::ports::Ports;
 use super::queuefull::QueueFullNotices;
 use super::reply::Replies;
+use super::userlock::UserLocks;
 
 const COMMAND: &str = "command";
 const DRAW: &str = "draw";
@@ -47,14 +48,14 @@ pub struct Stores {
 pub struct Shared<P: Ports> {
     pub replies: Arc<Replies<P::Iris>>,
     pub locker: InMemoryLocker,
-    pub basic: Basic<P::Iris>,
+    pub locks: UserLocks<P::Iris>,
     pub paid: super::paidwork::Limiter,
     pub questions: question::Replies,
     pub usage: usage::Repository,
     pub escalation: Escalation<Option<StateTracker>>,
     pub access: AccessLists,
     pub preferences: Preferences,
-    pub sessions: sessioncmd::Controller<Basic<P::Iris>>,
+    pub sessions: sessioncmd::Controller<UserLocks<P::Iris>>,
     pub targets: sessioncmd::Controller<Quiet<P::Iris>>,
     pub memory: chatbot_session::Store,
     pub notices: QueueFullNotices<P::Windows>,
@@ -153,14 +154,18 @@ impl<P: Ports> Handle<P> {
             Arc::clone(&messages),
             Arc::clone(&metrics),
         ));
-        let locking = Locking::new(Arc::clone(&replies));
+        let locker = InMemoryLocker::new();
         let usage = stores.sessions.replies.clone();
+        let quiet = Quiet {
+            replies: Arc::clone(&replies),
+            locker: locker.clone(),
+        };
         let (sessions, targets) =
-            session_controllers(stores.sessions, &messages, options.sessions, &locking);
+            session_controllers(stores.sessions, &messages, options.sessions, quiet);
         let pools = Pools::start(lanes, options.command.cleanup_timeout)?;
         Ok(Self(Arc::new(Shared {
-            locker: locking.locker(),
-            basic: locking.basic(),
+            locks: UserLocks::new(locker.clone(), Arc::clone(&replies)),
+            locker,
             paid: super::paidwork::Limiter::default(),
             questions: stores.questions,
             usage,
@@ -200,7 +205,7 @@ impl<P: Ports> Handle<P> {
 }
 
 type SessionControllers<T> = (
-    sessioncmd::Controller<Basic<T>>,
+    sessioncmd::Controller<UserLocks<T>>,
     sessioncmd::Controller<Quiet<T>>,
 );
 
@@ -208,16 +213,16 @@ fn session_controllers<T: super::ports::Iris>(
     stores: sessioncmd::Stores,
     messages: &Arc<Catalog>,
     limits: sessioncmd::Limits,
-    locking: &Locking<T>,
+    quiet: Quiet<T>,
 ) -> SessionControllers<T> {
-    let basic = sessioncmd::Controller::new(
+    let sessions = sessioncmd::Controller::new(
         clone_stores(&stores),
         Arc::clone(messages),
         limits,
-        locking.basic(),
+        UserLocks::new(quiet.locker.clone(), Arc::clone(&quiet.replies)),
     );
-    let quiet = sessioncmd::Controller::new(stores, Arc::clone(messages), limits, locking.quiet());
-    (basic, quiet)
+    let targets = sessioncmd::Controller::new(stores, Arc::clone(messages), limits, quiet);
+    (sessions, targets)
 }
 
 fn clone_stores(stores: &sessioncmd::Stores) -> sessioncmd::Stores {
@@ -234,13 +239,6 @@ pub struct Pools {
     summary: Lane,
     draw: Lane,
     draw_enabled: bool,
-}
-
-#[derive(Clone, Debug)]
-pub struct LaneSnapshot {
-    pub executor: workercontract::ExecutorSnapshot,
-    pub queue: workercontract::QueueSnapshot,
-    pub totals: workercontract::WorkerTotals,
 }
 
 impl Pools {
@@ -276,19 +274,6 @@ impl Pools {
         [Some(&self.command), draw, Some(&self.summary)]
             .into_iter()
             .flatten()
-    }
-
-    pub fn snapshots(&self) -> std::collections::BTreeMap<&'static str, LaneSnapshot> {
-        self.active()
-            .map(|lane| {
-                let snapshot = LaneSnapshot {
-                    executor: lane.executor_snapshot(),
-                    queue: lane.queue_snapshot(),
-                    totals: lane.totals(),
-                };
-                (lane.name(), snapshot)
-            })
-            .collect()
     }
 
     pub fn quiesce(&self) {

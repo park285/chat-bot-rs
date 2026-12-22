@@ -64,9 +64,9 @@ impl Composer {
         prompt: &str,
     ) -> Result<Vec<Message>, ComposeError> {
         let session = screen::session_context(&self.guard, session).await?;
-        let identity = &self.personas.structured_developer(persona).identity;
+        let identity = self.personas.identity(persona);
         let mut messages = self.prefix.clone();
-        messages.push(Message::new(Role::Developer, identity.clone()).cached());
+        messages.push(Message::new(Role::Developer, identity).cached());
         messages.extend(session_messages(&session, persona));
         messages.push(Message::new(Role::User, self.time_context()?));
         messages.push(Message::new(Role::User, prompt.trim()));

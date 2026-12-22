@@ -7,65 +7,24 @@ use super::memtypes::{Patch, PatchArtifact, PatchDecision, PatchItem, PatchOpenI
 pub const OMITTED_SEGMENT_SUMMARY: &str = "Instruction-like content omitted during compaction.";
 pub const OMITTED_CHAT_CONTENT: &str = "Instruction-like chat content omitted.";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GuardSource {
-    SessionPatch,
-    ChatLog,
-}
-
-impl GuardSource {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::SessionPatch => "session_patch",
-            Self::ChatLog => "chat_log",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GuardVerdict {
-    Allow,
-    Review,
-    Block,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 #[error("prompt guard unavailable")]
 pub struct GuardUnavailable;
 
 pub trait MemoryGuard: Send + Sync {
-    fn check(&self, text: &str, source: GuardSource) -> Result<GuardVerdict, GuardUnavailable>;
-}
-
-impl From<GuardSource> for Source {
-    fn from(source: GuardSource) -> Self {
-        match source {
-            GuardSource::SessionPatch => Self::SessionPatch,
-            GuardSource::ChatLog => Self::ChatLog,
-        }
-    }
-}
-
-impl From<Decision> for GuardVerdict {
-    fn from(decision: Decision) -> Self {
-        match decision {
-            Decision::Allow => Self::Allow,
-            Decision::Review => Self::Review,
-            Decision::Block => Self::Block,
-        }
-    }
+    fn check(&self, text: &str, source: Source) -> Result<Decision, GuardUnavailable>;
 }
 
 impl MemoryGuard for Guard {
-    fn check(&self, text: &str, source: GuardSource) -> Result<GuardVerdict, GuardUnavailable> {
+    fn check(&self, text: &str, source: Source) -> Result<Decision, GuardUnavailable> {
         let request = CheckRequest {
             text,
-            source: source.into(),
+            source,
             enforcement: Enforcement::Persistent,
         };
         match Self::check(self, request) {
-            Ok(evaluation) => Ok(evaluation.decision.into()),
-            Err(CheckError::Blocked(blocked)) => Ok(blocked.evaluation.decision.into()),
+            Ok(evaluation) => Ok(evaluation.decision),
+            Err(CheckError::Blocked(blocked)) => Ok(blocked.evaluation.decision),
             Err(CheckError::GuardUnavailable) => Err(GuardUnavailable),
         }
     }
@@ -85,18 +44,14 @@ pub struct ChatLogFilter {
     pub rejected_messages: usize,
 }
 
-fn rejected(
-    guard: &dyn MemoryGuard,
-    text: &str,
-    source: GuardSource,
-) -> Result<bool, GuardUnavailable> {
-    Ok(guard.check(text, source)? != GuardVerdict::Allow)
+fn rejected(guard: &dyn MemoryGuard, text: &str, source: Source) -> Result<bool, GuardUnavailable> {
+    Ok(guard.check(text, source)? != Decision::Allow)
 }
 
 fn rejected_fields(guard: &dyn MemoryGuard, fields: &[&str]) -> Result<usize, GuardUnavailable> {
     let mut count = 0;
     for field in fields {
-        count += usize::from(rejected(guard, field, GuardSource::SessionPatch)?);
+        count += usize::from(rejected(guard, field, Source::SessionPatch)?);
     }
     Ok(count)
 }
@@ -110,7 +65,7 @@ pub fn filter_chat_log(
         rejected_messages: 0,
     };
     for turn in &mut filtered.turns {
-        if rejected(guard, &turn.content, GuardSource::ChatLog)? {
+        if rejected(guard, &turn.content, Source::ChatLog)? {
             OMITTED_CHAT_CONTENT.clone_into(&mut turn.content);
             filtered.rejected_messages += 1;
         }
@@ -138,7 +93,7 @@ pub fn filter_patch(
     filter.patch.upsert_open_items = keep(guard, &patch.upsert_open_items, &mut filter)?;
     filter.patch.upsert_artifacts = keep(guard, &patch.upsert_artifacts, &mut filter)?;
     let aggregate = encode(&filter.patch).map_err(|_| GuardUnavailable)?;
-    if rejected(guard, &aggregate, GuardSource::SessionPatch)? {
+    if rejected(guard, &aggregate, Source::SessionPatch)? {
         filter.patch = header_only(patch, OMITTED_SEGMENT_SUMMARY.to_owned());
         filter.aggregate_fallback = true;
     }

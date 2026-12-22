@@ -300,7 +300,6 @@ impl Lookup for Names {
 
 fn policy() -> Policy {
     Policy {
-        enabled: true,
         recent_window: Duration::from_mins(10),
         retention: Duration::from_hours(24 * 7),
         claim_limit: 50,
@@ -415,7 +414,7 @@ impl Fixture {
             sender,
             lookup,
             metrics: Arc::clone(&self.metrics) as Arc<dyn DeliveryMetrics>,
-            access: AccessPolicy::new(true, &[] as &[&str], &[]),
+            access: AccessPolicy::new(&[] as &[&str], &[]),
             banned_user_ids: std::collections::HashSet::new(),
             banned_room_ids: std::collections::HashSet::new(),
         }

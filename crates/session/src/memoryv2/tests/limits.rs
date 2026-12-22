@@ -1,5 +1,7 @@
 use std::time::{Duration, Instant};
 
+use serde_json::error::Category;
+
 use super::super::memtypes::{CanonicalState, Patch};
 use super::super::{
     MAX_PATCH_ITEMS_PER_SECTION, MAX_PATCH_JSON_DEPTH, MAX_PATCH_OUTPUT_BYTES, PatchDecodeError,
@@ -55,6 +57,30 @@ fn patch_decode_errors_do_not_carry_model_output() {
         let error = decode_patch(&raw).unwrap_err();
         assert!(!error.to_string().contains(sentinel), "{error}");
         assert!(!format!("{error:?}").contains(sentinel));
+    }
+}
+
+#[test]
+fn patch_decode_errors_locate_wrong_field_types_and_malformed_json() {
+    for (raw, category, line) in [
+        ("{\n\"patch_schema_version\":\"x\"\n}", Category::Data, 2),
+        (
+            "{\n\"upsert_facts\":[\n{\"evidence_turn_ids\":[\"x\"]}\n]\n}",
+            Category::Data,
+            3,
+        ),
+        ("{\n\"segment_summary\":x\n}", Category::Syntax, 2),
+        ("{\n\"segment_summary\":", Category::Eof, 2),
+    ] {
+        let error = decode_patch(raw).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                PatchDecodeError::Json { category: found, line: at, column }
+                    if found == category && at == line && column > 0
+            ),
+            "{raw}: {error}"
+        );
     }
 }
 

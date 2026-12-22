@@ -44,6 +44,8 @@ fn known_model_families_resolve_their_windows() {
         (" CLAUDE-HAIKU-5-5 ", 300_000),
         ("gpt-5.3-codex-spark", 272_000),
         (" GPT-5.3-CODEX-SPARK ", 272_000),
+        ("gpt-5.4-mini", 272_000),
+        ("gpt-5.1-codex", 272_000),
         ("gpt-5.6-sol", 257_000),
         ("gpt-5.6-future-variant", 257_000),
         ("gemini-4-argon", 272_000),
@@ -209,7 +211,6 @@ fn inline_image_mime_type_is_trimmed_and_validated() {
     let image = |data: &[u8], mime: &str| InputImage {
         data: data.to_vec().into(),
         mime_type: mime.to_owned(),
-        detail: String::new(),
     };
     assert_eq!(
         image(b"bytes", " Image/PNG ").inline_mime_type(),

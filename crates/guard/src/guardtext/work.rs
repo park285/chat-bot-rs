@@ -12,8 +12,6 @@ const SPAN_CONTEXT_BYTES: usize = 512;
 pub type Contribute<'m> = &'m dyn Fn(&str) -> bool;
 pub type EmbeddedMatcher<'m> = &'m dyn Fn(&str, usize, usize, &str) -> bool;
 pub type OversizedMatcher<'m> = &'m dyn Fn(&str, &str, &[String]) -> bool;
-pub type RegionEvidence<'v> = &'v mut dyn FnMut(usize, usize, &str);
-pub type RegionVisitor<'v> = &'v mut dyn FnMut(super::regions::RuleDecodeRegion);
 pub type FlatVisitor<'v> = &'v mut dyn FnMut(&[&str]) -> bool;
 
 const fn accept_every_reading(_: &str) -> bool {
@@ -22,29 +20,24 @@ const fn accept_every_reading(_: &str) -> bool {
 
 pub(super) const EVERY_READING: Contribute<'static> = &accept_every_reading;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub(super) struct Matchers<'m> {
-    pub contribute: Option<Contribute<'m>>,
+    pub contribute: Contribute<'m>,
     pub embedded: Option<EmbeddedMatcher<'m>>,
     pub oversized: Option<OversizedMatcher<'m>>,
 }
 
 impl<'m> Matchers<'m> {
-    pub fn contributing(contribute: Option<Contribute<'m>>) -> Self {
+    pub const fn contributing(contribute: Contribute<'m>) -> Self {
         Self {
             contribute,
-            ..Self::default()
+            embedded: None,
+            oversized: None,
         }
     }
 
-    pub fn accepts(&self, candidate: &str) -> bool {
-        self.contribute
-            .is_none_or(|contribute| contribute(candidate))
-    }
-
     pub fn matches(&self, candidate: &str) -> bool {
-        self.contribute
-            .is_some_and(|contribute| contribute(candidate))
+        (self.contribute)(candidate)
     }
 }
 

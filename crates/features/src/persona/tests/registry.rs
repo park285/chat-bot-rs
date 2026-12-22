@@ -3,8 +3,7 @@ use std::path::Path;
 use chatbot_session::prompt::{PromptError, Store, TemplateError};
 
 use crate::persona::{
-    DeveloperParts, PersonaId, Registry, RegistryError, SharedDeveloperError,
-    validate_shared_developer,
+    PersonaId, Registry, RegistryError, SharedDeveloperError, validate_shared_developer,
 };
 
 const CLEAN_SHARED: &str = "목표: 응답을 반환한다.\n\nSchema rules:\n- rule\n";
@@ -29,23 +28,18 @@ fn registry_error(yaml: &str) -> RegistryError {
 }
 
 #[test]
-fn repository_personas_pair_trimmed_anchors_with_the_shared_prompt() {
+fn repository_personas_expose_their_trimmed_anchors() {
     let developer = repository_store("prompts.ko.yml")
         .instruction("bot.structured.developer")
         .expect("shared developer prompt");
-    let shared = validate_shared_developer(&developer).expect("clean shared prompt");
     let store = repository_store("personas.yml");
     let registry = Registry::new(&store, &developer).expect("repository registry");
     for persona in PersonaId::ALL {
         let key = format!("persona.{}.anchor", persona.config_key());
         let anchor = store.instruction(&key).expect("anchor");
-        let parts = registry.structured_developer(persona);
-        let expected = DeveloperParts {
-            identity: anchor.trim().to_owned(),
-            shared: shared.to_owned(),
-        };
-        assert_eq!(parts, &expected, "{key}");
-        assert!(parts.identity.contains("\n\n"), "{key}");
+        let identity = registry.identity(persona);
+        assert_eq!(identity, anchor.trim(), "{key}");
+        assert!(identity.contains("\n\n"), "{key}");
     }
 }
 

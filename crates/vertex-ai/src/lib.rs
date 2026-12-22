@@ -22,7 +22,7 @@ use tokio::time::Instant;
 use chatbot_provider::ai::DeadlineExceeded;
 use chatbot_provider::ai::attempt::{self, Failed, Label, Policy, Probe};
 use chatbot_provider::ai::exchange::{
-    Meter, SharedRecorder, outcome, read_limited, status_error, transport_error,
+    Meter, SharedRecorder, outcome, read_error_body, read_limited, status_error, transport_error,
 };
 use chatbot_provider::ai::{
     BoxError, CompletionRequest, CompletionResult, Counting, Estimating, Failure, Generation,
@@ -294,7 +294,10 @@ impl Client {
             deadline,
         };
         let total = self.count(call).await.map_err(CountError::Provider)?;
-        u64::try_from(total).map_err(|_| CountError::Invalid)
+        u64::try_from(total)
+            .ok()
+            .filter(|total| *total > 0)
+            .ok_or(CountError::Invalid)
     }
 
     async fn count(&self, call: CountCall<'_>) -> Result<i64, ProviderError> {
@@ -527,10 +530,8 @@ fn unfinished_provider<E>(failed: &Failed<E>) -> ProviderError {
 
 async fn status_failure(mut response: Response) -> ProviderError {
     let error = status_error(OPERATION, &response);
-    let raw = read_limited(&mut response, MAX_BODY_BYTES, None)
-        .await
-        .unwrap_or_default();
-    api_failure(error, stream::api_error(&raw).as_ref())
+    let raw = read_error_body(&mut response, MAX_BODY_BYTES).await;
+    api_failure(error, raw.as_deref().and_then(stream::api_error).as_ref())
 }
 
 fn api_failure(

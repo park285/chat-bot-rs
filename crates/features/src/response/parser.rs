@@ -45,45 +45,35 @@ pub struct Inspected {
 }
 
 pub fn inspect(raw: &str) -> Inspected {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Inspected {
+    match decode(raw) {
+        Ok(decoded) => Inspected {
+            answer_body: decoded.answer_body.clone(),
+            artifact_content: decoded
+                .artifact
+                .as_ref()
+                .and_then(|JsonObject(artifact)| artifact.content.clone()),
+            response: build_response(decoded),
+        },
+        Err(error) => Inspected {
             answer_body: None,
             artifact_content: None,
-            response: Err(Error::EmptyPayload),
-        };
-    }
-    let decoded = match jsonstrict::from_str::<Option<JsonObject<RawResponse>>>(trimmed) {
-        Ok(value) => value.map_or_default(|JsonObject(raw)| raw),
-        Err(error) => {
-            return Inspected {
-                answer_body: None,
-                artifact_content: None,
-                response: Err(Error::Json(error)),
-            };
-        }
-    };
-    let answer_body = decoded.answer_body.clone();
-    let artifact_content = decoded
-        .artifact
-        .as_ref()
-        .and_then(|JsonObject(artifact)| artifact.content.clone());
-    Inspected {
-        answer_body,
-        artifact_content,
-        response: build_response(decoded),
+            response: Err(error),
+        },
     }
 }
 
 pub fn parse(raw: &str) -> Result<AssistantResponse, Error> {
+    decode(raw).and_then(build_response)
+}
+
+fn decode(raw: &str) -> Result<RawResponse, Error> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(Error::EmptyPayload);
     }
-    let raw = jsonstrict::from_str::<Option<JsonObject<RawResponse>>>(trimmed)
-        .map_err(Error::Json)?
-        .map_or_default(|JsonObject(raw)| raw);
-    build_response(raw)
+    jsonstrict::from_str::<Option<JsonObject<RawResponse>>>(trimmed)
+        .map(|value| value.map_or_default(|JsonObject(raw)| raw))
+        .map_err(Error::Json)
 }
 
 fn build_response(raw: RawResponse) -> Result<AssistantResponse, Error> {

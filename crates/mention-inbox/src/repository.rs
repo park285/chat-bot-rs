@@ -25,7 +25,6 @@ use rows::{claim_row, item_row};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Digest {
     pub markdown_body: String,
-    pub body_sha256: String,
     pub rich_text: bool,
 }
 
@@ -38,14 +37,8 @@ impl Digest {
         if markdown_body.chars().count() > MAX_MARKDOWN_CHARS {
             return Err(Error::Invalid(Invalid::BodyTooLong));
         }
-        let expected = markdown_sha256(markdown_body);
-        let provided = self.body_sha256.trim();
-        if !provided.is_empty() && provided != expected {
-            return Err(Error::Invalid(Invalid::BodyHashMismatch));
-        }
         Ok(Self {
             markdown_body: markdown_body.to_owned(),
-            body_sha256: expected,
             rich_text: self.rich_text,
         })
     }
@@ -81,9 +74,7 @@ impl StateRepository {
         policy: &super::Policy,
         metrics: Arc<dyn super::AdmissionMetrics>,
     ) -> Result<super::AdmissionRecorder, Error> {
-        let mut recorder = super::AdmissionRecorder::new(policy, metrics)?;
-        recorder.locks = self.locks.clone();
-        Ok(recorder)
+        super::AdmissionRecorder::new(policy, metrics, self.locks.clone())
     }
 
     async fn write<T, F>(&self, apply: F) -> Result<T, Error>
@@ -138,7 +129,8 @@ impl StateRepository {
     pub async fn prepare_claim(&self, claim_id: &str, digest: Digest) -> Result<Claim, Error> {
         let claim_id = claim_key(claim_id)?;
         let digest = digest.validated()?;
-        self.write(move |tx| prepare_or_load(tx, &claim_id, &digest))
+        let body_sha256 = markdown_sha256(&digest.markdown_body);
+        self.write(move |tx| prepare_or_load(tx, &claim_id, &digest, &body_sha256))
             .await
     }
 
@@ -158,14 +150,19 @@ impl StateRepository {
     }
 }
 
-fn prepare_or_load(tx: &Tx<'_>, claim_id: &str, digest: &Digest) -> Result<Claim, Error> {
+fn prepare_or_load(
+    tx: &Tx<'_>,
+    claim_id: &str,
+    digest: &Digest,
+    body_sha256: &str,
+) -> Result<Claim, Error> {
     let prepared = tx
         .query_row(
             PREPARE_CLAIM,
             params![
                 claim_id,
                 digest.markdown_body,
-                digest.body_sha256,
+                body_sha256,
                 tx.now_ms(),
                 digest.rich_text
             ],

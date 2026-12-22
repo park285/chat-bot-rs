@@ -1,6 +1,6 @@
 use thiserror::Error;
 
-use super::super::memoryv2::{ContextError, PatchError};
+use super::super::memoryv2::{ContextError, PatchDecodeError, PatchError};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum CompactError {
@@ -15,7 +15,7 @@ pub enum CompactError {
     #[error("memoryv2 patch output repeated protected instructions")]
     Restricted,
     #[error("decode memoryv2 patch output failed")]
-    Decode,
+    Decode(#[source] PatchDecodeError),
     #[error("validate memoryv2 patch")]
     Invalid(#[source] PatchError),
     #[error("memoryv2 patch fully omitted by prompt guard")]
@@ -32,8 +32,6 @@ pub enum CompactError {
 pub enum StoreError {
     #[error("session id is required")]
     SessionIdRequired,
-    #[error("session idempotency key is required")]
-    IdempotencyKeyRequired,
     #[error("session store closed")]
     Closed,
     #[error("counted-input budget is required but unavailable")]

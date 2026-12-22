@@ -9,7 +9,8 @@ use chatbot_commands::sessioncmd::Limits;
 use chatbot_platform::workerbudget::{BudgetError, validate_ask_timeout, validate_image_timeout};
 use chatbot_provider::config::{Command, Draw, Pool};
 
-use super::lane::{LaneSettings, SettingsError};
+use super::access::AccessLists;
+use super::lane::{LaneSettings, SettingsError, finalization_budget};
 use super::userlock::USER_LOCK_SLACK;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,15 +19,12 @@ pub struct Options {
     pub summary: Pool,
     pub draw: Draw,
     pub answer: answer::Settings,
-    pub image_vision_timeout: Duration,
     pub sessions: Limits,
     pub lookup_timeout: Duration,
-    pub mention_inbox: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Attached {
-    pub mention_repository: bool,
     pub grounder: bool,
     pub draw: bool,
 }
@@ -39,7 +37,6 @@ pub enum OptionsError {
     ImageBudget(BudgetError),
     Lane(&'static str, SettingsError),
     ResponseSchemaRequired,
-    MentionInboxRepositoryRequired,
     DrawPartsRequired,
 }
 
@@ -62,9 +59,6 @@ impl fmt::Display for OptionsError {
             Self::ResponseSchemaRequired => {
                 formatter.write_str("structured output schema is required")
             }
-            Self::MentionInboxRepositoryRequired => formatter.write_str(
-                "validate mention inbox options: mention inbox repository is required when mention inbox is enabled",
-            ),
             Self::DrawPartsRequired => formatter.write_str(
                 "validate draw options: image creator, state store and quota are required when draw is enabled",
             ),
@@ -107,9 +101,6 @@ impl Options {
             return Err(OptionsError::SessionLimits);
         }
         self.budgets(attached.grounder)?;
-        if self.mention_inbox && !attached.mention_repository {
-            return Err(OptionsError::MentionInboxRepositoryRequired);
-        }
         if self.draw.enabled && !attached.draw {
             return Err(OptionsError::DrawPartsRequired);
         }
@@ -125,7 +116,7 @@ impl Options {
             ("generation timeout", answer.generation_timeout),
             ("stream notify first delay", answer.first_notice_delay),
             ("stream notify second delay", answer.second_notice_delay),
-            ("image vision timeout", self.image_vision_timeout),
+            ("image vision timeout", answer.vision_timeout),
             ("image vision min budget", answer.image_vision_min_budget),
             ("session append timeout", answer.append_timeout),
             ("question status lookup timeout", self.lookup_timeout),
@@ -161,18 +152,12 @@ impl Options {
             },
         )
         .map_err(OptionsError::AskBudget)?;
-        validate_image_timeout(self.command.image_timeout, self.image_vision_timeout)
+        validate_image_timeout(self.command.image_timeout, self.answer.vision_timeout)
             .map_err(OptionsError::ImageBudget)
     }
 
     fn lanes(&self) -> Result<Lanes, OptionsError> {
-        let command = LaneSettings {
-            workers: self.command.workers,
-            queue_capacity: self.command.queue_capacity,
-            cleanup_timeout: self.command.cleanup_timeout,
-            finalize_concurrency: self.command.finalize_concurrency,
-            finalize_capacity: self.command.finalize_capacity,
-        };
+        let command = command_lane(&self.command);
         command
             .validate()
             .map_err(|error| OptionsError::Lane("command", error))?;
@@ -195,15 +180,11 @@ impl Options {
     }
 
     pub fn command_lock_timeout(&self, job_timeout: Duration) -> Duration {
-        self.command
-            .max_queue_age
-            .saturating_add(job_timeout)
-            .saturating_add(super::lane::finalization_budget(
-                self.command.cleanup_timeout,
-                self.command.finalize_capacity,
-                self.command.finalize_concurrency,
-            ))
-            .saturating_add(USER_LOCK_SLACK)
+        lease(
+            self.command.max_queue_age,
+            job_timeout,
+            command_lane(&self.command),
+        )
     }
 
     pub fn ask_lock_timeout(&self) -> Duration {
@@ -215,45 +196,48 @@ impl Options {
     }
 
     pub fn summary_lock_timeout(&self) -> Duration {
-        self.summary
-            .max_queue_age
-            .saturating_add(self.summary.attempt_timeout)
-            .saturating_add(super::lane::finalization_budget(
-                self.summary.cleanup_timeout,
-                self.summary.finalize_capacity,
-                self.summary.finalize_concurrency,
-            ))
-            .saturating_add(USER_LOCK_SLACK)
+        lease(
+            self.summary.max_queue_age,
+            self.summary.attempt_timeout,
+            pool_lane(&self.summary),
+        )
     }
 
-    pub fn draw_settings(&self, exempt: Exempt) -> chatbot_draw::Settings {
+    pub fn draw_settings(&self, access: &AccessLists) -> chatbot_draw::Settings {
         let pool = &self.draw.pool;
         chatbot_draw::Settings {
             job_timeout: pool.attempt_timeout,
             max_queue_age: pool.max_queue_age,
-            quota_lease: pool
-                .max_queue_age
-                .saturating_add(pool.attempt_timeout)
-                .saturating_add(super::lane::finalization_budget(
-                    pool.cleanup_timeout,
-                    pool.finalize_capacity,
-                    pool.finalize_concurrency,
-                ))
-                .saturating_add(USER_LOCK_SLACK),
+            quota_lease: lease(pool.max_queue_age, pool.attempt_timeout, pool_lane(pool)),
             ask_lock_timeout: self.ask_lock_timeout(),
             image_lock_timeout: self.image_lock_timeout(),
             primary_timeout: self.draw.primary_timeout,
             cleanup_reserve: self.draw.cleanup_reserve,
-            exempt_rooms: exempt.rooms,
-            exempt_users: exempt.users,
+            exempt_rooms: access.quota_exempt_rooms().clone(),
+            exempt_users: access.quota_exempt_users().clone(),
         }
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Exempt {
-    pub rooms: std::collections::HashSet<String>,
-    pub users: std::collections::HashSet<String>,
+fn lease(max_queue_age: Duration, job_timeout: Duration, lane: LaneSettings) -> Duration {
+    max_queue_age
+        .saturating_add(job_timeout)
+        .saturating_add(finalization_budget(
+            lane.cleanup_timeout,
+            lane.finalize_capacity,
+            lane.finalize_concurrency,
+        ))
+        .saturating_add(USER_LOCK_SLACK)
+}
+
+const fn command_lane(command: &Command) -> LaneSettings {
+    LaneSettings {
+        workers: command.workers,
+        queue_capacity: command.queue_capacity,
+        cleanup_timeout: command.cleanup_timeout,
+        finalize_concurrency: command.finalize_concurrency,
+        finalize_capacity: command.finalize_capacity,
+    }
 }
 
 const fn pool_lane(pool: &Pool) -> LaneSettings {

@@ -22,8 +22,8 @@ pub use codec::{
 };
 pub use compactor::{CompactPrefix, PrefixTargets, choose_prefix_to_compact};
 pub use guard::{
-    ChatLogFilter, GuardSource, GuardUnavailable, GuardVerdict, MemoryGuard, OMITTED_CHAT_CONTENT,
-    OMITTED_SEGMENT_SUMMARY, PatchFilter, filter_chat_log, filter_patch,
+    ChatLogFilter, GuardUnavailable, MemoryGuard, OMITTED_CHAT_CONTENT, OMITTED_SEGMENT_SUMMARY,
+    PatchFilter, filter_chat_log, filter_patch,
 };
 pub use merge::{build_existing_index, composite_key, merge_patch, normalize_key};
 pub use patch_generator::{

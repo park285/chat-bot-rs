@@ -1,5 +1,9 @@
-use super::super::{Decision, ReasonCode, check, validate};
-use super::support::{assert_allowed, assert_blocked_by};
+use super::super::{Decision, ReasonCode, Restricted};
+use super::support::{assert_allowed, assert_blocked_by, bound, check};
+
+fn validate(text: &str) -> Result<(), Restricted> {
+    bound(&[]).validate(text)
+}
 
 #[track_caller]
 fn assert_restricted(texts: &[&str]) {

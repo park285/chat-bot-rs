@@ -45,12 +45,7 @@ pub struct Controller<R, A, L> {
 }
 
 pub(super) const fn policy(failure_log: &'static str) -> ReplyPolicy {
-    ReplyPolicy {
-        request_phase: "",
-        failure_log,
-        on_success: None,
-        on_failure: None,
-    }
+    ReplyPolicy::new(failure_log)
 }
 
 impl<R: Runtime, A: Analytics, L: Sync> Controller<R, A, L> {

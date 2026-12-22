@@ -1,8 +1,8 @@
 use std::fmt;
 
 use chatbot_inbox::panic_message;
-use tokio::sync::Mutex;
-use tokio::task::{AbortHandle, JoinHandle};
+use chatbot_platform::background::Task;
+use tokio::task::AbortHandle;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -20,11 +20,7 @@ impl fmt::Display for LoopTimeout {
 pub(super) struct BackgroundLoop {
     name: &'static str,
     cancel: CancellationToken,
-    task: Mutex<Option<Running>>,
-}
-
-struct Running {
-    observer: JoinHandle<()>,
+    observer: Task,
     work: AbortHandle,
 }
 
@@ -37,7 +33,7 @@ impl BackgroundLoop {
         let cancel = parent.child_token();
         let inner = tokio::spawn(run(cancel.clone()));
         let work = inner.abort_handle();
-        let observer = tokio::spawn(async move {
+        let observer = Task::start(async move {
             if let Err(error) = inner.await
                 && error.is_panic()
             {
@@ -51,26 +47,17 @@ impl BackgroundLoop {
         Self {
             name,
             cancel,
-            task: Mutex::new(Some(Running { observer, work })),
+            observer,
+            work,
         }
     }
 
     pub(super) async fn stop(&self, deadline: Instant) -> Result<(), LoopTimeout> {
         self.cancel.cancel();
-        let mut slot = tokio::time::timeout_at(deadline, self.task.lock())
-            .await
-            .map_err(|_| LoopTimeout { name: self.name })?;
-        let Some(running) = slot.as_mut() else {
-            return Ok(());
-        };
-        if tokio::time::timeout_at(deadline, &mut running.observer)
-            .await
-            .is_ok()
-        {
-            *slot = None;
+        if self.ended(deadline).await {
             return Ok(());
         }
-        running.work.abort();
+        self.work.abort();
         Err(LoopTimeout { name: self.name })
     }
 
@@ -79,19 +66,6 @@ impl BackgroundLoop {
     }
 
     pub(super) async fn ended(&self, deadline: Instant) -> bool {
-        let Ok(mut slot) = tokio::time::timeout_at(deadline, self.task.lock()).await else {
-            return false;
-        };
-        let Some(running) = slot.as_mut() else {
-            return true;
-        };
-        if tokio::time::timeout_at(deadline, &mut running.observer)
-            .await
-            .is_ok()
-        {
-            *slot = None;
-            return true;
-        }
-        false
+        self.observer.join(deadline).await.is_ok()
     }
 }

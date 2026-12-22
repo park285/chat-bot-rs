@@ -16,12 +16,8 @@ pub struct Image {
     pub content_type: &'static str,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StatsSnapshot {
-    pub hits: u64,
-    pub misses: u64,
-    pub evictions_count: u64,
-    pub evictions_bytes: u64,
     pub entries: usize,
     pub bytes: usize,
 }
@@ -42,7 +38,6 @@ const fn cache_admit(admit: Admit) -> CacheAdmit {
 pub struct ImageCache {
     observer: Option<Arc<dyn Observer>>,
     cache: SieveCache<Key, Image>,
-    stats: StatsSnapshot,
 }
 
 impl ImageCache {
@@ -50,17 +45,14 @@ impl ImageCache {
         Self {
             observer,
             cache: SieveCache::new(Limits::with_bytes(max_entries.max(1), max_bytes.max(1))),
-            stats: StatsSnapshot::default(),
         }
     }
 
     pub fn lookup(&mut self, key: Key, path: CachePath) -> Option<Image> {
         let found = self.cache.get(&key).cloned();
         let result = if found.is_some() {
-            self.stats.hits += 1;
             Lookup::Hit
         } else {
-            self.stats.misses += 1;
             Lookup::Miss
         };
         if let Some(observer) = &self.observer {
@@ -80,8 +72,6 @@ impl ImageCache {
             image,
             InsertOptions::with_admit(size, cache_admit(admit)),
         );
-        self.stats.evictions_bytes += outcome.evicted.by_bytes;
-        self.stats.evictions_count += outcome.evicted.by_count;
         if let Some(observer) = &self.observer {
             if outcome.stored || outcome.replaced || outcome.evicted.total_evicted() > 0 {
                 observer.observe_emoticon_cache_state(self.cache.len(), self.cache.bytes());
@@ -108,7 +98,6 @@ impl ImageCache {
         StatsSnapshot {
             entries: self.cache.len(),
             bytes: self.cache.bytes(),
-            ..self.stats
         }
     }
 }

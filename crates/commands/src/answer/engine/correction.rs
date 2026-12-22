@@ -213,6 +213,53 @@ mod tests {
         Build, FakeGenerator, QUESTION, answer, context, metric_line,
     };
 
+    fn is_promise(raw: &str) -> bool {
+        inspect_output(raw, Some(MAX_PROMISE_SCAN_BYTES)).is_promise
+    }
+
+    #[test]
+    fn promise_detector_is_narrow() {
+        for value in [
+            "찾아볼게요.",
+            "먼저 찾아보겠습니다.",
+            "검색해보겠습니다",
+            "관련 출처를 먼저 확인하겠습니다.",
+            "I'll look it up.",
+            r#"{"answer_body":"검색해볼게요.","sources":[]}"#,
+        ] {
+            assert!(is_promise(value), "{value}");
+        }
+        for value in [
+            "오늘 서울 기온은 18도입니다.",
+            "현재 확인 가능한 내용은 A입니다. 추가 검증이 필요합니다.",
+            "답은 4입니다. 필요하면 관련 출처를 찾아볼게요.",
+            "'찾아볼게요'는 영어로 'I'll look it up'입니다.",
+            "관련 출처를 먼저 확인하겠습니다라는 문장을 더 자연스럽게 고쳐 주세요.",
+            r#"{"answer_body":"현재 답은 A입니다.","sources":[]}"#,
+            r#"{"answer_body":"검색해볼게요.","answer_body":"A입니다."}"#,
+            r#"{"answer_body":null}"#,
+        ] {
+            assert!(!is_promise(value), "{value}");
+        }
+    }
+
+    #[test]
+    fn promise_detector_bounds_its_scan() {
+        for (padding, promise) in [
+            (MAX_PROMISE_SCAN_BYTES, "찾아볼게요."),
+            (65 * 1024, "먼저 찾아보겠습니다."),
+        ] {
+            assert!(!is_promise(&format!("{}{promise}", " ".repeat(padding))));
+        }
+        let huge = format!(
+            "{{\"answer_body\":\"{}\"}}",
+            "가".repeat(4 * MAX_PROMISE_SCAN_BYTES)
+        );
+        let started = std::time::Instant::now();
+        assert!(!is_promise(&huge));
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
     fn request() -> CompletionRequest {
         CompletionRequest {
             messages: vec![

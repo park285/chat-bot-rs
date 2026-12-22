@@ -95,7 +95,7 @@ pub(super) fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a 
     headers.get(name).and_then(|value| value.to_str().ok())
 }
 
-pub(super) fn header_seconds(headers: &HeaderMap, name: &str) -> Duration {
+fn header_seconds(headers: &HeaderMap, name: &str) -> Duration {
     header_text(headers, name).map_or(Duration::ZERO, positive_seconds)
 }
 

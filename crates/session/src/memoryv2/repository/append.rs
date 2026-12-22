@@ -6,7 +6,7 @@ use super::super::memtypes::{RecentMeta, RequestUsage, Role, Timestamp, Turn, ex
 use super::catalog::{CatalogTouch, touch_session_catalog};
 use super::error::ContextError;
 use super::load::{Window, matches_window, valid_recent_counters};
-use super::queries::{INSERT_APPLIED_EXCHANGE, INSERT_RECENT_ITEMS, READ_APPEND_WINDOW};
+use super::queries::{INSERT_RECENT_ITEMS, READ_APPEND_WINDOW};
 use super::{AppendParams, refresh_expiry, save_json_part, save_part};
 use chatbot_state::storage::statedb::Tx;
 
@@ -111,17 +111,10 @@ fn advance(meta: &mut RecentMeta, pair: &[Turn; 2], params: &AppendParams) {
     meta.last_model.clone_from(&params.model);
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Receipt {
-    Exchange,
-    Turn,
-}
-
 pub(super) fn append(
     tx: &Tx<'_>,
     params: &AppendParams,
     ceiling: i64,
-    receipt: Receipt,
 ) -> Result<bool, ContextError> {
     let Some(mut meta) = read_window(tx, params)? else {
         return Ok(false);
@@ -151,24 +144,8 @@ pub(super) fn append(
     ];
     tx.execute(INSERT_RECENT_ITEMS, items)
         .map_err(|source| ContextError::sql(&source))?;
-    if receipt == Receipt::Exchange {
-        record_applied(tx, params)?;
-    }
     finish(tx, params, now)?;
     Ok(true)
-}
-
-fn record_applied(tx: &Tx<'_>, params: &AppendParams) -> Result<(), ContextError> {
-    if params.idempotency_key.is_empty() {
-        return Ok(());
-    }
-    save_part(tx, &params.sid, "applied_exchanges", "")?;
-    tx.execute(
-        INSERT_APPLIED_EXCHANGE,
-        params![params.sid, params.idempotency_key],
-    )
-    .map(drop)
-    .map_err(|source| ContextError::sql(&source))
 }
 
 fn finish(tx: &Tx<'_>, params: &AppendParams, now: Timestamp) -> Result<(), ContextError> {

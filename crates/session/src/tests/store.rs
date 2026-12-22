@@ -2,17 +2,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chatbot_provider::ai::TokenUsage;
-use sqlitedb::rusqlite::params;
+use sqlitedb::WriteOptions;
+use sqlitedb::rusqlite::types::Value;
+use sqlitedb::rusqlite::{params, params_from_iter};
 use tokio::time::Instant;
 use workercontract::ExecutorSnapshot;
 
+use super::super::memoryv2::ContextError;
 use super::super::memoryv2::memtypes::{Role, Timestamp};
 use super::super::{
-    CompactionSettings, ConfigError, Exchange, MemoryOptions, PreGeneration, SessionError, Store,
-    StoreError,
+    CompactionSettings, ConfigError, Exchange, MemoryOptions, MetadataRepo, PreGeneration,
+    SessionError, Store, StoreError, reset_session_memory,
 };
 use super::fakes::{MODEL, Setup, StoreFixture, TestGuard, windows};
-use super::{ROOM, USER};
+use super::{OWNER, ROOM, USER, hold_writer};
 use chatbot_state::testsupport::{TempState, text};
 
 fn exchange<'a>(sid: &'a str, turn: [&'a str; 2], key: &'a str) -> Exchange<'a> {
@@ -29,17 +32,19 @@ fn exchange<'a>(sid: &'a str, turn: [&'a str; 2], key: &'a str) -> Exchange<'a> 
     }
 }
 
+async fn commit(store: &Store, exchange: &Exchange<'_>) -> Result<(), SessionError> {
+    store
+        .commit_turn(exchange, StoreFixture::deadline(), |_, _| Ok(()))
+        .await
+}
+
 async fn append(
     fixture: &StoreFixture,
     sid: &str,
     turn: [&str; 2],
     key: &str,
-) -> Result<(), StoreError> {
-    let exchange = exchange(sid, turn, key);
-    fixture
-        .store
-        .append_turn_pair_idempotent(&exchange, None)
-        .await
+) -> Result<(), SessionError> {
+    commit(&fixture.store, &exchange(sid, turn, key)).await
 }
 
 async fn contents(fixture: &StoreFixture, sid: &str) -> Vec<(Role, String)> {
@@ -72,18 +77,28 @@ fn pairs(contents: &[&str]) -> Vec<(Role, String)> {
         .collect()
 }
 
-async fn applied(fixture: &StoreFixture, sid: &str, key: &str) -> bool {
-    let (sid, key) = (sid.to_owned(), key.to_owned());
+async fn exists(fixture: &StoreFixture, statement: &'static str, args: Vec<Value>) -> bool {
     fixture
         .state
         .db
         .read(move |connection| {
             connection
-                .query_row("SELECT EXISTS(SELECT 1 FROM session_context_items WHERE session_id=?1 AND part='applied_exchanges' AND item_key=?2)", params![sid, key], |row| row.get(0))
+                .query_row(statement, params_from_iter(args), |row| row.get(0))
                 .map_err(|source| SessionError::sql(&source))
         })
         .await
-        .expect("read applied exchange")
+        .expect("read existence")
+}
+
+async fn legacy_marker(fixture: &StoreFixture, sid: &str, key: &str) -> bool {
+    let statement = "SELECT EXISTS(SELECT 1 FROM session_context_items WHERE session_id=?1 AND part='applied_exchanges' AND item_key=?2)";
+    exists(fixture, statement, vec![text(sid), text(key)]).await
+}
+
+async fn recorded(fixture: &StoreFixture, key: &str) -> bool {
+    let statement =
+        "SELECT EXISTS(SELECT 1 FROM session_turn_applications WHERE canonical_message_id=?1)";
+    exists(fixture, statement, vec![text(key)]).await
 }
 
 #[tokio::test]
@@ -119,25 +134,138 @@ async fn retried_key_appends_the_first_exchange_once_even_after_a_restart() {
         append(&fixture, "session", ["p1", "a1"], "message:1").await,
         Ok(())
     );
+    let first = fixture.snapshot("session").await.recent_meta;
     let retried = append(&fixture, "session", ["changed", "changed"], " message:1 ").await;
     assert_eq!(retried, Ok(()));
-    let options = restarted_options();
+    assert_eq!(fixture.snapshot("session").await.recent_meta, first);
+    assert_eq!(
+        append(&fixture, "session", ["p2", "a2"], " message:2 ").await,
+        Ok(())
+    );
     let store = Store::start(
         Arc::clone(&fixture.state.db),
         Duration::from_mins(1),
-        options,
+        restarted_options(),
     )
     .expect("restart store");
-    let again = exchange("session", ["again", "again"], "message:1");
+    let again = exchange("session", ["again", "again"], "message:2");
+    assert_eq!(commit(&store, &again).await, Ok(()));
+    assert_eq!(store.close(StoreFixture::deadline()).await, Ok(()));
     assert_eq!(
-        store.append_turn_pair_idempotent(&again, None).await,
+        contents(&fixture, "session").await,
+        pairs(&["p1", "a1", "p2", "a2"])
+    );
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn a_counted_exchange_cannot_reappear_after_reset_and_restart() {
+    let fixture = StoreFixture::open(Setup::default()).await;
+    fixture.seed_owner("session").await;
+    let original = exchange("session", ["old", "old"], "message:before-reset");
+    assert_eq!(commit(&fixture.store, &original).await, Ok(()));
+    fixture
+        .state
+        .db
+        .write(WriteOptions::default(), |tx| {
+            reset_session_memory(tx, "session")
+        })
+        .await
+        .expect("reset");
+    assert_eq!(fixture.store.close(StoreFixture::deadline()).await, Ok(()));
+    fixture.state.db.close().await.expect("close");
+    let reopened = Arc::new(fixture.state.reopen().await);
+    let store = Store::start(
+        Arc::clone(&reopened),
+        Duration::from_mins(1),
+        restarted_options(),
+    )
+    .expect("restart store");
+    let fresh = exchange("session", ["new", "new"], "message:after-reset");
+    for (turn, want) in [(original, 0), (fresh, 2)] {
+        assert_eq!(commit(&store, &turn).await, Ok(()));
+        let session = store.load("session").await.expect("load session");
+        assert_eq!(session.turns.len(), want);
+    }
+    assert_eq!(store.close(StoreFixture::deadline()).await, Ok(()));
+    reopened.close().await.expect("close reopened");
+}
+
+#[tokio::test]
+async fn expired_recent_part_cannot_publish_phantom_turns() {
+    let fixture = StoreFixture::open(Setup::default()).await;
+    fixture.seed_owner("session").await;
+    assert_eq!(
+        append(&fixture, "session", ["", ""], "original").await,
         Ok(())
     );
+    fixture
+        .exec(
+            "UPDATE session_context_parts SET expires_at=1 WHERE session_id=?1 AND part='recent'",
+            vec![text("session")],
+        )
+        .await;
     assert_eq!(
-        store.close(Instant::now() + Duration::from_secs(5)).await,
-        Ok(())
+        fixture.store.load("session").await.map(drop),
+        Err(StoreError::Storage(ContextError::Unsupported))
     );
-    assert_eq!(contents(&fixture, "session").await, pairs(&["p1", "a1"]));
+    assert_eq!(
+        append(&fixture, "session", ["", ""], "second").await,
+        Err(SessionError::Storage(ContextError::Unsupported))
+    );
+    assert!(recorded(&fixture, "original").await);
+    assert!(!recorded(&fixture, "second").await);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn failed_commit_reports_unknown_outcome_and_retry_applies_once() {
+    let fixture = StoreFixture::open(Setup::default()).await;
+    fixture.seed_owner("session").await;
+    for statement in [
+        "CREATE TABLE commit_probe_parent (id INTEGER PRIMARY KEY)",
+        "CREATE TABLE commit_probe (parent_id INTEGER REFERENCES commit_probe_parent (id) DEFERRABLE INITIALLY DEFERRED)",
+        "CREATE TRIGGER commit_probe_on_append AFTER INSERT ON session_context_items WHEN NEW.part = 'recent' BEGIN INSERT INTO commit_probe (parent_id) VALUES (1); END",
+    ] {
+        fixture.exec(statement, Vec::new()).await;
+    }
+    let turn = exchange("session", ["q", "a"], "commit-fails");
+    let failed = commit(&fixture.store, &turn).await;
+    assert!(
+        matches!(
+            failed,
+            Err(SessionError::Storage(ContextError::CommitUnknown { .. }))
+        ),
+        "{failed:?}"
+    );
+    assert_eq!(contents(&fixture, "session").await, []);
+    assert!(!recorded(&fixture, "commit-fails").await);
+    fixture
+        .exec("DROP TRIGGER commit_probe_on_append", Vec::new())
+        .await;
+    for _ in 0..2 {
+        assert_eq!(commit(&fixture.store, &turn).await, Ok(()));
+        assert_eq!(contents(&fixture, "session").await, pairs(&["q", "a"]));
+    }
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn a_commit_waits_for_a_held_writer_until_its_deadline() {
+    let fixture = StoreFixture::open(Setup::default()).await;
+    fixture.seed_owner("session").await;
+    let turn = exchange("session", ["q", "a"], "message:1");
+    let held = hold_writer(&fixture.state.db).await;
+    let deadline = Instant::now() + Duration::from_millis(100);
+    let expired = fixture
+        .store
+        .commit_turn(&turn, deadline, |_, _| Ok(()))
+        .await;
+    assert_eq!(expired, Err(SessionError::Storage(ContextError::Expired)));
+    held.release().await;
+    assert_eq!(contents(&fixture, "session").await, []);
+    assert_eq!(commit(&fixture.store, &turn).await, Ok(()));
+    assert_eq!(contents(&fixture, "session").await, pairs(&["q", "a"]));
     fixture.close().await;
 }
 
@@ -150,35 +278,76 @@ fn restarted_options() -> MemoryOptions {
 }
 
 #[tokio::test]
-async fn blank_idempotency_key_is_rejected_before_anything_else() {
+async fn committed_turns_trim_their_identity_and_reject_blank_keys() {
     let fixture = StoreFixture::open(Setup::default()).await;
-    for (sid, key) in [("session", ""), ("session", "  "), ("", " ")] {
-        let rejected = append(&fixture, sid, ["prompt", "answer"], key).await;
-        assert_eq!(rejected, Err(StoreError::IdempotencyKeyRequired));
+    fixture.seed_owner("session").await;
+    let turn = [" 질문 미리보기 ", "답변"];
+    for (sid, key) in [
+        ("session", "message:1"),
+        (" session ", " message:1 "),
+        ("session", "message:2"),
+    ] {
+        let committed = append(&fixture, sid, turn, key).await;
+        assert_eq!(committed, Ok(()), "{sid:?} {key:?}");
     }
+    for (sid, key) in [("session", ""), ("session", " "), ("missing", " ")] {
+        assert_eq!(
+            append(&fixture, sid, turn, key).await,
+            Err(SessionError::IdentityRequired)
+        );
+    }
+    let counted = MetadataRepo::new(Arc::clone(&fixture.state.db))
+        .get_by_seq(OWNER, 1)
+        .await
+        .expect("metadata");
+    assert_eq!(
+        (counted.turn_count, counted.preview.as_str()),
+        (2, "질문 미리보기")
+    );
     fixture.close().await;
 }
 
+async fn seed_legacy_marker(fixture: &StoreFixture, sid: &str, key: &str) {
+    fixture
+        .exec(
+            "INSERT INTO session_context_parts(session_id,part) VALUES (?1,'applied_exchanges') ON CONFLICT DO NOTHING",
+            vec![text(sid)],
+        )
+        .await;
+    fixture
+        .exec(
+            "INSERT INTO session_context_items(session_id,part,item_key) VALUES (?1,'applied_exchanges',?2)",
+            vec![text(sid), text(key)],
+        )
+        .await;
+}
+
 #[tokio::test]
-async fn removing_an_applied_exchange_touches_only_the_named_session() {
+async fn a_legacy_marker_blocks_its_exchange_and_only_that_marker_is_retired() {
     let fixture = StoreFixture::open(Setup::default()).await;
     for sid in ["session-a", "session-b"] {
         fixture.seed_owner(sid).await;
+        seed_legacy_marker(&fixture, sid, "message:shared").await;
+    }
+    seed_legacy_marker(&fixture, "session-a", "message:other").await;
+    for _ in 0..2 {
         assert_eq!(
-            append(&fixture, sid, ["p", "a"], "message:shared").await,
+            append(&fixture, "session-a", ["q", "a"], "message:shared").await,
             Ok(())
         );
+        assert_eq!(contents(&fixture, "session-a").await, []);
     }
-    let removed = fixture
-        .store
-        .remove_applied_exchange(" session-a ", "message:shared", None)
-        .await;
-    assert_eq!(removed, Ok(()));
-    let kept = (
-        applied(&fixture, "session-a", "message:shared").await,
-        applied(&fixture, "session-b", "message:shared").await,
-    );
-    assert_eq!(kept, (false, true));
+    let markers = [
+        legacy_marker(&fixture, "session-a", "message:shared").await,
+        legacy_marker(&fixture, "session-a", "message:other").await,
+        legacy_marker(&fixture, "session-b", "message:shared").await,
+    ];
+    assert_eq!(markers, [false, true, true]);
+    let counted = MetadataRepo::new(Arc::clone(&fixture.state.db))
+        .get_by_seq(OWNER, 1)
+        .await
+        .expect("metadata");
+    assert_eq!(counted.turn_count, 1);
     fixture.close().await;
 }
 
@@ -201,13 +370,15 @@ async fn blank_session_ids_are_rejected_by_every_entry_point() {
         };
         let rejected = [
             store.load(sid).await.map(drop),
-            append(&fixture, sid, ["p", "a"], "message:empty").await,
-            store.remove_applied_exchange(sid, "message:1", None).await,
             store.compact_before_generation(request).await.map(drop),
         ];
-        assert_eq!(rejected, [Err(StoreError::SessionIdRequired); 4]);
+        assert_eq!(rejected, [Err(StoreError::SessionIdRequired); 2]);
+        assert_eq!(
+            append(&fixture, sid, ["p", "a"], "message:empty").await,
+            Err(SessionError::IdentityRequired)
+        );
     }
-    assert!(!applied(&fixture, "", "message:empty").await);
+    assert!(!recorded(&fixture, "message:empty").await);
     assert_eq!(contents(&fixture, "session").await.len(), 2);
     fixture.close().await;
 }
@@ -251,13 +422,7 @@ async fn append_records_the_completion_model_or_the_default() {
     let mut usage = exchange("session", ["질문", "답변"], "append-usage");
     usage.model = " gpt-5.5 ";
     usage.usage.input = 1234;
-    assert_eq!(
-        fixture
-            .store
-            .append_turn_pair_idempotent(&usage, None)
-            .await,
-        Ok(())
-    );
+    assert_eq!(commit(&fixture.store, &usage).await, Ok(()));
     let first = fixture.snapshot("session").await.recent_meta;
     assert_eq!(
         (first.last_model.as_str(), first.last_request_input_tokens),

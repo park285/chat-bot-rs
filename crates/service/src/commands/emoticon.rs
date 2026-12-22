@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use chatbot_emoticon::parse::EmoticonCommand;
-use chatbot_emoticon::{Emoticons, Request, Response, SelectedImage, StoredDelivery};
+use chatbot_emoticon::{DeliverySettlement, Emoticons, Request, Response, StoredDelivery};
 use chatbot_features::irisreply::ReplyTransport;
 use chatbot_features::types::{ImageReplyCommand, MessageContext, PolicyReplier, ReplyPolicy};
 use chatbot_inbox::Outcome;
@@ -48,7 +48,7 @@ where
                 error = &error as &(dyn std::error::Error + 'static),
                 "load_emoticon_delivery_failed"
             );
-            Attribution::report(Outcome::Unknown);
+            Attribution::report(Outcome::Failed);
             return false;
         }
     }
@@ -60,33 +60,35 @@ where
         user: meta.user_id.clone(),
         at: Instant::now(),
     };
-    match emoticons.respond(&request).await {
-        Response::Text(reply) => {
-            replies
-                .send_reply_with_policy(&meta, &reply.text, policy(reply.failure_log))
-                .await
-        }
-        Response::Image(image) => send_image(replies, emoticons, &meta, &image).await,
-    }
+    answer(replies, emoticons, &meta, &request).await
 }
 
-async fn send_image<T>(
+async fn answer<T>(
     replies: &Replies<T>,
     emoticons: &Emoticons,
     meta: &MessageContext,
-    image: &SelectedImage,
+    request: &Request,
 ) -> bool
 where
     T: ReplyTransport + Send + Sync,
 {
-    match emoticons.store().prepare_delivery(meta, image).await {
+    let image = match emoticons.respond(request).await {
+        Response::Text(reply) => {
+            return replies
+                .send_reply_with_policy(meta, &reply.text, policy(reply.failure_log))
+                .await;
+        }
+        Response::Image(image) => image,
+    };
+    match emoticons.store().prepare_delivery(meta, &image).await {
         Ok(delivery) => deliver(replies, emoticons, meta, delivery).await,
         Err(error) => {
             tracing::error!(
                 error = &error as &(dyn std::error::Error + 'static),
                 "prepare_emoticon_delivery_failed"
             );
-            Attribution::report(Outcome::Unknown);
+            emoticons.release_unsent_image(request);
+            Attribution::report(Outcome::Failed);
             false
         }
     }
@@ -174,14 +176,20 @@ async fn record_send(
     meta: &MessageContext,
     outcome: Outcome,
 ) -> Result<Outcome, chatbot_emoticon::Error> {
-    let state = match outcome {
-        Outcome::Success => "handoff_completed",
-        Outcome::Permanent => "failed",
-        Outcome::Unknown => "outcome_unknown",
-        _ => "prepared",
+    let settlement = match outcome {
+        Outcome::Success => DeliverySettlement::Delivered,
+        Outcome::Permanent => DeliverySettlement::Failed,
+        Outcome::Unknown => DeliverySettlement::Unknown,
+        Outcome::Rejected
+        | Outcome::Stale
+        | Outcome::Panic
+        | Outcome::Shutdown
+        | Outcome::Timeout
+        | Outcome::Canceled
+        | Outcome::Failed => DeliverySettlement::Retry,
     };
     Ok(
-        match emoticons.store().settle_delivery(meta, state).await? {
+        match emoticons.store().settle_delivery(meta, settlement).await? {
             StoredDelivery::Prepared(_) => outcome,
             StoredDelivery::Delivered => Outcome::Success,
             StoredDelivery::Unknown => Outcome::Unknown,

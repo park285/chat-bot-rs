@@ -1,8 +1,5 @@
-use std::io;
 use std::num::NonZeroUsize;
-use std::pin::Pin;
 use std::sync::Arc;
-use std::task::{Context, Poll};
 use std::time::Duration;
 
 use chatbot_admin::MAX_BODY_BYTES;
@@ -13,9 +10,9 @@ use chatbot_state::storage::webhook_inbox::ReplayStore;
 use http::uri::PathAndQuery;
 use http::{Method, Request, Response, StatusCode, Uri};
 use http_body_util::BodyExt;
-use hyper::body::{Body, Frame, SizeHint};
+use hyper::body::Body;
 use iris_client::webhook::{BoxError, Handler};
-use iris_h3::{DEFAULT_RELOAD_INTERVAL, Kind, RequestBody, Server, ServerOptions};
+use iris_h3::{DEFAULT_RELOAD_INTERVAL, Server, ServerOptions};
 use tokio_util::bytes::{Buf, Bytes};
 
 use super::auth::BearerToken;
@@ -60,37 +57,6 @@ pub(super) fn bind(settings: &Settings) -> Result<Server, BindError> {
         max_connections: Some(H3_MAX_CONNECTIONS),
     })
     .map_err(BindError::H3Server)
-}
-
-pub(super) struct TimedBody(pub RequestBody);
-
-impl Body for TimedBody {
-    type Data = Bytes;
-    type Error = io::Error;
-
-    fn poll_frame(
-        self: Pin<&mut Self>,
-        context: &mut Context<'_>,
-    ) -> Poll<Option<Result<Frame<Bytes>, io::Error>>> {
-        Pin::new(&mut self.get_mut().0)
-            .poll_frame(context)
-            .map_err(|error| {
-                let kind = if error.kind() == Kind::TimedOut {
-                    io::ErrorKind::TimedOut
-                } else {
-                    io::ErrorKind::Other
-                };
-                io::Error::new(kind, error)
-            })
-    }
-
-    fn is_end_stream(&self) -> bool {
-        self.0.is_end_stream()
-    }
-
-    fn size_hint(&self) -> SizeHint {
-        self.0.size_hint()
-    }
 }
 
 pub(super) struct Ingress {

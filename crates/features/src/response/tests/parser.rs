@@ -1,4 +1,4 @@
-use super::super::{Artifact, Error, Invalid, Mode, Source, parse};
+use super::super::{Artifact, Error, Invalid, Mode, Source, inspect, parse};
 
 fn parse_error(raw: &str) -> String {
     parse(raw).err().map_or_default(|error| error.to_string())
@@ -25,6 +25,26 @@ fn strict_json_answer_is_parsed_and_normalized() {
             }]
         )
     );
+}
+
+#[test]
+fn inspection_and_parsing_agree_on_every_payload() {
+    for (raw, accepted) in [
+        (r#" {"response_mode":"answer","answer_body":"본문"} "#, true),
+        (
+            r#"{"response_mode":"answer","answer_body":"본문","unknown":1}"#,
+            true,
+        ),
+        (" \n ", false),
+        ("null", false),
+        (r#"{"response_mode":"answer","answer_body":true}"#, false),
+        (r#"{"response_mode":"answer","answer_body":""}"#, false),
+    ] {
+        let parsed = parse(raw);
+        assert_eq!(parsed.is_ok(), accepted, "{raw}");
+        let inspected = inspect(raw).response;
+        assert_eq!(format!("{inspected:?}"), format!("{parsed:?}"), "{raw}");
+    }
 }
 
 #[test]

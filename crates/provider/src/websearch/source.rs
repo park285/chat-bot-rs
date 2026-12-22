@@ -3,11 +3,11 @@ mod tests;
 
 use std::net::IpAddr;
 
+use chatbot_platform::publicip::is_public_ip;
 use chatbot_platform::weburl::{self, Authority};
 use url::{Host, Url};
 
 use super::MAX_SOURCE_URL_BYTES;
-use super::address::is_unsafe_source;
 
 const MAX_HOSTNAME_BYTES: usize = 253;
 const MAX_LABEL_BYTES: usize = 63;
@@ -38,7 +38,7 @@ pub(super) fn fragment_unescapes(url: &str) -> bool {
 }
 
 fn public_address(address: IpAddr, typed: &str) -> bool {
-    typed.parse::<IpAddr>() == Ok(address) && !is_unsafe_source(address)
+    typed.parse::<IpAddr>() == Ok(address) && is_public_ip(address)
 }
 
 fn public_domain(domain: &str, typed: &str) -> bool {

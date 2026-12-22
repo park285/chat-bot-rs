@@ -10,8 +10,7 @@ use super::support::{
     Blocking, GIF, Scripted, chunk, chunks, gif_data, multi_ref, parts, photo_ref,
 };
 use crate::{
-    Assembler, BatchBudget, MAX_CHUNK_BYTES, MAX_IMAGE_BYTES, Media, MediaError, MediaRef,
-    MediaRefParts,
+    Assembler, MAX_CHUNK_BYTES, MAX_IMAGE_BYTES, Media, MediaError, MediaRef, MediaRefParts,
 };
 
 type ResponseMutation = fn(&mut MediaChunkResponse);
@@ -24,7 +23,7 @@ async fn assemble(
     media_ref: &MediaRef,
 ) -> Result<Media, MediaError> {
     Assembler::new(Scripted::new(responses))
-        .assemble(media_ref, None, None)
+        .assemble(media_ref, None)
         .await
 }
 
@@ -64,7 +63,7 @@ async fn every_chunk_request_carries_the_lossless_identity() {
     .expect("ref");
     let assembler = Assembler::new(Scripted::new(chunks(&data, MAX_CHUNK_BYTES, GIF, 1)));
     let media = assembler
-        .assemble(&media_ref, None, None)
+        .assemble(&media_ref, None)
         .await
         .expect("assemble");
     assert_eq!(media.data, data);
@@ -92,110 +91,6 @@ fn assembler_requests(assembler: &Assembler<Scripted>) -> Vec<iris_client::Media
 }
 
 #[tokio::test]
-async fn multi_photo_requires_and_enforces_the_shared_budget() {
-    let first = multi_ref(0);
-    let second = multi_ref(1);
-    let missing = Assembler::new(Scripted::default())
-        .assemble(&first, None, None)
-        .await;
-    assert!(matches!(missing, Err(MediaError::BudgetMissing)));
-    let budget = BatchBudget::new(&first).expect("budget");
-    budget
-        .reserve(&first, 11 * 1024 * 1024)
-        .expect("first")
-        .commit();
-    assert!(matches!(
-        budget.reserve(&second, 10 * 1024 * 1024),
-        Err(MediaError::TooLarge)
-    ));
-    assert!(matches!(
-        budget.reserve(&first, 1),
-        Err(MediaError::AlreadyConsumed)
-    ));
-    let foreign = MediaRef::new(MediaRefParts {
-        message_id: "another-message".to_owned(),
-        ..second.parts()
-    })
-    .expect("foreign");
-    assert!(matches!(
-        budget.reserve(&foreign, 1),
-        Err(MediaError::BudgetMismatch)
-    ));
-    assert!(matches!(
-        BatchBudget::new(&photo_ref()),
-        Err(MediaError::BudgetMismatch)
-    ));
-}
-
-#[test]
-fn dropped_reservations_release_their_bytes() {
-    let budget = BatchBudget::new(&multi_ref(0)).expect("budget");
-    let half = i64::try_from(MAX_IMAGE_BYTES / 2).expect("half");
-    let held = budget.reserve(&multi_ref(0), half).expect("first");
-    assert!(matches!(
-        budget.reserve(&multi_ref(0), 1),
-        Err(MediaError::AlreadyConsumed)
-    ));
-    drop(held);
-    budget
-        .reserve(&multi_ref(0), half)
-        .expect("released")
-        .commit();
-    budget
-        .reserve(&multi_ref(1), half)
-        .expect("second")
-        .commit();
-}
-
-struct PausedSecondChunk {
-    first: Scripted,
-    pending: tokio::sync::Notify,
-}
-
-impl crate::ChunkFetcher for PausedSecondChunk {
-    async fn fetch_chunk(
-        &self,
-        request: &iris_client::MediaChunkRequest,
-    ) -> Result<MediaChunkResponse, crate::FetchError> {
-        if request.offset() == 0 {
-            return self.first.fetch_chunk(request).await;
-        }
-        self.pending.notify_one();
-        std::future::pending().await
-    }
-}
-
-#[tokio::test]
-async fn cancelling_the_next_chunk_releases_the_photo_and_its_bytes() {
-    let photo = multi_ref(1);
-    let budget = BatchBudget::new(&photo).expect("budget");
-    let assembler = Assembler::new(PausedSecondChunk {
-        first: Scripted::new(chunks(
-            &gif_data(MAX_CHUNK_BYTES + 1),
-            MAX_CHUNK_BYTES,
-            GIF,
-            2,
-        )),
-        pending: tokio::sync::Notify::new(),
-    });
-    {
-        let assembly = assembler.assemble(&photo, Some(&budget), None);
-        tokio::pin!(assembly);
-        tokio::select! {
-            () = assembler.fetcher().pending.notified() => {}
-            result = &mut assembly => panic!("unexpected completion: {result:?}"),
-        }
-        assert!(matches!(
-            budget.reserve(&photo, 1),
-            Err(MediaError::AlreadyConsumed)
-        ));
-    }
-    budget
-        .reserve(&photo, i64::try_from(MAX_IMAGE_BYTES).expect("image limit"))
-        .expect("cancelled photo released");
-}
-
-#[tokio::test]
 async fn media_count_must_match_and_stay_stable() {
     let data = b"GIF89a payload";
     let mut changing = chunks(&gif_data(MAX_CHUNK_BYTES + 6), MAX_CHUNK_BYTES, GIF, 2);
@@ -205,17 +100,10 @@ async fn media_count_must_match_and_stay_stable() {
         chunks(data, data.len(), GIF, 1),
         changing,
     ] {
-        let budget = BatchBudget::new(&multi_ref(0)).expect("budget");
         let result = Assembler::new(Scripted::new(responses))
-            .assemble(&multi_ref(0), Some(&budget), None)
+            .assemble(&multi_ref(0), None)
             .await;
         assert!(matches!(result, Err(MediaError::Metadata)));
-        budget
-            .reserve(
-                &multi_ref(0),
-                i64::try_from(MAX_IMAGE_BYTES).expect("image limit"),
-            )
-            .expect("invalid photo released");
     }
 }
 
@@ -225,9 +113,7 @@ async fn stale_chunks_are_not_replayed() {
     let mut first = chunk(&data[..6], data.len(), false);
     first.sha256 = sha256_hex(data);
     let scripted = Scripted::new(vec![first.clone(), first.clone(), first]);
-    let result = Assembler::new(scripted)
-        .assemble(&photo_ref(), None, None)
-        .await;
+    let result = Assembler::new(scripted).assemble(&photo_ref(), None).await;
     assert!(matches!(result, Err(MediaError::Incomplete)));
 }
 
@@ -235,7 +121,7 @@ async fn stale_chunks_are_not_replayed() {
 async fn a_short_final_chunk_answers_a_max_length_request() {
     let assembler = Assembler::new(Scripted::new(chunks(b"GIF89a", 6, GIF, 1)));
     let media = assembler
-        .assemble(&photo_ref(), None, None)
+        .assemble(&photo_ref(), None)
         .await
         .expect("assemble");
     assert_eq!((media.mime_type.as_str(), media.total), (GIF, 6));
@@ -346,9 +232,7 @@ async fn files_skip_image_checks_and_byte_limits_apply_from_the_first_chunk() {
     oversized.mime_type = "application/octet-stream".to_owned();
     let scripted = Scripted::new(vec![oversized]);
     let assembler = Assembler::new(scripted);
-    let result = assembler
-        .assemble(&file_ref, None, Some(MAX_IMAGE_BYTES))
-        .await;
+    let result = assembler.assemble(&file_ref, Some(MAX_IMAGE_BYTES)).await;
     assert!(matches!(result, Err(MediaError::TooLarge)));
     assert_eq!(assembler_requests(&assembler).len(), 1);
 }
@@ -357,7 +241,7 @@ async fn files_skip_image_checks_and_byte_limits_apply_from_the_first_chunk() {
 async fn assembly_expires_after_the_broker_timeout() {
     let assembler = Assembler::new(Blocking);
     let media_ref = photo_ref();
-    let pending = assembler.assemble(&media_ref, None, None);
+    let pending = assembler.assemble(&media_ref, None);
     let result = tokio::time::timeout(Duration::from_secs(60), pending).await;
     assert!(matches!(result, Ok(Err(MediaError::Expired))));
 }
@@ -371,7 +255,7 @@ async fn the_largest_image_is_hashed_off_the_runtime_within_budget() {
     tokio::spawn(async move { flag.store(true, Ordering::SeqCst) });
     let started = Instant::now();
     let media = assembler
-        .assemble(&photo_ref(), None, None)
+        .assemble(&photo_ref(), None)
         .await
         .expect("assembled");
     assert!(started.elapsed() < Duration::from_secs(30));

@@ -56,9 +56,9 @@ fn deadline() -> Instant {
 }
 
 async fn persist(repo: &Repository, observation: Observation) {
-    repo.persist(observation, deadline())
-        .await
-        .expect("persist observation");
+    let errors = repo.recording_errors();
+    repo.persist_batch(vec![observation], deadline()).await;
+    assert_eq!(repo.recording_errors(), errors, "persist observation");
 }
 
 async fn unprice(state: &TempState, id: &str) {

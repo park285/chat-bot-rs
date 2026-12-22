@@ -8,25 +8,30 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use chatbot_admin::audit::AuditLog;
+use chatbot_commands::adminchat::Chat;
 use chatbot_commands::answer;
 use chatbot_commands::chatstats::{EventPage, JobLimits, Summarizer, SummaryCursors};
 use chatbot_commands::image::observed;
-use chatbot_commands::question::{self, Policy, Retention, Rotation, Timeouts, state_targets};
+use chatbot_commands::question::{self, Policy, Retention, Rotation, state_targets};
 use chatbot_commands::sessioncmd::{self, Limits};
 use chatbot_draw::Creator;
 use chatbot_emoticon::{Emoticons, Settings as EmoticonSettings};
 use chatbot_features::abuse::StateTracker;
 use chatbot_features::irisreply::{ReplyTransport, TransportError};
 use chatbot_features::promptcomposer::Composer;
+use chatbot_features::questionhelp;
 use chatbot_features::response::{LabelCatalog, Renderer};
 use chatbot_features::types::IncomingMessage;
 use chatbot_guard::promptguard::{BlockingGuard, Config, Guard};
 use chatbot_market::stock::GenerateError;
 use chatbot_media::longtext::EventReader;
-use chatbot_media::profile::{NicknameProjection, RoomDirectory};
+use chatbot_media::profile::{NicknameProjection, RoomDirectory, Roster};
 use chatbot_media::{ChunkFetcher, FetchError, ImageDownloader};
+use chatbot_mentioninbox::{AccessPolicy, StateRepository};
 use chatbot_observability::Metrics;
-use chatbot_observability::health::{Dependency, DependencyFuture, ProbeError, Probes};
+use chatbot_observability::health::{
+    Dependencies, Dependency, DependencyFuture, ProbeError, Probes,
+};
 use chatbot_provider::ai::{
     CompletionRequest, CompletionResult, ContextWindowResolver, Generation, Generator,
 };
@@ -51,12 +56,12 @@ use tokio::time::Instant;
 
 use super::{Sent, Transport};
 use crate::access::AccessLists;
-use crate::assembly::{Banned, Drawing, Extras, Parts, Service};
+use crate::assembly::{Extras, Help, MentionInbox, Parts, Service};
 use crate::commands::hangang::HangangReport;
 use crate::commands::help::CardGate;
 use crate::commands::stock::StockCards;
 use crate::core::{Stores, Wiring};
-use crate::options::{Exempt, Options};
+use crate::options::Options;
 use crate::ports::Ports;
 use crate::queuefull::Windows;
 
@@ -303,7 +308,7 @@ impl CardGate for Unused {
         _room_id: &str,
         _user_id: &str,
     ) -> impl Future<Output = Result<bool, Infallible>> + Send {
-        ready(Ok(false))
+        ready(Ok(true))
     }
 }
 
@@ -404,14 +409,12 @@ pub fn options() -> Options {
             cleanup_reserve: secs(5),
         },
         answer: answer_settings(),
-        image_vision_timeout: secs(90),
         sessions: Limits {
             max_count: 50,
             max_list: 20,
             max_pinned: 10,
         },
         lookup_timeout: secs(5),
-        mention_inbox: false,
     }
 }
 
@@ -436,15 +439,16 @@ fn memory(state: &TempState) -> chatbot_session::Store {
 fn stores(state: &TempState) -> Stores {
     let db = &state.db;
     let usage = usage::Repository::new(Arc::clone(db));
-    let timeouts = Timeouts {
-        lookup: secs(5),
-        write: secs(5),
-    };
     let escalation = GuardEscalation {
         window: Duration::from_mins(10),
         threshold: 3,
         base_mute: Duration::from_mins(1),
         max_mute: Duration::from_hours(1),
+    };
+    let dependencies = Dependencies {
+        valkey: Arc::new(Up),
+        iris: Arc::new(Up),
+        state: Arc::new(Up),
     };
     Stores {
         sessions: sessioncmd::Stores {
@@ -454,12 +458,12 @@ fn stores(state: &TempState) -> Stores {
             replies: usage.clone(),
         },
         memory: memory(state),
-        questions: question::Replies::new(usage, timeouts),
+        questions: question::Replies::new(usage, secs(5)),
         preferences: userprefs::Store::new(Arc::clone(db)),
         escalation: Some(StateTracker::new(Arc::clone(db), escalation)),
         quota: None,
         audit: AuditLog::new(Arc::clone(db), 100, Duration::from_hours(24)),
-        status: Arc::new(Probes::new(Arc::new(Up), secs(2), Duration::from_mins(1))),
+        status: Arc::new(Probes::new(dependencies, secs(2), Duration::from_mins(1))),
     }
 }
 
@@ -540,31 +544,35 @@ impl Common {
         )
     }
 
-    fn drawing(&self, creator: Creator) -> Drawing {
-        Drawing {
-            parts: chatbot_draw::Parts {
-                creator: Arc::new(creator),
-                states: chatbot_draw::StateStore::new(self.db()),
-                quota: Arc::new(Enforcer::new(self.db(), 5)),
-                prompts: Arc::new(Store::from_yaml(PROMPTS).expect("prompts")),
-                guard: shared_guard(),
-                messages: Arc::clone(&self.messages),
-                metrics: Arc::clone(&self.metrics),
-            },
-            exempt: Exempt::default(),
+    fn drawing(&self, creator: Creator) -> chatbot_draw::Parts {
+        chatbot_draw::Parts {
+            creator: Arc::new(creator),
+            states: chatbot_draw::StateStore::new(self.db()),
+            quota: Arc::new(Enforcer::new(self.db(), 5)),
+            prompts: Arc::new(Store::from_yaml(PROMPTS).expect("prompts")),
+            guard: shared_guard(),
+            messages: Arc::clone(&self.messages),
+            metrics: Arc::clone(&self.metrics),
+        }
+    }
+
+    fn mention_inbox(&self) -> MentionInbox {
+        MentionInbox {
+            store: StateRepository::new(self.db(), Arc::clone(&self.metrics) as _),
+            access: AccessPolicy::new(&[""; 0], &[]),
         }
     }
 
     fn parts(&self, setup: &mut Setup) -> Parts<TestPorts> {
+        let help = setup.help.take();
         Parts {
             answer: self.answer(),
             draw: setup.creator.take().map(|creator| self.drawing(creator)),
             observed: Arc::new(observed::StateStore::new(self.db(), observed::TTL)),
             summarizer: self.summarizer(),
-            roster: Arc::default(),
-            admin_chat: None,
-            banned: Banned::default(),
-            mentions: None,
+            roster: Arc::new(mem::take(&mut setup.roster)),
+            admin_chat: setup.admin_chat.take(),
+            mentions: setup.mention_inbox.then(|| self.mention_inbox()),
             retention: Arc::new(self.retention()),
             extras: Extras {
                 hangang: None,
@@ -574,8 +582,13 @@ impl Common {
                     None,
                 )),
                 stock: setup.stock.then_some(Unused),
-                help: None,
-                help_text: String::new(),
+                help_text: help
+                    .as_ref()
+                    .map_or_else(String::new, |help| help.plaintext().to_owned()),
+                help: help.map(|help| Help {
+                    cards: help.cards().to_vec(),
+                    gate: Unused,
+                }),
             },
         }
     }
@@ -586,6 +599,10 @@ pub struct Setup {
     pub access: AccessLists,
     pub creator: Option<Creator>,
     pub stock: bool,
+    pub mention_inbox: bool,
+    pub help: Option<questionhelp::Help>,
+    pub roster: Roster,
+    pub admin_chat: Option<Chat>,
 }
 
 impl Default for Setup {
@@ -595,6 +612,10 @@ impl Default for Setup {
             access: AccessLists::default(),
             creator: None,
             stock: false,
+            mention_inbox: false,
+            help: None,
+            roster: Roster::default(),
+            admin_chat: None,
         }
     }
 }
@@ -647,8 +668,9 @@ impl Fixture {
     }
 
     pub fn idle(&self) -> bool {
-        self.service.handle.pools.snapshots().values().all(|lane| {
-            let totals = &lane.totals;
+        self.service.handle.pools.active().all(|lane| {
+            let in_flight = lane.executor_snapshot().in_flight;
+            let totals = lane.totals();
             let finished: u64 = totals
                 .attempts
                 .entries()
@@ -661,7 +683,7 @@ impl Fixture {
                 .iter()
                 .map(|(_, count)| count)
                 .sum();
-            lane.executor.in_flight == 0 && totals.admissions.accepted == finished + discarded
+            in_flight == 0 && totals.admissions.accepted == finished + discarded
         })
     }
 

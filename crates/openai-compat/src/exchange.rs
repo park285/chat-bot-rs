@@ -1,5 +1,5 @@
 use std::num::NonZeroUsize;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use chatbot_platform::sse::Event;
 use reqwest::{RequestBuilder, Response};
@@ -11,11 +11,10 @@ use super::wire::{Object, Text};
 use chatbot_provider::ai::StatusError;
 use chatbot_provider::ai::attempt::{Probe, retry_after};
 use chatbot_provider::ai::exchange::{
-    EventStream, StreamError, StreamLimits, read_limited, transport_error,
+    EventStream, StreamError, StreamLimits, read_error_body, transport_error,
 };
 
 pub const ERROR_BODY_LIMIT: usize = 64 << 10;
-const ERROR_BODY_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_ID: &str = "x-request-id";
 const STREAM_LIMITS: StreamLimits = StreamLimits {
     total_bytes: 64 << 20,
@@ -86,10 +85,7 @@ async fn reject(mut response: Response, operation: &'static str, limit: usize) -
     {
         status.request_id = non_empty(id);
     }
-    let body = tokio::time::timeout(ERROR_BODY_TIMEOUT, read_limited(&mut response, limit, None))
-        .await
-        .ok()
-        .and_then(Result::ok);
+    let body = read_error_body(&mut response, limit).await;
     let detail = body.as_deref().and_then(error_fields).unwrap_or_default();
     status.code = non_empty(detail.code.as_str());
     status.error_type = non_empty(detail.kind.as_str());

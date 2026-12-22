@@ -6,7 +6,7 @@ mod tests;
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use chatbot_observability::analytics::{Observation, Outcome, Recorder, Usage};
 use chatbot_platform::jsonstrict::{self, JsonObject};
@@ -20,6 +20,7 @@ use crate::ai::{StatusError, TransportError};
 
 const EVENT_TYPE_BYTES: NonZeroUsize = NonZeroUsize::new(64).expect("non-zero");
 const EVENT_DATA_LINES: NonZeroUsize = NonZeroUsize::new(64).expect("non-zero");
+const ERROR_BODY_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub type SharedRecorder = Arc<dyn Recorder>;
 
@@ -85,6 +86,13 @@ pub async fn read_limited(
         body.extend_from_slice(&chunk);
     }
     Ok(body)
+}
+
+pub async fn read_error_body(response: &mut Response, limit: usize) -> Option<Vec<u8>> {
+    tokio::time::timeout(ERROR_BODY_TIMEOUT, read_limited(response, limit, None))
+        .await
+        .ok()?
+        .ok()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

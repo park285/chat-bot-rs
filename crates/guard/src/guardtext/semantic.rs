@@ -35,7 +35,6 @@ pub(super) fn merge_semantic_candidates(
             MAX_DECODE_CANDIDATES.min(semantic.len() + decoded.candidates.len()),
         ),
         status: decoded.status,
-        standalone_base64: decoded.standalone_base64,
         max_depth: decoded.max_depth,
     };
     let mut total = 0;
@@ -65,10 +64,7 @@ enum SpanOutcome {
     Halt,
 }
 
-pub(super) fn decode_semantic_rule_input(
-    input: &str,
-    contribute: Option<Contribute<'_>>,
-) -> SemanticInput {
+pub(super) fn decode_semantic_rule_input(input: &str, matcher: Contribute<'_>) -> SemanticInput {
     let mut result = SemanticInput {
         projected: input.to_owned(),
         candidates: Vec::new(),
@@ -83,7 +79,7 @@ pub(super) fn decode_semantic_rule_input(
             continue;
         }
         let span = Span::from(candidate);
-        match admit_semantic_span(&mut result, input, span, contribute) {
+        match admit_semantic_span(&mut result, input, span, matcher) {
             SpanOutcome::Skip => {}
             SpanOutcome::Keep => spans.push(span),
             SpanOutcome::Halt => return result,
@@ -103,7 +99,7 @@ fn admit_semantic_span(
     result: &mut SemanticInput,
     input: &str,
     span: Span,
-    contribute: Option<Contribute<'_>>,
+    matcher: Contribute<'_>,
 ) -> SpanOutcome {
     let Some((semantic, status)) = decode_semantic_base64(input, span) else {
         return SpanOutcome::Skip;
@@ -112,7 +108,7 @@ fn admit_semantic_span(
         result.status |= status;
         return SpanOutcome::Halt;
     }
-    let (candidates, status) = semantic_contribution_candidates(input, span, &semantic, contribute);
+    let (candidates, status) = semantic_contribution_candidates(input, span, &semantic, matcher);
     if !status.is_complete() {
         result.status |= status;
         return SpanOutcome::Halt;
@@ -267,7 +263,7 @@ fn semantic_contribution_candidates(
     input: &str,
     span: Span,
     semantic: &str,
-    contribute: Option<Contribute<'_>>,
+    matcher: Contribute<'_>,
 ) -> (Vec<String>, DecodeStatus) {
     let (windows, status) = semantic_windows(semantic);
     if !status.is_complete() {
@@ -276,15 +272,14 @@ fn semantic_contribution_candidates(
     let mut candidates = Vec::new();
     let last = windows.len().saturating_sub(1);
     for (index, window) in windows.into_iter().enumerate() {
-        let (window_candidates, status) = semantic_window_candidates(window, contribute);
+        let (window_candidates, status) = semantic_window_candidates(window, matcher);
         if !status.is_complete() {
             return (candidates, status);
         }
         let edges = (index == 0, index == last);
         for candidate in window_candidates {
             let contextual = semantic_context_candidate(input, span, &candidate, edges);
-            let contextual_contributes =
-                contextual != candidate && contribute.is_some_and(|matcher| matcher(&contextual));
+            let contextual_contributes = contextual != candidate && matcher(&contextual);
             append_unique(&mut candidates, candidate);
             if contextual_contributes {
                 append_unique(&mut candidates, contextual);
@@ -300,11 +295,8 @@ fn semantic_contribution_candidates(
 
 fn semantic_window_candidates(
     window: &str,
-    contribute: Option<Contribute<'_>>,
+    matcher: Contribute<'_>,
 ) -> (Vec<String>, DecodeStatus) {
-    let Some(matcher) = contribute else {
-        return (vec![window.to_owned()], DecodeStatus::default());
-    };
     let mut candidates = Vec::new();
     if matcher(window) {
         candidates.push(window.to_owned());

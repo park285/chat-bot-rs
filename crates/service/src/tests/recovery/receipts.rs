@@ -1,7 +1,7 @@
 use chatbot_commands::chatstats::PENDING_SUMMARY_KEY;
 use chatbot_commands::question::Draft;
 use chatbot_features::types::MessageContext;
-use chatbot_quota::usage::Content;
+use chatbot_quota::usage::{Content, QuestionSettlement};
 use chatbot_state::storage::webhook_inbox::CommandEffect;
 
 use super::{
@@ -126,9 +126,14 @@ async fn delivered_and_finalized_long_text_notices_recover_as_permanent() {
             )
             .await
             .expect("sending");
-        questions.mark_delivered(&context).await.expect("delivered");
+        let settle = |settlement| {
+            questions.settle((&context).into(), settlement, questions.write_deadline())
+        };
+        settle(QuestionSettlement::Delivered)
+            .await
+            .expect("delivered");
         if cleared {
-            questions.clear(&context).await.expect("cleared");
+            settle(QuestionSettlement::Cleared).await.expect("cleared");
         }
         expire_processing(&f).await;
         consume(&f, repo).await;
@@ -145,7 +150,7 @@ async fn delivered_and_finalized_long_text_notices_recover_as_permanent() {
     }
 }
 
-async fn record_turn(f: &Fixture, context: &MessageContext, valid_ledger: bool) {
+async fn commit_turn(f: &Fixture, context: &MessageContext) {
     let exchange = chatbot_session::Exchange {
         session_id: &context.active_session_id,
         room_id: &context.room_id,
@@ -167,6 +172,10 @@ async fn record_turn(f: &Fixture, context: &MessageContext, valid_ledger: bool) 
         .commit_turn(&exchange, deadline, |_, _| Ok(()))
         .await
         .expect("record");
+}
+
+async fn record_turn(f: &Fixture, context: &MessageContext, valid_ledger: bool) {
+    commit_turn(f, context).await;
     f.state.exec(
         "INSERT INTO session_context_parts(session_id, part, body) SELECT session_id, 'applied_exchanges', '' FROM session_metadata",
         vec![],
@@ -228,23 +237,18 @@ async fn a_failed_turn_count_rolls_back_the_pinned_exchange_and_retry_applies_it
 }
 
 async fn legacy_append(f: &Fixture, context: &MessageContext) {
-    let exchange = chatbot_session::Exchange {
-        session_id: &context.active_session_id,
-        room_id: &context.room_id,
-        user_id: &context.user_id,
-        idempotency_key: &context.canonical_message_id,
-        prompt: "원문",
-        answer: "저장한 응답",
-        usage: chatbot_provider::ai::TokenUsage::default(),
-        model: "fixture-model",
-        persona: None,
-    };
-    f.service
-        .handle
-        .memory
-        .append_turn_pair_idempotent(&exchange, None)
-        .await
-        .expect("legacy append");
+    commit_turn(f, context).await;
+    for statement in [
+        "DELETE FROM session_turn_applications",
+        "UPDATE session_metadata SET turn_count=0, preview=''",
+        "INSERT INTO session_context_parts(session_id, part) SELECT session_id, 'applied_exchanges' FROM session_metadata",
+        "INSERT INTO session_context_items(session_id, part, item_key) SELECT active_session_id, 'applied_exchanges', canonical_message_id FROM question_reply_outbox",
+    ] {
+        f.state
+            .exec(statement, vec![])
+            .await
+            .expect("legacy append");
+    }
     assert_value(
         f,
         "SELECT count(*) FROM session_context_items WHERE part='applied_exchanges'",

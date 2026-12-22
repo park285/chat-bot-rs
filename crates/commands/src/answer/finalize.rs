@@ -69,17 +69,10 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
             return false;
         }
         let deadline = Instant::now() + self.settings.append_timeout;
-        let pending = async {
-            match claim {
-                Some(claim) => {
-                    self.parts
-                        .memory
-                        .apply_claimed_turn(exchange, deadline, claim.clone())
-                        .await
-                }
-                None => self.parts.memory.apply_turn(exchange, deadline).await,
-            }
-        };
+        let pending = self
+            .parts
+            .memory
+            .apply_turn(exchange, deadline, claim.cloned());
         match tokio::time::timeout_at(deadline, pending).await {
             Ok(Ok(())) => true,
             Ok(Err(error)) => {

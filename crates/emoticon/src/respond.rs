@@ -79,6 +79,11 @@ impl Emoticons {
         }
     }
 
+    pub fn release_unsent_image(&self, request: &Request) {
+        self.limiter
+            .release(&request.room, &request.user, request.at);
+    }
+
     async fn catalog(&self, request: &Request) -> Response {
         match self
             .store
@@ -151,7 +156,7 @@ impl Emoticons {
             Some((command, inline)) => {
                 format_unknown_with_inline(&command, &inline, &sanitize_query(query))
             }
-            None => format_unknown(None, query),
+            None => format_unknown(query),
         };
         text(reply, "send_emoticon_unknown_failed")
     }

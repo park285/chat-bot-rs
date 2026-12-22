@@ -25,8 +25,8 @@ pub use lock_scope::{LockScope, Locker};
 pub use media::ImageDownloadResult;
 pub use reply::{
     FileReplyCommand, GuardReporter, GuardedImage, Handoff, HandoffGuard, ImageReplyCommand,
-    MarkdownReplyCommand, MentionTarget, PolicyReplier, QueueNotifier, ReplyCommand, ReplyMetric,
-    ReplyObserver, ReplyPolicy, ReplySender,
+    MarkdownReplyCommand, MentionTarget, PolicyReplier, QueueNotifier, ReplyCommand, ReplyPolicy,
+    ReplySender,
 };
 pub use transport::IncomingMessage;
 pub use util::{normalize_string_set, resolve_stored_model};

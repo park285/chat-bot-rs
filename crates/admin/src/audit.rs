@@ -9,7 +9,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use chatbot_state::storage::statedb::{StateDb, Tx, unix_ms};
 use serde::{Deserialize, Serialize};
-use sqlitedb::WriteOptions;
 use sqlitedb::rusqlite::{Connection, params};
 use time::OffsetDateTime;
 
@@ -88,18 +87,6 @@ impl AuditLog {
             max_entries,
             retention,
         }
-    }
-
-    pub async fn append(&self, event: Event) -> Result<(), Error> {
-        self.append_at(event, SystemTime::now()).await
-    }
-
-    async fn append_at(&self, event: Event, now: SystemTime) -> Result<(), Error> {
-        let row = self.row(event, now)?;
-        self.db
-            .write(WriteOptions::default(), move |tx| append(tx, &row))
-            .await
-            .map_err(Error::from_write)
     }
 
     fn row(&self, event: Event, now: SystemTime) -> Result<AppendRow, Error> {

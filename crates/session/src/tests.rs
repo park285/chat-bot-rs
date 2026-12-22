@@ -16,6 +16,7 @@ use sqlitedb::rusqlite::types::Value;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
+use super::memoryv2::{AppendParams, ContextError, Repository};
 use super::{
     Catalog, MetadataRepo, SessionError, SessionId, SessionMetadata, SessionOwner, ThreadBinding,
 };
@@ -83,6 +84,18 @@ impl Fixture {
         let session_id = session_id.to_owned();
         super::write(&self.state.db, deadline, move |tx| {
             super::delete_owned_session(tx, SessionOwner::new(&room_id, &user_id), &session_id)
+        })
+        .await
+    }
+
+    async fn load(
+        &self,
+        binding: ThreadBinding,
+        deadline: Option<tokio::time::Instant>,
+    ) -> Result<(), SessionError> {
+        let activation = self.catalog.activation();
+        super::write(&self.state.db, deadline, move |tx| {
+            activation.load(tx, &binding)
         })
         .await
     }
@@ -157,6 +170,16 @@ fn sid() -> String {
     SessionId::generate()
         .expect("generate session id")
         .into_inner()
+}
+
+pub async fn append_turn(repo: &Arc<Repository>, params: AppendParams) -> Result<(), ContextError> {
+    let writer = Arc::clone(repo);
+    repo.db
+        .write(WriteOptions::default(), move |tx| {
+            writer.append_turn(tx, &params)
+        })
+        .await
+        .map_err(ContextError::from_write)
 }
 
 pub struct HeldWriter {

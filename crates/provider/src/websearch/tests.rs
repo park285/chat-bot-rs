@@ -112,6 +112,8 @@ fn rejects_non_public_ip_literals() {
         "https://240.0.0.1/reserved",
         "https://[2001:db8::1]/documentation",
         "https://[ff02::1]/multicast",
+        "https://[fec0::1]/",
+        "https://[64:ff9b::a00:1]/",
         "https://[2606:4700:4700::1111%25eth0]/zoned-global",
         "https://[fc00::1%25eth0]/zoned-unique-local",
         "https://[::ffff:8.8.8.8%25eth0]/zoned-mapped",

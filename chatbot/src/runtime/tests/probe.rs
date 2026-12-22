@@ -7,10 +7,11 @@ use chatbot_admin::{Authorizer, Role, SessionTargets, Target as AdminTarget, Tar
 use chatbot_provider::config::{Config, Secret};
 use chatbot_session::Session;
 use http::StatusCode;
+use http_body_util::Full;
+use tokio_util::bytes::Bytes;
 
 use super::super::probe::{
-    AdminHeaders, BODY_LIMIT, BoundedBody, Dependencies, Report, Target, Trust, WorkerProfile,
-    fetch,
+    AdminHeaders, BODY_LIMIT, Dependencies, Report, Target, Trust, WorkerProfile, fetch, read_body,
 };
 use super::support::Fixture;
 use crate::app::Admin;
@@ -79,16 +80,15 @@ fn unreadable_admin_identity_and_malformed_listener_are_rejected() {
     assert!(error.contains("CHATBOTRS"), "{error}");
 }
 
-#[test]
-fn response_body_is_capped_at_the_limit() {
-    let mut body = BoundedBody::default();
-    assert_eq!(body.push(&vec![b'a'; BODY_LIMIT - 1]), Ok(()));
-    assert_eq!(body.push(b"b"), Ok(()));
+#[tokio::test]
+async fn response_body_is_capped_at_the_limit() {
+    let limit = usize::try_from(BODY_LIMIT).expect("limit fits usize");
+    let full = Bytes::from(vec![b'a'; limit]);
+    assert_eq!(read_body(Full::new(full.clone())).await, Ok(full));
     assert_eq!(
-        body.push(b"c"),
+        read_body(Full::new(Bytes::from(vec![b'a'; limit + 1]))).await,
         Err("response body exceeds 65536 bytes".to_owned())
     );
-    assert_eq!(body.0.len(), BODY_LIMIT);
 }
 
 struct NoSessions;

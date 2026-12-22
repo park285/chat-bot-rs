@@ -300,9 +300,7 @@ impl<P: Ports> Service<P> {
             meta: &mut meta,
             question: &question,
         };
-        if !self.dispatch(dispatch, command).await {
-            self.handle.replies.metrics().count(Event::BotIgnored);
-        }
+        self.dispatch(dispatch, command).await;
     }
 
     async fn claimed_images(

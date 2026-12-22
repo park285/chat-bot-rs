@@ -167,7 +167,6 @@ impl From<&DeliveryError> for Unconfirmed {
             {
                 Self::NotSent
             }
-            DeliveryError::Conflict(error) if error.is_pre_handoff_conflict() => Self::NotSent,
             DeliveryError::Failed { .. } | DeliveryError::NotAccepted { .. } => Self::NotSent,
             DeliveryError::Admission(error) | DeliveryError::Conflict(error)
                 if error.is_permanent() =>

@@ -64,17 +64,8 @@ pub struct NicknameMatch {
 }
 
 impl NicknameMatch {
-    pub(super) fn from_history(user_id: String, mut history: Vec<HistoryEntry>) -> Self {
-        sort_history(&mut history);
-        Self {
-            nickname: latest_nickname(&history).to_owned(),
-            user_id,
-            history,
-        }
-    }
-
     pub(super) fn from_search(found: &NicknameHistorySearchMatch) -> Self {
-        let history = found
+        let mut history: Vec<HistoryEntry> = found
             .history
             .iter()
             .map(|entry| {
@@ -86,7 +77,12 @@ impl NicknameMatch {
             })
             .filter(|entry| !entry.is_blank())
             .collect();
-        Self::from_history(found.user_id.to_string(), history)
+        sort_history(&mut history);
+        Self {
+            user_id: found.user_id.to_string(),
+            nickname: latest_nickname(&history).to_owned(),
+            history,
+        }
     }
 
     pub fn latest_timestamp(&self) -> i64 {

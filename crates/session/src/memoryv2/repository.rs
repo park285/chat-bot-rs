@@ -55,20 +55,6 @@ impl Repository {
         }
     }
 
-    pub async fn append_exchange(
-        &self,
-        mut params: AppendParams,
-        deadline: Option<Instant>,
-    ) -> Result<bool, ContextError> {
-        params.idempotency_key = params.idempotency_key.trim().to_owned();
-        let ceiling = self.recent_emergency_ceiling;
-        let sid = params.sid.clone();
-        self.mutate(sid, deadline, move |tx| {
-            append::append(tx, &params, ceiling, append::Receipt::Exchange)
-        })
-        .await
-    }
-
     pub(crate) fn append_turn(
         &self,
         tx: &Tx<'_>,
@@ -79,12 +65,7 @@ impl Repository {
             params![params.sid, tx.now_ms()],
         )
         .map_err(|source| ContextError::sql(&source))?;
-        if !append::append(
-            tx,
-            params,
-            self.recent_emergency_ceiling,
-            append::Receipt::Turn,
-        )? {
+        if !append::append(tx, params, self.recent_emergency_ceiling)? {
             remove_applied(tx, &params.sid, &params.idempotency_key)?;
         }
         Ok(())
@@ -125,28 +106,14 @@ impl Repository {
             .await
     }
 
-    pub async fn remove_applied_exchange(
-        &self,
-        sid: &str,
-        key: &str,
-        deadline: Option<Instant>,
-    ) -> Result<(), ContextError> {
-        let (sid, key) = (sid.to_owned(), key.trim().to_owned());
-        self.mutate(sid.clone(), deadline, move |tx| {
-            remove_applied(tx, &sid, &key)
-        })
-        .await
-    }
-
-    async fn mutate<T, F>(
+    async fn mutate<F>(
         &self,
         sid: String,
         deadline: Option<Instant>,
         apply: F,
-    ) -> Result<T, ContextError>
+    ) -> Result<(), ContextError>
     where
-        F: FnOnce(&Tx<'_>) -> Result<T, ContextError> + Send + 'static,
-        T: Send + 'static,
+        F: FnOnce(&Tx<'_>) -> Result<(), ContextError> + Send + 'static,
     {
         let options = WriteOptions {
             deadline,

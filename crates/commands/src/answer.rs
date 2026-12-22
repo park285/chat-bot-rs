@@ -43,7 +43,7 @@ use thiserror::Error;
 
 pub use cache::{SHARED_PROMPT_CACHE_KEY, prompt_cache_key};
 pub use memory::Memory;
-pub use pipeline::{Ask, IMAGE_DETAIL, ImagePreparation, PreparedImage};
+pub use pipeline::{Ask, ImagePreparation, PreparedImage};
 
 use chatbot_emoticon::parse::CommandKind;
 use chatbot_features::irisreply::{Delivery, Unconfirmed};

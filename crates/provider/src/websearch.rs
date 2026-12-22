@@ -1,4 +1,3 @@
-mod address;
 pub mod anthropicmessages;
 mod source;
 #[cfg(test)]
@@ -67,7 +66,6 @@ impl Grounding {
 #[derive(Debug, DeriveError)]
 #[error("ground web search")]
 pub struct GroundingError {
-    pub search_requests: i64,
     #[source]
     pub source: Box<dyn Error + Send + Sync>,
 }
@@ -139,10 +137,5 @@ const fn displayable(title: &str) -> bool {
 }
 
 const fn is_title_separator(letter: char) -> bool {
-    letter.is_whitespace()
-        || letter.is_control()
-        || matches!(
-            letter,
-            '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
-        )
+    letter.is_whitespace() || letter.is_control() || plaintext::is_bidi_control(letter)
 }

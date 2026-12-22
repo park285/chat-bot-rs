@@ -51,12 +51,6 @@ pub struct SettlementOptions {
     pub write: WriteOptions,
 }
 
-impl From<WriteOptions> for SettlementOptions {
-    fn from(write: WriteOptions) -> Self {
-        Self { claim: None, write }
-    }
-}
-
 #[derive(Clone)]
 pub struct Repository {
     db: Arc<StateDb>,
@@ -126,45 +120,6 @@ impl Repository {
                     .transpose()
             })
             .await
-    }
-
-    pub async fn mark_reply_delivered(
-        &self,
-        canonical_message_id: &str,
-        options: WriteOptions,
-    ) -> Result<(), Error> {
-        self.transition(
-            canonical_message_id,
-            QuestionSettlement::Delivered,
-            options.into(),
-        )
-        .await
-    }
-
-    pub async fn block_reply(
-        &self,
-        canonical_message_id: &str,
-        options: WriteOptions,
-    ) -> Result<(), Error> {
-        self.transition(
-            canonical_message_id,
-            QuestionSettlement::Blocked,
-            options.into(),
-        )
-        .await
-    }
-
-    pub async fn clear_reply(
-        &self,
-        canonical_message_id: &str,
-        options: WriteOptions,
-    ) -> Result<(), Error> {
-        self.transition(
-            canonical_message_id,
-            QuestionSettlement::Cleared,
-            options.into(),
-        )
-        .await
     }
 
     pub async fn transition(

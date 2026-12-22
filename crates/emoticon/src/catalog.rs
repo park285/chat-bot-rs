@@ -95,14 +95,13 @@ pub struct Catalog {
     by_token: HashMap<String, usize>,
     items_by_category: Vec<Arc<Candidates>>,
     items_by_key: HashMap<String, Arc<Candidates>>,
-    summary: Arc<CatalogSummary>,
+    summary: CatalogSummary,
     rendered_categories: Vec<Arc<str>>,
     category_inline: Arc<str>,
 }
 
 impl Catalog {
     pub fn compile_records(
-        pack_name: &str,
         command: &str,
         category_records: &[CategoryRecord],
         item_records: &[ItemRecord],
@@ -121,20 +120,11 @@ impl Catalog {
                 .add(record)
                 .map_err(|detail| invalid(&format!("item[{index}]: {detail}")))?;
         }
-        Ok(builder.finish(pack_name, command))
+        Ok(builder.finish(command))
     }
 
-    pub fn summary(&self) -> &CatalogSummary {
+    pub const fn summary(&self) -> &CatalogSummary {
         &self.summary
-    }
-
-    pub fn summary_arc(&self) -> Arc<CatalogSummary> {
-        Arc::clone(&self.summary)
-    }
-
-    pub fn category(&self, query: &str) -> Option<&CategorySummary> {
-        let index = self.category_index(query)?;
-        self.categories.get(index)
     }
 
     pub fn rendered_category(&self, query: &str) -> Option<Arc<str>> {
@@ -325,7 +315,7 @@ impl Builder {
         groups.into_iter().map(Candidates::shared).collect()
     }
 
-    fn finish(self, pack_name: &str, command: String) -> Catalog {
+    fn finish(self, command: String) -> Catalog {
         let items_by_category = self.category_candidates();
         let categories: Vec<CategorySummary> = self
             .categories
@@ -347,13 +337,12 @@ impl Builder {
             .map(|category| Arc::from(format_category(category)))
             .collect();
         let category_inline: Arc<str> = Arc::from(category_inline_list(&categories));
-        let summary = Arc::new(CatalogSummary {
-            pack: pack_name.to_owned(),
+        let summary = CatalogSummary {
             command: command.clone(),
             total_count: self.items.len(),
             key_count: self.items_by_key.len(),
             categories: categories.clone(),
-        });
+        };
         Catalog {
             command,
             categories,

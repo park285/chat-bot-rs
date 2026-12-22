@@ -1,7 +1,6 @@
 use std::cell::RefCell;
 
 use super::super::admission::contextual_admission_candidate;
-use super::super::context::decode_candidates_with_context;
 use super::super::contribution::Reading;
 use super::super::decode::{self, DecodeResult, DecodeStatus, MAX_DECODED_CANDIDATE_LEN, Span};
 use super::super::normalize::normalize_encoding_syntax;
@@ -14,13 +13,13 @@ use super::context::{
 use super::preflight::rule_decode_preflight;
 use super::space::normalize_single_space_base64;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub struct RuleCallbacks<'a> {
-    pub may_contribute: Option<Contribute<'a>>,
-    pub context_may_contribute: Option<EmbeddedMatcher<'a>>,
-    pub oversized_would_block: Option<OversizedMatcher<'a>>,
-    pub candidate_would_block: Option<Contribute<'a>>,
-    pub input_cannot_contribute: Option<Contribute<'a>>,
+    pub may_contribute: Contribute<'a>,
+    pub context_may_contribute: EmbeddedMatcher<'a>,
+    pub oversized_would_block: OversizedMatcher<'a>,
+    pub candidate_would_block: Contribute<'a>,
+    pub input_cannot_contribute: Contribute<'a>,
 }
 
 fn normalized_rule_decode_input(input: &str, needed: bool) -> String {
@@ -56,10 +55,7 @@ pub const fn decoded_candidate_fits_budget(candidate: &str) -> bool {
     candidate.len() <= MAX_DECODED_CANDIDATE_LEN
 }
 
-pub fn prepare_rule_input(
-    input: &str,
-    contribute: Option<Contribute<'_>>,
-) -> (String, DecodeResult) {
+pub fn prepare_rule_input(input: &str, contribute: Contribute<'_>) -> (String, DecodeResult) {
     let semantic = decode_semantic_rule_input(input, contribute);
     let mut result = DecodeResult::with_candidates(semantic.candidates);
     result.status = semantic.status;
@@ -80,12 +76,9 @@ fn merge_split_base64_readings(mut original: DecodeResult, joined: &DecodeResult
 
 pub fn decode_candidates_with_context_for_rules(
     input: &str,
-    contribute: Option<Contribute<'_>>,
+    contribute: Contribute<'_>,
 ) -> DecodeResult {
-    let Some(contribute) = contribute else {
-        return decode_candidates_with_context(input);
-    };
-    let matchers = Matchers::contributing(Some(contribute));
+    let matchers = Matchers::contributing(contribute);
     let result = decode_for_rules(input, matchers, None);
     match normalize_single_space_base64(input) {
         std::borrow::Cow::Owned(joined) => {
@@ -159,9 +152,6 @@ fn decode_for_rule_owner(
     matchers: Matchers<'_>,
     proof: &mut OwnerProof<'_>,
 ) -> DecodeResult {
-    if matchers.contribute.is_none() {
-        return decode_candidates_with_context(input);
-    }
     let result = decode_for_rules(input, matchers, Some(proof));
     match normalize_single_space_base64(input) {
         std::borrow::Cow::Owned(joined) => {
@@ -207,30 +197,14 @@ pub fn decode_candidates_with_context_for_rule_owner(
     callbacks: RuleCallbacks<'_>,
     budget: Option<&mut RuleRegionDecoder>,
 ) -> (DecodeResult, Option<String>) {
-    let (Some(may), Some(would_block)) =
-        (callbacks.may_contribute, callbacks.candidate_would_block)
-    else {
-        let base = Matchers {
-            contribute: callbacks.may_contribute,
-            embedded: callbacks.context_may_contribute,
-            oversized: callbacks.oversized_would_block,
-        };
-        let mut proof = OwnerProof {
-            cannot_contribute: None,
-            work: None,
-            owner: true,
-        };
-        return (decode_for_rule_owner(input, base, &mut proof), None);
-    };
     let witness = BlockWitness {
         blocking: RefCell::default(),
-        would_block,
+        would_block: callbacks.candidate_would_block,
     };
-    let wrapped_may = |candidate: &str| witness.observe(may(candidate), candidate);
+    let wrapped_may =
+        |candidate: &str| witness.observe((callbacks.may_contribute)(candidate), candidate);
     let wrapped_context = |input: &str, start: usize, end: usize, decoded: &str| {
-        let contributes = callbacks
-            .context_may_contribute
-            .is_some_and(|context| context(input, start, end, decoded));
+        let contributes = (callbacks.context_may_contribute)(input, start, end, decoded);
         let span = Span::new(start, end);
         witness.observe_context(
             contributes,
@@ -242,15 +216,14 @@ pub fn decode_candidates_with_context_for_rule_owner(
         )
     };
     let matchers = Matchers {
-        contribute: Some(&wrapped_may),
-        embedded: callbacks
-            .context_may_contribute
-            .map(|_| &wrapped_context as EmbeddedMatcher<'_>),
-        oversized: callbacks.oversized_would_block,
+        contribute: &wrapped_may,
+        embedded: Some(&wrapped_context),
+        oversized: Some(callbacks.oversized_would_block),
     };
-    let has_budget = budget.is_some();
     let mut proof = OwnerProof {
-        cannot_contribute: callbacks.input_cannot_contribute.filter(|_| !has_budget),
+        cannot_contribute: budget
+            .is_none()
+            .then_some(callbacks.input_cannot_contribute),
         work: budget.map(RuleRegionDecoder::proof_work),
         owner: true,
     };

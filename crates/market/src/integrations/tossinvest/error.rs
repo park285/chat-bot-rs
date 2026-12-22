@@ -1,5 +1,4 @@
 use std::fmt;
-use std::time::Duration;
 
 use reqwest::StatusCode;
 
@@ -46,8 +45,6 @@ pub struct ApiError {
     pub kind: ErrorKind,
     pub status: StatusCode,
     pub code: Option<String>,
-    pub request_id: Option<String>,
-    pub retry_after: Duration,
 }
 
 impl fmt::Display for ApiError {

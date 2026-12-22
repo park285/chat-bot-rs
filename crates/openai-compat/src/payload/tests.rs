@@ -1,7 +1,7 @@
 use base64ct::{Base64, Encoding as _};
 use serde_json::{Value, json};
 
-use super::{Mode, data_url, responses_body, sniff_image, supports_explicit_prompt_cache};
+use super::{Mode, data_url, responses_body, supports_explicit_prompt_cache};
 use crate::Preset;
 use chatbot_provider::ai::{
     CompletionRequest, InputImage, Message, ResponseFormat, Role, WebSearch,
@@ -26,8 +26,7 @@ fn message(role: Role, content: &str, cache: bool) -> Message {
 fn image() -> InputImage {
     InputImage {
         data: PNG.to_vec().into(),
-        mime_type: String::new(),
-        detail: " high ".to_owned(),
+        mime_type: "image/png".to_owned(),
     }
 }
 
@@ -66,7 +65,7 @@ fn stream_body_matches_the_recorded_capture() {
             {"role": "developer", "content": [{"type": "input_text", "text": "[APPLICATION INVARIANTS]\nsys", "prompt_cache_breakpoint": {"mode": "explicit"}}]},
             {"role": "user", "content": [{"type": "input_text", "text": "hello", "prompt_cache_breakpoint": {"mode": "explicit"}}]},
             {"role": "assistant", "content": "answer"},
-            {"role": "user", "content": [{"type": "input_text", "text": "final"}, {"type": "input_image", "detail": "high", "image_url": url}]},
+            {"role": "user", "content": [{"type": "input_text", "text": "final"}, {"type": "input_image", "detail": "auto", "image_url": url}]},
         ],
         "temperature": 1,
         "stream": true,
@@ -155,29 +154,19 @@ fn explicit_prompt_cache_models() {
 }
 
 #[test]
-fn image_media_types_are_sniffed() {
-    for (data, expected) in [
-        (PNG, "image/png"),
-        (b"\xff\xd8\xff\xe0".as_slice(), "image/jpeg"),
-        (b"GIF89a..".as_slice(), "image/gif"),
-        (b"RIFF\0\0\0\0WEBPVP8 ".as_slice(), "image/webp"),
-        (b"BMxx".as_slice(), "image/bmp"),
-        (b"plain bytes".as_slice(), "application/octet-stream"),
-    ] {
-        assert_eq!(sniff_image(data), expected);
-    }
-}
-
-#[test]
 fn declared_media_type_wins() {
     let declared = InputImage {
         data: b"x".to_vec().into(),
         mime_type: " image/webp ".to_owned(),
-        detail: String::new(),
     };
     assert_eq!(
         data_url(&declared).as_deref(),
         Some("data:image/webp;base64,eA==")
     );
+    let undeclared = InputImage {
+        mime_type: String::new(),
+        ..declared
+    };
+    assert_eq!(data_url(&undeclared).as_deref(), Some("data:;base64,eA=="));
     assert_eq!(data_url(&InputImage::default()), None);
 }

@@ -629,6 +629,39 @@ fn overlays_with_policy_duplicates_or_no_rules_are_rejected() {
     }
 }
 
+fn load_overlay_error(dir: &Path) -> String {
+    Guard::new(Config {
+        enabled: true,
+        rulepacks_dir: dir.display().to_string(),
+        use_embedded_defaults: true,
+        ..Config::default()
+    })
+    .expect_err("overlay directory must be rejected")
+    .to_string()
+}
+
+#[test]
+fn missing_overlay_directory_is_reported_as_a_failed_walk() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let missing = dir.path().join("missing");
+    let error = load_overlay_error(&missing);
+    assert!(
+        error.contains(&format!("walk rulepacks {}: ", missing.display())),
+        "{error}"
+    );
+    assert!(!error.contains("no rulepacks found"), "{error}");
+}
+
+#[test]
+fn empty_overlay_directory_is_reported_as_having_no_rulepacks() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let error = load_overlay_error(dir.path());
+    assert!(
+        error.contains(&format!("no rulepacks found in {}", dir.path().display())),
+        "{error}"
+    );
+}
+
 #[test]
 fn symlinked_rulepack_files_are_rejected() {
     let outside = tempfile::tempdir().expect("tempdir");
@@ -712,6 +745,20 @@ fn invalid_policy_sets() -> Vec<Files> {
             edit("review_threshold: 0.55", "review_threshold: .nan"),
             rules.clone(),
         ),
+        policy_with_rules(edit("  review_threshold: 0.55\n", ""), rules.clone()),
+        policy_with_rules(edit("  block_threshold: 1.0\n", ""), rules.clone()),
+        policy_with_rules(
+            edit("min_block_families: 1", "min_block_families: 0"),
+            rules.clone(),
+        ),
+        policy_with_rules(
+            edit("segment_multipliers: {}", "segment_multipliers: {plain: 0}"),
+            rules.clone(),
+        ),
+        policy_with_rules(
+            edit("view_multipliers: {}", "view_multipliers: {norm: 0}"),
+            rules.clone(),
+        ),
         policy_with_rules(
             edit(
                 "segment_multipliers: {}",
@@ -749,6 +796,22 @@ fn invalid_rulepack_sets_are_rejected() {
             .collect();
         assert!(load_dir(&borrowed, false).is_err(), "{files:?}");
     }
+}
+
+#[test]
+fn unsupported_rulepack_version_names_its_file() {
+    let error = load_dir(
+        &[
+            ("policy.yml", V3_POLICY),
+            ("rules.yml", "version: 2\nrules: []\n"),
+        ],
+        false,
+    )
+    .expect_err("version 2 file must be rejected");
+    assert!(
+        error.contains("rules.yml: v3 set cannot contain version 2"),
+        "{error}"
+    );
 }
 
 #[test]

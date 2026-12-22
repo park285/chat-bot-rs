@@ -8,7 +8,7 @@ use chatbot_commands::question::Draft;
 use chatbot_features::types::{IncomingMessage, MessageContext};
 use chatbot_inbox::{Inbox, Parts};
 use chatbot_inbox::{Outcome, Processing};
-use chatbot_quota::usage::{Answer, Content, ReplyState};
+use chatbot_quota::usage::{Answer, Content, QuestionSettlement, ReplyState};
 use chatbot_state::storage::webhook_inbox::{InboxPolicy, Repository};
 
 use iris_client::webhook::{WebhookRequest, decode_message};
@@ -95,9 +95,13 @@ async fn stage_answer(f: &Fixture, context: &MessageContext, delivered: bool) {
         .await
         .expect("stage");
     if delivered {
-        handle
-            .questions
-            .mark_delivered(context)
+        let questions = &handle.questions;
+        questions
+            .settle(
+                context.into(),
+                QuestionSettlement::Delivered,
+                questions.write_deadline(),
+            )
             .await
             .expect("mark");
     }

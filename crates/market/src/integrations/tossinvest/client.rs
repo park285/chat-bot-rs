@@ -2,8 +2,7 @@ use std::fmt;
 use std::time::Duration;
 
 use reqwest::header::{
-    ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE, HeaderMap, HeaderValue,
-    USER_AGENT,
+    ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE, HeaderValue, USER_AGENT,
 };
 use reqwest::{Method, StatusCode, Url, redirect};
 use std::fmt::Write as _;
@@ -21,13 +20,10 @@ use super::error::{
     ApiError, ClientError, DecodeError, Error, ErrorKind, InvalidRequest, TokenError,
     TransportError,
 };
-use super::limiter::{Limiters, header_seconds, header_text};
+use super::limiter::{Limiters, header_text};
 use super::operation::{ApiGroup, ReadOperation, TOKEN_PATH};
 use super::query::{self, Query};
-use super::types::{
-    CandlePage, CandleRequest, KrMarketCalendar, ListFilter, ListedStock, Market, Price,
-    SecurityType, StockInfo, StockStatus, UsMarketCalendar,
-};
+use super::types::{CandlePage, KrMarketDay, ListedStock, Market, Price, StockInfo, UsMarketDay};
 use super::wire::{
     self, ApiErrorResponse, Envelope, OAuthErrorResponse, Objects, TokenResponse, Validate,
     WireCandlePage, WireKrCalendar, WireListedStock, WirePrice, WireStockInfo, WireUsCalendar,
@@ -107,7 +103,6 @@ struct Exchange<'a> {
 
 struct RawResponse {
     status: StatusCode,
-    headers: HeaderMap,
     body: Bytes,
 }
 
@@ -152,22 +147,10 @@ impl Client {
         validate_all(ReadOperation::Stocks, items)
     }
 
-    pub async fn list_stocks(
-        &self,
-        market: Market,
-        filter: ListFilter,
-    ) -> Result<Vec<ListedStock>, Error> {
+    pub async fn list_active_stocks(&self, market: Market) -> Result<Vec<ListedStock>, Error> {
         let query = Query::default()
             .with("market", market.as_str())
-            .with_optional("status", filter.status.map(StockStatus::as_str))
-            .with_optional(
-                "securityType",
-                filter.security_type.map(SecurityType::as_str),
-            )
-            .with_optional(
-                "commonShare",
-                filter.common_share.map(|common| common.to_string()),
-            );
+            .with("status", "ACTIVE");
         let items: Objects<WireListedStock> =
             self.get(ReadOperation::StocksAll, Some(query)).await?;
         validate_all(ReadOperation::StocksAll, items)
@@ -179,46 +162,43 @@ impl Client {
         validate_all(ReadOperation::Prices, items)
     }
 
-    pub async fn candles(&self, request: &CandleRequest) -> Result<CandlePage, Error> {
-        let symbol = request.symbol.trim();
+    pub async fn daily_candles(
+        &self,
+        symbol: &str,
+        count: u16,
+        before: Option<OffsetDateTime>,
+    ) -> Result<CandlePage, Error> {
+        let symbol = symbol.trim();
         if !valid_symbol(symbol) {
             return Err(Error::Invalid(InvalidRequest::Symbol));
         }
-        if !(1..=MAX_CANDLE_COUNT).contains(&request.count) {
+        if !(1..=MAX_CANDLE_COUNT).contains(&count) {
             return Err(Error::Invalid(InvalidRequest::CandleCount));
         }
         let query = Query::default()
             .with("symbol", symbol)
-            .with("interval", request.interval.as_str())
-            .with("count", request.count.to_string())
-            .with("adjusted", request.adjusted.to_string())
-            .with_optional("before", request.before.map(rfc3339_nano));
+            .with("interval", "1d")
+            .with("count", count.to_string())
+            .with("adjusted", "true")
+            .with_optional("before", before.map(rfc3339_nano));
         let JsonObject(page): JsonObject<WireCandlePage> =
             self.get(ReadOperation::Candles, Some(query)).await?;
-        page.validate(usize::from(request.count))
+        page.validate(usize::from(count))
             .map_err(|reason| Error::Validate {
                 operation: ReadOperation::Candles.name(),
                 reason,
             })
     }
 
-    pub async fn kr_market_calendar(
-        &self,
-        date: Option<time::Date>,
-    ) -> Result<KrMarketCalendar, Error> {
+    pub async fn kr_market_calendar(&self) -> Result<KrMarketDay, Error> {
         let operation = ReadOperation::MarketCalendarKr;
-        let JsonObject(calendar): JsonObject<WireKrCalendar> =
-            self.get(operation, date.map(date_query)).await?;
+        let JsonObject(calendar): JsonObject<WireKrCalendar> = self.get(operation, None).await?;
         validate_one(operation, calendar)
     }
 
-    pub async fn us_market_calendar(
-        &self,
-        date: Option<time::Date>,
-    ) -> Result<UsMarketCalendar, Error> {
+    pub async fn us_market_calendar(&self) -> Result<UsMarketDay, Error> {
         let operation = ReadOperation::MarketCalendarUs;
-        let JsonObject(calendar): JsonObject<WireUsCalendar> =
-            self.get(operation, date.map(date_query)).await?;
+        let JsonObject(calendar): JsonObject<WireUsCalendar> = self.get(operation, None).await?;
         validate_one(operation, calendar)
     }
 
@@ -337,8 +317,7 @@ impl Client {
             .map_err(TransportError::Execute)?;
         limiter.observe(response.status(), response.headers());
         let status = response.status();
-        let headers = response.headers().clone();
-        let body = match header_text(&headers, CONTENT_ENCODING.as_str()).map(str::trim) {
+        let body = match header_text(response.headers(), CONTENT_ENCODING.as_str()).map(str::trim) {
             Some(encoding) if !encoding.eq_ignore_ascii_case(IDENTITY_ENCODING) => {
                 if status == StatusCode::OK {
                     return Err(TransportError::UnsupportedEncoding(encoding.to_owned()));
@@ -347,11 +326,7 @@ impl Client {
             }
             _ => read_limited(response).await?,
         };
-        Ok(RawResponse {
-            status,
-            headers,
-            body,
-        })
+        Ok(RawResponse { status, body })
     }
 
     fn request(&self, exchange: &Exchange<'_>) -> Result<reqwest::Request, reqwest::Error> {
@@ -461,35 +436,22 @@ fn oauth_error(response: &RawResponse) -> ApiError {
         kind: ErrorKind::for_status(response.status),
         status: response.status,
         code: decoded.error.filter(|code| !code.is_empty()),
-        request_id: request_id_header(&response.headers),
-        retry_after: header_seconds(&response.headers, "retry-after"),
     }
 }
 
 fn api_error(operation: &'static str, response: &RawResponse) -> ApiError {
-    let body = wire::decode::<ApiErrorResponse>(&response.body)
+    let code = wire::decode::<ApiErrorResponse>(&response.body)
         .ok()
         .flatten()
         .unwrap_or_default()
         .error
-        .map(|JsonObject(body)| body);
-    let (request_id, code) = body.map_or((None, None), |body| (body.request_id, body.code));
+        .and_then(|JsonObject(body)| body.code);
     ApiError {
         operation,
         kind: ErrorKind::for_status(response.status),
         status: response.status,
         code: code.filter(|code| !code.is_empty()),
-        request_id: request_id
-            .filter(|id| !id.is_empty())
-            .or_else(|| request_id_header(&response.headers)),
-        retry_after: header_seconds(&response.headers, "retry-after"),
     }
-}
-
-fn request_id_header(headers: &HeaderMap) -> Option<String> {
-    header_text(headers, "x-request-id")
-        .filter(|id| !id.is_empty())
-        .map(str::to_owned)
 }
 
 fn validate_all<W: Validate>(
@@ -507,18 +469,6 @@ fn validate_one<W: Validate>(operation: ReadOperation, item: W) -> Result<W::Out
         operation: operation.name(),
         reason,
     })
-}
-
-fn date_query(date: time::Date) -> Query {
-    Query::default().with(
-        "date",
-        format!(
-            "{:04}-{:02}-{:02}",
-            date.year(),
-            u8::from(date.month()),
-            date.day()
-        ),
-    )
 }
 
 fn encode_symbols(symbols: &[&str]) -> Result<String, Error> {

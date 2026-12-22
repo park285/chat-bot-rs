@@ -14,7 +14,7 @@ pub use observation::{
     Billing, ImageUsage, Observation, Outcome, Provider, Recorder, Usage, is_label, operation,
 };
 pub use pricing::{Estimate, TokenPrice, utc_midnight_ms};
-pub use repository::{PRUNE_INTERVAL, ReadError, RecordError, Repository};
+pub use repository::{PRUNE_INTERVAL, ReadError, Repository};
 pub use snapshot::{Aggregate, Group, Metrics, Millis, Point, Snapshot, Window, WindowError};
 pub use tokens::TokenUsage;
 pub use writer::{CloseError, Writer};

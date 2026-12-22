@@ -2,7 +2,7 @@ use std::future::Future;
 
 use chatbot_features::irisreply::{ReplyTransport, client_request_id, image_reply_command};
 use chatbot_features::questionhelp::{Card, LimitError, Limiter};
-use chatbot_features::types::{MessageContext, ReplyMetric, ReplyPolicy};
+use chatbot_features::types::{MessageContext, ReplyPolicy};
 use chatbot_inbox::Outcome;
 use chatbot_observability::Event;
 use chatbot_platform::digest::log_ref;
@@ -36,15 +36,6 @@ pub fn help_client_request_id(meta: &MessageContext, part: &str) -> String {
     client_request_id(meta, &format!("question-help-{part}"), 0).unwrap_or_default()
 }
 
-const fn usage_policy(on_success: Option<ReplyMetric>, failure_log: &'static str) -> ReplyPolicy {
-    ReplyPolicy {
-        request_phase: "",
-        failure_log,
-        on_success,
-        on_failure: None,
-    }
-}
-
 pub struct HelpCards<'a, G> {
     pub cards: &'a [Card],
     pub gate: &'a G,
@@ -59,6 +50,14 @@ pub struct QuestionHelp<'a, T, G> {
 impl<T: ReplyTransport, G: CardGate> QuestionHelp<'_, T, G> {
     pub async fn ask_usage(self, meta: &mut MessageContext, text_only: bool) -> Outcome {
         self.replies.metrics().count(Event::BotAskAccepted);
+        let outcome = self.deliver(meta, text_only).await;
+        if outcome == Outcome::Success {
+            self.replies.metrics().count(Event::BotUsageReply);
+        }
+        outcome
+    }
+
+    async fn deliver(&self, meta: &mut MessageContext, text_only: bool) -> Outcome {
         let cards = match &self.cards {
             Some(cards) if !text_only && self.allow_cards(cards.gate, meta).await => {
                 Some(cards.cards)
@@ -72,21 +71,12 @@ impl<T: ReplyTransport, G: CardGate> QuestionHelp<'_, T, G> {
             "plaintext"
         };
         let sent = self.send_text(meta, &text, phase).await;
-        let metric = cards.is_none().then_some(ReplyMetric::UsageReply);
-        let outcome = self.outcome(
-            sent,
-            meta,
-            usage_policy(metric, "send_usage_message_failed"),
-        );
+        let outcome = self.outcome(sent, meta, ReplyPolicy::new("send_usage_message_failed"));
         let Some(cards) = cards.filter(|_| outcome == Outcome::Success) else {
             return outcome;
         };
         let sent = self.send_cards(meta, cards).await;
-        self.outcome(
-            sent,
-            meta,
-            usage_policy(Some(ReplyMetric::UsageReply), "send_usage_cards_failed"),
-        )
+        self.outcome(sent, meta, ReplyPolicy::new("send_usage_cards_failed"))
     }
 
     fn outcome(

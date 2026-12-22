@@ -3,7 +3,7 @@ mod tests;
 
 use chatbot_platform::plaintext::fold_eq_ascii;
 
-use crate::integrations::tossinvest::{self, Client, ErrorKind, ListFilter, StockStatus};
+use crate::integrations::tossinvest::{self, Client, ErrorKind};
 use crate::market::{CandlePage, Market, Price};
 use crate::stock::{
     CatalogSource, DailyHistory, DataError, Failure, Instrument, Listing, MarketData, TradingDay,
@@ -34,11 +34,7 @@ impl From<tossinvest::Error> for DataError {
 
 impl CatalogSource for Client {
     async fn list_stocks(&self, market: Market) -> Result<Vec<Listing>, DataError> {
-        let filter = ListFilter {
-            status: Some(StockStatus::Active),
-            ..ListFilter::default()
-        };
-        let rows = self.list_stocks(market, filter).await?;
+        let rows = self.list_active_stocks(market).await?;
         Ok(rows
             .into_iter()
             .map(|row| Listing {
@@ -61,7 +57,6 @@ impl MarketData for Client {
             .map(|row| Instrument {
                 symbol: row.symbol,
                 name: row.name,
-                english_name: row.english_name,
                 market: row.market,
                 currency: row.currency,
                 shares_outstanding: row.shares_outstanding,
@@ -77,28 +72,17 @@ impl MarketData for Client {
     }
 
     async fn adjusted_daily(&self, request: DailyHistory) -> Result<CandlePage, DataError> {
-        self.candles(&request.into()).await.map_err(DataError::from)
+        self.daily_candles(&request.symbol, request.count, request.before)
+            .await
+            .map_err(DataError::from)
     }
 
     async fn trading_day(&self, market: Market) -> Result<TradingDay, DataError> {
         if market.is_us() {
-            let today = self.us_market_calendar(None).await?.today;
-            return Ok(today.into());
+            return Ok(self.us_market_calendar().await?.into());
         }
-        let today = self.kr_market_calendar(None).await?.today;
+        let today = self.kr_market_calendar().await?;
         Ok(today.integrated.map_or_default(TradingDay::from))
-    }
-}
-
-impl From<DailyHistory> for tossinvest::CandleRequest {
-    fn from(request: DailyHistory) -> Self {
-        Self {
-            symbol: request.symbol,
-            count: request.count,
-            before: request.before,
-            interval: tossinvest::CandleInterval::Day,
-            adjusted: true,
-        }
     }
 }
 

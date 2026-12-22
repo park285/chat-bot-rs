@@ -13,8 +13,7 @@ const CANARY_NICKNAME: &str = "카나리닉네임";
 const CANARY_USER_ID: &str = "8691114094424718810";
 const CANARY_CHAT_LOG_ID: &str = "4611686018427387904";
 const PREVIOUS_NICKNAME: &str = "카푸치노";
-const PROJECTION_TABLES: [&str; 3] = [
-    "nickname_projection_events",
+const PROJECTION_TABLES: [&str; 2] = [
     "nickname_projection_negative_queries",
     "nickname_projection_sync_state",
 ];
@@ -125,10 +124,8 @@ async fn projection_lookup_and_write_paths_log_no_names_or_user_ids() {
     let projection = NicknameProjection::new(Arc::clone(&state.db));
     let lookup = IrisLookup::with_projection(directory, projection);
     let fetched = lookup.search_nickname_exact(ROOM, CANARY_NICKNAME).await;
-    let projected = lookup.search_nickname_exact(ROOM, CANARY_NICKNAME).await;
     let fetched = fetched.expect("iris search");
-    assert_eq!(projected.expect("projected search"), fetched);
-    assert_eq!(guard(&requests).len(), 1);
+    assert_eq!(logs.messages(), Vec::<String>::new());
     for table in PROJECTION_TABLES {
         let drop_table = format!("DROP TABLE {table}");
         state
@@ -138,10 +135,10 @@ async fn projection_lookup_and_write_paths_log_no_names_or_user_ids() {
     }
     let degraded = lookup.search_nickname_exact(ROOM, PREVIOUS_NICKNAME).await;
     assert_eq!(degraded.expect("degraded search"), fetched);
+    assert_eq!(guard(&requests).len(), 2);
     assert_eq!(
         logs.messages(),
         [
-            "nickname_projection_lookup_failed",
             "nickname_projection_negative_lookup_failed",
             "nickname_projection_write_through_failed",
         ]

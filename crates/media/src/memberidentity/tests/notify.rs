@@ -38,3 +38,20 @@ async fn nickname_change_is_announced_without_a_projection_store() {
     );
     assert_eq!(heads, 0);
 }
+
+#[tokio::test]
+async fn a_banned_users_change_raises_the_head_without_an_announcement() {
+    let recorder = Recorder::default();
+    let controller: Controller<Recorder, Recorder> = Controller::new(Deps {
+        replier: recorder.clone(),
+        catalog: Arc::new(Catalog::from_yaml(DEFAULT_TEMPLATES).expect("templates")),
+        roster: Arc::new(Roster::new(HashMap::new(), HashMap::new())),
+        projection: Some(recorder.clone()),
+        banned_user_ids: HashSet::from(["5".to_owned()]),
+    });
+    controller
+        .handle_nickname_updated(EVENT, &MessageContext::default())
+        .await;
+    let (sends, heads) = recorder.with(|recorded| (recorded.sends.len(), recorded.heads.len()));
+    assert_eq!((sends, heads), (0, 1));
+}

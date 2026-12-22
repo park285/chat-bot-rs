@@ -50,22 +50,12 @@ impl<P: Ports> Locker for Handle<P> {
         scope: LockScope,
         ttl: Duration,
     ) -> Option<LockGuard> {
-        self.basic.locks.acquire_lock(context, scope, ttl).await
+        self.locks.acquire_lock(context, scope, ttl).await
     }
 }
 
 impl<P: Ports> ReplySender for Handle<P> {
     type Error = DeliveryError;
-
-    async fn send_image_reply(&self, command: ImageReplyCommand) -> Result<(), DeliveryError> {
-        let attempt = super::scope::ReplyAttempt::start();
-        let result = self.replies.sender().send_image_reply(command).await;
-        attempt.finish(result.as_ref().err().map_or(
-            chatbot_inbox::Outcome::Success,
-            super::reply::delivery_outcome,
-        ));
-        result
-    }
 
     async fn send_guarded_image(
         &self,
@@ -111,10 +101,6 @@ impl<P: Ports> StatusSource for Handle<P> {
 }
 
 impl<P: Ports> AuditTrail for Handle<P> {
-    async fn append_audit(&self, event: audit::Event) -> Result<(), audit::Error> {
-        self.audit.append_audit(event).await
-    }
-
     async fn list_audit(&self, options: ListOptions) -> Result<ListPage, audit::Error> {
         self.audit.list_audit(options).await
     }

@@ -9,11 +9,10 @@ use super::support::{
     metric_line, settings,
 };
 use crate::answer::{
-    Ask, IMAGE_DETAIL, ImagePreparation, MAX_VISION_IMAGE_BYTES, MAX_VISION_IMAGES, PreparedImage,
-    Settings,
+    Ask, ImagePreparation, MAX_VISION_IMAGE_BYTES, MAX_VISION_IMAGES, PreparedImage, Settings,
 };
 
-type Sent<'a> = (&'a [u8], &'a str, &'a str);
+type Sent<'a> = (&'a [u8], &'a str);
 
 const PROMPT: &str = "이 사진 설명해줘";
 
@@ -58,20 +57,11 @@ async fn ready_images_reach_the_vision_model_without_web_search() {
     let sent: Vec<Sent<'_>> = request
         .input_images
         .iter()
-        .map(|image| {
-            (
-                image.data.as_ref(),
-                image.mime_type.as_str(),
-                image.detail.as_str(),
-            )
-        })
+        .map(|image| (image.data.as_ref(), image.mime_type.as_str()))
         .collect();
     assert_eq!(
         sent,
-        [
-            (&b"first"[..], "image/png", IMAGE_DETAIL),
-            (&b"second"[..], "image/jpeg", IMAGE_DETAIL)
-        ]
+        [(&b"first"[..], "image/png"), (&b"second"[..], "image/jpeg")]
     );
     let runtime = harness.controller.runtime();
     assert_eq!(

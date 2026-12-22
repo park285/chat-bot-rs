@@ -1,7 +1,7 @@
 use super::{Fixture, ROOM, at, digest, message, policy, row};
 use crate::error::{Invalid, Permanent};
 use crate::{
-    ClaimState, Digest, Error, MAX_DELIVERY_ATTEMPTS, MAX_MARKDOWN_CHARS, Resolution, SendFailure,
+    ClaimState, Error, MAX_DELIVERY_ATTEMPTS, MAX_MARKDOWN_CHARS, Resolution, SendFailure,
     claim_id, markdown_sha256,
 };
 
@@ -21,14 +21,9 @@ async fn prepare_validates_and_is_idempotent() {
     let (fixture, id) = claimed(1).await;
     let repository = &fixture.repository;
     let too_long = "가".repeat(MAX_MARKDOWN_CHARS + 1);
-    let mismatched = Digest {
-        body_sha256: markdown_sha256("other"),
-        ..digest("body")
-    };
     for (invalid, reason) in [
         (digest(" \n "), Invalid::EmptyBody),
         (digest(&too_long), Invalid::BodyTooLong),
-        (mismatched, Invalid::BodyHashMismatch),
     ] {
         let error = repository
             .prepare_claim(&id, invalid)

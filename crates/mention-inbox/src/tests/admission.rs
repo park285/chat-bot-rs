@@ -4,6 +4,7 @@ use std::time::Duration;
 use chatbot_platform::errorchain::Chain;
 
 use super::{Fixture, ItemRow, Metrics, ROOM, Recorded, at, message, policy, row};
+use crate::delivery::ClaimLocks;
 use crate::{
     AdmissionMetrics, AdmissionRecorder, ClaimResult, ClaimState, Error, PolicyPhase, PolicyScope,
     RecordResult, Resolution, claim_id,
@@ -263,24 +264,14 @@ async fn thread_context_is_captured_and_replied_to() {
 }
 
 #[test]
-fn recorder_requires_retention_and_respects_disablement() {
+fn recorder_requires_retention() {
     let metrics = Arc::new(Metrics::default()) as Arc<dyn AdmissionMetrics>;
     let mut unbounded = policy();
     unbounded.retention = Duration::ZERO;
     assert!(matches!(
-        AdmissionRecorder::new(&unbounded, Arc::clone(&metrics)),
+        AdmissionRecorder::new(&unbounded, metrics, ClaimLocks::default()),
         Err(Error::Invalid(_))
     ));
-}
-
-#[tokio::test]
-async fn disabled_inbox_records_nothing() {
-    let mut disabled = policy();
-    disabled.enabled = false;
-    assert_eq!(
-        admit_under(&disabled, "10", &["20"]).await,
-        (Recorded::default(), 0)
-    );
 }
 
 async fn exec(fixture: &Fixture, statement: &str) {

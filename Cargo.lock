@@ -383,7 +383,6 @@ dependencies = [
  "chatbot-session",
  "chatbot-state",
  "iris-client-rs",
- "iris-shared-cache",
  "iris-shared-logging",
  "iris-shared-sqlitedb",
  "regex",

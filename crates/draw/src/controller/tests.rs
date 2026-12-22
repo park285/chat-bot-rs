@@ -24,9 +24,9 @@ use super::{Command, Controller, Parts, Runtime, Settings};
 use crate::state::StateStore;
 use crate::tests::support::fixture;
 use chatbot_features::types::{
-    ChildJob, ExecutionLane, ImageDownloadResult, ImageReplyCommand, JobFuture, JobOutcome,
-    JobRuntime, LockScope, Locker, MessageContext, PaidWork, PolicyReplier, ReplyPolicy,
-    ReplySender,
+    ChildJob, ExecutionLane, GuardedImage, Handoff, ImageDownloadResult, ImageReplyCommand,
+    JobFuture, JobOutcome, JobRuntime, LockScope, Locker, MessageContext, PaidWork, PolicyReplier,
+    ReplyPolicy, ReplySender,
 };
 
 pub const PROMPT: &str = "보라색 고양이";
@@ -125,12 +125,17 @@ impl JobRuntime for Fake {
 impl ReplySender for Fake {
     type Error = std::convert::Infallible;
 
-    fn send_image_reply(
+    async fn send_guarded_image(
         &self,
-        command: ImageReplyCommand,
-    ) -> impl Future<Output = Result<(), std::convert::Infallible>> + Send {
-        locked(&self.images).push(command);
-        ready(Ok(()))
+        handoff: Handoff<'_, ImageReplyCommand>,
+    ) -> GuardedImage<std::convert::Infallible> {
+        if let Some(guard) = handoff.guard
+            && !guard.permits().await
+        {
+            return None;
+        }
+        locked(&self.images).push(handoff.command);
+        Some(Ok(()))
     }
 }
 

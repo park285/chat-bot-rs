@@ -22,20 +22,16 @@ mod work;
 mod tests;
 
 pub use base64::decode_base64_candidate;
-pub use context::{
-    EMBEDDED_CONTEXT_RADIUS_BYTES, decode_candidates_with_context,
-    decode_candidates_with_context_for_protected,
-};
+pub use context::{EMBEDDED_CONTEXT_RADIUS_BYTES, decode_candidates_with_context_for_protected};
 pub use decode::{DecodeResult, DecodeStatus};
 pub use normalize::{
-    Views, compose_jamo_sequences, join_short_separators, normalize,
+    Views, compose_jamo_sequences, is_wordish, join_short_separators, normalize,
     normalize_ascii_byte_replacement, normalize_fragment, normalize_view, normalize_views,
     sanitize_utf8, strip_format_and_combining,
 };
 pub use regions::{
-    RegionContext, RegionExpansion, RegionStep, RuleDecodeRegion, RuleRegionDecoder,
-    has_independent_rule_regions, reading_needs_region_context, region_end_is_stable,
-    rule_decode_inputs, rule_region_context,
+    RegionContext, RegionExpansion, RegionStep, RuleRegionDecoder, has_independent_rule_regions,
+    reading_needs_region_context, region_end_is_stable, rule_decode_inputs, rule_region_context,
 };
 pub use work::{SHARE_UNITS_PER_BYTE, Share, WorkUnits};
 pub fn is_letter(value: char) -> bool {
@@ -44,10 +40,6 @@ pub fn is_letter(value: char) -> bool {
 
 pub fn is_number(value: char) -> bool {
     unicode17::is_number(value)
-}
-
-pub fn is_mark(value: char) -> bool {
-    unicode17::is_mark(value)
 }
 
 pub fn is_space_separator_punct_or_symbol(value: char) -> bool {

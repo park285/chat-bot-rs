@@ -16,6 +16,7 @@ pub mod mention_digest;
 pub mod numeric;
 pub mod offload;
 pub mod plaintext;
+pub mod publicip;
 pub mod sqlite;
 pub mod sse;
 pub mod ttlwindow;

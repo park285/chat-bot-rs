@@ -92,7 +92,7 @@ const EVENT_FAMILIES: [Family; Event::ALL.len()] = [
     ),
     Family::counter(
         "chat_bot_bot_reply_failures_total",
-        "Total number of reply delivery failures to Iris.",
+        "Total number of stored answer delivery failures to Iris (answer parts and artifact files).",
     ),
     Family::counter(
         "chat_bot_bot_answer_replies_total",

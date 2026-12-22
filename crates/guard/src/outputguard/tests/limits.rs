@@ -1,5 +1,5 @@
-use super::super::{Decision, InvalidProtectedTexts, ProtectedGuard, ReasonCode, check};
-use super::support::{INTERNAL_INSTRUCTION, bound};
+use super::super::{Decision, InvalidProtectedTexts, ProtectedGuard, ReasonCode};
+use super::support::{INTERNAL_INSTRUCTION, bound, check};
 
 const MAX_TEXT_BYTES: usize = 64 << 10;
 

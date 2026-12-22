@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use chatbot_commands::adminchat;
@@ -21,7 +20,7 @@ use tokio::time::Instant;
 
 use super::core::{AnswerController, Handle, StartError, Wiring};
 use super::lane::CloseError;
-use super::options::{Attached, Exempt, Options};
+use super::options::{Attached, Options};
 use super::ports::Ports;
 use super::reply::Replies;
 
@@ -47,30 +46,18 @@ pub struct Extras<P: Ports> {
     pub help_text: String,
 }
 
-pub struct Drawing {
-    pub parts: chatbot_draw::Parts,
-    pub exempt: Exempt,
-}
-
 pub struct MentionInbox {
     pub store: StateRepository,
     pub access: AccessPolicy,
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct Banned {
-    pub users: HashSet<String>,
-    pub rooms: HashSet<String>,
-}
-
 pub struct Parts<P: Ports> {
     pub answer: answer::Parts<chatbot_session::Store>,
-    pub draw: Option<Drawing>,
+    pub draw: Option<chatbot_draw::Parts>,
     pub observed: Arc<observed::StateStore>,
     pub summarizer: Summarizer,
     pub roster: Arc<Roster>,
     pub admin_chat: Option<adminchat::Chat>,
-    pub banned: Banned,
     pub mentions: Option<MentionInbox>,
     pub retention: Arc<Retention>,
     pub extras: Extras<P>,
@@ -79,7 +66,6 @@ pub struct Parts<P: Ports> {
 impl<P: Ports> Parts<P> {
     fn attached(&self) -> Attached {
         Attached {
-            mention_repository: self.mentions.is_some(),
             grounder: self.answer.grounder.is_some(),
             draw: self.draw.is_some(),
         }
@@ -165,7 +151,6 @@ impl<P: Ports> Service<P> {
             summarizer,
             roster,
             admin_chat,
-            banned,
             mentions,
             retention,
             extras,
@@ -186,10 +171,8 @@ impl<P: Ports> Service<P> {
                 Arc::clone(&shared.messages),
                 handle.clone(),
             ),
-            identities: identities(&handle, &shared, roster, &banned),
-            mentions: mentions
-                .filter(|_| handle.options.mention_inbox)
-                .map(|inbox| mention_delivery(&shared, inbox, banned)),
+            identities: identities(&handle, &shared, roster),
+            mentions: mentions.map(|inbox| mention_delivery(&handle, &shared, inbox)),
             long_text: Resolver::new(shared.iris.clone()).map_err(StartError::LongText)?,
         };
         let warmup = extras.emoticons.start_warmup();
@@ -200,12 +183,6 @@ impl<P: Ports> Service<P> {
             pruner: Pruner::start(retention),
             warmup,
         })))
-    }
-
-    pub fn worker_snapshots(
-        &self,
-    ) -> std::collections::BTreeMap<&'static str, super::core::LaneSnapshot> {
-        self.handle.pools.snapshots()
     }
 
     pub fn quiesce(&self) {
@@ -236,12 +213,12 @@ impl<P: Ports> Service<P> {
     }
 }
 
-fn draw_controller<P: Ports>(handle: &Handle<P>, drawing: Option<Drawing>) -> Drawn<P> {
-    let Some(drawing) = drawing.filter(|_| handle.options.draw.enabled) else {
+fn draw_controller<P: Ports>(handle: &Handle<P>, parts: Option<chatbot_draw::Parts>) -> Drawn<P> {
+    let Some(parts) = parts.filter(|_| handle.options.draw.enabled) else {
         return Ok(None);
     };
-    let settings = handle.options.draw_settings(drawing.exempt);
-    let controller = chatbot_draw::Controller::new(drawing.parts, settings, handle.clone())
+    let settings = handle.options.draw_settings(&handle.access);
+    let controller = chatbot_draw::Controller::new(parts, settings, handle.clone())
         .map(Arc::new)
         .map_err(StartError::Draw)?;
     Ok(Some(controller))
@@ -296,21 +273,20 @@ fn identities<P: Ports>(
     handle: &Handle<P>,
     shared: &Shared<P>,
     roster: Arc<Roster>,
-    banned: &Banned,
 ) -> Identities<P> {
     memberidentity::Controller::new(memberidentity::Deps {
         replier: handle.clone(),
         catalog: Arc::clone(&shared.messages),
         roster,
         projection: Some(shared.projection.clone()),
-        banned_user_ids: banned.users.clone(),
+        banned_user_ids: handle.access.banned_users().clone(),
     })
 }
 
 fn mention_delivery<P: Ports>(
+    handle: &Handle<P>,
     shared: &Shared<P>,
     inbox: MentionInbox,
-    banned: Banned,
 ) -> Mentions<P> {
     delivery::Controller::new(delivery::Deps {
         store: inbox.store,
@@ -318,7 +294,7 @@ fn mention_delivery<P: Ports>(
         lookup: Some(shared.lookup()),
         metrics: shared.metrics.clone(),
         access: inbox.access,
-        banned_user_ids: banned.users,
-        banned_room_ids: banned.rooms,
+        banned_user_ids: handle.access.banned_users().clone(),
+        banned_room_ids: handle.access.banned_rooms().clone(),
     })
 }

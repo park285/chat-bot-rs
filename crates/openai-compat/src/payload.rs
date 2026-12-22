@@ -169,10 +169,7 @@ pub fn input_image(image: &InputImage) -> Option<Value> {
     let url = data_url(image)?;
     let mut item = Map::new();
     item.insert("type".into(), json!("input_image"));
-    let detail = image.detail.trim();
-    if !detail.is_empty() {
-        item.insert("detail".into(), json!(detail));
-    }
+    item.insert("detail".into(), json!("auto"));
     item.insert("image_url".into(), json!(url));
     Some(Value::Object(item))
 }
@@ -181,32 +178,11 @@ pub fn data_url(image: &InputImage) -> Option<String> {
     if image.data.is_empty() {
         return None;
     }
-    let declared = image.mime_type.trim();
-    let mime_type = if declared.is_empty() {
-        sniff_image(&image.data)
-    } else {
-        declared
-    };
     Some(format!(
-        "data:{mime_type};base64,{}",
+        "data:{};base64,{}",
+        image.mime_type.trim(),
         Base64::encode_string(&image.data)
     ))
-}
-
-pub fn sniff_image(data: &[u8]) -> &'static str {
-    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
-        "image/png"
-    } else if data.starts_with(b"\xff\xd8\xff") {
-        "image/jpeg"
-    } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
-        "image/gif"
-    } else if data.len() >= 14 && data.starts_with(b"RIFF") && &data[8..14] == b"WEBPVP" {
-        "image/webp"
-    } else if data.starts_with(b"BM") {
-        "image/bmp"
-    } else {
-        "application/octet-stream"
-    }
 }
 
 fn mark_breakpoint(items: &mut [Value]) {

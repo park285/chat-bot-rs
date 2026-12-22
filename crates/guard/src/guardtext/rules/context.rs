@@ -1,6 +1,6 @@
 use super::super::admission::contextual_admission_candidate;
 use super::super::base64::{self as b64, Candidate};
-use super::super::context::{ContextDecoder, ContextOptions, consume_context_decode_scan};
+use super::super::context::{ContextDecoder, consume_context_decode_scan};
 use super::super::contribution::{
     Reading, looks_like_embedded_base64, matching_contextual_decoded_contribution,
     matching_decoded_contribution_details,
@@ -10,6 +10,7 @@ use super::super::decode::{
     round_robin,
 };
 use super::super::escapes::{self, SHORT_HEX_PAYLOAD};
+use super::super::filtered::DecodePlan;
 use super::super::work::{Contribute, Matchers, SpanContextSeen, Work};
 use super::base64::{plausible_short_base64_value, short_rule_base64_spans};
 use super::hex::{matching_short_hex_spans, short_rule_hex_spans};
@@ -46,13 +47,10 @@ pub(super) fn decode_rule_context(
     if !roots.original_potential && !needs_normalization {
         return DecodeResult::default();
     }
-    let single = match matchers.contribute {
-        Some(matcher)
-            if roots.original_potential && !needs_normalization && proof.work.is_none() =>
-        {
-            decode_single_short_rule_context(roots.input, matcher)
-        }
-        _ => None,
+    let single = if roots.original_potential && !needs_normalization && proof.work.is_none() {
+        decode_single_short_rule_context(roots.input, matchers.contribute)
+    } else {
+        None
     };
     if let Some(single) = single.as_ref().filter(|single| single.is_complete()) {
         return single.clone();
@@ -113,12 +111,7 @@ impl ContextDecoder<'_> {
 
     fn expand_rule_next(&mut self) {
         let entry = self.next_entry();
-        let options = ContextOptions {
-            include_short: false,
-            filter_candidates: true,
-            bound_oversized: true,
-        };
-        let standard = self.decode_context_surfaces(&entry, options);
+        let standard = self.decode_context_surfaces(&entry, DecodePlan::Rule);
         if !self.session.complete() || standard {
             return;
         }
@@ -198,7 +191,7 @@ impl ShortRuleFastPath<'_> {
             decoded: &decoded,
         };
         let (contextual, contributes, status) =
-            short_rule_candidate_contribution(&mut self.work, reading, Some(matcher));
+            short_rule_candidate_contribution(&mut self.work, reading, matcher);
         self.status |= status;
         if !self.status.is_complete() {
             return ScanState::Halt;
@@ -266,10 +259,10 @@ pub fn decode_single_short_rule_context(
 pub(super) fn short_rule_candidate_contribution(
     work: &mut Work,
     reading: Reading<'_>,
-    contribute: Option<Contribute<'_>>,
+    matcher: Contribute<'_>,
 ) -> (String, bool, DecodeStatus) {
     let (mut contributes, nested, mut status) =
-        matching_decoded_contribution_details(reading.decoded, contribute);
+        matching_decoded_contribution_details(reading.decoded, matcher);
     if !status.is_complete() {
         return (String::new(), false, status);
     }
@@ -283,7 +276,7 @@ pub(super) fn short_rule_candidate_contribution(
     };
     if !contributes {
         (contributes, status) =
-            matching_contextual_decoded_contribution(work, reading, &nested, contribute);
+            matching_contextual_decoded_contribution(work, reading, &nested, matcher);
     }
     if !status.is_complete() || !contributes {
         return (contextual, false, status);

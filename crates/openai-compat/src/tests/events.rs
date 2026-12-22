@@ -23,7 +23,6 @@ fn edit_request() -> ImageGenerationRequest {
         input_images: vec![InputImage {
             data: b"\x89PNG\r\n\x1a\nimage".to_vec().into(),
             mime_type: "image/png".to_owned(),
-            detail: String::new(),
         }],
         ..ImageGenerationRequest::default()
     }

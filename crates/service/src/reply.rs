@@ -1,15 +1,14 @@
 use std::sync::Arc;
 
 use chatbot_features::irisreply::{
-    DeliveryError, DeliveryOutcome, MarkdownTooLarge, ReplyTransport, Sender, TextReply,
-    Unconfirmed, client_request_id,
+    DeliveryError, DeliveryOutcome, ReplyTransport, Sender, TextReply, Unconfirmed,
+    client_request_id,
 };
 use chatbot_features::types::{
-    Handoff, ImageReplyCommand, MarkdownReplyCommand, MessageContext, PolicyReplier, ReplyCommand,
-    ReplyMetric, ReplyObserver, ReplyPolicy,
+    Handoff, ImageReplyCommand, MessageContext, PolicyReplier, ReplyCommand, ReplyPolicy,
 };
 use chatbot_inbox::Outcome;
-use chatbot_observability::{Event, Metrics};
+use chatbot_observability::Metrics;
 use chatbot_session::messages::{Catalog, Param};
 use chatbot_state::storage::webhook_inbox::CommandEffect;
 use thiserror::Error;
@@ -58,8 +57,6 @@ pub enum ReplyError {
     Delivery(#[source] DeliveryError),
     #[error("confirm reply delivery: iris reported {}", .0.as_str())]
     Unconfirmed(DeliveryOutcome),
-    #[error("render iris markdown reply")]
-    TooLarge(#[source] MarkdownTooLarge),
 }
 
 impl ReplyError {
@@ -67,15 +64,6 @@ impl ReplyError {
         match self {
             Self::Delivery(error) => delivery_outcome(error),
             Self::Unconfirmed(_) => Outcome::Unknown,
-            Self::TooLarge(_) => Outcome::Permanent,
-        }
-    }
-
-    pub const fn is_permanent(&self) -> bool {
-        match self {
-            Self::Delivery(error) => error.is_permanent(),
-            Self::Unconfirmed(_) => false,
-            Self::TooLarge(_) => true,
         }
     }
 }
@@ -93,18 +81,6 @@ pub fn confirmed(result: Result<DeliveryOutcome, DeliveryError>) -> Result<(), R
         Ok(outcome) if outcome.is_confirmed() => Ok(()),
         Ok(outcome) => Err(ReplyError::Unconfirmed(outcome)),
         Err(error) => Err(ReplyError::Delivery(error)),
-    }
-}
-
-struct Observed<'a>(&'a Metrics);
-
-impl ReplyObserver for Observed<'_> {
-    fn observe_reply(&self, metric: ReplyMetric) {
-        self.0.count(match metric {
-            ReplyMetric::UsageReply => Event::BotUsageReply,
-            ReplyMetric::AnswerReply => Event::BotAnswerReply,
-            ReplyMetric::ReplyFailure => Event::BotReplyFailure,
-        });
     }
 }
 
@@ -146,7 +122,6 @@ impl<T> Replies<T> {
         policy: ReplyPolicy,
     ) -> bool {
         let delivered = result.is_ok();
-        policy.observe(delivered, &Observed(&self.metrics));
         if let Err(error) = result {
             let failure_log = if policy.failure_log.is_empty() {
                 DEFAULT_FAILURE_LOG
@@ -214,48 +189,6 @@ impl<T: ReplyTransport> Replies<T> {
                 .map_or(Outcome::Success, ReplyError::outcome),
         );
         result
-    }
-
-    pub async fn send_markdown(
-        &self,
-        meta: &MessageContext,
-        markdown: &str,
-    ) -> Result<(), ReplyError> {
-        let open_chat = meta.is_open_chat();
-        let command = MarkdownReplyCommand {
-            room_id: meta.room_id.clone(),
-            markdown: markdown.to_owned(),
-            client_request_id: client_request_id(meta, "markdown", 0).unwrap_or_default(),
-            thread_id: meta
-                .outbound_thread()
-                .map_or("", |thread| thread.thread_id_str())
-                .to_owned(),
-            mention: None,
-            open_chat,
-            plaintext: !open_chat,
-        };
-        let attempt = ReplyGuard::pending(Some(meta));
-        let result = match TextReply::render_markdown(&command) {
-            Ok(reply) => confirmed(self.sender.send_text(attempt.handoff(&reply), None).await),
-            Err(error) => Err(ReplyError::TooLarge(error)),
-        };
-        attempt.finish(
-            result
-                .as_ref()
-                .err()
-                .map_or(Outcome::Success, ReplyError::outcome),
-        );
-        result
-    }
-
-    pub async fn send_markdown_with_policy(
-        &self,
-        meta: &MessageContext,
-        markdown: &str,
-        policy: ReplyPolicy,
-    ) -> bool {
-        let result = self.send_markdown(meta, markdown).await;
-        self.settle(result, meta, policy)
     }
 
     pub async fn send_message(

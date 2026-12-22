@@ -93,7 +93,6 @@ fn stock() -> Instrument {
     Instrument {
         symbol: "005930".to_owned(),
         name: "삼성전자".to_owned(),
-        english_name: "Samsung Electronics".to_owned(),
         market: Code::Known(Market::Kospi),
         currency: Code::Known(Currency::Krw),
         shares_outstanding: "5000000".to_owned(),

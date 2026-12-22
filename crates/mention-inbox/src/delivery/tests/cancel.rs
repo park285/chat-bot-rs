@@ -7,7 +7,9 @@ use std::time::{Duration, SystemTime};
 use chatbot_media::profile::{HistoryEntry, Lookup, LookupError, Member, NicknameMatch};
 use tokio::sync::Notify;
 
-use super::super::{Controller, DigestSender, Disposition, MAX_CONCURRENT_RENDERS, Store};
+use super::super::{
+    ClaimLocks, Controller, DigestSender, Disposition, MAX_CONCURRENT_RENDERS, Store,
+};
 use super::{FakeIris, Fixture, Names, guard, permanent, retryable, returning};
 use crate::{Claim, Digest, Error, Item, SendFailure, SendResult, StateRepository};
 use chatbot_features::irisreply::TransportError;
@@ -91,6 +93,10 @@ struct GatedStore {
 }
 
 impl Store for GatedStore {
+    fn claim_locks(&self) -> ClaimLocks {
+        self.inner.claim_locks()
+    }
+
     async fn load_active_claim(&self, room_id: &str, target: &str) -> Result<Option<Claim>, Error> {
         let call = self.inner.load_active_claim(room_id, target);
         self.gate.pass("load_active_claim", call, unavailable).await

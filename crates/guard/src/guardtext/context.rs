@@ -1,23 +1,21 @@
 use std::collections::HashSet;
 
 use super::admission::contextual_admission_candidate;
-use super::base64::{self, is_readable_str};
+use super::base64::is_readable_str;
 use super::contribution::{
     Reading, contextual_window_contribution, embedded_context_contributes,
-    has_plausible_short_decode_surface, looks_like_embedded_base64,
-    matching_contextual_decoded_contribution, matching_decoded_contribution_details,
-    protected_decoded_contribution,
+    has_plausible_short_decode_surface, matching_contextual_decoded_contribution,
+    matching_decoded_contribution_details, protected_decoded_contribution,
 };
 use super::decode::{
     self, DecodeResult, DecodeStatus, Family, FamilyKind, MAX_DECODE_CANDIDATES, MAX_DECODE_DEPTH,
-    MAX_DECODE_SCANS, MAX_DECODED_CANDIDATE_LEN, MAX_DECODED_TOTAL_BYTES, MIN_BASE64_CANDIDATE_LEN,
-    Span, round_robin,
+    MAX_DECODE_SCANS, MAX_DECODED_CANDIDATE_LEN, MAX_DECODED_TOTAL_BYTES, Span, round_robin,
 };
 use super::escapes::{self, HEX_PAYLOAD};
-use super::filtered::{self, Base64Plan, http_url_path_base64_segments};
+use super::filtered::{self, DecodePlan};
 use super::normalize::normalize_encoding_syntax;
 use super::oversize::bounded_standard_transform_candidates;
-use super::semantic::{self, declared_non_text_data_payload, merge_semantic_candidates};
+use super::semantic::{self, merge_semantic_candidates};
 use super::work::{Contribute, EmbeddedMatcher, Matchers, Session, SpanContextSeen, Work};
 
 pub const EMBEDDED_CONTEXT_RADIUS_BYTES: usize = 384;
@@ -26,13 +24,6 @@ pub const EMBEDDED_CONTEXT_RADIUS_BYTES: usize = 384;
 pub(super) struct Entry {
     pub text: String,
     pub depth: usize,
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct ContextOptions {
-    pub include_short: bool,
-    pub filter_candidates: bool,
-    pub bound_oversized: bool,
 }
 
 #[derive(Default)]
@@ -75,7 +66,6 @@ pub(super) struct ContextDecoder<'m> {
     pub visited: HashSet<String>,
     pub total: usize,
     pub scans: usize,
-    pub include_short: bool,
     pub seen: SpanContextSeen,
     pub roots: Vec<String>,
 }
@@ -90,7 +80,6 @@ impl<'m> ContextDecoder<'m> {
             visited: HashSet::new(),
             total: 0,
             scans: 0,
-            include_short: false,
             seen: SpanContextSeen::default(),
             roots,
         }
@@ -165,43 +154,19 @@ impl<'m> ContextDecoder<'m> {
         consume_context_decode_scan(&mut self.scans, &mut self.session.status)
     }
 
-    fn expand_next(&mut self) {
-        let entry = self.next_entry();
-        let options = ContextOptions {
-            include_short: self.include_short,
-            filter_candidates: false,
-            bound_oversized: self.include_short,
-        };
-        self.decode_context_surfaces(&entry, options);
-    }
-
-    pub fn context_families<'a>(&mut self, input: &'a str, include_short: bool) -> Vec<Family<'a>> {
-        let mut hex_spans = escapes::standard_hex_spans(input, &HEX_PAYLOAD);
-        let base64_spans = if include_short {
-            let spans = filtered::filtered_base64_spans(
-                &mut self.session,
-                &mut self.seen,
-                input,
-                Base64Plan::Protected,
-            );
-            hex_spans = filtered::protected_hex_spans(&mut self.session, input);
-            spans
-        } else if self.session.matchers.contribute.is_some() {
-            filtered::filtered_base64_spans(
-                &mut self.session,
-                &mut self.seen,
-                input,
-                Base64Plan::Rule,
-            )
-        } else {
-            contextual_base64_spans_at_least(input, MIN_BASE64_CANDIDATE_LEN)
+    fn context_families<'a>(&mut self, input: &'a str, plan: DecodePlan) -> Vec<Family<'a>> {
+        let base64_spans =
+            filtered::filtered_base64_spans(&mut self.session, &mut self.seen, input, plan);
+        let hex_spans = match plan {
+            DecodePlan::Protected => filtered::protected_hex_spans(&mut self.session, input),
+            DecodePlan::Rule => escapes::standard_hex_spans(input, &HEX_PAYLOAD),
         };
         decode::standard_families(input, base64_spans, hex_spans)
     }
 
-    pub fn decode_context_surfaces(&mut self, entry: &Entry, options: ContextOptions) -> bool {
+    pub fn decode_context_surfaces(&mut self, entry: &Entry, plan: DecodePlan) -> bool {
         let text = entry.text.as_str();
-        let mut families = self.context_families(text, options.include_short);
+        let mut families = self.context_families(text, plan);
         let mut standard = false;
         if !self.session.complete() {
             return standard;
@@ -210,15 +175,14 @@ impl<'m> ContextDecoder<'m> {
             if !self.consume_scan() {
                 return standard;
             }
-            let Some(candidate) =
-                self.decode_context_candidate(text, &mut families[index], options)
+            let Some(candidate) = self.decode_context_candidate(text, &mut families[index], plan)
             else {
                 continue;
             };
-            if options.filter_candidates && self.observe_rule_expansion(entry, &candidate) {
+            if plan == DecodePlan::Rule && self.observe_rule_expansion(entry, &candidate) {
                 standard = true;
             }
-            standard |= self.admit_decoded_context_candidate(entry, candidate, options);
+            standard |= self.admit_decoded_context_candidate(entry, candidate);
         }
         standard
     }
@@ -227,7 +191,7 @@ impl<'m> ContextDecoder<'m> {
         &mut self,
         input: &str,
         family: &mut Family<'_>,
-        options: ContextOptions,
+        plan: DecodePlan,
     ) -> Option<ContextCandidate> {
         let mut span = family.current();
         let decoded = family
@@ -236,10 +200,7 @@ impl<'m> ContextDecoder<'m> {
         if family.kind == FamilyKind::Hex {
             span.start = escapes::contextual_hex_start(input, span.start);
         }
-        if options.bound_oversized
-            && decoded.len() > MAX_DECODED_CANDIDATE_LEN
-            && family.kind.is_whole_context_transform()
-        {
+        if decoded.len() > MAX_DECODED_CANDIDATE_LEN && family.kind.is_whole_context_transform() {
             let (bounded, status) = bounded_standard_transform_candidates(
                 input,
                 family.kind,
@@ -268,7 +229,7 @@ impl<'m> ContextDecoder<'m> {
             decoded,
             ..ContextCandidate::default()
         };
-        classify_candidate_contribution(&mut self.session, input, &mut candidate, options);
+        classify_candidate_contribution(&mut self.session, input, &mut candidate, plan);
         Some(candidate)
     }
 
@@ -276,7 +237,6 @@ impl<'m> ContextDecoder<'m> {
         &mut self,
         entry: &Entry,
         candidate: ContextCandidate,
-        options: ContextOptions,
     ) -> bool {
         if let Some(bounded) = candidate.bounded {
             let admitted = !bounded.is_empty();
@@ -285,32 +245,21 @@ impl<'m> ContextDecoder<'m> {
             }
             return admitted;
         }
-        if options.filter_candidates {
-            let admitted = candidate.decoded_may_contribute || candidate.context_may_contribute;
-            if candidate.decoded_may_contribute {
-                self.admit(entry, candidate.decoded.clone());
-            }
-            if candidate.context_may_contribute {
-                self.admit(entry, candidate.contextual);
-            }
-            return admitted;
+        let admitted = candidate.decoded_may_contribute || candidate.context_may_contribute;
+        if candidate.decoded_may_contribute {
+            self.admit(entry, candidate.decoded);
         }
-        if !options.include_short || candidate.decoded_may_contribute {
-            self.admit(entry, candidate.decoded.clone());
-        }
-        if options.include_short && candidate.context_may_contribute {
+        if candidate.context_may_contribute {
             self.admit(entry, candidate.contextual);
-        } else if candidate.has_context() && !options.include_short {
-            let span = candidate.span.unwrap_or(Span::new(0, 0));
-            self.admit_contextual(entry, span, &candidate.decoded);
         }
-        true
+        admitted
     }
 
-    fn run(mut self) -> DecodeResult {
+    fn decode_protected_roots(mut self) -> DecodeResult {
         self.enqueue_roots();
         while self.pending() {
-            self.expand_next();
+            let entry = self.next_entry();
+            self.decode_context_surfaces(&entry, DecodePlan::Protected);
         }
         self.result()
     }
@@ -329,25 +278,23 @@ fn classify_candidate_contribution(
     session: &mut Session<'_>,
     input: &str,
     candidate: &mut ContextCandidate,
-    options: ContextOptions,
+    plan: DecodePlan,
 ) {
     let contribute = session.matchers.contribute;
-    let (decoded_may, nested, status) = if options.filter_candidates {
-        matching_decoded_contribution_details(&candidate.decoded, contribute)
-    } else {
-        let (contributes, status) = protected_decoded_contribution(&candidate.decoded, contribute);
-        (contributes, DecodeResult::default(), status)
+    let (decoded_may, nested, status) = match plan {
+        DecodePlan::Rule => matching_decoded_contribution_details(&candidate.decoded, contribute),
+        DecodePlan::Protected => {
+            let (contributes, status) =
+                protected_decoded_contribution(&candidate.decoded, contribute);
+            (contributes, DecodeResult::default(), status)
+        }
     };
     candidate.decoded_may_contribute = decoded_may;
     session.merge(status);
     if !candidate.has_surrounding_context(input.len()) {
         return;
     }
-    if !options.include_short && !options.filter_candidates {
-        candidate.context_may_contribute = true;
-        return;
-    }
-    if options.filter_candidates && !decoded_may {
+    if plan == DecodePlan::Rule && !decoded_may {
         classify_filtered_context_candidate(session, input, candidate, &nested);
         return;
     }
@@ -417,103 +364,15 @@ fn classify_embedded_context_candidate(
     }
 }
 
-fn contextual_base64_spans_at_least(input: &str, minimum: usize) -> Vec<Span> {
-    let mut spans = Vec::new();
-    let mut work = Work::default();
-    let mut seen = SpanContextSeen::for_input(input);
-    let mut position = 0;
-    while position < input.len() && spans.len() <= MAX_DECODE_SCANS {
-        let (candidate, next) = base64::next_candidate(input, position);
-        position = next;
-        if candidate.len() < minimum {
-            continue;
-        }
-        let whole = Span::from(candidate);
-        let wholes =
-            http_url_path_base64_segments(input, whole, minimum).unwrap_or_else(|| vec![whole]);
-        let halted = wholes.into_iter().find(|&segment| {
-            !append_contextual_base64_whole(
-                &mut spans,
-                input,
-                segment,
-                (minimum, &mut work, &mut seen),
-            )
-        });
-        if let Some(segment) = halted {
-            spans.resize(spans.len().max(MAX_DECODE_SCANS + 1), segment);
-            return spans;
-        }
-    }
-    spans
-}
-
-fn append_contextual_base64_whole(
-    spans: &mut Vec<Span>,
-    input: &str,
-    whole: Span,
-    (minimum, work, seen): (usize, &mut Work, &mut SpanContextSeen),
-) -> bool {
-    if declared_non_text_data_payload(input, whole.start) || seen.duplicate(input, whole) {
-        return true;
-    }
-    let value = whole.of(input);
-    if base64::decode_readable(value).is_some() {
-        spans.push(whole);
-        return true;
-    }
-    if !looks_like_embedded_base64(value) {
-        return true;
-    }
-    spans.push(whole);
-    append_readable_base64_subspans(spans, input, whole, (minimum, work))
-}
-
-fn append_readable_base64_subspans(
-    spans: &mut Vec<Span>,
-    input: &str,
-    whole: Span,
-    (minimum, work): (usize, &mut Work),
-) -> bool {
-    let maximum_trim = whole.len() - minimum;
-    let mut trimmed = 1;
-    while trimmed <= maximum_trim && spans.len() <= MAX_DECODE_SCANS {
-        let mut left = 0;
-        while left <= trimmed && spans.len() <= MAX_DECODE_SCANS {
-            let span = Span::new(whole.start + left, whole.end - (trimmed - left));
-            if !work.consume_decode(&mut DecodeStatus::default(), span.len()) {
-                return false;
-            }
-            if base64::decode_readable(span.of(input)).is_some() {
-                spans.push(span);
-            }
-            left += 1;
-        }
-        trimmed += 1;
-    }
-    true
-}
-
-fn has_potential_context_decode_surface(input: &str, include_short: bool) -> bool {
-    decode::has_potential_decode_surface(input)
-        || (include_short && has_plausible_short_decode_surface(input))
-}
-
-fn decode_candidates_with_context_roots(
-    input: &str,
-    include_short: bool,
-    matchers: Matchers<'_>,
-) -> DecodeResult {
+fn decode_protected_context(input: &str, matchers: Matchers<'_>) -> DecodeResult {
     let mut roots = vec![input.to_owned()];
-    if include_short {
-        let normalized = normalize_encoding_syntax(input);
-        if normalized != input {
-            roots.push(normalized);
-        }
+    let normalized = normalize_encoding_syntax(input);
+    if normalized != input {
+        roots.push(normalized);
     }
-    if !roots
-        .iter()
-        .any(|root| has_potential_context_decode_surface(root, include_short))
-    {
+    if !roots.iter().any(|root| {
+        decode::has_potential_decode_surface(root) || has_plausible_short_decode_surface(root)
+    }) {
         return DecodeResult::default();
     }
     let mut decoder = ContextDecoder::new(
@@ -521,35 +380,26 @@ fn decode_candidates_with_context_roots(
         Work::with_embedded_radius(EMBEDDED_CONTEXT_RADIUS_BYTES),
         roots,
     );
-    decoder.include_short = include_short;
     decoder.seen = SpanContextSeen::for_input(input);
-    decoder.run()
-}
-
-pub fn decode_candidates_with_context(input: &str) -> DecodeResult {
-    let standalone = decode::decode_candidates(input);
-    if !standalone.is_complete()
-        || (standalone.standalone_base64 && !standalone.candidates.is_empty())
-    {
-        return standalone;
-    }
-    decode_candidates_with_context_roots(input, false, Matchers::default())
+    decoder.decode_protected_roots()
 }
 
 pub fn decode_candidates_with_context_for_protected(
     input: &str,
-    contribute: Option<Contribute<'_>>,
+    contribute: Contribute<'_>,
     embedded: Option<EmbeddedMatcher<'_>>,
 ) -> DecodeResult {
     let semantic = semantic::decode_semantic_rule_input(input, contribute);
     if !semantic.status.is_complete() {
         return DecodeResult::with_status(semantic.status);
     }
-    let matchers = Matchers {
-        contribute,
-        embedded,
-        oversized: None,
-    };
-    let decoded = decode_candidates_with_context_roots(&semantic.projected, true, matchers);
+    let decoded = decode_protected_context(
+        &semantic.projected,
+        Matchers {
+            contribute,
+            embedded,
+            oversized: None,
+        },
+    );
     merge_semantic_candidates(&semantic.candidates, &decoded)
 }

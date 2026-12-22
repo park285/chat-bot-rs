@@ -1,8 +1,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use chatbot_commands::sessioncmd;
 use chatbot_features::irisreply::ReplyTransport;
-use chatbot_features::types::{LockScope, Locker, MessageContext};
+use chatbot_features::types::{LockScope, Locker, MessageContext, PolicyReplier, ReplyPolicy};
 use chatbot_features::userlock::{
     InMemoryLocker, LockGuard, escape_lock_key_part, normalize_lock_key_part,
 };
@@ -58,6 +59,21 @@ impl<T> UserLocks<T> {
         Self { locker, replies }
     }
 }
+
+impl<T: ReplyTransport + Send + Sync> PolicyReplier for UserLocks<T> {
+    async fn send_reply_with_policy(
+        &self,
+        context: &MessageContext,
+        message: &str,
+        policy: ReplyPolicy,
+    ) -> bool {
+        self.replies
+            .send_reply_with_policy(context, message, policy)
+            .await
+    }
+}
+
+impl<T: ReplyTransport + Send + Sync> sessioncmd::Runtime for UserLocks<T> {}
 
 impl<T: ReplyTransport + Send + Sync> Locker for UserLocks<T> {
     type Guard = LockGuard;

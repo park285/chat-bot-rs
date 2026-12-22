@@ -1,7 +1,7 @@
 use chatbot_features::types::MessageContext;
 use chatbot_media::{
-    BatchBudget, ChunkFetcher, ContentTypeError, DownloadError, DownloadLimit, FetchError,
-    ImageSource, MAX_IMAGE_BYTES, MediaError, MediaKind, MediaRef,
+    ChunkFetcher, ContentTypeError, DownloadError, DownloadLimit, FetchError, ImageSource,
+    MAX_IMAGE_BYTES, MediaError, MediaKind, MediaRef,
 };
 use chatbot_platform::digest::log_ref;
 use chatbot_platform::workerbudget::REFERENCED_IMAGE_DOWNLOAD_BUDGET;
@@ -76,12 +76,7 @@ fn url_reason(error: &DownloadError<ContentTypeError>) -> &'static str {
 
 fn media_reason(error: &MediaError) -> &'static str {
     match error {
-        MediaError::InvalidRef(_)
-        | MediaError::InvalidChunkResponse
-        | MediaError::Metadata
-        | MediaError::BudgetMissing
-        | MediaError::BudgetMismatch
-        | MediaError::AlreadyConsumed => "invalid",
+        MediaError::InvalidChunkResponse | MediaError::Metadata => "invalid",
         MediaError::TooLarge => "size",
         MediaError::Integrity => "integrity",
         MediaError::Format => "format",
@@ -112,7 +107,6 @@ pub(super) struct Failed {
 
 struct Batch<'c, R: Runtime, F> {
     controller: &'c Controller<R, F>,
-    budget: Option<BatchBudget>,
     deadline: Instant,
     total: usize,
 }
@@ -170,15 +164,11 @@ impl<R: Runtime, F: ChunkFetcher + Send + Sync + 'static> Batch<'_, R, F> {
         remaining: usize,
     ) -> Result<PreparedImage, Failure> {
         let file = media_ref.kind() == MediaKind::File;
-        let budget = self
-            .budget
-            .as_ref()
-            .filter(|_| media_ref.kind() == MediaKind::MultiPhoto);
         let assemble = self
             .controller
             .parts
             .assembler
-            .assemble(media_ref, budget, Some(remaining));
+            .assemble(media_ref, Some(remaining));
         let assembled = timeout_at(self.deadline, assemble)
             .await
             .map_err(|_| Failure::Expired)?;
@@ -197,29 +187,14 @@ impl<R: Runtime, F: ChunkFetcher + Send + Sync + 'static> Batch<'_, R, F> {
     }
 }
 
-fn batch_budget(sources: &Sources) -> Result<Option<BatchBudget>, MediaError> {
-    sources
-        .as_slice()
-        .iter()
-        .filter_map(ImageSource::media_ref)
-        .find(|media_ref| media_ref.kind() == MediaKind::MultiPhoto)
-        .map(BatchBudget::new)
-        .transpose()
-}
-
 impl<R: Runtime, F: ChunkFetcher + Send + Sync + 'static> Controller<R, F> {
     pub(super) async fn download(
         &self,
         sources: &Sources,
         deadline: Instant,
     ) -> Result<Vec<PreparedImage>, Failed> {
-        let budget = batch_budget(sources).map_err(|error| Failed {
-            kind: SourceKind::IrisMedia,
-            failure: Failure::Media(error),
-        })?;
         let batch = Batch {
             controller: self,
-            budget,
             deadline: deadline.min(Instant::now() + REFERENCED_IMAGE_DOWNLOAD_BUDGET),
             total: 0,
         };

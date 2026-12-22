@@ -2,17 +2,25 @@ use std::collections::VecDeque;
 use std::future::{Future, pending, ready};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use chatbot_features::abuse;
 use chatbot_features::irisreply::client_request_id;
-use chatbot_features::types::{ExecutionLane, JobOutcome, LockScope, Locker, MessageContext};
+use chatbot_features::types::{
+    ExecutionLane, IncomingMessage, JobOutcome, LockScope, Locker, MessageContext,
+};
 use chatbot_features::userlock::InMemoryLocker;
-use chatbot_inbox::Outcome;
+use chatbot_inbox::{Outcome, Processing};
+use chatbot_mentioninbox::delivery::Disposition;
+use chatbot_mentioninbox::{MAX_CLAIM_ITEMS, Policy, StateRepository};
 use chatbot_observability::Metrics;
 use chatbot_platform::digest::log_ref;
+use chatbot_state::storage::webhook_inbox::AdmissionRecorder;
 use chatbot_state::testsupport::guard;
 use chatbot_state::testsupport::logs::Logs;
+use iris_client::EVENT_TYPE_MEMBER_NICKNAME_UPDATED;
+use iris_client::webhook::{Message, MessageJson, WebhookMention};
+use sqlitedb::WriteOptions;
 
 use crate::access::{AccessLists, Banned};
 use crate::command::{CommandStage, Settlement};
@@ -23,6 +31,7 @@ use crate::queuefull::{Notice, QueueFullNotices, Windows, queue_full_notice_key}
 use crate::routing::feed_type;
 use crate::userlock::{UserLocks, user_lock_key};
 
+use super::fixture::{Fixture, ROOM, Setup, USER, message};
 use super::{Transport, bodies, counter, meta, replies};
 
 #[test]
@@ -507,6 +516,126 @@ fn banned_users_and_rooms_are_ignored_and_exemptions_apply() {
     assert!(lists.reject_if_banned(&metrics, &meta()));
     assert_eq!(counter(&metrics, "chat_bot_bot_ignored_total"), 1);
     assert!(lists.quota_exempt(&meta()));
+}
+
+#[tokio::test]
+async fn nickname_updates_are_announced_unless_the_user_is_banned() {
+    let fixture = Fixture::start(Setup {
+        access: AccessLists::new(&["666"], &["667"], &[ROOM], &["667"]),
+        ..Setup::default()
+    })
+    .await;
+    for (id, user, announced) in [("801", 666, 0), ("802", 667, 1)] {
+        let event = serde_json::json!({
+            "type": EVENT_TYPE_MEMBER_NICKNAME_UPDATED,
+            "sourceLogId": user,
+            "chatId": 505,
+            "userId": user,
+            "previousDisplayName": "이전닉",
+            "currentDisplayName": "현재닉",
+            "createdAtMs": 1_778_226_335_000_i64,
+        });
+        let update = IncomingMessage {
+            message_type: EVENT_TYPE_MEMBER_NICKNAME_UPDATED.to_owned(),
+            ..message(id, &event.to_string())
+        };
+        fixture
+            .service
+            .handle_incoming(&Processing::default(), update)
+            .await;
+        assert_eq!(fixture.bodies().len(), announced, "{user}");
+    }
+    assert!(fixture.bodies()[0].contains("현재닉"));
+    fixture.close().await;
+}
+
+fn mention_webhook(user: &str, chat_log_id: &str, mentioned: Option<&str>) -> Message {
+    Message {
+        room: ROOM.to_owned(),
+        json: MessageJson {
+            user_id: user.to_owned(),
+            chat_log_id: chat_log_id.to_owned(),
+            mentions: mentioned
+                .map(|target| WebhookMention {
+                    user_id: target.to_owned(),
+                    ..WebhookMention::default()
+                })
+                .into_iter()
+                .collect(),
+            ..MessageJson::default()
+        },
+        ..Message::default()
+    }
+}
+
+async fn claim_missed_mention(fixture: &Fixture, returned: &IncomingMessage) {
+    let db = &fixture.state.db;
+    let policy = Policy {
+        disabled_room_ids: Vec::new(),
+        disabled_user_ids: Vec::new(),
+        banned_user_ids: Vec::new(),
+        banned_room_ids: Vec::new(),
+        recent_window: Duration::from_mins(10),
+        retention: Duration::from_hours(24),
+        claim_limit: MAX_CLAIM_ITEMS,
+    };
+    let recorder = StateRepository::new(Arc::clone(db), Arc::clone(&fixture.metrics) as _)
+        .admission_recorder(&policy, Arc::clone(&fixture.metrics) as _)
+        .map(Arc::new)
+        .expect("admission recorder");
+    for (webhook, age) in [
+        (
+            mention_webhook("10", "1001", Some(&returned.user_id)),
+            Duration::from_mins(30),
+        ),
+        (
+            mention_webhook(&returned.user_id, &returned.chat_log_id, None),
+            Duration::from_mins(1),
+        ),
+    ] {
+        let record = Arc::clone(&recorder)
+            .prepare_admission(&webhook)
+            .expect("mention inbox enabled");
+        db.write(WriteOptions::default(), move |tx| {
+            record(tx, SystemTime::now() - age)
+        })
+        .await
+        .expect("record admission")();
+    }
+}
+
+#[tokio::test]
+async fn missed_mentions_are_delivered_unless_the_user_or_room_is_banned() {
+    for (banned_users, banned_rooms, delivered) in [
+        (vec![USER], vec![], 0),
+        (vec![], vec![ROOM], 0),
+        (vec![ROOM], vec![USER], 1),
+    ] {
+        let fixture = Fixture::start(Setup {
+            access: AccessLists::new(&banned_users, &banned_rooms, &[ROOM], &[USER]),
+            mention_inbox: true,
+            ..Setup::default()
+        })
+        .await;
+        let returned = message("803", "안녕");
+        claim_missed_mention(&fixture, &returned).await;
+        let mentions = fixture
+            .service
+            .controllers
+            .mentions
+            .as_ref()
+            .expect("mention delivery");
+        assert_eq!(
+            mentions.handle_return(&returned, None).await,
+            Disposition::Continue
+        );
+        assert_eq!(
+            fixture.bodies().len(),
+            delivered,
+            "users {banned_users:?}, rooms {banned_rooms:?}"
+        );
+        fixture.close().await;
+    }
 }
 
 #[test]

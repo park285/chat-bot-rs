@@ -10,7 +10,7 @@ use chatbot_observability::Metrics;
 use chatbot_observability::analytics::{self, PRUNE_INTERVAL, Recorder};
 use chatbot_state::storage::statedb::StateDb;
 use chatbot_state::storage::webhook_inbox::{InboxPolicy, Repository};
-use chatbot_valkey::health::Dependency;
+use chatbot_valkey::health::{Dependencies, Dependency};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use workercontract::{
@@ -45,8 +45,8 @@ struct Core {
 }
 
 struct Clients {
-    iris: Option<Arc<dyn Dependency>>,
-    valkey: Option<Arc<dyn Dependency>>,
+    iris: Arc<dyn Dependency>,
+    valkey: Arc<dyn Dependency>,
 }
 
 struct Maintenance {
@@ -276,9 +276,11 @@ fn readiness(
     settings: &Settings,
 ) -> Readiness {
     let checks = Checks {
-        valkey: clients.valkey.clone(),
-        iris: clients.iris.clone(),
-        state: Checks::state(Arc::clone(db)),
+        dependencies: Dependencies {
+            valkey: Arc::clone(&clients.valkey),
+            iris: Arc::clone(&clients.iris),
+            state: Checks::state(Arc::clone(db)),
+        },
         runtime_failed: runtime_failure(inbox),
     };
     Readiness::new(checks, settings.ready.cache_ttl, settings.ready.timeout)
@@ -423,18 +425,14 @@ fn plan(core: &Core, loops: Loops, servers: &Arc<Servers>, drains: Vec<Drain>) -
 }
 
 fn resource_steps(core: &Core, servers: &Arc<Servers>) -> Vec<Step> {
-    let mut resources = Vec::with_capacity(4);
-    if let Some(iris) = &core.clients.iris {
-        resources.push(client_step("iris client", iris));
-    }
-    resources.push(step("state database", &core.db, |db, _| async move {
-        db.close().await.map_err(StepError::from)
-    }));
-    resources.push(Servers::listener_step(servers, core.budgets.http));
-    if let Some(valkey) = &core.clients.valkey {
-        resources.push(client_step("valkey client", valkey));
-    }
-    resources
+    vec![
+        client_step("iris client", &core.clients.iris),
+        step("state database", &core.db, |db, _| async move {
+            db.close().await.map_err(StepError::from)
+        }),
+        Servers::listener_step(servers, core.budgets.http),
+        client_step("valkey client", &core.clients.valkey),
+    ]
 }
 
 fn client_step(name: &'static str, client: &Arc<dyn Dependency>) -> Step {

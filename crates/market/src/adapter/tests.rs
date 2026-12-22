@@ -3,7 +3,7 @@ use std::time::Duration as StdDuration;
 use reqwest::StatusCode;
 use time::OffsetDateTime;
 
-use super::{DailyHistory, ErrorKind, TradingDay, tossinvest};
+use super::{ErrorKind, TradingDay, tossinvest};
 use crate::integrations::tossinvest::{ApiError, Throttled, TransportError};
 use crate::stock::{GenerateError, SnapshotError};
 
@@ -13,8 +13,6 @@ fn provider_class(kind: ErrorKind, status: StatusCode) -> (&'static str, &'stati
         kind,
         status,
         code: None,
-        request_id: None,
-        retry_after: StdDuration::ZERO,
     };
     let failure = GenerateError::Snapshot(SnapshotError::Stock(tossinvest::Error::Api(api).into()));
     let classified = failure.failure();
@@ -79,29 +77,12 @@ fn local_rate_limits_are_reported_like_remote_limits() {
 }
 
 #[test]
-fn chart_requests_are_adjusted_daily_pages_with_the_exact_cursor() {
-    let cursor = Some(OffsetDateTime::UNIX_EPOCH);
-    let request = tossinvest::CandleRequest::from(DailyHistory {
-        symbol: "005930".to_owned(),
-        count: 200,
-        before: cursor,
-    });
-    assert_eq!(request.interval, tossinvest::CandleInterval::Day);
-    assert!(request.adjusted);
-    assert_eq!(request.before, cursor);
-    assert_eq!(request.count, 200);
-    assert_eq!(request.symbol, "005930");
-}
-
-#[test]
-fn calendar_conversions_keep_trading_ranges_separate_from_auctions() {
+fn calendar_conversions_keep_each_session_in_its_own_slot() {
     let at = OffsetDateTime::UNIX_EPOCH;
     let session = |offset: i64| {
         Some(tossinvest::Session {
             start: Some(at + time::Duration::hours(offset)),
             end: Some(at + time::Duration::hours(offset + 1)),
-            auction_start: Some(at - time::Duration::hours(1)),
-            auction_end: Some(at),
         })
     };
     let korean = TradingDay::from(tossinvest::IntegratedHours {
@@ -114,7 +95,6 @@ fn calendar_conversions_keep_trading_ranges_separate_from_auctions() {
         pre_market: session(1),
         regular_market: session(2),
         after_market: session(3),
-        ..tossinvest::UsMarketDay::default()
     });
     assert_eq!(korean.day, None);
     assert_eq!(american.day.expect("day").start, Some(at));

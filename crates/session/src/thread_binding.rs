@@ -23,7 +23,7 @@ pub struct ThreadBinding {
 }
 
 impl ThreadBinding {
-    pub(super) fn normalized(&self) -> Self {
+    fn normalized(&self) -> Self {
         Self {
             room_id: self.room_id.trim().to_owned(),
             user_id: self.user_id.trim().to_owned(),

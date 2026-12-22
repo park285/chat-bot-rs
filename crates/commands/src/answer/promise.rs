@@ -1,11 +1,8 @@
 use std::sync::LazyLock;
 
 use chatbot_guard::outputguard::Restricted;
-use chatbot_platform::jsonstrict::{self, JsonObject};
 use chatbot_session::prompt::GenerationProtection;
 use regex::Regex;
-use serde::Deserialize;
-use serde::de::DeserializeOwned;
 
 pub const CORRECTION_INSTRUCTION: &str = "이전 출력은 미래 행동 약속뿐이어서 사용할 수 없습니다. 제공된 컨텍스트만 사용해 지금 이 응답 안에서 완결된 답변을 작성하세요. 검색 도구를 호출하거나 나중에 확인하겠다고 약속하지 마세요.";
 
@@ -21,35 +18,6 @@ static PATTERNS: LazyLock<[Regex; 3]> = LazyLock::new(|| {
     .map(|pattern| Regex::new(pattern).expect("promise pattern compiles"))
 });
 
-#[derive(Deserialize)]
-struct Body {
-    #[serde(default)]
-    answer_body: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct Corrected {
-    #[serde(default)]
-    answer_body: Option<String>,
-    #[serde(default)]
-    artifact: Option<CorrectedArtifact>,
-}
-
-#[derive(Deserialize)]
-struct CorrectedArtifact {
-    #[serde(default)]
-    content: Option<String>,
-}
-
-pub fn promise_only(raw: &str) -> bool {
-    if raw.len() > MAX_PROMISE_SCAN_BYTES {
-        return false;
-    }
-    let trimmed = raw.trim();
-    let parsed_body = envelope::<Body>(trimmed).and_then(|body| body.answer_body);
-    is_promise_body(trimmed, parsed_body.as_deref())
-}
-
 pub(super) fn is_promise_body(raw: &str, parsed_body: Option<&str>) -> bool {
     if raw.len() > MAX_PROMISE_SCAN_BYTES {
         return false;
@@ -63,30 +31,6 @@ pub(super) fn is_promise_body(raw: &str, parsed_body: Option<&str>) -> bool {
         && text.chars().count() <= MAX_PROMISE_CHARS
         && !text.contains("\n\n")
         && PATTERNS.iter().any(|pattern| pattern.is_match(text))
-}
-
-fn envelope<T: DeserializeOwned>(trimmed: &str) -> Option<T> {
-    if !trimmed.starts_with('{') {
-        return None;
-    }
-    jsonstrict::from_str::<JsonObject<T>>(trimmed)
-        .ok()
-        .map(|JsonObject(value)| value)
-}
-
-pub fn validate_corrected(protection: &GenerationProtection, raw: &str) -> Result<(), Restricted> {
-    let Some(corrected) = envelope::<Corrected>(raw.trim()) else {
-        return protection.validate(raw);
-    };
-    validate_parts(
-        protection,
-        raw,
-        corrected.answer_body.as_deref(),
-        corrected
-            .artifact
-            .as_ref()
-            .and_then(|artifact| artifact.content.as_deref()),
-    )
 }
 
 pub(super) fn validate_parts(

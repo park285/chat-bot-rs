@@ -69,11 +69,6 @@ pub trait SessionTargets: Send + Sync {
 }
 
 pub trait AuditTrail: Send + Sync {
-    fn append_audit(
-        &self,
-        event: audit::Event,
-    ) -> impl Future<Output = Result<(), audit::Error>> + Send;
-
     fn list_audit(
         &self,
         options: ListOptions,
@@ -81,13 +76,6 @@ pub trait AuditTrail: Send + Sync {
 }
 
 impl AuditTrail for AuditLog {
-    fn append_audit(
-        &self,
-        event: audit::Event,
-    ) -> impl Future<Output = Result<(), audit::Error>> + Send {
-        self.append(event)
-    }
-
     fn list_audit(
         &self,
         options: ListOptions,

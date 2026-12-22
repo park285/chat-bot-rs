@@ -1,5 +1,5 @@
 use chatbot_features::irisreply::ReplyTransport;
-use chatbot_features::persona::{DeveloperParts, PersonaId, Registry, resolve};
+use chatbot_features::persona::{PersonaId, resolve};
 use chatbot_features::types::{MessageContext, PolicyReplier, ReplyPolicy};
 use chatbot_inbox::Outcome;
 
@@ -100,13 +100,4 @@ pub async fn persona_set<T: ReplyTransport + Send + Sync>(
     } else {
         Outcome::Failed
     }
-}
-
-pub fn developer_parts<'a>(registry: &'a Registry, meta: &MessageContext) -> &'a DeveloperParts {
-    let stored = meta.persona_id.as_deref().unwrap_or_default();
-    let persona = PersonaId::from_stored(stored).unwrap_or_else(|| {
-        tracing::warn!(room = %meta.room_id, persona = stored, "persona_prompt_missing");
-        PersonaId::Default
-    });
-    registry.structured_developer(persona)
 }

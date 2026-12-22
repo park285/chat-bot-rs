@@ -1,7 +1,5 @@
 use std::time::Duration;
 
-use thiserror::Error;
-
 use super::failure::DeliveryError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,16 +41,6 @@ impl RetryPolicy {
     }
 }
 
-impl Default for RetryPolicy {
-    fn default() -> Self {
-        Self::DEFAULT
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
-#[error("iris reply status poll interval and timeout must be > 0")]
-pub struct InvalidPollPolicy;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PollPolicy {
     interval: Duration,
@@ -68,13 +56,6 @@ impl PollPolicy {
         interval: Duration::from_millis(300),
         timeout: Duration::from_secs(12),
     };
-
-    pub const fn new(interval: Duration, timeout: Duration) -> Result<Self, InvalidPollPolicy> {
-        if interval.is_zero() || timeout.is_zero() {
-            return Err(InvalidPollPolicy);
-        }
-        Ok(Self { interval, timeout })
-    }
 
     pub const fn interval(&self) -> Duration {
         self.interval

@@ -14,7 +14,6 @@ pub struct Listing {
 pub struct Instrument {
     pub symbol: String,
     pub name: String,
-    pub english_name: String,
     pub market: Code<Market>,
     pub currency: Code<Currency>,
     pub shares_outstanding: String,

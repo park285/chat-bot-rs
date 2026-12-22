@@ -1,6 +1,7 @@
 use base64ct::{Base64, Encoding};
 
-use super::super::{Decision, ProtectedGuard, ReasonCode, check};
+use super::super::{Decision, ProtectedGuard, ReasonCode};
+use super::support::check;
 
 #[test]
 fn output_guard_allows_benign_text_and_blocks_protected_overlap() {

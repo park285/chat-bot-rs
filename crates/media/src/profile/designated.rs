@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use super::roster::RoomNames;
+
 #[cfg(test)]
 mod tests;
 
@@ -10,30 +12,13 @@ pub struct Index {
     rooms: HashMap<String, NameIndex>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Stats {
-    pub rooms: usize,
-    pub entries: usize,
-    pub dropped: usize,
-}
-
 impl Index {
-    pub fn build<Rooms, Room, Users, User, Name>(room_scoped: Rooms) -> (Self, Stats)
-    where
-        Rooms: IntoIterator<Item = (Room, Users)>,
-        Room: AsRef<str>,
-        Users: IntoIterator<Item = (User, Name)>,
-        User: AsRef<str>,
-        Name: AsRef<str>,
-    {
+    pub fn build(room_scoped: &HashMap<String, RoomNames>) -> Self {
         let mut index = Self::default();
-        let mut stats = Stats::default();
         for (room, users) in room_scoped {
-            let room = room.as_ref().trim();
-            if room.is_empty() {
-                stats.dropped += users.into_iter().count();
-            } else {
-                index.insert_room(room, users, &mut stats);
+            let room = room.trim();
+            if !room.is_empty() {
+                index.insert_room(room, users);
             }
         }
         index
@@ -41,20 +26,13 @@ impl Index {
             .values_mut()
             .flat_map(HashMap::values_mut)
             .for_each(|user_ids| user_ids.sort_unstable());
-        stats.rooms = index.rooms.len();
-        (index, stats)
+        index
     }
 
-    fn insert_room<Users, User, Name>(&mut self, room: &str, users: Users, stats: &mut Stats)
-    where
-        Users: IntoIterator<Item = (User, Name)>,
-        User: AsRef<str>,
-        Name: AsRef<str>,
-    {
+    fn insert_room(&mut self, room: &str, users: &RoomNames) {
         for (user, name) in users {
-            let (user, name) = (user.as_ref().trim(), name.as_ref().trim());
+            let (user, name) = (user.trim(), name.trim());
             if user.is_empty() || name.is_empty() {
-                stats.dropped += 1;
                 continue;
             }
             self.rooms
@@ -63,7 +41,6 @@ impl Index {
                 .entry(search_key(name))
                 .or_default()
                 .push(user.to_owned());
-            stats.entries += 1;
         }
     }
 

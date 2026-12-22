@@ -339,7 +339,7 @@ pub(super) fn is_join_separator(value: char) -> bool {
         || unicode17::is_punct_or_symbol(value)
 }
 
-pub(super) fn is_wordish(value: char) -> bool {
+pub fn is_wordish(value: char) -> bool {
     unicode17::is_letter(value) || unicode17::is_number(value) || unicode17::is_mark(value)
 }
 

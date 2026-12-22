@@ -103,10 +103,7 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
         let (grounded, error) =
             match timeout_at(deadline, source.ground(self.question.prompt, deadline)).await {
                 Ok(Ok(grounding)) => (Grounded::from_result(&grounding), None),
-                Ok(Err(error)) => (
-                    Grounded::unavailable(error.search_requests),
-                    Some(Chain(&error).to_string()),
-                ),
+                Ok(Err(error)) => (Grounded::unavailable(0), Some(Chain(&error).to_string())),
                 Err(_) => (
                     Grounded::unavailable(0),
                     Some(chatbot_provider::ai::DeadlineExceeded.to_string()),

@@ -3,11 +3,6 @@
 chatbotrs_source_git() {
   local repo_path="$1"
   shift
-  if [[ ${INSTALLED_APP_ONLY:-0} == 1 ]]; then
-    [[ $repo_path == "$CHATBOTRS_SOURCE_ROOT" ]] || return 1
-    chatbotrs_release_git "$@"
-    return
-  fi
   GIT_OPTIONAL_LOCKS=0 git -c "safe.directory=${repo_path}" -C "$repo_path" "$@"
 }
 

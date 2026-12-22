@@ -29,7 +29,6 @@ const INSERT_CATEGORY_SQL: &str = include_str!("queries/insert_category.sql");
 const INSERT_BLOB_SQL: &str = include_str!("queries/insert_blob.sql");
 const INSERT_ITEM_SQL: &str = include_str!("queries/insert_item.sql");
 const PRUNE_ORPHAN_BLOBS_SQL: &str = include_str!("queries/prune_orphan_blobs.sql");
-const DELETE_PACK_SQL: &str = include_str!("queries/delete_pack.sql");
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreparedBlob {
@@ -44,21 +43,12 @@ pub struct PreparedCategory {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PreparedItem {
-    pub key: String,
-    pub category_position: usize,
-    pub file_path: String,
-    pub content_type: &'static str,
-    pub blob_sha256: [u8; 32],
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreparedPack {
     pub name: String,
     pub command: String,
     pub content_sha256: [u8; 32],
     pub categories: Vec<PreparedCategory>,
-    pub items: Vec<PreparedItem>,
+    pub items: Vec<ItemRecord>,
     pub blobs: Vec<PreparedBlob>,
 }
 
@@ -81,7 +71,6 @@ pub struct SyncReport {
 }
 
 type BuiltCategories = (Vec<CategoryRecord>, HashMap<String, usize>);
-type BuiltItems = (Vec<ItemRecord>, Vec<PreparedBlob>);
 type ExistingPack = (String, i64, Vec<u8>);
 type LoadedFile = (&'static str, [u8; 32]);
 
@@ -103,16 +92,20 @@ impl PreparedPack {
         let raw_manifest = read_manifest(name, &root)?;
         let manifest = Manifest::decode(&raw_manifest)?;
         let command = validate_manifest_header(&manifest)?;
-        let built_categories = build_categories(&manifest);
-        validate_manifest_structure(name, &command, &manifest, &built_categories)?;
-        let built_items = build_items(&manifest, &built_categories.1, &root)?;
-        Catalog::compile_records(name, &command, &built_categories.0, &built_items.0)?;
-        Ok(finalize_pack(
-            name,
+        let (categories, category_positions) = build_categories(&manifest);
+        let mut items = resolve_items(&manifest, &category_positions)?;
+        Catalog::compile_records(&command, &categories, &items)?;
+        let blobs = load_blobs(&mut items, &root)?;
+        let mut pack = Self {
+            name: name.to_owned(),
             command,
-            built_categories.0,
-            built_items,
-        ))
+            content_sha256: [0; 32],
+            categories: prepare_categories(categories),
+            items,
+            blobs,
+        };
+        pack.content_sha256 = compute_content_digest(&pack);
+        Ok(pack)
     }
 
     pub fn total_bytes(&self) -> usize {
@@ -132,36 +125,6 @@ fn validate_manifest_header(manifest: &Manifest) -> Result<String, Error> {
         return Err(Error::InvalidManifest("items must not be empty".to_owned()));
     }
     Ok(command)
-}
-
-fn validate_manifest_structure(
-    name: &str,
-    command: &str,
-    manifest: &Manifest,
-    (categories, category_positions): &BuiltCategories,
-) -> Result<(), Error> {
-    let mut placeholders = Vec::with_capacity(manifest.items.len());
-    for (index, JsonObject(spec)) in manifest.items.iter().enumerate() {
-        let category_index = *category_positions
-            .get(spec.category.trim())
-            .ok_or_else(|| {
-                Error::InvalidManifest(format!(
-                    "item[{index}]: unknown category {:?}",
-                    spec.category
-                ))
-            })?;
-        let relative = clean_relative(spec.file.trim()).ok_or_else(|| {
-            Error::InvalidManifest(format!("item[{index}]: invalid file path {:?}", spec.file))
-        })?;
-        placeholders.push(ItemRecord {
-            key: spec.key.trim().to_owned(),
-            category_index,
-            file: relative,
-            content_type: "image/jpeg",
-            blob_sha256: [0; 32],
-        });
-    }
-    Catalog::compile_records(name, command, categories, &placeholders).map(drop)
 }
 
 fn open_pack_root(name: &str, pack_dir: &Path) -> Result<PackRoot, Error> {
@@ -210,13 +173,10 @@ fn build_categories(manifest: &Manifest) -> BuiltCategories {
     (records, by_name)
 }
 
-fn build_items(
+fn resolve_items(
     manifest: &Manifest,
     category_positions: &HashMap<String, usize>,
-    root: &PackRoot,
-) -> Result<BuiltItems, Error> {
-    let mut file_cache: HashMap<String, LoadedFile> = HashMap::new();
-    let mut blobs_by_hash: BTreeMap<[u8; 32], PreparedBlob> = BTreeMap::new();
+) -> Result<Vec<ItemRecord>, Error> {
     let mut items = Vec::with_capacity(manifest.items.len());
     for (index, JsonObject(spec)) in manifest.items.iter().enumerate() {
         let category_index = *category_positions
@@ -230,24 +190,34 @@ fn build_items(
         let relative = clean_relative(spec.file.trim()).ok_or_else(|| {
             Error::InvalidManifest(format!("item[{index}]: invalid file path {:?}", spec.file))
         })?;
-        let (final_type, blob_sha256) = if let Some(&cached) = file_cache.get(&relative) {
-            cached
-        } else {
-            let (final_type, blob) = load_optimized_blob(root, &relative, index)?;
-            let hash = blob.sha256;
-            blobs_by_hash.entry(hash).or_insert(blob);
-            file_cache.insert(relative.clone(), (final_type, hash));
-            (final_type, hash)
-        };
         items.push(ItemRecord {
             key: spec.key.trim().to_owned(),
             category_index,
             file: relative,
-            content_type: final_type,
-            blob_sha256,
+            content_type: "image/jpeg",
+            blob_sha256: [0; 32],
         });
     }
-    Ok((items, blobs_by_hash.into_values().collect()))
+    Ok(items)
+}
+
+fn load_blobs(items: &mut [ItemRecord], root: &PackRoot) -> Result<Vec<PreparedBlob>, Error> {
+    let mut file_cache: HashMap<String, LoadedFile> = HashMap::new();
+    let mut blobs_by_hash: BTreeMap<[u8; 32], PreparedBlob> = BTreeMap::new();
+    for (index, item) in items.iter_mut().enumerate() {
+        let (final_type, blob_sha256) = if let Some(&cached) = file_cache.get(&item.file) {
+            cached
+        } else {
+            let (final_type, blob) = load_optimized_blob(root, &item.file, index)?;
+            let hash = blob.sha256;
+            blobs_by_hash.entry(hash).or_insert(blob);
+            file_cache.insert(item.file.clone(), (final_type, hash));
+            (final_type, hash)
+        };
+        item.content_type = final_type;
+        item.blob_sha256 = blob_sha256;
+    }
+    Ok(blobs_by_hash.into_values().collect())
 }
 
 fn load_optimized_blob(
@@ -289,40 +259,15 @@ fn load_optimized_blob(
     ))
 }
 
-fn finalize_pack(
-    name: &str,
-    command: String,
-    category_records: Vec<CategoryRecord>,
-    (item_records, blobs): BuiltItems,
-) -> PreparedPack {
-    let categories: Vec<PreparedCategory> = category_records
+fn prepare_categories(records: Vec<CategoryRecord>) -> Vec<PreparedCategory> {
+    records
         .into_iter()
         .map(|category| PreparedCategory {
             name: category.name,
             aliases_json: serde_json::to_string(&category.aliases)
                 .unwrap_or_else(|_| "[]".to_owned()),
         })
-        .collect();
-    let items: Vec<PreparedItem> = item_records
-        .into_iter()
-        .map(|item| PreparedItem {
-            key: item.key,
-            category_position: item.category_index,
-            file_path: item.file,
-            content_type: item.content_type,
-            blob_sha256: item.blob_sha256,
-        })
-        .collect();
-    let mut pack = PreparedPack {
-        name: name.to_owned(),
-        command,
-        content_sha256: [0; 32],
-        categories,
-        items,
-        blobs,
-    };
-    pack.content_sha256 = compute_content_digest(&pack);
-    pack
+        .collect()
 }
 
 fn compute_content_digest(pack: &PreparedPack) -> [u8; 32] {
@@ -336,9 +281,9 @@ fn compute_content_digest(pack: &PreparedPack) -> [u8; 32] {
     }
     for item in &pack.items {
         parts.push(item.key.as_bytes().to_vec());
-        let category_pos = u64::try_from(item.category_position).unwrap_or(u64::MAX);
+        let category_pos = u64::try_from(item.category_index).unwrap_or(u64::MAX);
         parts.push(category_pos.to_le_bytes().to_vec());
-        parts.push(item.file_path.as_bytes().to_vec());
+        parts.push(item.file.as_bytes().to_vec());
         parts.push(item.content_type.as_bytes().to_vec());
         parts.push(item.blob_sha256.to_vec());
     }
@@ -395,7 +340,7 @@ struct PreparedMetadata {
     command: String,
     content_sha256: [u8; 32],
     categories: Vec<PreparedCategory>,
-    items: Vec<PreparedItem>,
+    items: Vec<ItemRecord>,
 }
 
 async fn unchanged_revision<R: Role>(
@@ -504,13 +449,13 @@ fn insert_pack_rows(
     let mut insert_item = tx.prepare_cached(INSERT_ITEM_SQL)?;
     for (position, item) in pack.items.iter().enumerate() {
         let position = i64::try_from(position).unwrap_or(i64::MAX);
-        let category_pos = i64::try_from(item.category_position).unwrap_or(i64::MAX);
+        let category_pos = i64::try_from(item.category_index).unwrap_or(i64::MAX);
         insert_item.execute(params![
             pack.name,
             position,
             item.key,
             category_pos,
-            item.file_path,
+            item.file,
             item.content_type,
             item.blob_sha256.as_slice()
         ])?;
@@ -570,28 +515,6 @@ pub async fn sync_dir<R: Role>(
         reports.push(sync_pack(db, prepared).await?);
     }
     Ok(reports)
-}
-
-pub async fn delete_pack<R: Role>(db: &StateDb<R>, raw_name: &str) -> Result<bool, Error> {
-    let name = raw_name.trim();
-    if !is_safe_pack_name(name) {
-        return Ok(false);
-    }
-    let name = name.to_owned();
-    db.write(WriteOptions::default(), move |tx| {
-        let deleted = tx.execute(DELETE_PACK_SQL, [&name])?;
-        if deleted > 0 {
-            tx.execute(PRUNE_ORPHAN_BLOBS_SQL, [])?;
-        }
-        Ok::<_, sqlitedb::rusqlite::Error>(deleted > 0)
-    })
-    .await
-    .map_err(|error| {
-        Error::Storage(format!(
-            "delete emoticon pack: {error}",
-            error = Chain(&error)
-        ))
-    })
 }
 
 fn storage_sql(context: &str, error: &sqlitedb::rusqlite::Error) -> Error {

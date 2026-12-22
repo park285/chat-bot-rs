@@ -238,7 +238,7 @@ async fn delivery_policy_blocks_are_observed_and_skipped() {
         Sender::new(fixture.iris.clone()),
         None::<Names>,
     );
-    deps.access = AccessPolicy::new(true, &[] as &[&str], &[TARGET]);
+    deps.access = AccessPolicy::new(&[] as &[&str], &[TARGET]);
     let blocked = Controller::new(deps);
     assert_eq!(
         blocked.handle_return(&returning(), None).await,
@@ -288,7 +288,6 @@ async fn tampered_ready_body_is_rejected_permanently() {
     let claim = fixture.claim_with(&["10"]).await;
     let digest = Digest {
         markdown_body: "본문".to_owned(),
-        body_sha256: String::new(),
         rich_text: false,
     };
     fixture

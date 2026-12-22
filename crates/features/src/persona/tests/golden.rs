@@ -27,8 +27,5 @@ fn shared_developer_and_registry_reject_cross_persona_anchors_and_unescape_brace
     )
     .expect("yaml");
     let registry = Registry::new(&clean, "Neutral shared guidance").expect("registry");
-    assert_eq!(
-        registry.structured_developer(PersonaId::Default).identity,
-        "default {braces}"
-    );
+    assert_eq!(registry.identity(PersonaId::Default), "default {braces}");
 }

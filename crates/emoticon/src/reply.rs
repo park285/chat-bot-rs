@@ -48,18 +48,8 @@ pub fn format_category(category: &CategorySummary) -> String {
     )
 }
 
-pub fn format_unknown(summary: Option<&CatalogSummary>, query: &str) -> String {
-    let query = sanitize_query(query);
-    summary.map_or_else(
-        || format!("등록되지 않은 키입니다: '{query}'"),
-        |summary| {
-            format_unknown_with_inline(
-                &summary.command,
-                &category_inline_list(&summary.categories),
-                &query,
-            )
-        },
-    )
+pub fn format_unknown(query: &str) -> String {
+    format!("등록되지 않은 키입니다: '{}'", sanitize_query(query))
 }
 
 pub fn format_unknown_with_inline(

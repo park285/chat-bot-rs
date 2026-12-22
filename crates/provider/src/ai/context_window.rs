@@ -10,21 +10,10 @@ const GEMINI_CLAUDE_WINDOW: u64 = 200_000;
 const GEMINI4_INPUT_LIMIT: u64 = 1_048_576;
 const GEMINI4_OUTPUT_RESERVE: u64 = 65_536;
 
-const KNOWN_WINDOWS: [(&str, u64); 14] = [
+const KNOWN_WINDOWS: [(&str, u64); 3] = [
     ("gemini-4-argon", 272_000),
     ("gemini-4-carbon", 272_000),
     ("gemini-4-neon", 272_000),
-    ("gpt-5.1-codex-max", GPT5_WINDOW),
-    ("gpt-5.1-codex-mini", GPT5_WINDOW),
-    ("gpt-5.2", GPT5_WINDOW),
-    ("gpt-5.2-codex", GPT5_WINDOW),
-    ("gpt-5.3", GPT5_WINDOW),
-    ("gpt-5.3-codex", GPT5_WINDOW),
-    ("gpt-5.3-codex-spark", GPT5_WINDOW),
-    ("gpt-5.5", GPT5_WINDOW),
-    ("gpt-5.4", GPT5_WINDOW),
-    ("gpt-5.4-mini", GPT5_WINDOW),
-    ("gpt-5.4-nano", GPT5_WINDOW),
 ];
 
 const KNOWN_PREFIXES: [(&str, u64); 10] = [
