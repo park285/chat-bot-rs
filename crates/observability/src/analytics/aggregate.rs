@@ -13,7 +13,6 @@ const UNPRICED: &str = "unpriced";
 const OPENAI: &str = "openai";
 const MAX_COST_HALVES: u128 = 18_446_744_073_709_551_614;
 const PERCENTILE: f64 = 0.95;
-const TWO_POW_32: f64 = 4_294_967_296.0;
 const DATE_BIN_ORIGIN_MS: i64 = 946_684_800_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
@@ -316,7 +315,8 @@ impl Accumulator {
 }
 
 fn percentile(sorted: &[u32]) -> Option<f64> {
-    let position = PERCENTILE * exact_f64(sorted.len().checked_sub(1)?);
+    let position =
+        PERCENTILE * chatbot_platform::numeric::u64_to_f64(sorted.len().checked_sub(1)? as u64);
     let first = position.floor();
     let first_index = usize::try_from(chatbot_platform::numeric::saturating_i64(first)).ok()?;
     let second_index =
@@ -328,11 +328,4 @@ fn percentile(sorted: &[u32]) -> Option<f64> {
     let spread = f64::from(*sorted.get(second_index)?) - low;
     let offset = (position - first) * spread;
     Some(low + offset)
-}
-
-fn exact_f64(value: usize) -> f64 {
-    let wide = value as u64;
-    let [high, low] = [wide >> 32, wide & 0xffff_ffff]
-        .map(|half| f64::from(u32::try_from(half).unwrap_or_default()));
-    high.mul_add(TWO_POW_32, low)
 }

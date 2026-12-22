@@ -2,6 +2,7 @@ use std::fmt;
 use std::sync::LazyLock;
 use std::time::Duration;
 
+use chatbot_platform::numeric::i64_to_f64;
 use chatbot_provider::ai::{Message, Role, Video, VideoClip, VideoProcessing};
 use chatbot_provider::youtube;
 use regex::Regex;
@@ -174,19 +175,13 @@ pub const fn fps_target(limit: i64) -> i64 {
 }
 
 pub fn fitted_fps(default_tokens: i64, min_tokens: i64, default_fps: f64, target: i64) -> f64 {
-    let per_fps = tokens(default_tokens.saturating_sub(min_tokens)) / (default_fps - MIN_VIDEO_FPS);
+    let per_fps =
+        i64_to_f64(default_tokens.saturating_sub(min_tokens)) / (default_fps - MIN_VIDEO_FPS);
     if per_fps <= 0.0 || !per_fps.is_finite() {
         return MIN_VIDEO_FPS;
     }
     let product = per_fps * default_fps;
-    let fixed = tokens(default_tokens) - product;
-    let fps = ((tokens(target) - fixed) / per_fps * 100.0).floor() / 100.0;
+    let fixed = i64_to_f64(default_tokens) - product;
+    let fps = ((i64_to_f64(target) - fixed) / per_fps * 100.0).floor() / 100.0;
     fps.max(MIN_VIDEO_FPS)
-}
-
-fn tokens(value: i64) -> f64 {
-    let high = i32::try_from(value >> 32).unwrap_or_default();
-    let low = u32::try_from(value & 0xFFFF_FFFF).unwrap_or_default();
-    let scaled = f64::from(high) * 4_294_967_296.0;
-    scaled + f64::from(low)
 }

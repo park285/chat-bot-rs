@@ -1,4 +1,4 @@
-use super::{BudgetPolicy, Thresholds, Timestamp, TimestampError, exact_f64};
+use super::{BudgetPolicy, Thresholds, Timestamp, TimestampError};
 
 #[test]
 fn timestamp_reformats_rfc3339_nano() {
@@ -63,13 +63,6 @@ fn truncate_millis_drops_sub_millisecond_digits() {
         stamp.truncate_millis().format().unwrap(),
         "2026-12-03T01:02:03.123Z"
     );
-}
-
-#[test]
-fn exact_f64_rounds_to_nearest_even() {
-    assert!((exact_f64(9_007_199_254_740_993) - 9_007_199_254_740_992.0).abs() < f64::EPSILON);
-    assert!((exact_f64(-1_764_000_000) + 1_764_000_000.0).abs() < f64::EPSILON);
-    assert!((exact_f64(i64::MIN) + 9_223_372_036_854_775_808.0).abs() < f64::EPSILON);
 }
 
 #[test]

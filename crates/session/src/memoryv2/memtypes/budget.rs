@@ -1,5 +1,3 @@
-use super::exact_f64;
-
 pub const DEFAULT_SOFT_BUDGET_RATIO: f64 = 0.55;
 pub const DEFAULT_SAFETY_MARGIN: i64 = 4096;
 pub const DEFAULT_REASONING_RESERVE: i64 = 25_000;
@@ -63,7 +61,7 @@ impl BudgetPolicy {
             .wrapping_sub(reserve)
             .wrapping_sub(self.safety_margin);
         let scaled = chatbot_platform::numeric::saturating_i64(
-            exact_f64(context_window) * self.soft_budget_ratio,
+            chatbot_platform::numeric::i64_to_f64(context_window) * self.soft_budget_ratio,
         );
         Thresholds {
             hard,

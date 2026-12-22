@@ -6,7 +6,6 @@ use super::text::{self, Family};
 const AT_NULL: usize = 0;
 const AT_CLKTCK: usize = 17;
 const DEFAULT_CLK_TCK: f64 = 100.0;
-const HIGH_WORD: f64 = 4_294_967_296.0;
 
 static CLK_TCK: OnceLock<f64> = OnceLock::new();
 
@@ -104,7 +103,5 @@ pub fn cpu_seconds(stat: &str, ticks_per_second: f64) -> Option<f64> {
     let user: u64 = fields.next()?.parse().ok()?;
     let system: u64 = fields.next()?.parse().ok()?;
     let ticks = user.checked_add(system)?;
-    let high = u32::try_from(ticks >> 32).ok()?;
-    let low = u32::try_from(ticks & u64::from(u32::MAX)).ok()?;
-    Some(f64::from(high).mul_add(HIGH_WORD, f64::from(low)) / ticks_per_second)
+    Some(chatbot_platform::numeric::u64_to_f64(ticks) / ticks_per_second)
 }

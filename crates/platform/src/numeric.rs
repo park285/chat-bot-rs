@@ -8,6 +8,7 @@ const EXPONENT_MASK: u64 = 0x7ff;
 const EXPONENT_BIAS: u64 = 1023;
 const INTEGER_BITS: u64 = 64;
 const TEXT_BYTES: usize = 32;
+const TWO_POW_32: f64 = 4_294_967_296.0;
 
 pub fn format_g(value: f64) -> String {
     if value.is_nan() {
@@ -115,6 +116,17 @@ impl Decimal {
         let magnitude = exponent.unsigned_abs();
         format!("{}{lead}{dot}{rest}e{direction}{magnitude:02}", self.sign())
     }
+}
+
+pub const fn u64_to_f64(value: u64) -> f64 {
+    let high = (value >> 32) as u32 as f64 * TWO_POW_32;
+    let low = (value & 0xffff_ffff) as u32 as f64;
+    high + low
+}
+
+pub const fn i64_to_f64(value: i64) -> f64 {
+    let magnitude = u64_to_f64(value.unsigned_abs());
+    if value < 0 { -magnitude } else { magnitude }
 }
 
 pub fn truncate_i64(value: f64) -> Option<i64> {

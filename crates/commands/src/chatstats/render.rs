@@ -4,6 +4,7 @@ use std::mem;
 
 use chatbot_features::types::in_kst;
 use chatbot_media::profile::{HistoryEntry, normalize_event_timestamp};
+use chatbot_platform::numeric::u64_to_f64;
 use time::OffsetDateTime;
 
 use super::display::display_or;
@@ -163,17 +164,11 @@ pub fn history_timestamp(timestamp: i64) -> String {
         )
 }
 
-fn exact_f64(value: u64) -> f64 {
-    let high = u32::try_from(value >> 32).unwrap_or(u32::MAX);
-    let low = u32::try_from(value & u64::from(u32::MAX)).unwrap_or(u32::MAX);
-    f64::from(high).mul_add(4_294_967_296.0, f64::from(low))
-}
-
 fn average(total: &PeriodCounters) -> String {
     let mean = if total.messages == 0 {
         0.0
     } else {
-        exact_f64(total.chars) / exact_f64(total.messages)
+        u64_to_f64(total.chars) / u64_to_f64(total.messages)
     };
     format!("{mean:.1}")
 }
