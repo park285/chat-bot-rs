@@ -1,4 +1,4 @@
-use chatbot_observability::analytics::{ImageUsage, Observation, Outcome, Provider};
+use chatbot_observability::analytics::{ImageUsage, Observation, Outcome, Provider, Usage};
 use serde_json::json;
 
 use super::{GEMINI_KEY, Setup, gemini, token_reply, vertex};
@@ -182,7 +182,6 @@ async fn vertex_image_edit_sends_inline_image_without_search_tool() {
     let input = [InputImage {
         data: b"\x89PNG\r\n\x1a\n".to_vec().into(),
         mime_type: "image/png".to_owned(),
-        detail: "auto".to_owned(),
     }];
     let request = ImageRequest {
         prompt: "모자 추가",
@@ -248,7 +247,7 @@ async fn image_refusal_and_missing_image_are_classified_distinctly() {
 
 #[tokio::test]
 async fn image_input_mime_validation_and_never_sent_contract() {
-    let stub = Stub::start(vec![image_json_reply(), image_json_reply()]).await;
+    let stub = Stub::start(vec![image_json_reply()]).await;
     let (client, _) = gemini(&stub.url);
     let mut req = ImageRequest {
         prompt: "edit",
@@ -265,9 +264,18 @@ async fn image_input_mime_validation_and_never_sent_contract() {
     let gif = [InputImage {
         data: b"GIF89a".to_vec().into(),
         mime_type: "image/gif".to_owned(),
-        detail: "auto".to_owned(),
     }];
     req.input_images = &gif;
+    let err = client.generate_image(&req, deadline()).await.unwrap_err();
+    assert!(matches!(err, ImageError::Build(_)));
+    assert!(err.never_sent());
+    assert!(stub.captured().is_empty());
+
+    let undeclared = [InputImage {
+        data: b"\x89PNG\r\n\x1a\n".to_vec().into(),
+        mime_type: String::new(),
+    }];
+    req.input_images = &undeclared;
     let err = client.generate_image(&req, deadline()).await.unwrap_err();
     assert!(matches!(err, ImageError::Build(_)));
     assert!(err.never_sent());
@@ -276,27 +284,14 @@ async fn image_input_mime_validation_and_never_sent_contract() {
     let param_jpeg = [InputImage {
         data: b"\xff\xd8\xff\xe0".to_vec().into(),
         mime_type: "IMAGE/JPG; charset=utf-8".to_owned(),
-        detail: "auto".to_owned(),
     }];
     req.input_images = &param_jpeg;
     client.generate_image(&req, deadline()).await.expect("jpeg");
-
-    let sniffed_png = [InputImage {
-        data: b"\x89PNG\r\n\x1a\n".to_vec().into(),
-        mime_type: String::new(),
-        detail: "auto".to_owned(),
-    }];
-    req.input_images = &sniffed_png;
-    client.generate_image(&req, deadline()).await.expect("png");
 
     let captured = stub.captured();
     assert_eq!(
         captured[0].json()["contents"][0]["parts"][1]["inlineData"]["mimeType"],
         json!("image/jpeg")
-    );
-    assert_eq!(
-        captured[1].json()["contents"][0]["parts"][1]["inlineData"]["mimeType"],
-        json!("image/png")
     );
 }
 
@@ -393,7 +388,11 @@ async fn image_partial_usage_and_terminal_error_classification() {
     assert!(matches!(errors[2], ImageError::Invalid(_)));
     assert!(!errors[3].never_sent());
 
-    let obs = recorded.observations().remove(0);
+    let mut observations = recorded.observations();
+    for undecoded in &observations[2..] {
+        assert_eq!(undecoded.usage, Usage::default());
+    }
+    let obs = observations.remove(0);
     assert_eq!(
         (obs.billing.image, obs.usage.input, obs.usage.output),
         (

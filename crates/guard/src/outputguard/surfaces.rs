@@ -6,17 +6,18 @@ use crate::guardtext::{self, Views};
 use super::work::{self, Work};
 
 const VIEWS_PER_TEXT: usize = 4;
+const PROTECTED_VIEWS_PER_TEXT: usize = VIEWS_PER_TEXT + 1;
 
 pub(super) struct TextSurfaces {
-    normalized: Option<String>,
+    normalized: String,
     surfaces: Vec<String>,
 }
 
 impl TextSurfaces {
-    pub(super) fn of(text: &str, protected: bool, work: &Work) -> Self {
-        let forms = Forms::new(text, protected, work);
-        let normalized = protected.then(|| forms.normalized_text(work));
-        let mut surfaces = Vec::with_capacity(VIEWS_PER_TEXT + usize::from(protected));
+    pub(super) fn of(text: &str, work: &Work) -> Self {
+        let forms = Forms::new(text, true, work);
+        let normalized = forms.normalized_text(work);
+        let mut surfaces = Vec::with_capacity(PROTECTED_VIEWS_PER_TEXT);
         forms.push_into(&mut surfaces, work);
         Self {
             normalized,
@@ -24,23 +25,18 @@ impl TextSurfaces {
         }
     }
 
-    pub(super) fn normalized(&self) -> Option<&str> {
-        self.normalized.as_deref()
+    pub(super) fn normalized(&self) -> &str {
+        &self.normalized
     }
 
     pub(super) fn surfaces(&self) -> &[String] {
         &self.surfaces
     }
 
-    pub(super) fn with_candidates(
-        self,
-        candidates: &[String],
-        protected: bool,
-        work: &Work,
-    ) -> Vec<String> {
+    pub(super) fn with_candidates(self, candidates: &[String], work: &Work) -> Vec<String> {
         let mut surfaces = self.surfaces;
         for candidate in candidates {
-            Forms::new(candidate, protected, work).push_into(&mut surfaces, work);
+            Forms::new(candidate, true, work).push_into(&mut surfaces, work);
         }
         compact(surfaces)
     }
@@ -102,10 +98,10 @@ pub(super) fn of(text: &str, protected: bool, work: &Work) -> Vec<String> {
     compact(surfaces)
 }
 
-pub(super) fn of_each(values: &[String], protected: bool, work: &Work) -> Vec<String> {
-    let mut surfaces = Vec::with_capacity((VIEWS_PER_TEXT + usize::from(protected)) * values.len());
+pub(super) fn of_each(values: &[String], work: &Work) -> Vec<String> {
+    let mut surfaces = Vec::with_capacity(PROTECTED_VIEWS_PER_TEXT * values.len());
     for value in values {
-        Forms::new(value, protected, work).push_into(&mut surfaces, work);
+        Forms::new(value, true, work).push_into(&mut surfaces, work);
     }
     compact(surfaces)
 }

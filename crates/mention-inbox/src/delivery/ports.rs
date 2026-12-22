@@ -7,9 +7,7 @@ use chatbot_features::irisreply::{
 };
 
 pub trait Store: Sync {
-    fn claim_locks(&self) -> super::ClaimLocks {
-        super::ClaimLocks::default()
-    }
+    fn claim_locks(&self) -> super::ClaimLocks;
 
     fn load_active_claim(
         &self,

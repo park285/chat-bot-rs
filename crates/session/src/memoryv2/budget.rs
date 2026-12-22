@@ -28,18 +28,6 @@ pub enum TriggerReason {
     CurrentInputSoftBudget,
 }
 
-impl TriggerReason {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Overflow => "overflow",
-            Self::EmergencyBudget => "emergency_budget",
-            Self::SoftBudget => "soft_budget",
-            Self::CurrentInputEmergencyBudget => "current_input_emergency_budget",
-            Self::CurrentInputSoftBudget => "current_input_soft_budget",
-        }
-    }
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TriggerDecision {
     pub reason: Option<TriggerReason>,
@@ -48,7 +36,6 @@ pub struct TriggerDecision {
     pub soft_budget: i64,
     pub emergency: i64,
     pub admission_limit: i64,
-    pub last_input: i64,
     pub projected_next_input: i64,
     pub used_fallback_window: bool,
 }
@@ -81,7 +68,6 @@ fn first_trimmed<'s>(primary: &'s str, secondary: &'s str) -> &'s str {
 impl Budget<'_> {
     pub fn should_compact(&self, meta: &RecentMeta, fallback_model: &str) -> TriggerDecision {
         let mut decision = self.measure(first_trimmed(&meta.last_model, fallback_model));
-        decision.last_input = meta.last_request_input_tokens;
         decision.projected_next_input = projected_next_input(
             meta.last_request_input_tokens,
             meta.last_request_output_tokens,
@@ -112,10 +98,9 @@ impl Budget<'_> {
             return TriggerDecision::default();
         }
         let mut decision = self.measure(first_trimmed(current_model, &meta.last_model));
-        decision.last_input = input_tokens;
         decision.projected_next_input = input_tokens;
         if decision.context_window > 0 {
-            decision.admission_limit = self.admission_limit(&decision.model);
+            decision.admission_limit = self.input_admission_limit(&decision.model);
         }
         decision.reason = if meta.overflow_flag {
             Some(TriggerReason::Overflow)
@@ -132,7 +117,13 @@ impl Budget<'_> {
     }
 
     pub fn input_admission_limit(&self, model: &str) -> i64 {
-        self.admission_limit(model)
+        let limit = window_tokens(self.windows.input_token_limit(model));
+        if limit <= 0 {
+            return 0;
+        }
+        self.policy
+            .thresholds(limit, model_uses_reasoning_budget(model))
+            .emergency
     }
 
     fn measure(&self, model: &str) -> TriggerDecision {
@@ -152,15 +143,5 @@ impl Budget<'_> {
             decision.emergency = thresholds.emergency;
         }
         decision
-    }
-
-    fn admission_limit(&self, model: &str) -> i64 {
-        let limit = window_tokens(self.windows.input_token_limit(model));
-        if limit <= 0 {
-            return 0;
-        }
-        self.policy
-            .thresholds(limit, model_uses_reasoning_budget(model))
-            .emergency
     }
 }

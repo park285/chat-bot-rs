@@ -23,8 +23,6 @@ use super::memory::Memory;
 use super::output::{Output, OutputError, Presenter, validate};
 use super::{Controller, MAX_VISION_IMAGE_BYTES, MAX_VISION_IMAGES, Question, Runtime, Staging};
 
-pub const IMAGE_DETAIL: &str = "auto";
-
 static PRESENTATION: Offload = Offload::new(16 << 10, 2);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -342,7 +340,6 @@ fn input_image(image: PreparedImage) -> InputImage {
     InputImage {
         data: image.data.into(),
         mime_type: image.mime_type,
-        detail: IMAGE_DETAIL.to_owned(),
     }
 }
 

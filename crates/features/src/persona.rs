@@ -7,9 +7,7 @@ use std::sync::LazyLock;
 
 use chatbot_platform::plaintext;
 
-pub use registry::{
-    DeveloperParts, Registry, RegistryError, SharedDeveloperError, validate_shared_developer,
-};
+pub use registry::{Registry, RegistryError, SharedDeveloperError, validate_shared_developer};
 
 const MAX_NAME_BYTES: usize = 256;
 

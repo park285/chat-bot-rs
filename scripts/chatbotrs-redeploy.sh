@@ -3,7 +3,6 @@ set -euo pipefail
 
 set +x +a
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-readonly CHATBOTRS_SOURCE_ROOT=$ROOT_DIR
 BUILD_IMAGE=1
 BUILD_NO_CACHE=0
 FOLLOW_LOGS=0
@@ -14,13 +13,6 @@ export CHATBOTRS_IMAGE_REF="${CHATBOTRS_IMAGE_REF:-localhost/chat-bot-rs-bot:loc
 readonly CHATBOTRS_AMBIENT_TAILSCALE_BIND_IP="${TAILSCALE_BIND_IP:-}"
 readonly CHATBOTRS_AMBIENT_IRIS_PEER_IPV4="${IRIS_PEER_IPV4:-}"
 CHATBOTRS_EFFECTIVE_REQUIRED_KEYS=(IRIS_BASE_URL IRIS_BOT_TOKEN IRIS_WEBHOOK_TOKEN)
-
-chatbotrs_release_git() {
-  env -i PATH="$PATH" LC_ALL=C GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 \
-    GIT_OPTIONAL_LOCKS=0 GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL= \
-    git -C "$CHATBOTRS_SOURCE_ROOT" --git-dir="$CHATBOTRS_SOURCE_ROOT/.git" --work-tree="$CHATBOTRS_SOURCE_ROOT" \
-      -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"
-}
 
 usage() {
   cat <<'USAGE'
@@ -250,7 +242,7 @@ activate_chatbotrs_candidate() {
   trap stop_chatbotrs_on_activation_failure EXIT
   log_step "starting chatbotrs bot"
   systemctl unmask chatbotrs-bot.service
-  start_chatbotrs_service_healthy chatbotrs-bot.service chatbotrs-bot start
+  start_chatbotrs_service_healthy chatbotrs-bot.service chatbotrs-bot
   verify_chatbotrs_candidate_container
   rm -f -- "$CHATBOTRS_ACTIVATION_PENDING_FILE"
   trap - EXIT

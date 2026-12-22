@@ -10,11 +10,12 @@ use chatbot_features::types::{MessageContext, PolicyReplier, ReplyPolicy};
 use chatbot_guard::promptguard::{CheckError, Guard};
 use chatbot_observability::Metrics;
 use chatbot_provider::ai::ContextWindowResolver;
-use chatbot_quota::usage::{self, ReplyState, StoredReply};
+use chatbot_quota::usage::{self, QuestionSettlement, ReplyState, SettlementOptions, StoredReply};
 use chatbot_session::{
     CompactionSettings, Exchange, MemoryOptions, MetadataRepo, PreGeneration, Session,
     SessionError, SessionId, Store, StoreError,
 };
+use chatbot_state::storage::webhook_inbox::EffectClaim;
 use chatbot_state::testsupport::{TempState, guard_config, text};
 use sqlitedb::WriteOptions;
 use tokio::time::Instant;
@@ -33,6 +34,19 @@ struct StoredRuntime {
     park: Park,
     delivered: Mutex<HashSet<String>>,
     failures: Mutex<Vec<String>>,
+}
+
+impl StoredRuntime {
+    async fn settle(&self, context: &MessageContext, settlement: QuestionSettlement) -> bool {
+        let options = SettlementOptions {
+            claim: None,
+            write: WriteOptions::default(),
+        };
+        self.repo
+            .transition(&context.canonical_message_id, settlement, options)
+            .await
+            .is_ok()
+    }
 }
 
 impl PolicyReplier for StoredRuntime {
@@ -80,18 +94,12 @@ impl Runtime for StoredRuntime {
 
     async fn mark_reply_delivered(&self, context: &MessageContext) -> bool {
         self.park.check(Checkpoint::Mark).await;
-        self.repo
-            .mark_reply_delivered(&context.canonical_message_id, WriteOptions::default())
-            .await
-            .is_ok()
+        self.settle(context, QuestionSettlement::Delivered).await
     }
 
     async fn clear_reply(&self, context: &MessageContext) -> bool {
         self.park.check(Checkpoint::Clear).await;
-        self.repo
-            .clear_reply(&context.canonical_message_id, WriteOptions::default())
-            .await
-            .is_ok()
+        self.settle(context, QuestionSettlement::Cleared).await
     }
 
     async fn send_answer(&self, _context: &MessageContext, outgoing: Outgoing<'_>) -> Delivery {
@@ -140,7 +148,7 @@ struct ParkedMemory {
     park: Arc<Park>,
 }
 
-impl Memory for ParkedMemory {
+impl Memory for Arc<ParkedMemory> {
     async fn load(&self, session_id: &str) -> Result<Session, StoreError> {
         self.inner.load(session_id).await
     }
@@ -149,9 +157,10 @@ impl Memory for ParkedMemory {
         &self,
         exchange: &Exchange<'_>,
         deadline: Instant,
+        claim: Option<Arc<EffectClaim>>,
     ) -> Result<(), SessionError> {
         self.park.check(Checkpoint::BeforeTurn).await;
-        self.inner.apply_turn(exchange, deadline).await?;
+        self.inner.apply_turn(exchange, deadline, claim).await?;
         self.park.check(Checkpoint::AfterTurn).await;
         Ok(())
     }
@@ -363,7 +372,11 @@ async fn concurrent_append(stack: &Stack) {
     stack
         .memory
         .inner
-        .append_turn_pair_idempotent(&exchange, None)
+        .commit_turn(
+            &exchange,
+            Instant::now() + Duration::from_secs(5),
+            |_, _| Ok(()),
+        )
         .await
         .expect("append");
 }

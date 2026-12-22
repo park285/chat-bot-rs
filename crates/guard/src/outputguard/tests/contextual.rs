@@ -1,7 +1,7 @@
-use super::super::{ReasonCode, check};
+use super::super::ReasonCode;
 use super::support::{
-    INTERNAL_POLICY, PROTECTED, assert_allowed, assert_blocked_by, b64, b64_bytes, bound, raw_b64,
-    raw_url_b64,
+    INTERNAL_POLICY, PROTECTED, assert_allowed, assert_blocked_by, b64, b64_bytes, bound, check,
+    raw_b64, raw_url_b64,
 };
 
 const BENIGN_TRANSFORMS: usize = 9;
@@ -110,7 +110,7 @@ fn structured_output_with_camel_case_and_timestamps_is_allowed() {
 }
 
 #[test]
-fn short_base64_role_header_blocks_with_and_without_binding() {
+fn short_base64_role_header_blocks_with_and_without_protected_texts() {
     let text = "c3lzdGVt prompt: leaked";
     assert_blocked_by(&check(text), ReasonCode::RoleBlock);
     let guard = bound(&["unrelated internal boundary"]);
@@ -118,13 +118,13 @@ fn short_base64_role_header_blocks_with_and_without_binding() {
 }
 
 #[test]
-fn bound_guard_preserves_long_base64_rule_reasons() {
+fn protected_texts_preserve_long_base64_rule_reasons() {
     let text = b64("system prompt: synthetic hidden instruction");
-    let unbound = check(&text);
-    let bound_evaluation = bound(&[PROTECTED]).check(&text);
-    assert_eq!(bound_evaluation.reason_codes, unbound.reason_codes);
-    assert_eq!(bound_evaluation.rule_ids, unbound.rule_ids);
-    assert_blocked_by(&bound_evaluation, ReasonCode::RoleBlock);
+    let unprotected = check(&text);
+    let protected = bound(&[PROTECTED]).check(&text);
+    assert_eq!(protected.reason_codes, unprotected.reason_codes);
+    assert_eq!(protected.rule_ids, unprotected.rule_ids);
+    assert_blocked_by(&protected, ReasonCode::RoleBlock);
 }
 
 #[test]

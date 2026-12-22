@@ -300,7 +300,6 @@ async fn image_input(generator: &dyn Generator) -> Outcome {
     request.input_images = vec![InputImage {
         data: RED_PNG.to_vec().into(),
         mime_type: "image/png".to_owned(),
-        detail: String::new(),
     }];
     let result = complete(generator, &request).await?;
     let color = field(&result.text, "color")?;

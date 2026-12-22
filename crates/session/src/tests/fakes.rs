@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use chatbot_guard::promptguard::{Decision, Source};
 use chatbot_provider::ai::{
     CompletionRequest, CompletionResult, ContextWindowResolver, Generation, GenerationError,
     Generator, TokenUsage,
@@ -14,11 +15,10 @@ use tokio::time::{Instant, timeout};
 
 use super::super::memoryv2::memtypes::{BudgetPolicy, RequestUsage, Snapshot};
 use super::super::memoryv2::{
-    AppendParams, DEFAULT_RECENT_EMERGENCY_CEILING, GuardSource, GuardUnavailable, GuardVerdict,
-    MemoryGuard, Repository,
+    AppendParams, DEFAULT_RECENT_EMERGENCY_CEILING, GuardUnavailable, MemoryGuard, Repository,
 };
-use super::super::{CompactionSettings, Exchange, MemoryOptions, Store, StoreError};
-use super::{ROOM, USER};
+use super::super::{CompactionSettings, Exchange, MemoryOptions, SessionError, Store};
+use super::{ROOM, USER, append_turn};
 use chatbot_state::testsupport::{TempState, text};
 
 pub(super) const MODEL: &str = "unknown-model";
@@ -172,7 +172,7 @@ impl Generator for FakeGenerator {
     }
 }
 
-type Check = (String, GuardSource);
+type Check = (String, Source);
 
 #[derive(Default)]
 pub(super) struct TestGuard {
@@ -216,7 +216,7 @@ impl TestGuard {
 }
 
 impl MemoryGuard for TestGuard {
-    fn check(&self, text: &str, source: GuardSource) -> Result<GuardVerdict, GuardUnavailable> {
+    fn check(&self, text: &str, source: Source) -> Result<Decision, GuardUnavailable> {
         lock(&self.checks).push((text.to_owned(), source));
         let mut held = lock(&self.held);
         while *held {
@@ -230,9 +230,9 @@ impl MemoryGuard for TestGuard {
             return Err(GuardUnavailable);
         }
         if !self.blocked.is_empty() && text.contains(&self.blocked) {
-            return Ok(GuardVerdict::Review);
+            return Ok(Decision::Review);
         }
-        Ok(GuardVerdict::Allow)
+        Ok(Decision::Allow)
     }
 }
 
@@ -292,7 +292,7 @@ pub(super) struct StoreFixture {
     pub(super) store: Store,
     pub(super) generator: Arc<FakeGenerator>,
     pub(super) guard: Arc<TestGuard>,
-    repo: Repository,
+    repo: Arc<Repository>,
 }
 
 impl StoreFixture {
@@ -313,7 +313,10 @@ impl StoreFixture {
         let ttl = Duration::from_mins(1);
         let store = Store::build(Arc::clone(&state.db), ttl, options, setup.policy)
             .expect("start session store");
-        let repo = Repository::new(Arc::clone(&state.db), DEFAULT_RECENT_EMERGENCY_CEILING);
+        let repo = Arc::new(Repository::new(
+            Arc::clone(&state.db),
+            DEFAULT_RECENT_EMERGENCY_CEILING,
+        ));
         Self {
             state,
             store,
@@ -362,8 +365,7 @@ impl StoreFixture {
             ttl_seconds: 60,
             ..AppendParams::default()
         };
-        let appended = self.repo.append_exchange(params, None).await;
-        assert_eq!(appended, Ok(true));
+        assert_eq!(append_turn(&self.repo, params).await, Ok(()));
     }
 
     pub(super) async fn seed_small(&self, sid: &str, model: &str) {
@@ -377,18 +379,18 @@ impl StoreFixture {
             ttl_seconds: 60,
             ..AppendParams::default()
         };
-        assert_eq!(self.repo.append_exchange(params, None).await, Ok(true));
+        assert_eq!(append_turn(&self.repo, params).await, Ok(()));
     }
 
     pub(super) async fn snapshot(&self, sid: &str) -> Snapshot {
         self.repo.load(sid).await.expect("load snapshot")
     }
 
-    pub(super) async fn append(&self, sid: &str, prompt: &str) -> Result<(), StoreError> {
+    pub(super) async fn append(&self, sid: &str, prompt: &str) -> Result<(), SessionError> {
         self.append_pair(sid, [prompt, "답변"]).await
     }
 
-    pub(super) async fn append_pair(&self, sid: &str, pair: [&str; 2]) -> Result<(), StoreError> {
+    pub(super) async fn append_pair(&self, sid: &str, pair: [&str; 2]) -> Result<(), SessionError> {
         let [prompt, answer] = pair;
         let key = format!("compaction:{sid}:{prompt}");
         let exchange = Exchange {
@@ -407,7 +409,7 @@ impl StoreFixture {
             persona: None,
         };
         self.store
-            .append_turn_pair_idempotent(&exchange, None)
+            .commit_turn(&exchange, Self::deadline(), |_, _| Ok(()))
             .await
     }
 

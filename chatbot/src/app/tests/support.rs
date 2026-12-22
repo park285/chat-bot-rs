@@ -305,8 +305,6 @@ pub fn parts(
     let profile = profile(directory);
     let checker = Arc::new(ProfileFileChecker::new(&profile, SystemTime::now()));
     let analytics = Arc::new(analytics::Repository::new(Arc::clone(db)));
-    let iris: Arc<dyn Dependency> = clients.iris.clone();
-    let valkey: Arc<dyn Dependency> = clients.valkey.clone();
     Parts {
         db: Arc::clone(db),
         dispatcher: Arc::clone(dispatched),
@@ -316,8 +314,8 @@ pub fn parts(
         registry: registry(profile),
         checker,
         audit: AuditLog::new(Arc::clone(db), 500, Duration::from_hours(720)),
-        iris: Some(iris),
-        valkey: Some(valkey),
+        iris: clients.iris.clone(),
+        valkey: clients.valkey.clone(),
         metrics: Arc::new(Metrics::default()),
         admin: None,
         sampler: None,

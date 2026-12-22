@@ -1,6 +1,6 @@
 use chatbot_features::irisreply::client_request_id;
 use chatbot_features::irisreply::{Confirmed, Unconfirmed};
-use chatbot_features::types::MessageContext;
+use chatbot_features::types::{MessageContext, PolicyReplier, ReplyPolicy};
 use chatbot_quota::usage::{Answer, Content, Reply, Tokens};
 use chatbot_state::testsupport::logs::Logs;
 
@@ -139,6 +139,21 @@ async fn failed_part_stops_delivery_and_counts_one_failure() {
         0
     );
     assert_eq!(logs.count("send_answer_failed"), 1);
+}
+
+#[tokio::test]
+async fn failed_command_reply_is_logged_without_counting_a_stored_answer_failure() {
+    let (logs, _guard) = Logs::capture();
+    let replies = replies(Transport::failing([true]));
+    let delivered = replies
+        .send_reply_with_policy(&meta(), "안내", ReplyPolicy::new("send_probe_failed"))
+        .await;
+    assert!(!delivered);
+    assert_eq!(logs.count("send_probe_failed"), 1);
+    assert_eq!(
+        counter(replies.metrics(), "chat_bot_bot_reply_failures_total"),
+        0
+    );
 }
 
 #[tokio::test]

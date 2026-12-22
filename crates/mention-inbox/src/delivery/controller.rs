@@ -14,7 +14,7 @@ use super::validation::{
 };
 use crate::{
     AccessPolicy, Claim, ClaimState, Digest, Error, Item, PolicyPhase, SendResult,
-    client_request_id, markdown_sha256, render_digest, short_claim_id,
+    client_request_id, render_digest, short_claim_id,
 };
 use chatbot_features::irisreply::{DeliveryError, TextReply};
 use chatbot_features::types::{IncomingMessage, MarkdownReplyCommand, MessageContext};
@@ -208,7 +208,6 @@ impl<S: Store, R: DigestSender, L: Lookup> Controller<S, R, L> {
         let names = self.sender_names(&claim.room_id, &items).await;
         let markdown_body = render_digest(claim, &items, &names).map_err(|_| Failure::Render)?;
         let digest = Digest {
-            body_sha256: markdown_sha256(&markdown_body),
             markdown_body,
             rich_text: open_chat,
         };

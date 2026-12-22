@@ -382,9 +382,9 @@ chatbotrs_container_health() {
 }
 
 start_chatbotrs_service_healthy() {
-  local unit="$1" container="$2" verb="${3:-start}" status
+  local unit="$1" container="$2" status
 
-  if ! systemctl "$verb" "$unit"; then
+  if ! systemctl start "$unit"; then
     echo "[chatbotrs-redeploy] ${unit} did not become healthy" >&2
     journalctl --no-pager -o cat -u "$unit" -n 60 || true
     return 1

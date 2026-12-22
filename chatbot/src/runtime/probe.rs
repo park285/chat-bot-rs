@@ -7,9 +7,11 @@ use chatbot_platform::hostport;
 use chatbot_platform::jsonstrict::{self, JsonObject};
 use chatbot_provider::config::{Config, Secret};
 use http::{HeaderValue, Method, Request, StatusCode, Uri};
+use httputil::ReadError;
 use iris_h3::{Client, ClientOptions, QuicSettings};
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
+use tokio_util::bytes::Bytes;
 
 use super::cli::Invocation;
 use super::report;
@@ -17,7 +19,7 @@ use super::report;
 pub(super) const COMMAND: &str = "probe-ready-runtime";
 const PATH: &str = "/ready/runtime";
 const READY: &str = "ready";
-pub(super) const BODY_LIMIT: usize = 64 << 10;
+pub(super) const BODY_LIMIT: u64 = 64 << 10;
 const TIMEOUT_MARGIN: Duration = Duration::from_secs(2);
 const CA_CERT_FILE_ENV: &str = "HEALTHCHECK_CA_CERT_FILE";
 const SERVER_NAME_ENV: &str = "HEALTHCHECK_SERVER_NAME";
@@ -192,7 +194,7 @@ fn client(target: &Target, trust: &Trust) -> Result<Client, String> {
     ))
 }
 
-async fn exchange(client: &Client, target: &Target) -> Result<(StatusCode, Vec<u8>), String> {
+async fn exchange(client: &Client, target: &Target) -> Result<(StatusCode, Bytes), String> {
     let mut request = Request::new(());
     *request.method_mut() = Method::GET;
     *request.uri_mut() = target.uri()?;
@@ -213,33 +215,27 @@ async fn exchange(client: &Client, target: &Target) -> Result<(StatusCode, Vec<u
             .insert(HEADER_ADMIN_USER_ID, header(user, false)?);
     }
     let failed = |error: &dyn std::fmt::Display| format!("GET {PATH}: {error}");
-    let mut response = client
-        .send(request.map(|()| http_body_util::Empty::<tokio_util::bytes::Bytes>::new()))
+    let response = client
+        .send(request.map(|()| http_body_util::Empty::<Bytes>::new()))
         .await
         .map_err(|error| failed(&Chain(&error)))?;
-    let mut body = BoundedBody::default();
-    while let Some(chunk) = response
-        .body
-        .next()
+    let body = read_body(response.body)
         .await
-        .map_err(|error| failed(&Chain(&error)))?
-    {
-        body.push(&chunk).map_err(|error| failed(&error))?;
-    }
-    Ok((response.head.status, body.0))
+        .map_err(|error| failed(&error))?;
+    Ok((response.head.status, body))
 }
 
-#[derive(Default)]
-pub(super) struct BoundedBody(pub Vec<u8>);
-
-impl BoundedBody {
-    pub(super) fn push(&mut self, chunk: &[u8]) -> Result<(), String> {
-        if self.0.len() + chunk.len() > BODY_LIMIT {
-            return Err(format!("response body exceeds {BODY_LIMIT} bytes"));
-        }
-        self.0.extend_from_slice(chunk);
-        Ok(())
-    }
+pub(super) async fn read_body<B>(body: B) -> Result<Bytes, String>
+where
+    B: hyper::body::Body,
+    B::Error: std::error::Error + 'static,
+{
+    httputil::read_limited(body, BODY_LIMIT)
+        .await
+        .map_err(|error| match error {
+            ReadError::Body(error) => Chain(&error).to_string(),
+            ReadError::TooLarge { limit } => format!("response body exceeds {limit} bytes"),
+        })
 }
 
 pub(super) async fn run(args: &[String], invocation: &mut Invocation<'_>) -> u8 {

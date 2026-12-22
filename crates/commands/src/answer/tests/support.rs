@@ -17,6 +17,7 @@ use chatbot_quota::usage::{Reply, ReplyState, StoredReply};
 use chatbot_session::messages::Catalog;
 use chatbot_session::prompt::Store;
 use chatbot_session::{Exchange, PreGeneration, Session, SessionError, StoreError};
+use chatbot_state::storage::webhook_inbox::EffectClaim;
 use chatbot_state::testsupport::guard;
 use iris_client::webhook::SignatureVersionDiagnostics;
 use serde_json::{Map, Value, json};
@@ -336,7 +337,7 @@ pub struct FakeMemory {
     pub park: Arc<Park>,
 }
 
-impl Memory for FakeMemory {
+impl Memory for Arc<FakeMemory> {
     fn load(&self, _session_id: &str) -> impl Future<Output = Result<Session, StoreError>> + Send {
         let mut state = locked(&self.state);
         state.loads += 1;
@@ -350,6 +351,7 @@ impl Memory for FakeMemory {
         &self,
         exchange: &Exchange<'_>,
         _deadline: Instant,
+        _claim: Option<Arc<EffectClaim>>,
     ) -> Result<(), SessionError> {
         self.park.check(Checkpoint::BeforeTurn).await;
         {

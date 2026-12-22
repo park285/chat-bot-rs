@@ -29,8 +29,6 @@ pub enum SessionError {
     DeletionUnconfirmed,
     #[error("session has unfinished replies")]
     RepliesPending,
-    #[error("session catalog unavailable")]
-    CatalogUnavailable,
     #[error(transparent)]
     Storage(#[from] ContextError),
 }
@@ -74,16 +72,6 @@ impl SessionError {
             Self::ThreadBindingConflict => Some(THREAD_BINDING_CONFLICT_SQL_STATE),
             Self::ThreadBindingOwnerUnavailable => Some(THREAD_BINDING_OWNER_SQL_STATE),
             _ => None,
-        }
-    }
-
-    pub(super) const fn published(self) -> Self {
-        match self {
-            Self::ThreadBindingConflict
-            | Self::ThreadBindingOwnerUnavailable
-            | Self::PublicationBlocked
-            | Self::Storage(ContextError::CommitUnknown { .. } | ContextError::Expired) => self,
-            _ => Self::CatalogUnavailable,
         }
     }
 }

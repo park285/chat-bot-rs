@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use chatbot_valkey::health::{Dependency, ready_status_text};
+use chatbot_valkey::health::{Dependencies, ready_status_text};
 use http::StatusCode;
 use tokio::time::Instant;
 
@@ -11,26 +11,29 @@ use super::support::Probe;
 
 struct Fixture {
     readiness: Readiness,
+    valkey: Arc<Probe>,
     iris: Arc<Probe>,
     state: Arc<Probe>,
     inbox_failed: Arc<AtomicBool>,
 }
 
-fn fixture(valkey: bool) -> Fixture {
+fn fixture() -> Fixture {
+    let valkey = Arc::new(Probe::default());
     let iris = Arc::new(Probe::default());
     let state = Arc::new(Probe::default());
     let inbox_failed = Arc::new(AtomicBool::new(false));
     let failed = Arc::clone(&inbox_failed);
-    let valkey: Option<Arc<dyn Dependency>> =
-        valkey.then(|| Arc::new(Probe::default()) as Arc<dyn Dependency>);
     let checks = Checks {
-        valkey,
-        iris: Some(Arc::clone(&iris) as Arc<dyn Dependency>),
-        state: Arc::clone(&state) as Arc<dyn Dependency>,
+        dependencies: Dependencies {
+            valkey: valkey.clone(),
+            iris: iris.clone(),
+            state: state.clone(),
+        },
         runtime_failed: Box::new(move || failed.load(Ordering::SeqCst)),
     };
     Fixture {
         readiness: Readiness::new(checks, Duration::from_secs(10), Duration::from_secs(1)),
+        valkey,
         iris,
         state,
         inbox_failed,
@@ -66,7 +69,7 @@ async fn ready_cache_expires_after_its_ttl() {
 
 #[tokio::test]
 async fn public_ready_never_probes_on_a_cache_miss() {
-    let fixture = fixture(true);
+    let fixture = fixture();
     assert_eq!(fixture.readiness.public(), ["ready-cache"]);
     assert_eq!(fixture.iris.pings.load(Ordering::SeqCst), 0);
     let reply = respond(&fixture.readiness.public());
@@ -76,7 +79,7 @@ async fn public_ready_never_probes_on_a_cache_miss() {
 
 #[tokio::test]
 async fn cached_status_probes_once_and_reuses_the_snapshot() {
-    let fixture = fixture(true);
+    let fixture = fixture();
     let none: [&str; 0] = [];
     assert_eq!(fixture.readiness.cached().await, none);
     fixture.iris.failing.store(true, Ordering::SeqCst);
@@ -89,7 +92,8 @@ async fn cached_status_probes_once_and_reuses_the_snapshot() {
 
 #[tokio::test]
 async fn problems_are_reported_in_check_order() {
-    let fixture = fixture(false);
+    let fixture = fixture();
+    fixture.valkey.failing.store(true, Ordering::SeqCst);
     fixture.iris.failing.store(true, Ordering::SeqCst);
     fixture.state.failing.store(true, Ordering::SeqCst);
     assert_eq!(
@@ -102,7 +106,7 @@ async fn problems_are_reported_in_check_order() {
 
 #[tokio::test]
 async fn inbox_failure_reaches_cached_and_public_readiness_once() {
-    let fixture = fixture(true);
+    let fixture = fixture();
     fixture.readiness.warm().await;
     fixture.inbox_failed.store(true, Ordering::SeqCst);
     assert_eq!(fixture.readiness.public(), ["webhook-inbox"]);
@@ -115,9 +119,11 @@ fn stalled_valkey(cache_ttl: Duration, timeout: Duration) -> Readiness {
     let valkey = Arc::new(Probe::default());
     valkey.stalled.store(true, Ordering::SeqCst);
     let checks = Checks {
-        valkey: Some(valkey as Arc<dyn Dependency>),
-        iris: Some(Arc::new(Probe::default()) as Arc<dyn Dependency>),
-        state: Arc::new(Probe::default()) as Arc<dyn Dependency>,
+        dependencies: Dependencies {
+            valkey,
+            iris: Arc::new(Probe::default()),
+            state: Arc::new(Probe::default()),
+        },
         runtime_failed: Box::new(|| false),
     };
     Readiness::new(checks, cache_ttl, timeout)
@@ -178,9 +184,11 @@ async fn diagnostic_http1_client_keeps_sdk_ping_but_cannot_report_reply_readines
     server.await.expect("server");
     let readiness = Readiness::new(
         Checks {
-            valkey: Some(Arc::new(Probe::default())),
-            iris: Some(Arc::new(client.clone())),
-            state: Arc::new(Probe::default()),
+            dependencies: Dependencies {
+                valkey: Arc::new(Probe::default()),
+                iris: Arc::new(client.clone()),
+                state: Arc::new(Probe::default()),
+            },
             runtime_failed: Box::new(|| false),
         },
         Duration::from_secs(1),
@@ -192,7 +200,7 @@ async fn diagnostic_http1_client_keeps_sdk_ping_but_cannot_report_reply_readines
 
 #[tokio::test(start_paused = true)]
 async fn a_cold_cache_shares_an_inflight_probe_with_other_readers_and_the_warmer() {
-    let f = fixture(true);
+    let f = fixture();
     f.iris.stalled.store(true, Ordering::SeqCst);
     let ((), a, b) = tokio::join!(
         f.readiness.warm(),
@@ -207,7 +215,7 @@ async fn a_cold_cache_shares_an_inflight_probe_with_other_readers_and_the_warmer
 
 #[tokio::test]
 async fn dependency_cache_does_not_retain_a_previous_inbox_failure() {
-    let f = fixture(true);
+    let f = fixture();
     f.inbox_failed.store(true, Ordering::SeqCst);
     f.readiness.warm().await;
     assert_eq!(f.readiness.public(), ["webhook-inbox"]);

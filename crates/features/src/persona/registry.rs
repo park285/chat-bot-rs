@@ -8,14 +8,8 @@ const ANCHOR_FIELD: &str = "anchor";
 const PERSONA_ROOT: &str = "persona";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DeveloperParts {
-    pub identity: String,
-    pub shared: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Registry {
-    structured_developer: [DeveloperParts; PersonaId::ALL.len()],
+    identities: [String; PersonaId::ALL.len()],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
@@ -57,26 +51,19 @@ pub enum RegistryError {
 
 impl Registry {
     pub fn new(personas: &Store, shared_structured_developer: &str) -> Result<Self, RegistryError> {
-        let shared = validate_shared_developer(shared_structured_developer)
-            .map_err(RegistryError::Shared)?;
+        validate_shared_developer(shared_structured_developer).map_err(RegistryError::Shared)?;
         validate_keys(personas)?;
-        let part = |persona| {
-            load_anchor(personas, persona).map(|identity| DeveloperParts {
-                identity,
-                shared: shared.to_owned(),
-            })
-        };
         Ok(Self {
-            structured_developer: [
-                part(PersonaId::Default)?,
-                part(PersonaId::Sosuke)?,
-                part(PersonaId::Miku)?,
+            identities: [
+                load_anchor(personas, PersonaId::Default)?,
+                load_anchor(personas, PersonaId::Sosuke)?,
+                load_anchor(personas, PersonaId::Miku)?,
             ],
         })
     }
 
-    pub const fn structured_developer(&self, persona: PersonaId) -> &DeveloperParts {
-        &self.structured_developer[persona.index()]
+    pub const fn identity(&self, persona: PersonaId) -> &str {
+        self.identities[persona.index()].as_str()
     }
 }
 

@@ -12,7 +12,7 @@ use super::memtypes::{CanonicalState, Patch, Turn};
 pub const MAX_PATCH_OUTPUT_BYTES: usize = 1 << 20;
 pub const MAX_PATCH_JSON_DEPTH: usize = 8;
 
-#[derive(Debug, Error)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum PatchDecodeError {
     #[error(
         "patch output is {bytes} bytes; the limit is {}",
@@ -65,7 +65,10 @@ pub fn decode_patch(text: &str) -> Result<Patch, PatchDecodeError> {
     if nesting_depth(text.as_bytes()) > MAX_PATCH_JSON_DEPTH {
         return Err(PatchDecodeError::TooDeep);
     }
-    decode(text).map_err(|source| PatchDecodeError::json(&source))
+    decode(text).map_err(|rejected| {
+        let located = serde_json::from_str::<Option<JsonObject<Patch>>>(text).err();
+        PatchDecodeError::json(located.as_ref().unwrap_or(&rejected))
+    })
 }
 
 fn nesting_depth(bytes: &[u8]) -> usize {

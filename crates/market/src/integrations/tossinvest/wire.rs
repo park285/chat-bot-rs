@@ -5,9 +5,8 @@ use time::format_description::well_known::Rfc3339;
 use time::{Date, Month, OffsetDateTime, Time};
 
 use super::types::{
-    Candle, CandlePage, Code, Currency, IntegratedHours, KoreanMarketDetail, KrMarketCalendar,
-    KrMarketDay, ListedStock, Market, Price, SecurityType, Session, StockInfo, StockStatus,
-    UsMarketCalendar, UsMarketDay,
+    Candle, CandlePage, Code, Currency, IntegratedHours, KrMarketDay, ListedStock, Market, Price,
+    SecurityType, Session, StockInfo, UsMarketDay,
 };
 use crate::market::MarketCode;
 
@@ -52,9 +51,7 @@ pub(super) struct ApiErrorResponse {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub(super) struct ApiErrorBody {
-    pub(super) request_id: Option<String>,
     pub(super) code: Option<String>,
     #[serde(rename = "message")]
     _message: Option<String>,
@@ -92,78 +89,28 @@ fn code<T: MarketCode>(value: Option<String>) -> Option<Code<T>> {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct WireKoreanDetail {
-    liquidation_trading: Option<bool>,
-    nxt_supported: Option<bool>,
-    krx_trading_suspended: Option<bool>,
-    nxt_trading_suspended: Option<bool>,
-}
-
-impl WireKoreanDetail {
-    fn into_detail(self) -> Option<KoreanMarketDetail> {
-        Some(KoreanMarketDetail {
-            liquidation_trading: self.liquidation_trading?,
-            nxt_supported: self.nxt_supported?,
-            krx_trading_suspended: self.krx_trading_suspended?,
-            nxt_trading_suspended: self.nxt_trading_suspended,
-        })
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub(super) struct WireStockInfo {
     symbol: Option<String>,
     name: Option<String>,
-    english_name: Option<String>,
-    isin_code: Option<String>,
     market: Option<String>,
-    security_type: Option<String>,
-    is_common_share: Option<bool>,
-    status: Option<String>,
     currency: Option<String>,
-    list_date: Option<String>,
-    delist_date: Option<String>,
     shares_outstanding: Option<String>,
-    leverage_factor: Option<String>,
-    korean_market_detail: Option<JsonObject<WireKoreanDetail>>,
 }
 
 impl Validate for WireStockInfo {
     type Output = StockInfo;
 
-    fn validate(mut self) -> Result<StockInfo, &'static str> {
-        let korean_market_detail = match self.korean_market_detail.take() {
-            Some(JsonObject(detail)) => Some(
-                detail
-                    .into_detail()
-                    .ok_or("required Korean market detail field is empty")?,
-            ),
-            None => None,
-        };
-        self.into_stock(korean_market_detail)
-            .ok_or(REQUIRED_FIELD_EMPTY)
-    }
-}
-
-impl WireStockInfo {
-    fn into_stock(self, korean_market_detail: Option<KoreanMarketDetail>) -> Option<StockInfo> {
-        Some(StockInfo {
-            symbol: filled(self.symbol)?,
-            name: filled(self.name)?,
-            english_name: filled(self.english_name)?,
-            isin_code: filled(self.isin_code)?,
-            market: code::<Market>(self.market)?,
-            security_type: code::<SecurityType>(self.security_type)?,
-            is_common_share: self.is_common_share?,
-            status: code::<StockStatus>(self.status)?,
-            currency: code::<Currency>(self.currency)?,
-            list_date: self.list_date,
-            delist_date: self.delist_date,
-            shares_outstanding: filled(self.shares_outstanding)?,
-            leverage_factor: self.leverage_factor,
-            korean_market_detail,
-        })
+    fn validate(self) -> Result<StockInfo, &'static str> {
+        (|| {
+            Some(StockInfo {
+                symbol: filled(self.symbol)?,
+                name: filled(self.name)?,
+                market: code::<Market>(self.market)?,
+                currency: code::<Currency>(self.currency)?,
+                shares_outstanding: filled(self.shares_outstanding)?,
+            })
+        })()
+        .ok_or(REQUIRED_FIELD_EMPTY)
     }
 }
 
@@ -174,7 +121,6 @@ pub(super) struct WireListedStock {
     name: Option<String>,
     security_type: Option<String>,
     is_common_share: Option<bool>,
-    isin_code: Option<String>,
 }
 
 impl Validate for WireListedStock {
@@ -187,7 +133,6 @@ impl Validate for WireListedStock {
                 name: filled(self.name)?,
                 security_type: code::<SecurityType>(self.security_type)?,
                 is_common_share: self.is_common_share?,
-                isin_code: filled(self.isin_code)?,
             })
         })()
         .ok_or(REQUIRED_FIELD_EMPTY)
@@ -278,22 +223,9 @@ impl WireCandlePage {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub(super) struct WireSession {
     #[serde(default, rename = "startTime", deserialize_with = "rfc3339")]
     start: Option<OffsetDateTime>,
-    #[serde(
-        default,
-        rename = "singlePriceAuctionStartTime",
-        deserialize_with = "rfc3339"
-    )]
-    auction_start: Option<OffsetDateTime>,
-    #[serde(
-        default,
-        rename = "singlePriceAuctionEndTime",
-        deserialize_with = "rfc3339"
-    )]
-    auction_end: Option<OffsetDateTime>,
     #[serde(default, rename = "endTime", deserialize_with = "rfc3339")]
     end: Option<OffsetDateTime>,
 }
@@ -304,8 +236,6 @@ impl From<JsonObject<WireSession>> for Session {
     fn from(JsonObject(session): JsonObject<WireSession>) -> Self {
         Self {
             start: session.start,
-            auction_start: session.auction_start,
-            auction_end: session.auction_end,
             end: session.end,
         }
     }
@@ -322,7 +252,6 @@ pub(super) struct WireIntegrated {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub(super) struct WireKrDay {
     date: Option<String>,
     integrated: Option<JsonObject<WireIntegrated>>,
@@ -330,8 +259,8 @@ pub(super) struct WireKrDay {
 
 impl WireKrDay {
     fn into_day(self) -> Option<KrMarketDay> {
+        filled(self.date)?;
         Some(KrMarketDay {
-            date: filled(self.date)?,
             integrated: self.integrated.map(|JsonObject(hours)| IntegratedHours {
                 pre: hours.pre.map(Session::from),
                 regular: hours.regular.map(Session::from),
@@ -342,27 +271,17 @@ impl WireKrDay {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub(super) struct WireKrCalendar {
     today: Option<JsonObject<WireKrDay>>,
-    previous_business_day: Option<JsonObject<WireKrDay>>,
-    next_business_day: Option<JsonObject<WireKrDay>>,
 }
 
 impl Validate for WireKrCalendar {
-    type Output = KrMarketCalendar;
+    type Output = KrMarketDay;
 
-    fn validate(self) -> Result<KrMarketCalendar, &'static str> {
-        let day =
-            |slot: Option<JsonObject<WireKrDay>>| slot.and_then(|JsonObject(day)| day.into_day());
-        (|| {
-            Some(KrMarketCalendar {
-                today: day(self.today)?,
-                previous_business_day: day(self.previous_business_day)?,
-                next_business_day: day(self.next_business_day)?,
-            })
-        })()
-        .ok_or("required date is empty")
+    fn validate(self) -> Result<KrMarketDay, &'static str> {
+        self.today
+            .and_then(|JsonObject(today)| today.into_day())
+            .ok_or("required date is empty")
     }
 }
 
@@ -378,8 +297,8 @@ pub(super) struct WireUsDay {
 
 impl WireUsDay {
     fn into_day(self) -> Option<UsMarketDay> {
+        filled(self.date)?;
         Some(UsMarketDay {
-            date: filled(self.date)?,
             day_market: self.day_market.map(Session::from),
             pre_market: self.pre_market.map(Session::from),
             regular_market: self.regular_market.map(Session::from),
@@ -389,26 +308,16 @@ impl WireUsDay {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub(super) struct WireUsCalendar {
     today: Option<JsonObject<WireUsDay>>,
-    previous_business_day: Option<JsonObject<WireUsDay>>,
-    next_business_day: Option<JsonObject<WireUsDay>>,
 }
 
 impl Validate for WireUsCalendar {
-    type Output = UsMarketCalendar;
+    type Output = UsMarketDay;
 
-    fn validate(self) -> Result<UsMarketCalendar, &'static str> {
-        let day =
-            |slot: Option<JsonObject<WireUsDay>>| slot.and_then(|JsonObject(day)| day.into_day());
-        (|| {
-            Some(UsMarketCalendar {
-                today: day(self.today)?,
-                previous_business_day: day(self.previous_business_day)?,
-                next_business_day: day(self.next_business_day)?,
-            })
-        })()
-        .ok_or("required date is empty")
+    fn validate(self) -> Result<UsMarketDay, &'static str> {
+        self.today
+            .and_then(|JsonObject(today)| today.into_day())
+            .ok_or("required date is empty")
     }
 }

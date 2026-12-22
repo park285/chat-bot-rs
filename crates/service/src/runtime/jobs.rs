@@ -8,8 +8,8 @@ use chatbot_guard::promptguard::CheckError;
 use chatbot_inbox::{Outcome, Processing};
 use chatbot_media::profile::MediaDownloader;
 use chatbot_media::{
-    BatchBudget, DownloadLimit, ImageSource, InvalidImageSource, MAX_IMAGE_BYTES, MediaError,
-    MediaKind, MediaRef, validate_image_source_set,
+    DownloadLimit, ImageSource, InvalidImageSource, MAX_IMAGE_BYTES, MediaError, MediaKind,
+    MediaRef, validate_image_source_set,
 };
 use chatbot_session::Session;
 use thiserror::Error;
@@ -66,18 +66,14 @@ impl<P: Ports> Handle<P> {
             MediaKind::File => {
                 let media = self
                     .assembler
-                    .assemble(media_ref, None, Some(MAX_IMAGE_BYTES))
+                    .assemble(media_ref, Some(MAX_IMAGE_BYTES))
                     .await?;
                 media.validate_image()?;
                 media
             }
-            MediaKind::MultiPhoto => {
-                let budget = BatchBudget::new(media_ref)?;
-                self.assembler
-                    .assemble(media_ref, Some(&budget), None)
-                    .await?
+            MediaKind::Photo | MediaKind::MultiPhoto => {
+                self.assembler.assemble(media_ref, None).await?
             }
-            MediaKind::Photo => self.assembler.assemble(media_ref, None, None).await?,
         };
         Ok(ImageDownloadResult {
             data: media.data.into(),

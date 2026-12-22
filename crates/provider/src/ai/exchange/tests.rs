@@ -3,11 +3,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chatbot_observability::analytics::{Observation, Outcome, Provider};
+use tokio::time::Instant;
 
 use super::fixture::{Recorded, Reply, Stub, http};
 use super::{
-    BodyError, EventStream, Meter, SharedRecorder, StreamError, StreamLimits, read_limited,
-    status_error, strict_json,
+    BodyError, EventStream, Meter, SharedRecorder, StreamError, StreamLimits, read_error_body,
+    read_limited, status_error, strict_json,
 };
 use crate::ai::attempt::Abandonment;
 
@@ -77,6 +78,19 @@ async fn read_limited_accepts_the_limit_and_rejects_one_more_byte() {
         read_limited(&mut over, 4, None).await,
         Err(BodyError::TooLarge)
     ));
+}
+
+#[tokio::test]
+async fn read_error_body_gives_up_on_a_stalled_body_after_five_seconds() {
+    let (_stub, mut stalled) = response(Reply::stall_after("partial")).await;
+    tokio::time::pause();
+    let started = Instant::now();
+    assert_eq!(read_error_body(&mut stalled, 64).await, None);
+    let elapsed = started.elapsed();
+    assert!(
+        (Duration::from_secs(5)..Duration::from_secs(6)).contains(&elapsed),
+        "{elapsed:?}"
+    );
 }
 
 #[tokio::test]

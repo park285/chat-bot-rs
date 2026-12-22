@@ -15,7 +15,6 @@ pub struct CategorySummary {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CatalogSummary {
-    pub pack: String,
     pub command: String,
     pub total_count: usize,
     pub key_count: usize,

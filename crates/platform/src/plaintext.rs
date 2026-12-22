@@ -11,7 +11,7 @@ mod unicode;
 #[cfg(test)]
 mod tests;
 
-pub use bidi::strip_bidi_controls;
+pub use bidi::{is_bidi_control, strip_bidi_controls};
 pub use fold::{fold_eq_ascii, lossy_string, lower};
 pub use math::render_math_markdown;
 pub use name::{MAX_DISPLAY_NAME_CHARS, MAX_DISPLAY_NAME_SCAN_BYTES, display_name};

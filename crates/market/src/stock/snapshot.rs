@@ -231,7 +231,6 @@ fn assemble(
     let parts = SnapshotParts {
         symbol: quote.stock.symbol,
         name: quote.stock.name,
-        english_name: quote.stock.english_name,
         market,
         currency: quote.currency,
         price_text: quote.price_text,

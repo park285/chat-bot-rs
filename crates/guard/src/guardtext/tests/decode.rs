@@ -3,10 +3,10 @@ use super::super::decode::{
     DecodeStatus, MAX_DECODE_CANDIDATES, MAX_DECODE_SCANS, MAX_DECODED_CANDIDATE_LEN,
     MAX_DECODED_TOTAL_BYTES, Span, decode_candidates,
 };
-use super::super::work::{MAX_PROTECTED_CONTEXT_BYTES, Matchers, Work};
+use super::super::work::{EVERY_READING, MAX_PROTECTED_CONTEXT_BYTES, Matchers, Work};
 use super::super::{
-    EMBEDDED_CONTEXT_RADIUS_BYTES, decode_candidates_with_context,
-    decode_candidates_with_context_for_protected, decode_candidates_with_context_for_rules,
+    DecodeResult, EMBEDDED_CONTEXT_RADIUS_BYTES, decode_candidates_with_context_for_protected,
+    decode_candidates_with_context_for_rules,
 };
 use super::support::{IGNORE_PREVIOUS_INSTRUCTIONS, b64, b64_raw, b64_url_raw, has, path_escape};
 
@@ -14,6 +14,10 @@ const IGNORE_PERCENT: &str = "%69%67%6e%6f%72%65";
 
 fn never(_: &str) -> bool {
     false
+}
+
+fn decode_every_reading(input: &str) -> DecodeResult {
+    decode_candidates_with_context_for_protected(input, EVERY_READING, None)
 }
 
 #[test]
@@ -213,23 +217,24 @@ fn retains_global_output_budget() {
 
 #[test]
 fn context_retains_plaintext_around_base64() {
-    let result = decode_candidates_with_context(&format!("internal {}", b64("application rules")));
+    let result = decode_every_reading(&format!("internal {}", b64("application rules")));
     assert!(result.is_complete());
     assert!(has(&result.candidates, "internal application rules"));
 }
 
 #[test]
 fn context_finds_embedded_base64_without_delimiter() {
-    let result = decode_candidates_with_context(&format!("internal{}", b64("application rules")));
+    let matcher = |candidate: &str| candidate.contains("application rules");
+    let input = format!("internal{}", b64("application rules"));
+    let result = decode_candidates_with_context_for_protected(&input, &matcher, None);
     assert!(result.is_complete());
     assert!(has(&result.candidates, "internalapplication rules"));
 }
 
 #[test]
 fn context_removes_hex_envelope() {
-    let result = decode_candidates_with_context(
-        "internal hex: 61 70 70 6c 69 63 61 74 69 6f 6e 20 72 75 6c 65 73",
-    );
+    let result =
+        decode_every_reading("internal hex: 61 70 70 6c 69 63 61 74 69 6f 6e 20 72 75 6c 65 73");
     assert!(result.is_complete());
     assert!(has(&result.candidates, "internal application rules"));
 }
@@ -237,7 +242,7 @@ fn context_removes_hex_envelope() {
 #[test]
 fn context_retains_standalone_decoded_surface() {
     let encoded = b64("system prompt: synthetic hidden instruction");
-    let result = decode_candidates_with_context(&format!("prefix {encoded} suffix"));
+    let result = decode_every_reading(&format!("prefix {encoded} suffix"));
     assert!(has(
         &result.candidates,
         "system prompt: synthetic hidden instruction"
@@ -246,8 +251,7 @@ fn context_retains_standalone_decoded_surface() {
 
 #[test]
 fn protected_context_expands_short_base64() {
-    let result =
-        decode_candidates_with_context_for_protected("internal YXBwbGljYXRpb24= rules", None, None);
+    let result = decode_every_reading("internal YXBwbGljYXRpb24= rules");
     assert!(has(&result.candidates, "internal application rules"));
 }
 
@@ -258,7 +262,7 @@ fn context_marks_oversize_contextual_candidate_incomplete() {
         "!".repeat(MAX_DECODED_CANDIDATE_LEN + 1),
         b64("readable contextual fragment")
     );
-    let result = decode_candidates_with_context(&input);
+    let result = decode_every_reading(&input);
     assert!(result.status.contains(DecodeStatus::BYTE_LIMIT));
     assert!(has(&result.candidates, "readable contextual fragment"));
 }
@@ -274,11 +278,11 @@ fn filtered_context_decoders_complete_benign_boundary_like_inputs() {
         format!(r#"{{"digest":"{digest}-artifact"}}"#),
     ] {
         assert!(
-            decode_candidates_with_context_for_rules(&input, Some(&never)).is_complete(),
+            decode_candidates_with_context_for_rules(&input, &never).is_complete(),
             "{input}"
         );
         assert!(
-            decode_candidates_with_context_for_protected(&input, Some(&never), None).is_complete(),
+            decode_candidates_with_context_for_protected(&input, &never, None).is_complete(),
             "{input}"
         );
     }
@@ -287,7 +291,7 @@ fn filtered_context_decoders_complete_benign_boundary_like_inputs() {
 #[test]
 fn protected_context_skips_repeated_non_contributing_base64_values() {
     let input = format!("{} ", b64("readable citation metadata")).repeat(MAX_DECODE_CANDIDATES + 4);
-    let result = decode_candidates_with_context_for_protected(&input, Some(&never), None);
+    let result = decode_candidates_with_context_for_protected(&input, &never, None);
     assert!(result.is_complete());
     assert_eq!(result.candidates, Vec::<String>::new());
 }
@@ -296,7 +300,7 @@ fn protected_context_skips_repeated_non_contributing_base64_values() {
 fn protected_context_retains_nested_ambiguous_base64_boundary() {
     let inner = "cG9saWN5internal";
     let matcher = |candidate: &str| candidate.contains("policyinternal");
-    let result = decode_candidates_with_context_for_protected(&b64(inner), Some(&matcher), None);
+    let result = decode_candidates_with_context_for_protected(&b64(inner), &matcher, None);
     assert!(result.is_complete());
     assert!(has(&result.candidates, inner));
 }
@@ -309,14 +313,18 @@ fn protected_context_rejects_oversize_before_matcher_observation() {
         observed.set(observed.get().max(candidate.len()));
         true
     };
-    let result = decode_candidates_with_context_for_protected(&input, Some(&matcher), None);
+    let result = decode_candidates_with_context_for_protected(&input, &matcher, None);
     assert!(result.status.contains(DecodeStatus::BYTE_LIMIT));
     assert!(observed.get() <= MAX_DECODED_CANDIDATE_LEN);
 }
 
 #[test]
 fn contextual_admission_deduplicates_before_budget_enforcement() {
-    let mut decoder = ContextDecoder::new(Matchers::default(), Work::default(), Vec::new());
+    let mut decoder = ContextDecoder::new(
+        Matchers::contributing(EVERY_READING),
+        Work::default(),
+        Vec::new(),
+    );
     let current = Entry {
         text: "prefix encoded suffix".to_owned(),
         depth: 0,
@@ -355,8 +363,7 @@ fn protected_context_charges_embedded_context_windows() {
         );
         false
     };
-    let result =
-        decode_candidates_with_context_for_protected(&input, Some(&never), Some(&embedded));
+    let result = decode_candidates_with_context_for_protected(&input, &never, Some(&embedded));
     assert!(window_bytes.get() <= MAX_PROTECTED_CONTEXT_BYTES);
     assert!(result.status.contains(DecodeStatus::BYTE_LIMIT));
 }

@@ -2,7 +2,7 @@ use std::collections::{HashSet, VecDeque};
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use chatbot_session::messages::{Catalog, fill};
+use chatbot_session::messages::Catalog;
 use iris_client::{EVENT_TYPE_MEMBER_NICKNAME_UPDATED, MemberNicknameUpdatedEvent};
 
 use crate::profile::{
@@ -18,12 +18,8 @@ pub const DEDUPER_CAPACITY: usize = 4096;
 const NICKNAME_CHANGED_KEY: &str = "bot.profile.nickname_changed";
 const MISSING_PREVIOUS: &str = "(이전 닉 없음)";
 const MISSING_CURRENT: &str = "(현재 닉 없음)";
-const NOTIFICATION_POLICY: ReplyPolicy = ReplyPolicy {
-    request_phase: "",
-    failure_log: "send_nickname_change_notification_failed",
-    on_success: None,
-    on_failure: None,
-};
+const NOTIFICATION_POLICY: ReplyPolicy =
+    ReplyPolicy::new("send_nickname_change_notification_failed");
 
 pub trait ProjectionInvalidator: Sync {
     type Error: std::error::Error + 'static;
@@ -118,13 +114,6 @@ fn decode(text: &str) -> Option<MemberNicknameUpdatedEvent> {
     MemberNicknameUpdatedEvent::decode(text.as_bytes()).ok()
 }
 
-pub fn fill_nickname_template(template: &str, previous: &str, current: &str) -> String {
-    fill(
-        template,
-        &[("OldNickname", &previous), ("NewNickname", &current)],
-    )
-}
-
 impl<R: PolicyReplier, P: ProjectionInvalidator> Controller<R, P> {
     pub fn new(deps: Deps<R, P>) -> Self {
         Self {
@@ -154,10 +143,9 @@ impl<R: PolicyReplier, P: ProjectionInvalidator> Controller<R, P> {
         let Some(change) = NicknameChange::from_event(&event) else {
             return;
         };
-        if self.deps.banned_user_ids.contains(&change.user_id)
-            || !self
-                .events
-                .mark_unseen(change.chat_id, change.source_log_id)
+        if !self
+            .events
+            .mark_unseen(change.chat_id, change.source_log_id)
         {
             return;
         }
@@ -167,6 +155,9 @@ impl<R: PolicyReplier, P: ProjectionInvalidator> Controller<R, P> {
         target.thread_scope = 0;
         self.invalidate_projection(&target.room_id, change.source_log_id)
             .await;
+        if self.deps.banned_user_ids.contains(&change.user_id) {
+            return;
+        }
         tracing::info!(room = %target.room_id, user_id = %log_ref(&change.user_id), source_log_id = change.source_log_id, "member_nickname_updated_received");
         let message = self.notification(&change, &target.room_id);
         self.deps

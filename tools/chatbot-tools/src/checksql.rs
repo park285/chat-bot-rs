@@ -13,9 +13,7 @@ use crate::flags::{Flag, Options};
 
 const INBOX_TABLE: &str = "iris_webhook_inbox";
 const INBOX_OWNER_DIR: &str = "crates/state/src/storage/webhook_inbox/queries/";
-const DDL_OPERATOR_KEYWORDS: [&str; 8] = [
-    "create", "alter", "drop", "truncate", "grant", "revoke", "comment", "do",
-];
+const DDL_OPERATOR_KEYWORDS: [&str; 3] = ["create", "alter", "drop"];
 const SKIPPED_DIRS: [&str; 9] = [
     "artifacts",
     "dist",
@@ -107,13 +105,12 @@ impl Checker {
         if migration {
             self.migration_name(rel);
         }
-        let tokens = match sql::lex(source, 1, migration) {
+        let tokens = match sql::lex(source, 1) {
             Ok(tokens) => tokens,
             Err(error) => return self.report(rel, 1, &error),
         };
         if migration {
-            self.collect_tables(&tokens);
-            return self.migration(rel, &tokens);
+            return self.collect_tables(&tokens);
         }
         for (index, token) in tokens.iter().enumerate() {
             let statement_start = index == 0 || matches(&tokens, index - 1, &[";"]);
@@ -164,26 +161,6 @@ impl Checker {
         }
     }
 
-    fn migration(&mut self, rel: &str, tokens: &[Token]) {
-        let mut validated = BTreeSet::new();
-        let mut table = String::new();
-        for (index, token) in tokens.iter().enumerate() {
-            if matches(tokens, index, &["alter", "table"]) {
-                table = table_name(tokens, index + 2);
-            } else if matches(tokens, index, &["validate", "constraint"]) {
-                validated.insert(table.clone());
-            } else if matches(tokens, index, &["set", "not", "null"])
-                && (table.is_empty() || !validated.contains(&table))
-            {
-                self.report(
-                    rel,
-                    token.line,
-                    "SET NOT NULL requires preceding VALIDATE CONSTRAINT on the same table",
-                );
-            }
-        }
-    }
-
     fn rust_file(&mut self, root: &Path, rel: &str, source: &str) {
         let items = rust::scan(source);
         for (target, line) in rust::includes(&items) {
@@ -211,7 +188,7 @@ impl Checker {
     }
 
     fn rust_literal(&mut self, rel: &str, literal: &str, line: usize) {
-        let Ok(tokens) = sql::lex(literal, line, false) else {
+        let Ok(tokens) = sql::lex(literal, line) else {
             return;
         };
         for (index, token) in tokens.iter().enumerate() {

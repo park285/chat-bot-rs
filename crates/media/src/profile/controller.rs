@@ -69,12 +69,7 @@ impl<E: std::error::Error + 'static> std::error::Error for MediaFailure<E> {
 }
 
 pub(super) const fn policy(failure_log: &'static str) -> ReplyPolicy {
-    ReplyPolicy {
-        request_phase: "",
-        failure_log,
-        on_success: None,
-        on_failure: None,
-    }
+    ReplyPolicy::new(failure_log)
 }
 
 pub(super) fn mention_targets(meta: &MessageContext, prompt: &str) -> Vec<IncomingMentionTarget> {

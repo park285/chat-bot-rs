@@ -14,8 +14,8 @@ use sqlitedb::rusqlite::types::{FromSql, Value};
 use sqlitedb::rusqlite::{self, params_from_iter};
 
 use super::{
-    Answer, Content, Error, Reply, Repository, StoredReply, Tokens, begin_session_deletion,
-    complete_session_deletion,
+    Answer, Content, Error, QuestionSettlement, Reply, Repository, SettlementOptions, StoredReply,
+    Tokens, begin_session_deletion, complete_session_deletion,
 };
 use chatbot_features::artifact::{self, Format, Prepared, Request};
 
@@ -63,18 +63,24 @@ impl Fixture {
         self.repo.stage_reply(reply, WriteOptions::default()).await
     }
 
+    async fn settle(&self, id: &str, settlement: QuestionSettlement) -> Result<(), Error> {
+        let options = SettlementOptions {
+            claim: None,
+            write: WriteOptions::default(),
+        };
+        self.repo.transition(id, settlement, options).await
+    }
+
     async fn deliver(&self, id: &str) -> Result<(), Error> {
-        self.repo
-            .mark_reply_delivered(id, WriteOptions::default())
-            .await
+        self.settle(id, QuestionSettlement::Delivered).await
     }
 
     async fn block(&self, id: &str) -> Result<(), Error> {
-        self.repo.block_reply(id, WriteOptions::default()).await
+        self.settle(id, QuestionSettlement::Blocked).await
     }
 
     async fn clear(&self, id: &str) -> Result<(), Error> {
-        self.repo.clear_reply(id, WriteOptions::default()).await
+        self.settle(id, QuestionSettlement::Cleared).await
     }
 
     async fn begin_deletion(&self, session: &str) {

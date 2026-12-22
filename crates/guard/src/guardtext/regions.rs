@@ -7,23 +7,15 @@ use super::decode::{
     DecodeStatus, MAX_DECODE_SCANS, Span, has_explicit_decode_syntax, replace_span,
 };
 use super::escapes::{self, SHORT_HEX_PAYLOAD};
-use super::filtered::{Base64Plan, filtered_base64_spans};
+use super::filtered::{DecodePlan, filtered_base64_spans};
 use super::normalize::normalize_encoding_syntax;
 use super::rules::{
     has_potential_rule_decode_surface, normalize_single_space_base64, short_rule_base64_spans,
 };
 use super::work::{
-    EVERY_READING, Matchers, REGION_CONTEXT_BYTES, RegionEvidence, RegionVisitor, Session, Share,
-    SpanContextSeen, Work, WorkUnits,
+    EVERY_READING, Matchers, REGION_CONTEXT_BYTES, Session, Share, SpanContextSeen, Work, WorkUnits,
 };
 use super::{html, normal_form};
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RuleDecodeRegion {
-    pub start: usize,
-    pub end: usize,
-    pub readings: Vec<String>,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RegionStep {
@@ -88,31 +80,6 @@ impl RuleRegionDecoder {
         &mut self.work
     }
 
-    pub fn walk(
-        &mut self,
-        input: &str,
-        evidence: RegionEvidence<'_>,
-        visit: RegionVisitor<'_>,
-    ) -> DecodeStatus {
-        let mut status = DecodeStatus::default();
-        let mut position = 0;
-        while let Some(step) = self.next_region(input, &mut position) {
-            let expansion = &step.expansion;
-            for value in &expansion.observed {
-                evidence(step.start, step.end, value);
-            }
-            status |= expansion.status;
-            if !expansion.readings.is_empty() {
-                visit(RuleDecodeRegion {
-                    start: step.start,
-                    end: step.end,
-                    readings: expansion.readings.iter().map(ToString::to_string).collect(),
-                });
-            }
-        }
-        status
-    }
-
     pub fn next_region(&mut self, input: &str, position: &mut usize) -> Option<RegionStep> {
         self.work.region_interiors = true;
         while *position < input.len() {
@@ -153,7 +120,7 @@ impl RuleRegionDecoder {
         self.work.ensure_memos();
         let mut region = RegionDecoder {
             session: Session::new(
-                Matchers::contributing(Some(EVERY_READING)),
+                Matchers::contributing(EVERY_READING),
                 std::mem::take(&mut self.work),
             ),
             visited: HashSet::from([text.to_owned()]),
@@ -211,7 +178,7 @@ impl RegionDecoder<'_> {
         let searched = without_hex_payloads(current);
         let mut seen = SpanContextSeen::for_input(&searched);
         let mut spans =
-            filtered_base64_spans(&mut self.session, &mut seen, &searched, Base64Plan::Rule);
+            filtered_base64_spans(&mut self.session, &mut seen, &searched, DecodePlan::Rule);
         let short = short_rule_base64_spans(&mut self.session, &mut seen, &searched);
         if spans.len() > MAX_DECODE_SCANS || short.len() > MAX_DECODE_SCANS {
             self.session.merge(DecodeStatus::SCAN_LIMIT);
@@ -355,14 +322,13 @@ pub fn reading_needs_region_context(reading: &str) -> bool {
     !normal_form::nfkc_boundary_before(reading) || has_explicit_decode_syntax(reading)
 }
 
-pub fn rule_region_context(input: &str, region: &RuleDecodeRegion, reading: &str) -> RegionContext {
-    let unstable =
-        !normal_form::nfkc_boundary_before(reading) || !region_end_is_stable(input, region.end);
+pub fn rule_region_context(input: &str, start: usize, end: usize, reading: &str) -> RegionContext {
+    let unstable = !normal_form::nfkc_boundary_before(reading) || !region_end_is_stable(input, end);
     if !unstable && !has_explicit_decode_syntax(reading) {
         return RegionContext::Independent;
     }
     let Some((context, replacement)) =
-        contextual_admission_details(input, Span::new(region.start, region.end), reading)
+        contextual_admission_details(input, Span::new(start, end), reading)
     else {
         return RegionContext::Unbounded;
     };

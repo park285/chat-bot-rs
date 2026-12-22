@@ -97,6 +97,25 @@ async fn client_errors_are_not_retried() {
 }
 
 #[tokio::test]
+async fn a_stalled_error_body_still_reports_the_status() {
+    let stub = Stub::start(vec![Reply::Stall {
+        status: 400,
+        headers: vec![("Content-Type".to_owned(), "application/json".to_owned())],
+        body: br#"{"error":"#.to_vec(),
+    }])
+    .await;
+    let (client, recorded) = recorded(&stub.url, 3, None);
+    let error = client
+        .ground_until(QUERY, tokio::time::Instant::now() + Duration::from_secs(8))
+        .await
+        .expect_err("bad request");
+    let status = provider_status(&error).unwrap_or_else(|| panic!("{error:?}"));
+    assert_eq!((status.status, status.error_type.as_deref()), (400, None));
+    assert_eq!(stub.captured().len(), 1);
+    assert_eq!(recorded.outcomes(), [Outcome::Failed]);
+}
+
+#[tokio::test]
 async fn header_timeout_maps_to_a_timed_out_transport_error() {
     let stub = Stub::start(vec![Reply::Hang]).await;
     let policy = Policy {

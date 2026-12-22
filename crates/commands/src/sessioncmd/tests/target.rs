@@ -108,15 +108,21 @@ async fn targets_need_a_room_and_a_user() {
 
 #[tokio::test]
 async fn reset_preserves_memory_until_a_delivered_reply_is_finalized() {
-    use chatbot_quota::usage::ReplyState;
+    use chatbot_quota::usage::{QuestionSettlement, ReplyState, SettlementOptions};
     use sqlitedb::WriteOptions;
     let fixture = Fixture::open(LIMITS).await;
     let session = seed_selected_with_memory(&fixture).await;
     super::delete::stage(&fixture, &session).await;
     let id = format!("message:{session}");
     let replies = &fixture.controller.stores.replies;
-    replies
-        .mark_reply_delivered(&id, WriteOptions::default())
+    let settle = |settlement| {
+        let options = SettlementOptions {
+            claim: None,
+            write: WriteOptions::default(),
+        };
+        replies.transition(&id, settlement, options)
+    };
+    settle(QuestionSettlement::Delivered)
         .await
         .expect("delivered");
     let result = fixture.controller.reset_target(&context(""), None).await;
@@ -137,10 +143,7 @@ async fn reset_preserves_memory_until_a_delivered_reply_is_finalized() {
             .state,
         ReplyState::Delivered
     );
-    replies
-        .clear_reply(&id, WriteOptions::default())
-        .await
-        .expect("finalize");
+    settle(QuestionSettlement::Cleared).await.expect("finalize");
     fixture
         .controller
         .reset_target(&context(""), None)

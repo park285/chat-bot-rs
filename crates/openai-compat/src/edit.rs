@@ -7,9 +7,8 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::error::{Error, InvalidRequest, Malformed};
-use super::image::{decode_base64, mime_type, output_format};
+use super::image::{OUTPUT_FORMAT, OUTPUT_MIME_TYPE, decode_base64};
 use super::meter::Receipt;
-use super::payload::sniff_image;
 use super::stream::{EnvelopeView, Handler, refusal_from_code};
 use super::wire::{
     Checked, CheckedInt, CheckedText, deserialize_checked_int, deserialize_checked_text,
@@ -40,14 +39,8 @@ pub fn validate(request: &ImageGenerationRequest) -> Result<&InputImage, Error> 
 }
 
 fn file_metadata(image: &InputImage) -> Result<(&'static str, &'static str), Error> {
-    let declared = image.mime_type.trim();
-    let raw = if declared.is_empty() {
-        sniff_image(&image.data)
-    } else {
-        declared
-    };
-    let media_type =
-        parse_media_type(raw).map_err(|_| Error::InvalidRequest(InvalidRequest::EditMediaType))?;
+    let media_type = parse_media_type(image.mime_type.trim())
+        .map_err(|_| Error::InvalidRequest(InvalidRequest::EditMediaType))?;
     match media_type.as_str() {
         "image/png" => Ok(("image/png", "input.png")),
         "image/jpeg" | "image/jpg" => Ok(("image/jpeg", "input.jpg")),
@@ -77,7 +70,7 @@ pub fn multipart(request: &ImageGenerationRequest, image: &InputImage) -> Result
             "moderation",
             request.moderation.as_deref().unwrap_or_default(),
         ),
-        ("output_format", output_format(request)),
+        ("output_format", OUTPUT_FORMAT),
         ("stream", "true"),
     ];
     let mut body = Vec::with_capacity(image.data.len() + 1024);
@@ -146,11 +139,7 @@ impl<'r> EditStream<'r> {
         }
     }
 
-    pub fn finish(
-        self,
-        outcome: Result<(), Error>,
-        format: &str,
-    ) -> Result<ImageGenerationResult, Error> {
+    pub fn finish(self, outcome: Result<(), Error>) -> Result<ImageGenerationResult, Error> {
         match outcome {
             Err(_) if self.refusal.is_some() => return Err(Error::Refused(None)),
             Err(Error::Malformed(Malformed::EventTooLarge)) => return Err(Error::OutputTooLarge),
@@ -167,7 +156,7 @@ impl<'r> EditStream<'r> {
             billing: self.receipt.billing.clone(),
             text: String::new(),
             image_data: image,
-            mime_type: mime_type(format).to_owned(),
+            mime_type: OUTPUT_MIME_TYPE.to_owned(),
             model: self.receipt.model.clone(),
         })
     }

@@ -137,8 +137,6 @@ impl Notice {
         ReplyPolicy {
             request_phase: self.phase,
             failure_log: self.failure_log,
-            on_success: None,
-            on_failure: None,
         }
     }
 }

@@ -76,11 +76,8 @@ async fn stock_card_permanent_rejection_remains_permanent_during_settlement() {
 }
 
 fn usage_replies(state: &TempState) -> question::Replies {
-    let timeouts = question::Timeouts {
-        lookup: Duration::from_secs(5),
-        write: Duration::from_secs(5),
-    };
-    question::Replies::new(usage::Repository::new(Arc::clone(&state.db)), timeouts)
+    let repository = usage::Repository::new(Arc::clone(&state.db));
+    question::Replies::new(repository, Duration::from_secs(5))
 }
 
 fn preferences(state: &TempState) -> Preferences {
@@ -171,7 +168,7 @@ async fn ask_usage(
     transport: Transport,
     gate: Option<&Gate>,
     text_only: bool,
-) -> (Outcome, Vec<super::Sent>) {
+) -> (Outcome, Vec<super::Sent>, u64) {
     let state = TempState::open().await;
     let preferences = preferences(&state);
     let replies = replies(transport);
@@ -196,8 +193,9 @@ async fn ask_usage(
     };
     let outcome = help_flow.ask_usage(&mut meta(), text_only).await;
     let sent = sent(&replies);
+    let counted = counter(replies.metrics(), "chat_bot_bot_usage_replies_total");
     state.close().await;
-    (outcome, sent)
+    (outcome, sent, counted)
 }
 
 #[tokio::test]
@@ -210,16 +208,16 @@ async fn usage_help_sends_status_then_cards_or_falls_back_to_text() {
         image: "비활성".to_owned(),
         usage: "0 토큰".to_owned(),
     };
-    let (outcome, sent) = ask_usage(Transport::default(), Some(&Gate(true)), false).await;
-    assert_eq!(outcome, Outcome::Success);
+    let (outcome, sent, counted) = ask_usage(Transport::default(), Some(&Gate(true)), false).await;
+    assert_eq!((outcome, counted), (Outcome::Success, 1));
     assert_eq!(
         sent[0].body,
         dashboard.render("보낸이", Layout::Compact, &status)
     );
     assert!(sent[1..].iter().all(|sent| sent.kind == "image"));
     assert!(sent.len() >= 2);
-    let (outcome, sent) = ask_usage(Transport::default(), Some(&Gate(false)), false).await;
-    assert_eq!(outcome, Outcome::Success);
+    let (outcome, sent, counted) = ask_usage(Transport::default(), Some(&Gate(false)), false).await;
+    assert_eq!((outcome, counted), (Outcome::Success, 1));
     assert_eq!(
         sent.iter().map(|sent| sent.kind).collect::<Vec<_>>(),
         ["message"]
@@ -228,10 +226,27 @@ async fn usage_help_sends_status_then_cards_or_falls_back_to_text() {
         sent[0].body,
         dashboard.render("보낸이", Layout::WithHelp, &status)
     );
-    let (_, sent) = ask_usage(Transport::default(), Some(&Gate(true)), true).await;
-    assert_eq!(sent.len(), 1);
-    let (_, sent) = ask_usage(Transport::default(), None, false).await;
-    assert_eq!(sent.len(), 1);
+    let (_, sent, counted) = ask_usage(Transport::default(), Some(&Gate(true)), true).await;
+    assert_eq!((sent.len(), counted), (1, 1));
+    let (_, sent, counted) = ask_usage(Transport::default(), None, false).await;
+    assert_eq!((sent.len(), counted), (1, 1));
+}
+
+#[tokio::test]
+async fn usage_reply_is_not_counted_until_the_whole_help_is_delivered() {
+    for (failures, gate, attempts) in [
+        (vec![true], None, 1),
+        (vec![true], Some(&Gate(true)), 1),
+        (vec![false, true], Some(&Gate(true)), 2),
+    ] {
+        let (outcome, sent, counted) =
+            ask_usage(Transport::failing(failures.clone()), gate, false).await;
+        assert_eq!(
+            (outcome, sent.len(), counted),
+            (Outcome::Permanent, attempts, 0),
+            "{failures:?}"
+        );
+    }
 }
 
 fn staged(content: Content, text: &str) -> Reply {

@@ -9,7 +9,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use super::close::Step;
-use super::ingress::{self, Ingress, TimedBody};
+use super::ingress::{self, Ingress};
 use super::listener::{self, Diagnostics, Listening, ShutdownError};
 use super::{Addresses, App, BindError, RunError, RunFailure};
 
@@ -38,7 +38,7 @@ impl Servers {
             let ingress = Arc::clone(&ingress);
             async move {
                 ingress
-                    .respond(request.map(TimedBody))
+                    .respond(request)
                     .await
                     .map(http_body_util::Full::new)
             }

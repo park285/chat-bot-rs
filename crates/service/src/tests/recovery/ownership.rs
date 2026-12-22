@@ -77,7 +77,12 @@ async fn a_lease_that_expires_while_settlement_is_queued_cannot_commit() {
     });
     held.await.expect("writer ready");
     {
-        let result = f.service.handle.questions.mark_delivered(&meta);
+        let questions = &f.service.handle.questions;
+        let result = questions.settle(
+            (&meta).into(),
+            QuestionSettlement::Delivered,
+            questions.write_deadline(),
+        );
         tokio::pin!(result);
         tokio::select! {
             biased;
@@ -267,7 +272,7 @@ async fn a_replaced_owner_cannot_append_a_delivered_turn() {
 #[tokio::test]
 async fn an_expired_emoticon_owner_cannot_replace_or_release_prepared_bytes() {
     use chatbot_emoticon::fixture::{sample_pack, sync_fixture_pack};
-    use chatbot_emoticon::{Settings, Store, StoredDelivery};
+    use chatbot_emoticon::{DeliverySettlement, Settings, Store, StoredDelivery};
     let f = Fixture::start(Setup::default()).await;
     sync_fixture_pack(&f.state.db, &sample_pack()).await;
     let store = Store::new(
@@ -293,7 +298,7 @@ async fn an_expired_emoticon_owner_cannot_replace_or_release_prepared_bytes() {
     expire_processing(&f).await;
     assert!(
         store
-            .settle_delivery(&meta, "outcome_unknown")
+            .settle_delivery(&meta, DeliverySettlement::Unknown)
             .await
             .is_err()
     );

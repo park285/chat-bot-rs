@@ -3,26 +3,22 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chatbot_state::testsupport::TempState;
 use iris_client::{
     NicknameHistoryEntry, NicknameHistorySearchMatch, NicknameHistorySearchResponse,
     RoomEventRecord,
 };
 use serde_json::json;
-use sqlitedb::rusqlite::types::Value;
 use tokio::time::Instant;
 
 use super::super::{
-    DEFAULT_HISTORY_LIMIT, IrisLookup, Lookup, MAX_HISTORY_LIMIT, MAX_LOOKUP_ROWS,
-    NicknameProjection, PROFILE_MEDIA_LIMIT, PROFILE_MEDIA_TIMEOUT, ProjectionStore, Roster,
+    DEFAULT_HISTORY_LIMIT, IrisLookup, Lookup, MAX_HISTORY_LIMIT, PROFILE_MEDIA_LIMIT,
+    PROFILE_MEDIA_TIMEOUT, Roster,
 };
 use super::{Canned, Directory, Media, ROOM, controller, guard};
 use chatbot_features::types::{IncomingMentionTarget, MessageContext};
 
 const EXPECTED_EXACT_SEARCH_LIMIT: usize = 50;
 const SHARED_NICKNAME: &str = "같은닉";
-const SEED_SYNC_STATE: &str = "INSERT INTO nickname_projection_sync_state (room_id, as_of_source_log_id, iris_head_source_log_id, complete, built_at, expires_at, status) VALUES ('100', 1, 1, 1, 0, 9000000000000000, 'fresh')";
-const SEED_EVENTS: &str = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1) INSERT INTO nickname_projection_events (room_id, source_log_id, user_id, previous_display_name, current_display_name, created_at_ms) SELECT '100', i, 'u' || i, '', '같은닉', i FROM n";
 
 fn nickname_record(user_id: i64, index: i64) -> RoomEventRecord {
     let payload = json!({
@@ -102,33 +98,6 @@ async fn exact_search_keeps_the_match_cap_and_every_history_entry() {
         guard(&requests).as_slice(),
         [["search", ROOM, SHARED_NICKNAME, "50"]]
     );
-}
-
-async fn projection_with_users(users: usize) -> Option<usize> {
-    let state = TempState::open().await;
-    state
-        .exec(SEED_SYNC_STATE, Vec::new())
-        .await
-        .expect("seed sync state");
-    let users = Value::Integer(i64::try_from(users).expect("user count fits"));
-    state
-        .exec(SEED_EVENTS, vec![users])
-        .await
-        .expect("seed events");
-    let projection = NicknameProjection::new(Arc::clone(&state.db));
-    let found = projection.lookup(ROOM, SHARED_NICKNAME).await;
-    drop(projection);
-    state.close().await;
-    found.expect("projection lookup").as_ref().map(Vec::len)
-}
-
-#[tokio::test]
-async fn projection_lookup_gives_up_past_the_row_bound() {
-    assert_eq!(
-        projection_with_users(MAX_LOOKUP_ROWS).await,
-        Some(MAX_LOOKUP_ROWS)
-    );
-    assert_eq!(projection_with_users(MAX_LOOKUP_ROWS + 1).await, None);
 }
 
 fn profile_request() -> MessageContext {

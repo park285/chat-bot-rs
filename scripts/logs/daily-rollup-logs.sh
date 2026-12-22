@@ -53,16 +53,12 @@ ensure_private_dir() {
 }
 
 acquire_rollup_lock() {
+  local lock_fd
+
   ensure_private_dir "$(dirname "${LOCK_DIR}")"
-  if ! mkdir "${LOCK_DIR}" 2>/dev/null; then
-    die "daily rollup is already running or lock path is unsafe: ${LOCK_DIR}"
-  fi
-
-  trap release_rollup_lock EXIT
-}
-
-release_rollup_lock() {
-  rmdir "${LOCK_DIR}" 2>/dev/null || true
+  ensure_private_dir "${LOCK_DIR}"
+  exec {lock_fd}<"${LOCK_DIR}"
+  flock -n "${lock_fd}" || die "daily rollup is already running or lock path is unsafe: ${LOCK_DIR}"
 }
 
 snapshot_and_truncate_log() {
@@ -78,6 +74,14 @@ log_file, tmp_file = sys.argv[1:3]
 skip = 75
 empty = 76
 unsafe_links = 77
+source_may_be_truncated = 78
+
+
+def write_all(fd, data):
+    view = memoryview(data)
+    while view:
+        view = view[os.write(fd, view):]
+
 
 flags = os.O_RDWR | os.O_APPEND
 if hasattr(os, "O_NOFOLLOW"):
@@ -113,7 +117,7 @@ try:
             chunk = os.read(log_fd, min(1024 * 1024, remaining))
             if not chunk:
                 break
-            os.write(tmp_fd, chunk)
+            write_all(tmp_fd, chunk)
             remaining -= len(chunk)
     finally:
         os.close(tmp_fd)
@@ -129,9 +133,13 @@ try:
     if not stat.S_ISREG(current.st_mode) or current.st_nlink != 1:
         sys.exit(unsafe_links)
 
-    os.ftruncate(log_fd, 0)
-    for chunk in tail_chunks:
-        os.write(log_fd, chunk)
+    try:
+        os.ftruncate(log_fd, 0)
+        for chunk in tail_chunks:
+            write_all(log_fd, chunk)
+    except OSError as exc:
+        print(f"{log_file}: {exc}", file=sys.stderr)
+        sys.exit(source_may_be_truncated)
 finally:
     os.close(log_fd)
 PY
@@ -207,6 +215,9 @@ archive_one_log() {
       rm -rf "${tmp_dir}"
       die "refusing copytruncate for multi-link log: ${log_file}"
     fi
+    if [[ "${rc}" -eq 78 || "${rc}" -ge 128 ]]; then
+      die "truncate or tail rewrite may have changed ${log_file}; preserved staging at ${tmp_dir}"
+    fi
     rm -rf "${tmp_dir}"
     die "snapshot/truncate failed for ${log_file}"
   fi
@@ -217,7 +228,7 @@ archive_one_log() {
     return 0
   fi
 
-  tar -C "${tmp_dir}" -czf "${archive_tmp}" -- "${base}"
+  tar -C "${tmp_dir}" -czf "${archive_tmp}" -- "${base}" || die "archive compression failed; preserved staging at ${tmp_dir}"
   chown --no-dereference --reference="${tmp_file}" "${archive_tmp}" || true
   chmod 0640 "${archive_tmp}" || true
   publish_archive "${archive_tmp}" "${archive_path}" || die "archive publish failed; preserved staging at ${tmp_dir}"
@@ -253,8 +264,6 @@ rollup_once() {
   if [[ "${found}" -eq 0 ]]; then
     echo "no top-level log files found under ${LOG_ROOT}"
   fi
-
-  release_rollup_lock
 }
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then

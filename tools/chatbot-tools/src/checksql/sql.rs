@@ -1,5 +1,3 @@
-pub const MAX_DOLLAR_DEPTH: usize = 32;
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Token {
     pub text: String,
@@ -33,19 +31,6 @@ const fn ident_continue(byte: u8) -> bool {
     ident_start(byte) || byte.is_ascii_digit()
 }
 
-fn dollar_tag(source: &[u8], start: usize) -> Option<usize> {
-    let next = start + 1;
-    if source.get(next).copied().is_some_and(ident_start) {
-        let end = next
-            + source[next..]
-                .iter()
-                .take_while(|byte| ident_continue(**byte))
-                .count();
-        return (source.get(end) == Some(&b'$')).then_some(end + 1);
-    }
-    (source.get(next) == Some(&b'$')).then_some(next + 1)
-}
-
 fn word_at(source: &[u8], at: usize) -> Option<usize> {
     let rest = &source[at..];
     match rest {
@@ -57,7 +42,6 @@ fn word_at(source: &[u8], at: usize) -> Option<usize> {
         ),
         [b'/', b'*', ..] => Some(at + 2),
         [b'\'' | b'"' | b'.' | b';' | b'(' | b')' | b',', ..] => Some(at + 1),
-        [b'$', ..] => dollar_tag(source, at),
         [first, ..] if ident_start(*first) => Some(
             at + 1
                 + rest[1..]
@@ -77,33 +61,18 @@ fn newlines(bytes: &[u8]) -> usize {
     bytes.split(|byte| *byte == b'\n').count() - 1
 }
 
-fn block_comment_end(source: &[u8], mut end: usize, line: usize) -> Result<usize, String> {
-    let mut depth = 1_usize;
-    while depth > 0 {
-        let edge = (end..source.len().saturating_sub(1))
-            .find(|at| matches!(&source[*at..*at + 2], b"/*" | b"*/"));
-        let Some(edge) = edge else {
-            return Err(format!("unterminated SQL comment at line {line}"));
-        };
-        if &source[edge..edge + 2] == b"/*" {
-            depth += 1;
-        } else {
-            depth -= 1;
-        }
-        end = edge + 2;
-    }
-    Ok(end)
+fn block_comment_end(source: &[u8], from: usize, line: usize) -> Result<usize, String> {
+    source[from..]
+        .windows(2)
+        .position(|pair| pair == b"*/")
+        .map(|offset| from + offset + 2)
+        .ok_or_else(|| format!("unterminated SQL comment at line {line}"))
 }
 
 fn quoted_token(source: &[u8], start: usize, line: usize) -> Result<(Token, usize), String> {
     let quote = source[start];
-    let escaped = quote == b'\'' && start > 0 && matches!(source[start - 1], b'E' | b'e');
     let mut at = start + 1;
     while at < source.len() {
-        if escaped && source[at] == b'\\' {
-            at += 2;
-            continue;
-        }
         if source[at] == quote {
             if source.get(at + 1) == Some(&quote) {
                 at += 2;
@@ -121,70 +90,26 @@ fn quoted_token(source: &[u8], start: usize, line: usize) -> Result<(Token, usiz
     Err(format!("unterminated SQL quote at line {line}"))
 }
 
-pub fn lex(source: &str, line: usize, bodies: bool) -> Result<Vec<Token>, String> {
-    Lexer {
-        text: source,
-        bodies,
-        depth: 0,
-        tokens: Vec::new(),
-    }
-    .run(line)
-}
-
-struct Lexer<'a> {
-    text: &'a str,
-    bodies: bool,
-    depth: usize,
-    tokens: Vec<Token>,
-}
-
-impl Lexer<'_> {
-    fn run(mut self, mut line: usize) -> Result<Vec<Token>, String> {
-        let source = self.text.as_bytes();
-        let mut at = 0;
-        while let Some((start, mut end)) = next_word(source, at) {
-            line += newlines(&source[at..start]);
-            match &source[start..end] {
-                [b'-', b'-', ..] => {}
-                b"/*" => end = block_comment_end(source, end, line)?,
-                b"'" | b"\"" => {
-                    let (token, next) = quoted_token(source, start, line)?;
-                    self.tokens.push(token);
-                    end = next;
-                }
-                [b'$', ..] => end = self.dollar(start, end, line)?,
-                word => self
-                    .tokens
-                    .push(Token::word(&String::from_utf8_lossy(word), line)),
+pub fn lex(text: &str, mut line: usize) -> Result<Vec<Token>, String> {
+    let source = text.as_bytes();
+    let mut tokens = Vec::new();
+    let mut at = 0;
+    while let Some((start, mut end)) = next_word(source, at) {
+        line += newlines(&source[at..start]);
+        match &source[start..end] {
+            [b'-', b'-', ..] => {}
+            b"/*" => end = block_comment_end(source, end, line)?,
+            b"'" | b"\"" => {
+                let (token, next) = quoted_token(source, start, line)?;
+                tokens.push(token);
+                end = next;
             }
-            line += newlines(&source[start..end]);
-            at = end;
+            word => tokens.push(Token::word(&String::from_utf8_lossy(word), line)),
         }
-        Ok(self.tokens)
+        line += newlines(&source[start..end]);
+        at = end;
     }
-
-    fn dollar(&mut self, start: usize, end: usize, line: usize) -> Result<usize, String> {
-        let tag = &self.text[start..end];
-        let close = self.text[end..]
-            .find(tag)
-            .ok_or_else(|| format!("unterminated SQL dollar quote at line {line}"))?;
-        if !self.bodies {
-            self.tokens.push(Token::quoted(String::new(), line));
-        } else if self.depth >= MAX_DOLLAR_DEPTH {
-            return Err(format!(
-                "SQL dollar quotes nest deeper than {MAX_DOLLAR_DEPTH} at line {line}"
-            ));
-        } else {
-            let body = Lexer {
-                text: &self.text[end..end + close],
-                bodies: true,
-                depth: self.depth + 1,
-                tokens: Vec::new(),
-            };
-            self.tokens.extend(body.run(line)?);
-        }
-        Ok(end + close + tag.len())
-    }
+    Ok(tokens)
 }
 
 pub fn matches(tokens: &[Token], at: usize, words: &[&str]) -> bool {
@@ -197,18 +122,15 @@ pub fn matches(tokens: &[Token], at: usize, words: &[&str]) -> bool {
 }
 
 pub fn table_name(tokens: &[Token], mut at: usize) -> String {
-    if matches(tokens, at, &["if", "exists"]) {
-        at += 2;
-    }
-    if matches(tokens, at, &["only"]) {
-        at += 1;
+    if matches(tokens, at, &["if", "not", "exists"]) {
+        at += 3;
     }
     let Some(name) = tokens.get(at) else {
         return String::new();
     };
     match tokens.get(at + 2) {
         Some(table) if matches(tokens, at + 1, &["."]) => {
-            if name.text == "public" {
+            if name.text == "main" {
                 table.text.clone()
             } else {
                 format!("{}.{}", name.text, table.text)
@@ -218,12 +140,26 @@ pub fn table_name(tokens: &[Token], mut at: usize) -> String {
     }
 }
 
+fn after_conflict_clause(tokens: &[Token], at: usize) -> usize {
+    let present = ["rollback", "abort", "replace", "fail", "ignore"]
+        .iter()
+        .any(|action| matches(tokens, at, &["or", action]));
+    if present { at + 2 } else { at }
+}
+
 pub fn write_target(tokens: &[Token], at: usize) -> Option<String> {
     if matches(tokens, at, &["update"]) {
-        return Some(table_name(tokens, at + 1));
+        return Some(table_name(tokens, after_conflict_clause(tokens, at + 1)));
     }
-    [["insert", "into"], ["delete", "from"], ["merge", "into"]]
-        .iter()
-        .any(|words| matches(tokens, at, words))
-        .then(|| table_name(tokens, at + 2))
+    if matches(tokens, at, &["delete", "from"]) {
+        return Some(table_name(tokens, at + 2));
+    }
+    let into = if matches(tokens, at, &["insert"]) {
+        after_conflict_clause(tokens, at + 1)
+    } else if matches(tokens, at, &["replace"]) && (at == 0 || !matches(tokens, at - 1, &["or"])) {
+        at + 1
+    } else {
+        return None;
+    };
+    matches(tokens, into, &["into"]).then(|| table_name(tokens, into + 1))
 }

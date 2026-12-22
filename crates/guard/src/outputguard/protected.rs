@@ -4,7 +4,6 @@ use std::ops::Range;
 use crate::guardtext;
 
 use super::fragments::Fragments;
-use super::token::is_token_char;
 use super::work::{self, Exhausted, Work};
 use super::{InvalidProtectedTexts, surfaces};
 
@@ -299,12 +298,12 @@ fn tokenize(text: &[char]) -> Vec<Range<usize>> {
     let mut tokens = Vec::with_capacity(text.len() / 4);
     let mut index = 0;
     while index < text.len() {
-        if !is_token_char(text[index]) {
+        if !guardtext::is_wordish(text[index]) {
             index += 1;
             continue;
         }
         let start = index;
-        while index < text.len() && is_token_char(text[index]) {
+        while index < text.len() && guardtext::is_wordish(text[index]) {
             index += 1;
         }
         tokens.push(start..index);

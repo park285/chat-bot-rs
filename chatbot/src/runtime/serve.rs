@@ -17,7 +17,7 @@ use super::assets::Assets;
 use super::environment::Loaded;
 use super::error::StageError;
 use super::workers;
-use crate::app::{App, Dependency, MentionPrune, Parts, RunError, Sampler, Settings};
+use crate::app::{App, MentionPrune, Parts, RunError, Sampler, Settings};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Logging {
@@ -176,8 +176,8 @@ async fn launch<D: chatbot_inbox::Dispatcher + 'static>(
         registry: prepared.registry,
         checker: prepared.checker,
         audit: foundation.audit.clone(),
-        iris: Some(foundation.clients.iris.clone() as Arc<dyn Dependency>),
-        valkey: Some(Arc::new(foundation.valkey.clone()) as Arc<dyn Dependency>),
+        iris: foundation.clients.iris.clone(),
+        valkey: Arc::new(foundation.valkey.clone()),
         metrics: Arc::clone(&foundation.metrics),
         admin,
         sampler: Some(Sampler::new(Arc::new(foundation.valkey.clone()))),
@@ -221,14 +221,13 @@ impl Prepared {
 
 type Recorder = Arc<dyn AdmissionRecorder>;
 
-fn admission(foundation: &Foundation) -> Result<Option<Recorder>, StageError> {
+pub(super) fn admission(foundation: &Foundation) -> Result<Option<Recorder>, StageError> {
     let config = &foundation.config;
     let inbox = &config.mention_inbox;
     if !inbox.enabled {
         return Ok(None);
     }
     let policy = Policy {
-        enabled: true,
         disabled_room_ids: inbox.disabled_room_ids.clone(),
         disabled_user_ids: inbox.disabled_user_ids.clone(),
         banned_user_ids: config.access.banned_user_ids.clone(),

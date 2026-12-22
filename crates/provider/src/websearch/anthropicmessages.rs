@@ -18,7 +18,7 @@ use url::Url;
 use crate::ai::DeadlineExceeded;
 use crate::ai::attempt::{self, Failed, Label, Policy, Probe};
 use crate::ai::exchange::{
-    EventStream, Meter, SharedRecorder, StreamLimits, outcome, read_limited, status_error,
+    EventStream, Meter, SharedRecorder, StreamLimits, outcome, read_error_body, status_error,
     transport_error,
 };
 use crate::ai::{Failure, StatusError, TransportError};
@@ -34,8 +34,6 @@ const ANTHROPIC_VERSION: &str = "2023-06-01";
 const MESSAGES_PATH: &str = "/v1/messages";
 const WEB_SEARCH_TOOL_TYPE: &str = "web_search_20250305";
 const WEB_SEARCH_TOOL_NAME: &str = "web_search";
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
-const DEFAULT_MAX_USES: u64 = 3;
 const MAX_TOKENS: u64 = 2048;
 const MAX_RESPONSE_BODY: usize = 1 << 20;
 const STREAM_LIMITS: StreamLimits = StreamLimits {
@@ -135,16 +133,8 @@ impl Client {
             endpoint,
             api_key,
             model: model.to_owned(),
-            max_uses: if settings.max_uses == 0 {
-                DEFAULT_MAX_USES
-            } else {
-                settings.max_uses
-            },
-            timeout: if settings.timeout.is_zero() {
-                DEFAULT_TIMEOUT
-            } else {
-                settings.timeout
-            },
+            max_uses: settings.max_uses,
+            timeout: settings.timeout,
         })
     }
 
@@ -243,7 +233,7 @@ impl Client {
         probe.headers(response.status().as_u16());
         if !response.status().is_success() {
             let mut error = status_error(OPERATION, &response);
-            if let Ok(raw) = read_limited(&mut response, MAX_RESPONSE_BODY, None).await {
+            if let Some(raw) = read_error_body(&mut response, MAX_RESPONSE_BODY).await {
                 error.error_type = stream::error_type(&raw);
             }
             return Err(Error::Status(Box::new(error)));
@@ -279,7 +269,6 @@ impl Grounder for Client {
             self.ground_until(query, deadline)
                 .await
                 .map_err(|error| GroundingError {
-                    search_requests: 0,
                     source: Box::new(error),
                 })
         })

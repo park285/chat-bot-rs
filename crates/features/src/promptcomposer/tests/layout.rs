@@ -115,8 +115,8 @@ async fn repository_personas_protect_their_identity() {
             .compose(persona, &history, REPOSITORY_QUESTION)
             .await
             .expect("compose");
-        let identity = &composer.personas.structured_developer(persona).identity;
-        assert_eq!(&messages[IDENTITY_AFTER_SKILL - 1].content, identity);
+        let identity = composer.personas.identity(persona);
+        assert_eq!(messages[IDENTITY_AFTER_SKILL - 1].content, identity);
         if persona != PersonaId::Default {
             assert_only_identity_differs(&baseline, &messages, IDENTITY_AFTER_SKILL - 1);
         }

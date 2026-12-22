@@ -3,9 +3,9 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::guardtext::{
-    DecodeStatus, RegionContext, RegionExpansion, RegionStep, RuleDecodeRegion, RuleRegionDecoder,
-    Share, WorkUnits, has_independent_rule_regions, prepare_rule_input,
-    reading_needs_region_context, region_end_is_stable, rule_decode_inputs, rule_region_context,
+    DecodeStatus, RegionContext, RegionExpansion, RegionStep, RuleRegionDecoder, Share, WorkUnits,
+    has_independent_rule_regions, prepare_rule_input, reading_needs_region_context,
+    region_end_is_stable, rule_decode_inputs, rule_region_context,
 };
 
 use super::evaluation::{EvaluationState, mark_incomplete};
@@ -245,7 +245,7 @@ impl Scan<'_> {
         let mut status = DecodeStatus::default();
         let mut base = base;
         for part in parts {
-            let (prepared, semantic) = prepare_rule_input(part, Some(&may));
+            let (prepared, semantic) = prepare_rule_input(part, &may);
             status |= semantic.status;
             if !semantic.candidates.is_empty() {
                 let (mut scored, overflow) = partition(&semantic);
@@ -472,21 +472,16 @@ impl<'e> DecodedRegions<'_, 'e> {
         candidates: &[usize],
     ) -> Vec<usize> {
         self.work.classified_readings += candidates.len();
-        let span = RuleDecodeRegion {
-            start: step.start,
-            end: step.end,
-            readings: Vec::new(),
-        };
         let mut dropped = Vec::new();
         let mut occurrence = None;
         for &index in candidates {
-            match rule_region_context(root, &span, &step.expansion.readings[index]) {
+            match rule_region_context(root, step.start, step.end, &step.expansion.readings[index]) {
                 RegionContext::Unbounded => {
                     self.status |= DecodeStatus::BYTE_LIMIT;
                     dropped.push(index);
                 }
                 RegionContext::Coupled(context) if !context.is_empty() => {
-                    self.observe_coupled_context(root, (&span, &mut occurrence), context);
+                    self.observe_coupled_context(root, (step, &mut occurrence), context);
                     dropped.push(index);
                 }
                 RegionContext::Coupled(_) | RegionContext::Independent => {}
@@ -523,15 +518,15 @@ impl<'e> DecodedRegions<'_, 'e> {
     fn observe_coupled_context(
         &mut self,
         root: &str,
-        (span, occurrence): (&RuleDecodeRegion, &mut Option<Share>),
+        (step, occurrence): (&RegionStep, &mut Option<Share>),
         context: String,
     ) {
         if occurrence.is_none() {
             *occurrence = Some(self.decoder.grant_share(context.len()));
         }
-        let evidence = self.coupled_evidence(&root[span.start..span.end], context);
+        let evidence = self.coupled_evidence(&root[step.start..step.end], context);
         self.status |= evidence.status;
-        self.record_best((span.start, span.end), &evidence.best);
+        self.record_best((step.start, step.end), &evidence.best);
     }
 
     fn coupled_evidence(&mut self, text: &str, context: String) -> Rc<CoupledEvidence> {

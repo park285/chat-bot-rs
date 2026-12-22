@@ -44,6 +44,28 @@ fn sliding_window_admits_after_the_oldest_hit_expires() {
 }
 
 #[test]
+fn a_released_admission_frees_only_its_own_slot() {
+    let limiter = limiter(2);
+    let start = Instant::now();
+    let second = start + Duration::from_secs(10);
+    let third = start + Duration::from_secs(20);
+    assert_eq!(limiter.admit("r", "u", start), Admission::Allowed);
+    assert_eq!(limiter.admit("r", "u", second), Admission::Allowed);
+    limiter.release("r", "other", second);
+    limiter.release("r", "u", third);
+    let refused = Admission::Limited {
+        retry_after: Duration::from_secs(40),
+    };
+    assert_eq!(limiter.admit("r", "u", third), refused);
+    limiter.release("r", "u", second);
+    assert_eq!(limiter.admit("r", "u", third), Admission::Allowed);
+    assert_eq!(limiter.admit("r", "u", third), refused);
+    limiter.release("r", "u", start);
+    limiter.release("r", "u", third);
+    assert_eq!(limiter.tracked(), 0);
+}
+
+#[test]
 fn unknown_or_empty_user_falls_back_to_the_room() {
     let limiter = limiter(1);
     let now = Instant::now();

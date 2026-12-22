@@ -1,7 +1,6 @@
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use sqlitedb::WriteOptions;
 use sqlitedb::rusqlite::{self, OptionalExtension, Row, params};
 use tokio::time::Instant;
 
@@ -30,13 +29,6 @@ pub struct SessionMetadata {
     pub pinned: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TurnApplication<'a> {
-    pub session_id: &'a str,
-    pub canonical_message_id: &'a str,
-    pub preview: &'a str,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -97,54 +89,6 @@ impl MetadataRepo {
             })
             .await?
             .ok_or(SessionError::MetadataNotFound)
-    }
-
-    pub async fn next_seq(
-        &self,
-        owner: SessionOwner<'_>,
-        deadline: Option<Instant>,
-    ) -> Result<i64, SessionError> {
-        let [room_id, user_id] = owner.trimmed();
-        if room_id.is_empty() || user_id.is_empty() {
-            return Err(SessionError::IdentityRequired);
-        }
-        write(&self.db, deadline, move |tx| {
-            allocate_seq(tx, SessionOwner::new(&room_id, &user_id))
-        })
-        .await
-    }
-
-    pub async fn increment_turn_count_once(
-        &self,
-        application: TurnApplication<'_>,
-        options: WriteOptions,
-    ) -> Result<TurnCountApplyResult, SessionError> {
-        let session_id = application.session_id.trim().to_owned();
-        let message_id = application.canonical_message_id.trim().to_owned();
-        if session_id.is_empty() || message_id.is_empty() {
-            return Err(SessionError::IdentityRequired);
-        }
-        let preview = truncate_preview(application.preview);
-        self.db
-            .write(options, move |tx| {
-                increment_turn_count_once(tx, &session_id, &message_id, &preview)
-            })
-            .await
-            .map_err(SessionError::from_write)
-    }
-
-    pub async fn reset_turn_count(
-        &self,
-        session_id: &str,
-        deadline: Option<Instant>,
-    ) -> Result<(), SessionError> {
-        let session_id = session_id.to_owned();
-        write(&self.db, deadline, move |tx| {
-            tx.execute(RESET_TURN_COUNT, params![session_id, tx.now_ms()])
-                .map(drop)
-                .map_err(|source| SessionError::sql(&source))
-        })
-        .await
     }
 
     pub async fn count_pinned(&self, owner: SessionOwner<'_>) -> Result<i64, SessionError> {

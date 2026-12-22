@@ -17,6 +17,6 @@ pub use prune::{
     PruneFuture, Retention, Rotation, SaturationObserver, Target, TargetFailure,
 };
 pub use pruner::{Pruner, StopError};
-pub use replies::{Draft, Replies, Timeouts};
+pub use replies::{Draft, Replies};
 pub use stage::ReplyStage;
 pub use targets::state_targets;

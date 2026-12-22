@@ -68,7 +68,6 @@ fn parts(closes: &[f64]) -> SnapshotParts {
     SnapshotParts {
         symbol: "005930".to_owned(),
         name: "삼성전자".to_owned(),
-        english_name: "Samsung Electronics".to_owned(),
         market: Market::Kospi,
         currency: Currency::Krw,
         price_text: "71000".to_owned(),

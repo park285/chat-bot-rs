@@ -15,8 +15,6 @@ use crate::types::{FileReplyCommand, Handoff, ImageReplyCommand, ReplySender};
 pub struct Sender<T> {
     transport: T,
     retry: RetryPolicy,
-    text_poll: PollPolicy,
-    image_poll: PollPolicy,
 }
 
 fn conflict_as_outcome(
@@ -33,21 +31,12 @@ impl<T> Sender<T> {
         Self {
             transport,
             retry: RetryPolicy::DEFAULT,
-            text_poll: PollPolicy::TEXT,
-            image_poll: PollPolicy::IMAGE,
         }
     }
 
     #[must_use]
     pub const fn with_retry(mut self, retry: RetryPolicy) -> Self {
         self.retry = retry;
-        self
-    }
-
-    #[must_use]
-    pub const fn with_poll(mut self, text: PollPolicy, image: PollPolicy) -> Self {
-        self.text_poll = text;
-        self.image_poll = image;
         self
     }
 
@@ -79,7 +68,7 @@ impl<T: ReplyTransport> Sender<T> {
             payload,
             meta: &options.meta,
             kind: ReplyKind::Message,
-            poll: self.text_poll,
+            poll: PollPolicy::TEXT,
             tracker,
         };
         conflict_as_outcome(delivery.run(self.retry).await)
@@ -104,7 +93,7 @@ impl<T: ReplyTransport> Sender<T> {
             payload: ReplyPayload::file(&file),
             meta: &meta,
             kind: ReplyKind::File,
-            poll: self.text_poll,
+            poll: PollPolicy::TEXT,
             tracker,
         };
         conflict_as_outcome(delivery.run(self.retry).await)
@@ -129,7 +118,7 @@ impl<T: ReplyTransport> Sender<T> {
             payload: ReplyPayload::image(command.image_data.clone(), options.content_type.clone()),
             meta: &options.meta,
             kind: ReplyKind::Image,
-            poll: self.image_poll,
+            poll: PollPolicy::IMAGE,
             tracker,
         };
         delivery.run(self.retry).await.map(drop)
@@ -181,7 +170,7 @@ impl<T: ReplyTransport> Sender<T> {
             payload: ReplyPayload::multiple_images(&images),
             meta: &options.meta,
             kind: ReplyKind::Image,
-            poll: self.image_poll,
+            poll: PollPolicy::IMAGE,
             tracker,
         };
         delivery.run(self.retry).await.map(drop)
@@ -190,10 +179,6 @@ impl<T: ReplyTransport> Sender<T> {
 
 impl<T: ReplyTransport> ReplySender for Sender<T> {
     type Error = DeliveryError;
-
-    async fn send_image_reply(&self, command: ImageReplyCommand) -> Result<(), DeliveryError> {
-        self.send_image(&command, None).await
-    }
 
     async fn send_guarded_image(
         &self,

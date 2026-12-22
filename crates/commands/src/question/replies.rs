@@ -14,12 +14,6 @@ use super::presentation::STATUS_UNAVAILABLE;
 use super::stage::ReplyStage;
 use crate::sessioncmd::submission;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Timeouts {
-    pub lookup: Duration,
-    pub write: Duration,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Draft {
     pub rich_text: bool,
@@ -30,23 +24,19 @@ pub struct Draft {
 #[derive(Clone)]
 pub struct Replies {
     repository: Repository,
-    timeouts: Timeouts,
+    write_timeout: Duration,
 }
 
 impl Replies {
-    pub const fn new(repository: Repository, timeouts: Timeouts) -> Self {
+    pub const fn new(repository: Repository, write_timeout: Duration) -> Self {
         Self {
             repository,
-            timeouts,
+            write_timeout,
         }
     }
 
-    pub fn lookup_deadline(&self) -> Instant {
-        Instant::now() + self.timeouts.lookup
-    }
-
     pub fn write_deadline(&self) -> Instant {
-        Instant::now() + self.timeouts.write
+        Instant::now() + self.write_timeout
     }
 
     pub async fn usage_status(&self, user_id: &str, deadline: Instant) -> String {
@@ -129,33 +119,6 @@ impl Replies {
                     record_failure(&meta.user_id, &meta.canonical_message_id, error);
                 }
             })
-    }
-
-    pub async fn mark_delivered(&self, meta: &MessageContext) -> Result<(), SettlementFailed> {
-        self.settle(
-            meta.into(),
-            QuestionSettlement::Delivered,
-            self.write_deadline(),
-        )
-        .await
-    }
-
-    pub async fn clear(&self, meta: &MessageContext) -> Result<(), SettlementFailed> {
-        self.settle(
-            meta.into(),
-            QuestionSettlement::Cleared,
-            self.write_deadline(),
-        )
-        .await
-    }
-
-    pub async fn block(&self, meta: &MessageContext) -> Result<(), SettlementFailed> {
-        self.settle(
-            meta.into(),
-            QuestionSettlement::Blocked,
-            self.write_deadline(),
-        )
-        .await
     }
 
     pub async fn settle(

@@ -41,7 +41,7 @@ pub(super) fn bounded_standard_transform_candidates(
     input: &str,
     kind: FamilyKind,
     spans: &[Span],
-    contribute: Option<Contribute<'_>>,
+    matcher: Contribute<'_>,
 ) -> (Vec<String>, DecodeStatus) {
     let mut candidates: Vec<String> = Vec::new();
     for window in standard_transform_windows(input, spans) {
@@ -55,7 +55,7 @@ pub(super) fn bounded_standard_transform_candidates(
         if decoded.len() > MAX_DECODED_CANDIDATE_LEN {
             return (candidates, DecodeStatus::BYTE_LIMIT);
         }
-        let (contributes, status) = protected_decoded_contribution(&decoded, contribute);
+        let (contributes, status) = protected_decoded_contribution(&decoded, matcher);
         if !status.is_complete() {
             return (candidates, status);
         }

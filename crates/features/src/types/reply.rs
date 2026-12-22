@@ -103,43 +103,16 @@ pub type GuardedImage<E> = Option<Result<(), E>>;
 pub trait ReplySender: Sync {
     type Error;
 
-    fn send_image_reply(
-        &self,
-        command: ImageReplyCommand,
-    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
-
     fn send_guarded_image(
         &self,
         handoff: Handoff<'_, ImageReplyCommand>,
-    ) -> impl Future<Output = GuardedImage<Self::Error>> + Send {
-        async move {
-            if let Some(guard) = handoff.guard
-                && !guard.permits().await
-            {
-                return None;
-            }
-            Some(self.send_image_reply(handoff.command).await)
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ReplyMetric {
-    UsageReply,
-    AnswerReply,
-    ReplyFailure,
-}
-
-pub trait ReplyObserver {
-    fn observe_reply(&self, metric: ReplyMetric);
+    ) -> impl Future<Output = GuardedImage<Self::Error>> + Send;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReplyPolicy {
     pub request_phase: &'static str,
     pub failure_log: &'static str,
-    pub on_success: Option<ReplyMetric>,
-    pub on_failure: Option<ReplyMetric>,
 }
 
 impl ReplyPolicy {
@@ -147,19 +120,6 @@ impl ReplyPolicy {
         Self {
             request_phase: "",
             failure_log,
-            on_success: None,
-            on_failure: None,
-        }
-    }
-
-    pub fn observe(&self, delivered: bool, observer: &impl ReplyObserver) {
-        let metric = if delivered {
-            self.on_success
-        } else {
-            self.on_failure
-        };
-        if let Some(metric) = metric {
-            observer.observe_reply(metric);
         }
     }
 }

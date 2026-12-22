@@ -19,6 +19,25 @@ pub enum StoredDelivery {
     Failed,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeliverySettlement {
+    Retry,
+    Delivered,
+    Failed,
+    Unknown,
+}
+
+impl DeliverySettlement {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Retry => "prepared",
+            Self::Delivered => "handoff_completed",
+            Self::Failed => "failed",
+            Self::Unknown => "outcome_unknown",
+        }
+    }
+}
+
 fn terminal(state: &str) -> sqlitedb::rusqlite::Result<Option<StoredDelivery>> {
     match state {
         "handoff_completed" => Ok(Some(StoredDelivery::Delivered)),
@@ -128,7 +147,7 @@ impl Store {
     pub async fn settle_delivery(
         &self,
         meta: &MessageContext,
-        state: &'static str,
+        settlement: DeliverySettlement,
     ) -> Result<StoredDelivery, Error> {
         let meta = ReplyReceipt::from(meta);
         self.shared
@@ -137,7 +156,7 @@ impl Store {
                 require_owner(&meta, tx)?;
                 tx.execute(
                     include_str!("../queries/settle_command_reply.sql"),
-                    params![meta.canonical_message_id, state],
+                    params![meta.canonical_message_id, settlement.as_str()],
                 )
                 .map_err(|error| Error::Storage(format!("settle emoticon delivery: {error}")))?;
                 read(tx, &meta)?.ok_or(Error::MissingBlob)

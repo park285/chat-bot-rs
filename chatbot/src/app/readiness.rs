@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use chatbot_state::storage::statedb::{self, StateDb};
 use chatbot_valkey::health::{
-    Dependency, DependencyFuture, DependencySnapshot, ProbeError, log_iris_failure,
+    Dependencies, Dependency, DependencyFuture, DependencySnapshot, ProbeError, log_iris_failure,
     probe_dependencies, ready_status_text,
 };
 use http::{Response, StatusCode};
@@ -36,9 +36,7 @@ impl Dependency for Origin {
 }
 
 pub(super) struct Checks {
-    pub valkey: Option<Arc<dyn Dependency>>,
-    pub iris: Option<Arc<dyn Dependency>>,
-    pub state: Arc<dyn Dependency>,
+    pub dependencies: Dependencies,
     pub runtime_failed: RuntimeFailure,
 }
 
@@ -69,21 +67,13 @@ impl Readiness {
 
     pub(super) async fn evaluate(&self) -> Problems {
         let deadline = Instant::now() + self.timeout;
-        let probed = probe_dependencies(
-            deadline,
-            self.checks.valkey.as_deref(),
-            self.checks.iris.as_deref(),
-            &*self.checks.state,
-        )
-        .await;
-        if self.checks.iris.is_some() {
-            match &probed.iris {
-                Ok(()) => {
-                    self.iris.record_success();
-                }
-                Err(error) => {
-                    self.iris.record_failure(&**error);
-                }
+        let probed = probe_dependencies(deadline, &self.checks.dependencies).await;
+        match &probed.iris {
+            Ok(()) => {
+                self.iris.record_success();
+            }
+            Err(error) => {
+                self.iris.record_failure(&**error);
             }
         }
         probed.problems()

@@ -2,10 +2,9 @@ use std::time::Duration;
 
 use super::{FakeTransport, accepted, conflict, status};
 use crate::irisreply::{
-    ConflictCode, DeliveryError, InvalidPollPolicy, PollPolicy, ReplyKind, Sender,
-    batch_client_request_id,
+    ConflictCode, DeliveryError, PollPolicy, ReplyKind, Sender, batch_client_request_id,
 };
-use crate::types::{ImageReplyCommand, ReplySender as _};
+use crate::types::ImageReplyCommand;
 
 fn image(id: &str, data: &str) -> ImageReplyCommand {
     ImageReplyCommand {
@@ -92,7 +91,7 @@ async fn missing_image_receipt_stops_after_admission() {
         [Ok(status("req-2", "handoff_completed"))],
     ));
     let error = sender
-        .send_image_reply(image("chatbotrs:img:0001", "a"))
+        .send_image(&image("chatbotrs:img:0001", "a"), None)
         .await
         .expect_err("ambiguous handoff");
     assert!(matches!(error, DeliveryError::MissingRequestId { .. }));
@@ -161,15 +160,7 @@ async fn image_confirmation_uses_the_image_poll_interval() {
 }
 
 #[test]
-fn poll_policy_rejects_unbounded_or_busy_polling() {
-    assert_eq!(
-        PollPolicy::new(Duration::ZERO, Duration::from_secs(1)),
-        Err(InvalidPollPolicy)
-    );
-    assert_eq!(
-        PollPolicy::new(Duration::from_millis(1), Duration::ZERO),
-        Err(InvalidPollPolicy)
-    );
+fn poll_policies_keep_their_interval_and_timeout() {
     assert_eq!(PollPolicy::TEXT.interval(), Duration::from_millis(100));
     assert_eq!(PollPolicy::IMAGE.timeout(), Duration::from_secs(12));
 }

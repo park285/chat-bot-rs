@@ -4,8 +4,7 @@ use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
 use crate::analytics::{
-    Aggregate, Millis, Observation, Outcome, Provider, ReadError, RecordError, Repository, Usage,
-    Window,
+    Aggregate, Millis, Observation, Outcome, Provider, ReadError, Repository, Usage, Window,
 };
 use chatbot_state::storage::statedb::{StateDb, options, unix_ms};
 use chatbot_state::testsupport::{TempState, text};
@@ -174,40 +173,17 @@ SELECT printf('00000000-0000-4000-8000-%012d', n), 'p', 'm', 'o', ?1 + n * 1000,
     state.close().await;
 }
 
+fn succeeded_request() -> Observation {
+    let mut observation = Observation::start(Provider::Chatbot, "webhook", "", "request");
+    observation.outcome = Some(Outcome::Succeeded);
+    observation
+}
+
 #[tokio::test]
-async fn rejected_and_failed_records_are_counted() {
+async fn uppercase_ids_are_stored_unchanged() {
     let state = TempState::open().await;
     let repo = Repository::new(Arc::clone(&state.db));
-    let valid = || {
-        let mut observation = Observation::start(Provider::Chatbot, "webhook", "", "request");
-        observation.outcome = Some(Outcome::Succeeded);
-        observation
-    };
-    let with_id = |id: String| {
-        let mut observation = valid();
-        observation.id = id;
-        observation
-    };
-    let mut unfinished = valid();
-    unfinished.outcome = None;
-    let id = valid().id;
-    let malformed = [
-        "not-a-uuid".to_owned(),
-        format!("URN:UUID:{id}"),
-        format!("Urn:uuid:{id}"),
-    ];
-    for observation in std::iter::once(unfinished).chain(malformed.map(with_id)) {
-        let rejected = repo.persist(observation, deadline()).await;
-        assert!(
-            matches!(rejected, Err(RecordError::Invalid)),
-            "{rejected:?}"
-        );
-    }
-    for unstorable in [format!("{{{id}}}"), format!("urn:uuid:{id}")] {
-        let written = repo.persist(with_id(unstorable), deadline()).await;
-        assert!(matches!(written, Err(RecordError::Write(_))), "{written:?}");
-    }
-    let mut upper = valid();
+    let mut upper = succeeded_request();
     upper.id = upper.id.to_uppercase();
     let stored_id = upper.id.clone();
     persist(&repo, upper).await;
@@ -218,10 +194,51 @@ async fn rejected_and_failed_records_are_counted() {
     )
     .await;
     assert_eq!(stored, stored_id);
+    state.close().await;
+}
+
+#[tokio::test]
+async fn rejected_and_failed_records_are_counted() {
+    let state = TempState::open().await;
+    let repo = Repository::new(Arc::clone(&state.db));
+    let with_id = |id: String| {
+        let mut observation = succeeded_request();
+        observation.id = id;
+        observation
+    };
+    let mut unfinished = succeeded_request();
+    unfinished.outcome = None;
+    let id = succeeded_request().id;
+    let malformed = [
+        "not-a-uuid".to_owned(),
+        format!("URN:UUID:{id}"),
+        format!("Urn:uuid:{id}"),
+    ];
+    for (invalid, recorded) in std::iter::once(unfinished)
+        .chain(malformed.map(with_id))
+        .zip(1..)
+    {
+        repo.persist_batch(vec![succeeded_request(), invalid], deadline())
+            .await;
+        let stored: u32 = scalar(&state.db, COUNT_SQL, Vec::new()).await;
+        assert_eq!(
+            (u64::from(stored), repo.recording_errors()),
+            (recorded, recorded)
+        );
+    }
+    for (unstorable, errors) in [format!("{{{id}}}"), format!("urn:uuid:{id}")]
+        .into_iter()
+        .zip([6, 8])
+    {
+        repo.persist_batch(vec![succeeded_request(), with_id(unstorable)], deadline())
+            .await;
+        let stored: u32 = scalar(&state.db, COUNT_SQL, Vec::new()).await;
+        assert_eq!((stored, repo.recording_errors()), (4, errors));
+    }
     let snapshot = repo.read(Window::Day).await.expect("read");
-    assert_eq!((repo.recording_errors(), snapshot.recording_errors), (6, 6));
+    assert_eq!((repo.recording_errors(), snapshot.recording_errors), (8, 8));
     repo.count_recording_error();
-    assert_eq!(repo.recording_errors(), 7);
+    assert_eq!(repo.recording_errors(), 9);
     state.close().await;
 }
 

@@ -32,26 +32,23 @@ pub(super) fn contextual_match_surface(input: &str, span: Span, decoded: &str) -
 
 pub(super) fn protected_decoded_contribution(
     decoded: &str,
-    contribute: Option<Contribute<'_>>,
+    matcher: Contribute<'_>,
 ) -> (bool, DecodeStatus) {
-    decoded_contribution(decoded, contribute, true)
+    decoded_contribution(decoded, matcher, true)
 }
 
 pub(super) fn contextual_window_contribution(
     window: &str,
-    contribute: Option<Contribute<'_>>,
+    matcher: Contribute<'_>,
 ) -> (bool, DecodeStatus) {
-    decoded_contribution(window, contribute, false)
+    decoded_contribution(window, matcher, false)
 }
 
 fn decoded_contribution(
     decoded: &str,
-    contribute: Option<Contribute<'_>>,
+    matcher: Contribute<'_>,
     retain_potential: bool,
 ) -> (bool, DecodeStatus) {
-    let Some(matcher) = contribute else {
-        return (true, DecodeStatus::default());
-    };
     if matcher(decoded) {
         return (true, DecodeStatus::default());
     }
@@ -67,11 +64,8 @@ fn decoded_contribution(
 
 pub(super) fn matching_decoded_contribution_details(
     decoded: &str,
-    contribute: Option<Contribute<'_>>,
+    matcher: Contribute<'_>,
 ) -> (bool, DecodeResult, DecodeStatus) {
-    let Some(matcher) = contribute else {
-        return (true, DecodeResult::default(), DecodeStatus::default());
-    };
     if matcher(decoded) {
         return (true, DecodeResult::default(), DecodeStatus::default());
     }
@@ -100,12 +94,9 @@ pub(super) fn matching_contextual_decoded_contribution(
     work: &mut Work,
     reading: Reading<'_>,
     nested: &DecodeResult,
-    contribute: Option<Contribute<'_>>,
+    matcher: Contribute<'_>,
 ) -> (bool, DecodeStatus) {
     let mut status = DecodeStatus::default();
-    let Some(matcher) = contribute else {
-        return (true, status);
-    };
     if matcher(&reading.surface()) {
         return (true, status);
     }

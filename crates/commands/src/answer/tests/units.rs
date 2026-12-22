@@ -11,47 +11,9 @@ use crate::answer::delivery::should_mention;
 use crate::answer::failure::status_reason;
 use crate::answer::output::{compact_casual_text, is_casual_prompt};
 use crate::answer::progress::{NoticeTimes, sent_observation};
-use crate::answer::promise::{MAX_PROMISE_SCAN_BYTES, promise_only};
 use crate::answer::video::{
     clip_from_text, fitted_fps, format_timestamp, fps_target, select_processing, static_fps_cap,
 };
-
-#[test]
-fn promise_detector_is_narrow() {
-    for value in [
-        "찾아볼게요.",
-        "검색해보겠습니다",
-        "관련 출처를 먼저 확인하겠습니다.",
-        "I'll look it up.",
-        r#"{"answer_body":"검색해볼게요.","sources":[]}"#,
-    ] {
-        assert!(promise_only(value), "{value}");
-    }
-    for value in [
-        "현재 확인 가능한 내용은 A입니다. 추가 검증이 필요합니다.",
-        "답은 4입니다. 필요하면 관련 출처를 찾아볼게요.",
-        "'찾아볼게요'는 영어로 'I'll look it up'입니다.",
-        "관련 출처를 먼저 확인하겠습니다라는 문장을 더 자연스럽게 고쳐 주세요.",
-        r#"{"answer_body":"현재 답은 A입니다.","sources":[]}"#,
-        r#"{"answer_body":"검색해볼게요.","answer_body":"A입니다."}"#,
-        r#"{"answer_body":null}"#,
-    ] {
-        assert!(!promise_only(value), "{value}");
-    }
-}
-
-#[test]
-fn promise_detector_bounds_its_scan() {
-    let padded = format!("{}찾아볼게요.", " ".repeat(MAX_PROMISE_SCAN_BYTES));
-    assert!(!promise_only(&padded));
-    let huge = format!(
-        "{{\"answer_body\":\"{}\"}}",
-        "가".repeat(4 * MAX_PROMISE_SCAN_BYTES)
-    );
-    let started = std::time::Instant::now();
-    assert!(!promise_only(&huge));
-    assert!(started.elapsed() < Duration::from_secs(2));
-}
 
 fn clip(start: u64, end: u64) -> Option<VideoClip> {
     VideoClip::new(Duration::from_secs(start), Duration::from_secs(end))

@@ -128,8 +128,6 @@ impl<R: PolicyReplier> Notices<'_, R> {
         let policy = ReplyPolicy {
             request_phase: notice.phase,
             failure_log: FAILURE_LOG,
-            on_success: None,
-            on_failure: None,
         };
         let sent = timeout_at(
             self.deadline,

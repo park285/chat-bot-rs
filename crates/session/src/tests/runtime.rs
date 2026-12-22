@@ -9,7 +9,7 @@ use tokio::time::{Instant, sleep, timeout};
 use workercontract::WorkerTotals;
 
 use super::super::memoryv2::memtypes::Snapshot;
-use super::super::{CompactError, Exchange, PreGeneration, StoreError};
+use super::super::{CompactError, Exchange, PreGeneration, SessionError, Store, StoreError};
 use super::fakes::{MODEL, Script, Setup, StoreFixture, TestGuard, padded};
 use super::hold_writer;
 use super::{ROOM, USER};
@@ -152,11 +152,25 @@ async fn the_pool_bounds_concurrent_sessions_and_reports_its_queue() {
     fixture.close().await;
 }
 
-fn owned_exchange(index: usize) -> (String, String) {
-    (
-        format!("concurrent:{index}"),
-        padded(&format!("동시 질문 {index}")),
-    )
+async fn append_concurrently(store: Store, index: usize) -> Result<(), SessionError> {
+    let exchange = Exchange {
+        session_id: "sid-race",
+        room_id: ROOM,
+        user_id: USER,
+        prompt: &padded(&format!("동시 질문 {index}")),
+        answer: "답변",
+        usage: TokenUsage {
+            input: 13_000,
+            output: 300,
+            ..TokenUsage::default()
+        },
+        model: MODEL,
+        idempotency_key: &format!("concurrent:{index}"),
+        persona: None,
+    };
+    store
+        .commit_turn(&exchange, StoreFixture::deadline(), |_, _| Ok(()))
+        .await
 }
 
 #[tokio::test]
@@ -169,28 +183,7 @@ async fn concurrent_appends_during_compaction_lose_nothing() {
     assert_eq!(fixture.append("sid-race", &padded("first")).await, Ok(()));
     fixture.generator.started(1).await;
     let tasks: Vec<_> = (0..8)
-        .map(|index| {
-            let store = fixture.store.clone();
-            tokio::spawn(async move {
-                let (key, prompt) = owned_exchange(index);
-                let exchange = Exchange {
-                    session_id: "sid-race",
-                    room_id: ROOM,
-                    user_id: USER,
-                    prompt: &prompt,
-                    answer: "답변",
-                    usage: TokenUsage {
-                        input: 13_000,
-                        output: 300,
-                        ..TokenUsage::default()
-                    },
-                    model: MODEL,
-                    idempotency_key: &key,
-                    persona: None,
-                };
-                store.append_turn_pair_idempotent(&exchange, None).await
-            })
-        })
+        .map(|index| tokio::spawn(append_concurrently(fixture.store.clone(), index)))
         .collect();
     for task in tasks {
         assert_eq!(task.await.expect("append task"), Ok(()));

@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use chatbot_state::testsupport::TempState;
+use sqlitedb::WriteOptions;
 
 use super::{AuditLog, Error, Event, ListOptions, ListPage};
 
@@ -44,7 +45,12 @@ impl Fixture {
     }
 
     async fn append(&self, log: &AuditLog, event: Event, at: SystemTime) {
-        log.append_at(event, at).await.expect("append audit entry");
+        let row = log.row(event, at).expect("encode audit entry");
+        self.state
+            .db
+            .write(WriteOptions::default(), move |tx| super::append(tx, &row))
+            .await
+            .expect("append audit entry");
     }
 
     async fn list(&self, log: &AuditLog, options: ListOptions) -> ListPage {

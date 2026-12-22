@@ -23,13 +23,13 @@ pub(super) fn inspection_limit(text: &str) -> usize {
 }
 
 pub(super) struct Inspection<'i> {
-    index: Option<&'i ProtectedIndex>,
+    index: &'i ProtectedIndex,
     work: Work,
     protected_matched: Cell<bool>,
 }
 
 impl<'i> Inspection<'i> {
-    pub(super) const fn new(index: Option<&'i ProtectedIndex>, limit: usize) -> Self {
+    pub(super) const fn new(index: &'i ProtectedIndex, limit: usize) -> Self {
         Self {
             index,
             work: Work::new(limit),
@@ -43,32 +43,25 @@ impl<'i> Inspection<'i> {
     }
 
     pub(super) fn run(&self, text: &str, evaluation: &mut Evaluation) {
-        let own = TextSurfaces::of(text, self.index.is_some(), &self.work);
-        if let Some(index) = self.index
-            && own.normalized().is_some_and(|normalized| {
-                index
-                    .overlaps_normalized(normalized, &self.work)
-                    .unwrap_or(false)
-            })
+        let own = TextSurfaces::of(text, &self.work);
+        if self
+            .index
+            .overlaps_normalized(own.normalized(), &self.work)
+            .unwrap_or(false)
         {
             self.collect(own.surfaces(), evaluation);
             evaluation.add_reason(ReasonCode::ProtectedTextOverlap);
             return;
         }
-        let decoded = guardtext::decode_candidates_with_context_for_rules(
-            text,
-            Some(&|candidate: &str| self.rule_candidate(candidate)),
-        );
-        let restricted = own.with_candidates(&decoded.candidates, self.index.is_some(), &self.work);
+        let contribute = |candidate: &str| self.rule_candidate(candidate);
+        let decoded = guardtext::decode_candidates_with_context_for_rules(text, &contribute);
+        let restricted = own.with_candidates(&decoded.candidates, &self.work);
         self.collect(&restricted, evaluation);
-        let mut complete = decoded.is_complete();
-        if let Some(index) = self.index {
-            complete &= self.inspect_protected(text, &restricted, index);
-            if self.protected_matched.get() {
-                evaluation.add_reason(ReasonCode::ProtectedTextOverlap);
-            }
+        let protected_complete = self.inspect_protected(text, &restricted);
+        if self.protected_matched.get() {
+            evaluation.add_reason(ReasonCode::ProtectedTextOverlap);
         }
-        if !complete || self.work.is_exhausted() {
+        if !decoded.is_complete() || !protected_complete || self.work.is_exhausted() {
             evaluation.add_reason(ReasonCode::DecodeIncomplete);
         }
     }
@@ -97,49 +90,57 @@ impl<'i> Inspection<'i> {
             })
     }
 
-    fn inspect_protected(&self, text: &str, restricted: &[String], index: &ProtectedIndex) -> bool {
+    fn inspect_protected(&self, text: &str, restricted: &[String]) -> bool {
         let unseen = restricted
             .iter()
             .map(String::as_str)
             .filter(|surface| *surface != text);
-        if index.overlaps_any(unseen, &self.work).unwrap_or(false) {
+        if self.index.overlaps_any(unseen, &self.work).unwrap_or(false) {
             self.protected_matched.set(true);
             return true;
         }
-        let contribute = |candidate: &str| self.protected_candidate(index, candidate);
+        let contribute = |candidate: &str| self.protected_candidate(candidate);
         let embedded = |input: &str, start: usize, end: usize, decoded: &str| {
-            self.protected_candidate(index, &context_window(input, start, end, decoded))
+            self.protected_candidate(&context_window(input, start, end, decoded))
         };
         let decoded = guardtext::decode_candidates_with_context_for_protected(
             text,
-            Some(&contribute),
+            &contribute,
             Some(&embedded),
         );
         let checked: HashSet<&str> = restricted.iter().map(String::as_str).collect();
-        let candidate_surfaces = surfaces::of_each(&decoded.candidates, true, &self.work);
+        let candidate_surfaces = surfaces::of_each(&decoded.candidates, &self.work);
         let unchecked = candidate_surfaces
             .iter()
             .map(String::as_str)
             .filter(|surface| !checked.contains(surface));
-        if index.overlaps_any(unchecked, &self.work).unwrap_or(false) {
+        if self
+            .index
+            .overlaps_any(unchecked, &self.work)
+            .unwrap_or(false)
+        {
             self.protected_matched.set(true);
         }
         decoded.is_complete()
     }
 
-    fn protected_candidate(&self, index: &ProtectedIndex, candidate: &str) -> bool {
+    fn protected_candidate(&self, candidate: &str) -> bool {
         if is_context_separator(candidate) {
             return true;
         }
         let Some(candidate_surfaces) = self.candidate_surfaces(candidate, true) else {
             return true;
         };
-        match index.overlaps_any(candidate_surfaces.iter().map(String::as_str), &self.work) {
+        match self
+            .index
+            .overlaps_any(candidate_surfaces.iter().map(String::as_str), &self.work)
+        {
             Ok(true) => {
                 self.protected_matched.set(true);
                 true
             }
-            Ok(false) => index
+            Ok(false) => self
+                .index
                 .may_contain_fragment(&candidate_surfaces, &self.work)
                 .unwrap_or(true),
             Err(Exhausted) => true,

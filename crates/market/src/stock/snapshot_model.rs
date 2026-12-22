@@ -17,7 +17,6 @@ pub struct PriceChange {
 pub struct SnapshotParts {
     pub symbol: String,
     pub name: String,
-    pub english_name: String,
     pub market: Market,
     pub currency: Currency,
     pub price_text: String,
@@ -71,10 +70,6 @@ impl Snapshot {
 
     pub const fn parts(&self) -> &SnapshotParts {
         &self.0
-    }
-
-    pub fn into_parts(self) -> SnapshotParts {
-        self.0
     }
 }
 

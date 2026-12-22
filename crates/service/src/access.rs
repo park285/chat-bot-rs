@@ -1,10 +1,8 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::HashSet;
 
 use chatbot_features::types::{MessageContext, normalize_string_set};
 use chatbot_observability::{Event, Metrics};
 use chatbot_platform::digest::log_ref;
-
-pub type RoomScoped<V> = HashMap<String, HashMap<String, V>>;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AccessLists {
@@ -33,6 +31,22 @@ impl AccessLists {
             quota_exempt_rooms: normalize_string_set(exempt_rooms),
             quota_exempt_users: normalize_string_set(exempt_users),
         }
+    }
+
+    pub const fn banned_users(&self) -> &HashSet<String> {
+        &self.banned_users
+    }
+
+    pub const fn banned_rooms(&self) -> &HashSet<String> {
+        &self.banned_rooms
+    }
+
+    pub const fn quota_exempt_rooms(&self) -> &HashSet<String> {
+        &self.quota_exempt_rooms
+    }
+
+    pub const fn quota_exempt_users(&self) -> &HashSet<String> {
+        &self.quota_exempt_users
     }
 
     pub fn banned(&self, meta: &MessageContext) -> Option<Banned> {
@@ -74,39 +88,4 @@ impl AccessLists {
         self.quota_exempt_rooms.contains(meta.room_id.trim())
             || self.quota_exempt_users.contains(meta.user_id.trim())
     }
-}
-
-fn room_scoped<V: Clone>(
-    flat: &BTreeMap<String, V>,
-    keep: impl Fn(&V) -> Option<V>,
-) -> RoomScoped<V> {
-    let mut scoped: RoomScoped<V> = HashMap::new();
-    for (composite, value) in flat {
-        let Some((room, user)) = composite.trim().split_once('/') else {
-            continue;
-        };
-        let (room, user) = (room.trim(), user.trim());
-        let Some(value) = keep(value) else {
-            continue;
-        };
-        if room.is_empty() || user.is_empty() {
-            continue;
-        }
-        scoped
-            .entry(room.to_owned())
-            .or_default()
-            .insert(user.to_owned(), value);
-    }
-    scoped
-}
-
-pub fn room_scoped_names(flat: &BTreeMap<String, String>) -> RoomScoped<String> {
-    room_scoped(flat, |name| {
-        let name = name.trim();
-        (!name.is_empty()).then(|| name.to_owned())
-    })
-}
-
-pub fn room_scoped_limits(flat: &BTreeMap<String, usize>) -> RoomScoped<usize> {
-    room_scoped(flat, |limit| (*limit > 0).then_some(*limit))
 }

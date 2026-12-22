@@ -16,7 +16,7 @@ use super::support::{
 
 pub enum Script {
     Found(Grounding),
-    Failed(i64),
+    Failed,
     Hang,
 }
 
@@ -46,8 +46,7 @@ impl Grounder for FakeGrounder {
             let script = locked(&self.script).take();
             match script {
                 Some(Script::Found(grounding)) => Ok(grounding),
-                Some(Script::Failed(search_requests)) => Err(GroundingError {
-                    search_requests,
+                Some(Script::Failed) => Err(GroundingError {
                     source: "search backend failed".into(),
                 }),
                 Some(Script::Hang) | None => std::future::pending().await,
@@ -132,12 +131,16 @@ async fn grounding_overlay_fills_missing_search_metadata() {
 
 #[tokio::test]
 async fn grounding_failure_continues_ungrounded() {
-    let grounder = FakeGrounder::new(Script::Failed(1));
+    let grounder = FakeGrounder::new(Script::Failed);
     let harness = grounded(FakeGenerator::default(), &grounder);
     let context = context();
     harness.controller.ask(ask(&context, QUESTION)).await;
     assert_eq!(developer_positions(&harness, GROUNDING_FAILED).len(), 1);
     assert!(grounding_metric(&harness, "failed"));
+    assert_eq!(
+        metric_line(&harness.metrics, "chat_bot_web_search_tool_calls_total"),
+        Some("chat_bot_web_search_tool_calls_total 0".to_owned())
+    );
     assert_eq!(locked(&harness.memory.state).appended.len(), 1);
 }
 

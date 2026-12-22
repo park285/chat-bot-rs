@@ -162,7 +162,7 @@ fn nested_short_context_may_contribute(
         if !session.consume_context(surface.len()) {
             return false;
         }
-        if session.matchers.accepts(&surface) {
+        if session.matchers.matches(&surface) {
             return true;
         }
         unexplored = unexplored || has_decodable_short_rule_decode_surface(&nested);

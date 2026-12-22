@@ -1,6 +1,6 @@
 use super::super::{Decision, ProtectedGuard, ReasonCode};
 use super::support::{
-    INTERNAL_INSTRUCTION, assert_allowed, assert_blocked_by, b64, bound, token_boundary_text,
+    INTERNAL_INSTRUCTION, assert_allowed, assert_blocked_by, b64, bound, check, token_boundary_text,
 };
 
 const TOKEN_WINDOW: usize = 12;
@@ -142,7 +142,7 @@ fn hex_payload_inside_structured_json_blocks() {
 #[test]
 fn incomplete_supported_decoding_fails_closed() {
     let encoded = b64(&b64("ordinary%20safe%20text"));
-    let evaluation = super::super::check(&encoded);
+    let evaluation = check(&encoded);
     assert_blocked_by(&evaluation, ReasonCode::DecodeIncomplete);
 }
 

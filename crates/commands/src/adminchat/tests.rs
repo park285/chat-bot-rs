@@ -64,10 +64,6 @@ impl SessionTargets for Runtime {
 }
 
 impl AuditTrail for Runtime {
-    async fn append_audit(&self, event: audit::Event) -> Result<(), audit::Error> {
-        self.fake.append_audit(event).await
-    }
-
     async fn list_audit(&self, options: ListOptions) -> Result<ListPage, audit::Error> {
         self.fake.list_audit(options).await
     }

@@ -1,9 +1,11 @@
+use chatbot_guard::promptguard::Source;
 use chatbot_platform::digest::log_ref;
 use chatbot_provider::ai::Role;
+use serde_json::error::Category;
 
 use super::super::memoryv2::memtypes::{Patch, PatchArtifact, PatchItem, Snapshot};
 use super::super::memoryv2::{
-    ContextError, GuardSource, MAX_PATCH_TEXT_BYTES, OMITTED_CHAT_CONTENT, PATCH_OPERATION,
+    ContextError, MAX_PATCH_TEXT_BYTES, OMITTED_CHAT_CONTENT, PATCH_OPERATION, PatchDecodeError,
     PatchError, STATUS_ACTIVE, TriggerDecision, encode,
 };
 use super::super::{CompactError, PreGeneration, StoreError};
@@ -176,7 +178,7 @@ async fn rejected_chat_content_never_reaches_the_generator_or_the_logs() {
     let checks = fixture.guard.checks();
     let screened = checks
         .iter()
-        .any(|(text, source)| *source == GuardSource::ChatLog && text.contains(SENTINEL));
+        .any(|(text, source)| *source == Source::ChatLog && text.contains(SENTINEL));
     assert!(screened);
     fixture.close().await;
 }
@@ -223,11 +225,37 @@ async fn invalid_patch_errors_do_not_echo_model_output() {
     assert_eq!(failed, Err(CompactError::Invalid(PatchError::Schema)));
     fixture.generator.reply(&format!("{SENTINEL} not json"));
     let undecodable = compact(&fixture, "sid-invalid").await;
-    assert_eq!(undecodable, Err(CompactError::Decode));
+    assert!(
+        matches!(
+            undecodable,
+            Err(CompactError::Decode(PatchDecodeError::Json {
+                category: Category::Syntax,
+                ..
+            }))
+        ),
+        "{undecodable:?}"
+    );
     for error in [failed, undecodable] {
         let shown = error.map_or_else(|error| format!("{error:?} {error}"), |_| String::new());
         assert!(!shown.contains(SENTINEL));
     }
+    logs.assert_absent(&[SENTINEL]);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn background_decode_failures_log_their_bounded_cause() {
+    const SENTINEL: &str = "UNDECODABLE_PATCH_SENTINEL";
+    let (logs, _guard) = Logs::capture();
+    let fixture = seeded(Setup::compacting(), "sid-undecodable", 13_000).await;
+    fixture.generator.reply(&format!("{SENTINEL} not json"));
+    assert_eq!(fixture.append("sid-undecodable", "질문").await, Ok(()));
+    fixture.idle("sid-undecodable").await;
+    let error = logs.field("session_memoryv2_compact_failed", "error");
+    assert!(
+        error.contains("decode memoryv2 patch output failed") && error.contains("Syntax"),
+        "{error}"
+    );
     logs.assert_absent(&[SENTINEL]);
     fixture.close().await;
 }

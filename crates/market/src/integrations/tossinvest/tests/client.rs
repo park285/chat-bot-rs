@@ -92,10 +92,7 @@ async fn long_cooldown_fails_fast_without_another_request() {
         .await
         .expect_err("provider rate limits the call");
     let api = first.api_error().expect("rate limit is an api error");
-    assert_eq!(
-        (api.kind, api.retry_after),
-        (ErrorKind::RateLimited, Duration::from_secs(120))
-    );
+    assert_eq!(api.kind, ErrorKind::RateLimited);
     let second = client
         .stocks(&["005930"])
         .await

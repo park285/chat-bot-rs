@@ -12,7 +12,6 @@ use thiserror::Error;
 mod tests;
 
 pub const QUOTA_RELEASE_TIMEOUT: Duration = Duration::from_secs(3);
-pub const MAX_REFERENCED_IMAGE_COUNT: u32 = 10;
 pub const REFERENCED_IMAGE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15);
 pub const REFERENCED_IMAGE_DOWNLOAD_BUDGET: Duration = Duration::from_secs(30);
 pub const IMAGE_COMMAND_EXECUTION_MARGIN: Duration = Duration::from_secs(15);
@@ -24,10 +23,6 @@ pub enum BudgetError {
     NonPositiveTerm { key: &'static str },
     #[error("{key} must be positive; actual=0")]
     NonPositiveActual { key: &'static str },
-    #[error("referenced image count must be positive: 0")]
-    ZeroImageCount,
-    #[error("referenced image count exceeds maximum: actual={actual} maximum={maximum}")]
-    TooManyImages { actual: u32, maximum: u32 },
     #[error(
         "command ask timeout budget exceeds the maximum duration: AI_STREAM_TIMEOUT={stream} command.cleanup_timeout_ms={cleanup} WEB_SEARCH_GROUNDING_TIMEOUT={grounding}"
     )]
@@ -35,13 +30,6 @@ pub enum BudgetError {
         stream: u128,
         cleanup: u128,
         grounding: u128,
-    },
-    #[error(
-        "command image download budget exceeds the maximum duration: image_count={image_count} image_download_timeout={download_timeout}"
-    )]
-    DownloadBudgetOverflow {
-        image_count: u32,
-        download_timeout: u128,
     },
     #[error(
         "command image timeout budget exceeds the maximum duration: download_budget={download_budget} IMAGE_VISION_TIMEOUT={vision} execution_margin={margin}"
@@ -156,84 +144,6 @@ impl AskTimeoutBudget {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ImageTimeoutBudget {
-    pub image_count: u32,
-    pub download_timeout: Duration,
-    pub download_budget: Duration,
-    pub vision_timeout: Duration,
-    pub execution_margin: Duration,
-    pub minimum: Duration,
-}
-
-impl ImageTimeoutBudget {
-    pub fn new(
-        image_count: u32,
-        download: Duration,
-        vision: Duration,
-    ) -> Result<Self, BudgetError> {
-        if image_count < 1 {
-            return Err(BudgetError::ZeroImageCount);
-        }
-        if image_count > MAX_REFERENCED_IMAGE_COUNT {
-            return Err(BudgetError::TooManyImages {
-                actual: image_count,
-                maximum: MAX_REFERENCED_IMAGE_COUNT,
-            });
-        }
-        if download.is_zero() {
-            return Err(BudgetError::NonPositiveTerm {
-                key: "image download timeout",
-            });
-        }
-        if vision.is_zero() {
-            return Err(BudgetError::NonPositiveTerm {
-                key: "IMAGE_VISION_TIMEOUT",
-            });
-        }
-        let download_total = download
-            .checked_mul(image_count)
-            .filter(|total| *total <= MAX_DURATION)
-            .ok_or_else(|| BudgetError::DownloadBudgetOverflow {
-                image_count,
-                download_timeout: millis_ceil(download),
-            })?;
-        let download_budget = download_total.min(REFERENCED_IMAGE_DOWNLOAD_BUDGET);
-        let minimum = bounded_sum(&[download_budget, vision, IMAGE_COMMAND_EXECUTION_MARGIN])
-            .ok_or_else(|| BudgetError::ImageBudgetOverflow {
-                download_budget: millis_ceil(download_budget),
-                vision: millis_ceil(vision),
-                margin: millis_ceil(IMAGE_COMMAND_EXECUTION_MARGIN),
-            })?;
-        Ok(Self {
-            image_count,
-            download_timeout: download,
-            download_budget,
-            vision_timeout: vision,
-            execution_margin: IMAGE_COMMAND_EXECUTION_MARGIN,
-            minimum,
-        })
-    }
-
-    pub fn check(&self, image: Duration) -> Result<(), BudgetError> {
-        if image.is_zero() {
-            return Err(BudgetError::NonPositiveActual {
-                key: "command.image_timeout_ms",
-            });
-        }
-        if image >= self.minimum {
-            return Ok(());
-        }
-        Err(BudgetError::ImageBelowMinimum {
-            actual: millis_ceil(image),
-            required: millis_ceil(self.minimum),
-            download_budget: millis_ceil(self.download_budget),
-            vision: millis_ceil(self.vision_timeout),
-            margin: millis_ceil(self.execution_margin),
-        })
-    }
-}
-
 pub fn validate_ask_timeout(
     ask: Duration,
     stream: Duration,
@@ -249,16 +159,43 @@ pub fn validate_ask_timeout(
 }
 
 pub fn validate_image_timeout(image: Duration, vision: Duration) -> Result<(), BudgetError> {
-    ImageTimeoutBudget::new(
-        MAX_REFERENCED_IMAGE_COUNT,
-        REFERENCED_IMAGE_DOWNLOAD_TIMEOUT,
-        vision,
-    )
-    .map_err(|error| BudgetError::Calculate {
+    let minimum = minimum_image_timeout(vision).map_err(|error| BudgetError::Calculate {
         kind: "image",
         source: Box::new(error),
-    })?
-    .check(image)
+    })?;
+    if image.is_zero() {
+        return Err(BudgetError::NonPositiveActual {
+            key: "command.image_timeout_ms",
+        });
+    }
+    if image >= minimum {
+        return Ok(());
+    }
+    Err(BudgetError::ImageBelowMinimum {
+        actual: millis_ceil(image),
+        required: millis_ceil(minimum),
+        download_budget: millis_ceil(REFERENCED_IMAGE_DOWNLOAD_BUDGET),
+        vision: millis_ceil(vision),
+        margin: millis_ceil(IMAGE_COMMAND_EXECUTION_MARGIN),
+    })
+}
+
+fn minimum_image_timeout(vision: Duration) -> Result<Duration, BudgetError> {
+    if vision.is_zero() {
+        return Err(BudgetError::NonPositiveTerm {
+            key: "IMAGE_VISION_TIMEOUT",
+        });
+    }
+    bounded_sum(&[
+        REFERENCED_IMAGE_DOWNLOAD_BUDGET,
+        vision,
+        IMAGE_COMMAND_EXECUTION_MARGIN,
+    ])
+    .ok_or_else(|| BudgetError::ImageBudgetOverflow {
+        download_budget: millis_ceil(REFERENCED_IMAGE_DOWNLOAD_BUDGET),
+        vision: millis_ceil(vision),
+        margin: millis_ceil(IMAGE_COMMAND_EXECUTION_MARGIN),
+    })
 }
 
 fn bounded_sum(parts: &[Duration]) -> Option<Duration> {

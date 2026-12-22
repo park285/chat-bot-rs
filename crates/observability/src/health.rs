@@ -106,16 +106,17 @@ impl Probed {
     }
 }
 
-pub async fn probe_dependencies(
-    deadline: Instant,
-    valkey: Option<&dyn Dependency>,
-    iris: Option<&dyn Dependency>,
-    state: &dyn Dependency,
-) -> Probed {
+pub struct Dependencies {
+    pub valkey: Arc<dyn Dependency>,
+    pub iris: Arc<dyn Dependency>,
+    pub state: Arc<dyn Dependency>,
+}
+
+pub async fn probe_dependencies(deadline: Instant, dependencies: &Dependencies) -> Probed {
     let (valkey, iris, state) = tokio::join!(
-        check(deadline, valkey),
-        check(deadline, iris),
-        check(deadline, Some(state))
+        check(deadline, &*dependencies.valkey),
+        check(deadline, &*dependencies.iris),
+        check(deadline, &*dependencies.state)
     );
     Probed {
         valkey,
@@ -131,10 +132,7 @@ pub fn log_iris_failure(error: &(dyn std::error::Error + Send + Sync + 'static))
     );
 }
 
-async fn check(deadline: Instant, dependency: Option<&dyn Dependency>) -> Result<(), ProbeError> {
-    let Some(dependency) = dependency else {
-        return Err(ProbeError::from(Expired));
-    };
+async fn check(deadline: Instant, dependency: &dyn Dependency) -> Result<(), ProbeError> {
     if Instant::now() >= deadline {
         return Err(ProbeError::from(Expired));
     }
@@ -144,50 +142,26 @@ async fn check(deadline: Instant, dependency: Option<&dyn Dependency>) -> Result
 }
 
 pub struct Probes {
-    valkey: Option<Arc<dyn Dependency>>,
-    iris: Option<Arc<dyn Dependency>>,
-    state: Arc<dyn Dependency>,
+    dependencies: Dependencies,
     timeout: Duration,
     ttl: Duration,
     cached: Mutex<Cached>,
 }
 
 impl Probes {
-    pub fn new(state: Arc<dyn Dependency>, timeout: Duration, ttl: Duration) -> Self {
+    pub fn new(dependencies: Dependencies, timeout: Duration, ttl: Duration) -> Self {
         Self {
-            valkey: None,
-            iris: None,
-            state,
+            dependencies,
             timeout,
             ttl,
             cached: Mutex::new(None),
         }
     }
 
-    #[must_use]
-    pub fn with_valkey(mut self, valkey: Arc<dyn Dependency>) -> Self {
-        self.valkey = Some(valkey);
-        self
-    }
-
-    #[must_use]
-    pub fn with_iris(mut self, iris: Arc<dyn Dependency>) -> Self {
-        self.iris = Some(iris);
-        self
-    }
-
     async fn evaluate(&self) -> DependencySnapshot {
         let deadline = Instant::now() + self.timeout;
-        let probed = probe_dependencies(
-            deadline,
-            self.valkey.as_deref(),
-            self.iris.as_deref(),
-            &*self.state,
-        )
-        .await;
-        if self.iris.is_some()
-            && let Err(error) = &probed.iris
-        {
+        let probed = probe_dependencies(deadline, &self.dependencies).await;
+        if let Err(error) = &probed.iris {
             log_iris_failure(&**error);
         }
         DependencySnapshot::from_problems(probed.problems())

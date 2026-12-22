@@ -1,13 +1,13 @@
-use sqlitedb::WriteOptions;
 use sqlitedb::rusqlite::types::Value;
 
-use super::super::SessionOwner;
 use super::super::memoryv2::memtypes::Timestamp;
-use super::super::metadata::truncate_preview;
+use super::super::metadata::{TurnCountApplyResult, increment_turn_count_once, truncate_preview};
 use super::super::{
-    SessionError, TurnApplication, TurnCountApplyResult, prune_turn_applications_before,
+    SessionError, SessionOwner, allocate_seq, prune_turn_applications_before, reset_session_memory,
+    write,
 };
 use super::{Fixture, OWNER, ROOM, USER, metadata, sid};
+use chatbot_state::storage::statedb::StateDb;
 use chatbot_state::testsupport::text;
 
 const SEED_METADATA: &str = "INSERT INTO session_metadata(session_id,room_id,user_id,thread_id,seq,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,0,0)";
@@ -125,16 +125,19 @@ async fn session_ids_lookup_is_empty_for_no_ids_and_orders_by_recency() {
     fixture.close().await;
 }
 
+async fn next_seq(db: &StateDb, owner: SessionOwner<'static>) -> Result<i64, SessionError> {
+    write(db, None, move |tx| allocate_seq(tx, owner)).await
+}
+
 #[tokio::test]
 async fn next_seq_allocates_unique_values_under_concurrency() {
     let fixture = Fixture::open().await;
     let tasks: Vec<_> = (0..64)
         .map(|_| {
-            let repo = super::super::MetadataRepo::new(fixture.db());
-            tokio::spawn(async move {
-                repo.next_seq(SessionOwner::new("room-seq", "user-seq"), None)
-                    .await
-            })
+            let db = fixture.db();
+            tokio::spawn(
+                async move { next_seq(&db, SessionOwner::new("room-seq", "user-seq")).await },
+            )
         })
         .collect();
     let mut seqs = Vec::new();
@@ -144,10 +147,7 @@ async fn next_seq_allocates_unique_values_under_concurrency() {
     seqs.sort_unstable();
     assert_eq!(seqs, (1..=64).collect::<Vec<_>>());
     assert_eq!(
-        fixture
-            .repo
-            .next_seq(SessionOwner::new(" ", USER), None)
-            .await,
+        next_seq(&fixture.state.db, SessionOwner::new(" ", USER)).await,
         Err(SessionError::IdentityRequired)
     );
     fixture.close().await;
@@ -159,7 +159,7 @@ async fn next_seq_starts_after_existing_rows_and_recovers_a_missing_counter() {
     let owner = |name: &'static str| SessionOwner::new(name, name);
     let seed =
         |id: String, name, seq| fixture.exec(SEED_METADATA, seed_args(&id, owner(name), "", seq));
-    let next = |name| fixture.repo.next_seq(owner(name), None);
+    let next = |name| next_seq(&fixture.state.db, owner(name));
     seed("backfill".into(), "b", 1).await;
     assert_eq!(next("b").await, Ok(2));
     for seq in 1..=5 {
@@ -203,21 +203,15 @@ fn previews_are_trimmed_and_cut_at_forty_characters() {
 }
 
 async fn increment(
-    fixture: &Fixture,
+    db: &StateDb,
     session_id: &str,
-    key: &str,
+    key: &'static str,
 ) -> Result<TurnCountApplyResult, SessionError> {
-    fixture
-        .repo
-        .increment_turn_count_once(
-            TurnApplication {
-                session_id,
-                canonical_message_id: key,
-                preview: " 질문 미리보기 ",
-            },
-            WriteOptions::default(),
-        )
-        .await
+    let session_id = session_id.to_owned();
+    write(db, None, move |tx| {
+        increment_turn_count_once(tx, &session_id, key, "질문 미리보기")
+    })
+    .await
 }
 
 const APPLIED: TurnCountApplyResult = TurnCountApplyResult {
@@ -234,31 +228,26 @@ async fn turn_count_applies_each_canonical_message_once() {
     let fixture = Fixture::open().await;
     let id = sid();
     fixture.upsert_all(&[metadata(&id, "", 1)]).await;
-    assert_eq!(increment(&fixture, &id, "message:1").await, Ok(APPLIED));
-    assert_eq!(
-        increment(&fixture, &format!(" {id} "), " message:1 ").await,
-        Ok(SKIPPED)
-    );
-    assert_eq!(increment(&fixture, &id, "message:2").await, Ok(APPLIED));
+    let db = &fixture.state.db;
+    assert_eq!(increment(db, &id, "message:1").await, Ok(APPLIED));
+    assert_eq!(increment(db, &id, "message:1").await, Ok(SKIPPED));
+    assert_eq!(increment(db, &id, "message:2").await, Ok(APPLIED));
     let meta = fixture.repo.get_by_seq(OWNER, 1).await.expect("metadata");
     assert_eq!(
         (meta.turn_count, meta.preview.as_str()),
         (2, "질문 미리보기")
     );
-    assert_eq!(fixture.repo.reset_turn_count(&id, None).await, Ok(()));
+    let reset_id = id.clone();
+    assert_eq!(
+        write(db, None, move |tx| reset_session_memory(tx, &reset_id)).await,
+        Ok(())
+    );
     let reset = fixture
         .repo
         .get_by_seq(OWNER, 1)
         .await
         .map(|m| m.turn_count);
-    let blank = [
-        increment(&fixture, " ", "m").await,
-        increment(&fixture, "s", " ").await,
-    ];
-    assert_eq!(
-        (reset, blank),
-        (Ok(0), [Err(SessionError::IdentityRequired); 2])
-    );
+    assert_eq!(reset, Ok(0));
     fixture.close().await;
 }
 
@@ -269,18 +258,8 @@ async fn concurrent_turn_count_retries_apply_exactly_once() {
     fixture.upsert_all(&[metadata(&id, "", 1)]).await;
     let tasks: Vec<_> = (0..16)
         .map(|_| {
-            let (repo, id) = (super::super::MetadataRepo::new(fixture.db()), id.clone());
-            tokio::spawn(async move {
-                repo.increment_turn_count_once(
-                    TurnApplication {
-                        session_id: &id,
-                        canonical_message_id: "message:race",
-                        preview: "p",
-                    },
-                    WriteOptions::default(),
-                )
-                .await
-            })
+            let (db, id) = (fixture.db(), id.clone());
+            tokio::spawn(async move { increment(&db, &id, "message:race").await })
         })
         .collect();
     let mut applied = 0;
@@ -304,7 +283,7 @@ async fn turn_count_does_not_apply_after_metadata_deletion() {
     fixture.upsert_all(&[metadata(&id, "", 1)]).await;
     fixture.delete_metadata(&id).await;
     assert_eq!(
-        increment(&fixture, &id, "message:gone").await,
+        increment(&fixture.state.db, &id, "message:gone").await,
         Ok(TurnCountApplyResult::default())
     );
     let receipts = fixture

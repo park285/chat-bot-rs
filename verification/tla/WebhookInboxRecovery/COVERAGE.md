@@ -88,7 +88,7 @@ SQL의 기준 경로는 `crates/state/src/storage/webhook_inbox/queries/`, Rust 
 
 `classify_inbox.sql`은 기존 draw 증거 외에 `emoticon_command_replies`를 같은 복구 트랜잭션에서 읽습니다. 팩콘의 `prepared`는 기존 `none`처럼 재처리 후보이고, `handoff_completed`는 `done`, `outcome_unknown`은 `started`처럼 분류합니다. 팩콘 `failed`는 `permanent`로 분리해 시도 수나 대기 만료에 관계없이 수동 검토로 보내는지 검사합니다. draw의 `failed`는 기존대로 `done`입니다. 실제 분류와 사유는 `crates/state/src/storage/webhook_inbox/tests/recovery.rs::emoticon_receipts_preserve_prepared_delivered_unknown_and_permanent_results`가 검증합니다. 선택한 이미지와 요청 ID의 보존은 [EmoticonReceipt](../EmoticonReceipt/COVERAGE.md)와 `crates/service/src/tests/emoticon.rs`에서 따로 검사합니다.
 
-복구 후보 선택, 살아 있는 lease 제외, 토큰·lease·시도 수 펜싱과 단일 writer 트랜잭션 경계는 그대로입니다. 명령 전송 실패의 `Failed`·`Permanent`·`Unknown` 보고와 중단된 발송의 `Unknown` 보고는 기존 `HandlerDone` 결과 집합에 포함됩니다.
+복구 후보 선택, 살아 있는 lease 제외, 토큰·lease·시도 수 펜싱과 단일 writer 트랜잭션 경계는 그대로입니다. 명령 전송 실패의 `Failed`·`Permanent`·`Unknown` 보고와 중단된 발송의 `Unknown` 보고는 기존 `HandlerDone` 결과 집합에 포함됩니다. 보내기 전에 팩콘 영수증을 읽거나 저장하지 못한 실행은 `Failed`로 보고합니다. 이때 증거는 `none`이며 모델은 `none`에서 `failed` 보고를 이미 허용합니다. `crates/service/src/tests/emoticon.rs`의 `an_unreadable_receipt_before_any_send_is_retried`와 `an_unstored_selection_before_any_send_is_retried_and_then_sent_once`가 이 보고와 재실행 뒤 한 번 발송을 검사합니다.
 
 ## r1.0.45 구현 대조
 
@@ -113,7 +113,7 @@ SQL의 기준 경로는 `crates/state/src/storage/webhook_inbox/queries/`, Rust 
 
 `ExpiredCannotSettle`은 상태 변경을 검사합니다. 실제 토큰·메시지 ID 대조, 잔여 본문, 트랜잭션 롤백, 영수증과 사용량의 사용자·금액 대조는 SQLite 시험에서 확인합니다. `crates/service/src/tests/recovery`는 생성 중 임대 상실, 전송 여부가 갈리는 경우와 커서 저장 재개를 다룹니다. `crates/quota/src/tests/command_migration.rs`는 구버전 변환을 다룹니다. `crates/webhook-inbox/src/tests/diagnostics.rs`는 저장소가 판정을 바꿨을 때 시도 횟수와 분석 결과를 확인합니다. 이 시험은 외부 제공자의 과금이나 네트워크 단절 뒤 실제 인계 횟수를 보증하지 않습니다.
 
-`permanent`에 해당하는 공급자 거절은 `crates/provider/src/ai/attempt.rs`의 모든 시도와 응답 헤더, `crates/provider/src/ai/generator.rs`의 이전 작업 여부를 함께 봅니다. 시간 초과 뒤 보조 요청만 거절되거나, 검색·보정 요청 전에 이미 외부 작업이 있었거나, HTTP 성공 뒤 스트림에 4xx가 실렸다면 `started`에 해당합니다. 모형은 HTTP 응답을 해석하지 않습니다. 이 구분은 제공자별 실제 응답 형식의 로컬 시험과 `crates/commands/src/answer/tests/generation.rs`에서 확인합니다.
+`permanent`에 해당하는 공급자 거절은 `crates/provider/src/ai/attempt.rs`의 모든 시도와 응답 헤더, `crates/provider/src/ai/generator.rs`의 이전 작업 여부를 함께 봅니다. 시간 초과 뒤 보조 요청만 거절되거나, 검색·보정 요청 전에 이미 외부 작업이 있었거나, HTTP 성공 뒤 스트림에 4xx가 실렸다면 `started`에 해당합니다. 모형은 HTTP 응답을 해석하지 않습니다. 이 구분은 제공자별 실제 응답 형식의 로컬 시험과 `crates/commands/src/answer/tests/generation.rs`에서 확인합니다. `crates/provider/src/ai/exchange.rs`의 `read_error_body`는 오류 본문을 5초까지만 기다립니다. 본문이 멈춰도 받은 HTTP 상태로 판정하므로 재시도하지 않는 4xx는 `permanent`에 해당합니다.
 
 [0009 이행](../../../docs/current/runbooks/webhook-inbox.md)은 최초 거절이 확인되는 대기 행을 보존합니다. 구버전의 그림 예약·해제 기록만으로는 검색이 실행되었는지 알 수 없어 모호한 행은 수동 검토로 전환합니다. 구버전의 자료 변환과 종단 본문 삭제도 모형 밖이며, 두 번 다시 여는 DB 시험에서 결과와 단일 환불을 확인합니다.
 

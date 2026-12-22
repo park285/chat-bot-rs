@@ -4,7 +4,6 @@ use chatbot_session::reset_session_memory;
 use chatbot_admin::audit::{AuditLog, Event};
 use sqlitedb::WriteOptions;
 
-use super::resolve::Mode;
 use super::{COMMAND_LOCK_TIMEOUT, Controller, Error, Runtime};
 
 fn session_target(context: &MessageContext) -> Result<MessageContext, Error> {
@@ -29,7 +28,7 @@ fn session_target(context: &MessageContext) -> Result<MessageContext, Error> {
 impl<R: Runtime> Controller<R> {
     pub async fn snapshot_target(&self, context: &MessageContext) -> Result<MessageContext, Error> {
         let mut target = session_target(context)?;
-        self.resolve(&mut target, Mode::Inspect).await?;
+        self.resolve(&mut target).await?;
         Ok(target)
     }
 
@@ -45,7 +44,7 @@ impl<R: Runtime> Controller<R> {
             self.target_lock(&target, LockScope::Draw).await?,
             self.target_lock(&target, LockScope::Image).await?,
         );
-        self.resolve(&mut target, Mode::Inspect).await?;
+        self.resolve(&mut target).await?;
         self.reset_session(&target, audit).await
     }
 

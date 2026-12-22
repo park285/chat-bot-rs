@@ -52,12 +52,6 @@ market_code!(Market {
     UsEtc => "US_ETC",
 });
 
-market_code!(StockStatus {
-    Scheduled => "SCHEDULED",
-    Active => "ACTIVE",
-    Delisted => "DELISTED",
-});
-
 market_code!(SecurityType {
     Stock => "STOCK",
     ForeignStock => "FOREIGN_STOCK",

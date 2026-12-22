@@ -30,8 +30,8 @@ pub use catalog::{
 pub use error::SessionError;
 pub use id::{SessionId, SessionIdError};
 pub use metadata::{
-    MetadataRepo, SessionMetadata, TurnApplication, TurnCountApplyResult, allocate_seq,
-    insert_metadata, prune_turn_applications_before, reset_session_memory,
+    MetadataRepo, SessionMetadata, allocate_seq, insert_metadata, prune_turn_applications_before,
+    reset_session_memory,
 };
 pub use metadata::{metadata_by_ids, turn_applied};
 pub use planning::SessionPlan;

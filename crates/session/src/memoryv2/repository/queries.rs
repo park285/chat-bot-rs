@@ -1,6 +1,5 @@
 pub const READ_APPEND_WINDOW: &str = include_str!("queries/read_append_window.sql");
 pub const INSERT_RECENT_ITEMS: &str = include_str!("queries/insert_recent_items.sql");
-pub const INSERT_APPLIED_EXCHANGE: &str = include_str!("queries/insert_applied_exchange.sql");
 pub const DELETE_APPLIED_EXCHANGE_ITEM: &str =
     include_str!("queries/delete_applied_exchange_item.sql");
 pub const DELETE_APPLIED_EXCHANGE_PART: &str =

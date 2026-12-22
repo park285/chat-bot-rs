@@ -130,18 +130,6 @@ impl Catalog {
         write(&self.db, deadline, move |tx| publish(tx, &publication)).await
     }
 
-    pub async fn load_session(
-        &self,
-        binding: &ThreadBinding,
-        deadline: Option<Instant>,
-    ) -> Result<(), SessionError> {
-        let binding = binding.normalized();
-        let activation = self.activation();
-        write(&self.db, deadline, move |tx| activation.load(tx, &binding))
-            .await
-            .map_err(SessionError::published)
-    }
-
     pub(super) fn publication(
         &self,
         owner: SessionOwner<'_>,

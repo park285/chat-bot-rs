@@ -25,7 +25,7 @@ use chatbot_provider::ai::DeadlineExceeded;
 use chatbot_provider::ai::attempt::{self, Failed, Label, Policy, Probe};
 use chatbot_provider::ai::exchange::{
     BodyError, EventStream, Meter, SharedRecorder, StreamError, StreamLimits, media, outcome,
-    read_limited, status_error, transport_error,
+    read_error_body, read_limited, status_error, transport_error,
 };
 use chatbot_provider::ai::{
     BoxError, CompletionRequest, CompletionResult, Counting, Generation, GenerationError,
@@ -490,7 +490,7 @@ fn error_type(value: &Value) -> Option<String> {
 async fn status_failure(mut response: Response) -> ProviderError {
     let mut error = status_error(OPERATION, &response);
     error.request_id = header_text(&response, "request-id");
-    if let Ok(raw) = read_limited(&mut response, MAX_BODY_BYTES, None).await
+    if let Some(raw) = read_error_body(&mut response, MAX_BODY_BYTES).await
         && let Ok(body) = serde_json::from_slice::<Value>(&raw)
     {
         error.error_type = error_type(&body);

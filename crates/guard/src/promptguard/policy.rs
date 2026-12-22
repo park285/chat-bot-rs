@@ -25,7 +25,7 @@ impl SegmentKind {
         Self::ALL.into_iter().find(|kind| kind.as_str() == value)
     }
 
-    const fn index(self) -> usize {
+    pub(super) const fn index(self) -> usize {
         self as usize
     }
 
@@ -97,7 +97,7 @@ impl View {
         matches!(self, Self::Joined | Self::AggregateJoined)
     }
 
-    const fn index(self) -> usize {
+    pub(super) const fn index(self) -> usize {
         self as usize
     }
 }
@@ -107,66 +107,17 @@ pub struct CompiledPolicy {
     pub review_threshold: f64,
     pub block_threshold: f64,
     pub min_block_families: usize,
-    segment_multipliers: [f64; 4],
-    view_multipliers: [f64; 5],
-}
-
-pub struct PolicyInput<'p> {
-    pub review_threshold: f64,
-    pub block_threshold: f64,
-    pub min_block_families: i64,
-    pub segment_multipliers: &'p [(String, f64)],
-    pub view_multipliers: &'p [(String, f64)],
+    pub(super) segment_multipliers: [f64; 4],
+    pub(super) view_multipliers: [f64; 5],
 }
 
 impl CompiledPolicy {
-    pub fn compile(input: &PolicyInput<'_>) -> Self {
-        let block_threshold = if input.block_threshold > 0.0 {
-            input.block_threshold
-        } else {
-            1.0
-        };
-        let review_threshold = if input.review_threshold > 0.0 {
-            input.review_threshold
-        } else if block_threshold <= 0.55 {
-            block_threshold * 0.75
-        } else {
-            0.55
-        };
-        let mut segment_multipliers = [1.0; 4];
-        for (name, value) in input.segment_multipliers {
-            if let Some(kind) = SegmentKind::parse(name).filter(|_| *value > 0.0) {
-                segment_multipliers[kind.index()] = *value;
-            }
-        }
-        let mut view_multipliers = [1.0; 5];
-        for (name, value) in input.view_multipliers {
-            if let Some(view) = View::parse(name).filter(|_| *value > 0.0) {
-                view_multipliers[view.index()] = *value;
-            }
-        }
-        Self {
-            review_threshold,
-            block_threshold,
-            min_block_families: usize::try_from(input.min_block_families)
-                .ok()
-                .filter(|families| *families > 0)
-                .unwrap_or(2),
-            segment_multipliers,
-            view_multipliers,
-        }
+    pub const fn segment_multiplier(&self, kind: SegmentKind) -> f64 {
+        self.segment_multipliers[kind.index()]
     }
 
-    pub fn segment_multiplier(&self, kind: SegmentKind) -> f64 {
-        Some(self.segment_multipliers[kind.index()])
-            .filter(|value| *value > 0.0)
-            .unwrap_or(1.0)
-    }
-
-    pub fn view_multiplier(&self, view: View) -> f64 {
-        Some(self.view_multipliers[view.index()])
-            .filter(|value| *value > 0.0)
-            .unwrap_or(1.0)
+    pub const fn view_multiplier(&self, view: View) -> f64 {
+        self.view_multipliers[view.index()]
     }
 
     pub fn segment_entries(&self) -> Vec<(&'static str, f64)> {

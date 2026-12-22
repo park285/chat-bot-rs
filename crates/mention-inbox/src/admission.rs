@@ -9,6 +9,7 @@ use chatbot_state::storage::webhook_inbox::{self, AdmissionWrite, AfterCommit, B
 use iris_client::webhook::Message;
 use sqlitedb::rusqlite::params;
 
+use super::delivery::ClaimLocks;
 use super::error::{Error, Invalid};
 use super::policy::{Normalized, Policy};
 use super::queries::CAPTURE_ITEM;
@@ -66,28 +67,25 @@ impl Observation {
 }
 
 pub struct AdmissionRecorder {
-    pub(super) locks: super::delivery::ClaimLocks,
+    locks: ClaimLocks,
     policy: Normalized,
     metrics: Arc<dyn AdmissionMetrics>,
 }
 
 impl AdmissionRecorder {
-    pub fn new(policy: &Policy, metrics: Arc<dyn AdmissionMetrics>) -> Result<Self, Error> {
+    pub(super) fn new(
+        policy: &Policy,
+        metrics: Arc<dyn AdmissionMetrics>,
+        locks: ClaimLocks,
+    ) -> Result<Self, Error> {
         if policy.retention.is_zero() {
             return Err(Error::Invalid(Invalid::ZeroRetention));
         }
         Ok(Self {
             policy: Normalized::new(policy),
-            locks: super::delivery::ClaimLocks::default(),
+            locks,
             metrics,
         })
-    }
-
-    pub(super) fn prepare(&self, message: &Message) -> Option<Admission> {
-        self.policy
-            .access
-            .enabled()
-            .then(|| Admission::from_message(message))
     }
 
     pub(super) fn record(
@@ -200,7 +198,7 @@ impl AdmissionRecorder {
 
 impl webhook_inbox::AdmissionRecorder for AdmissionRecorder {
     fn prepare_admission(self: Arc<Self>, message: &Message) -> Option<AdmissionWrite> {
-        let input = self.prepare(message)?;
+        let input = Admission::from_message(message);
         Some(Box::new(move |tx: &Tx<'_>, admitted_at: SystemTime| {
             self.record(tx, &input, admitted_at).map_err(BoxError::from)
         }))
@@ -208,7 +206,7 @@ impl webhook_inbox::AdmissionRecorder for AdmissionRecorder {
 }
 
 struct Capture<'a> {
-    locks: &'a super::delivery::ClaimLocks,
+    locks: &'a ClaimLocks,
     tx: &'a Tx<'a>,
     input: &'a Admission,
     source_message: &'a str,

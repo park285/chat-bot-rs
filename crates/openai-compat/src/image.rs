@@ -20,29 +20,16 @@ const ITEM_DONE: &str = "response.output_item.done";
 const IMAGE_CALL: &str = "image_generation_call";
 const MESSAGE: &str = "message";
 const COMPLETED: &str = "completed";
-
-pub fn output_format(request: &ImageGenerationRequest) -> &str {
-    request.output_format.as_deref().unwrap_or("png")
-}
-
-pub fn mime_type(output_format: &str) -> &'static str {
-    match chatbot_platform::plaintext::lower(output_format.trim()).as_str() {
-        "jpeg" | "jpg" => "image/jpeg",
-        "webp" => "image/webp",
-        _ => "image/png",
-    }
-}
+pub const OUTPUT_FORMAT: &str = "png";
+pub const OUTPUT_MIME_TYPE: &str = "image/png";
 
 pub fn body(request: &ImageGenerationRequest, model: &str) -> Value {
     let mut content = vec![json!({ "type": "input_text", "text": request.prompt.trim() })];
     content.extend(request.input_images.iter().filter_map(input_image));
     let mut tool = Map::new();
     tool.insert("type".into(), json!("image_generation"));
-    tool.insert(
-        "action".into(),
-        json!(request.action.as_deref().unwrap_or("generate")),
-    );
-    tool.insert("output_format".into(), json!(output_format(request)));
+    tool.insert("action".into(), json!("generate"));
+    tool.insert("output_format".into(), json!(OUTPUT_FORMAT));
     tool.insert(
         "quality".into(),
         json!(request.quality.as_deref().unwrap_or("high")),
@@ -51,13 +38,8 @@ pub fn body(request: &ImageGenerationRequest, model: &str) -> Value {
         "size".into(),
         json!(request.size.as_deref().unwrap_or("1024x1024")),
     );
-    for (key, value) in [
-        ("input_fidelity", &request.input_fidelity),
-        ("moderation", &request.moderation),
-    ] {
-        if let Some(value) = value {
-            tool.insert(key.into(), json!(value));
-        }
+    if let Some(moderation) = &request.moderation {
+        tool.insert("moderation".into(), json!(moderation));
     }
     let mut body = Map::new();
     body.insert("model".into(), json!(model));
@@ -121,7 +103,6 @@ struct CompletedResponse {
 
 pub struct ImageStream<'r> {
     receipt: &'r mut Receipt,
-    mime_type: &'static str,
     text: Bounded,
     image: Vec<u8>,
     image_result_digest: Option<[u8; 32]>,
@@ -131,10 +112,9 @@ pub struct ImageStream<'r> {
 }
 
 impl<'r> ImageStream<'r> {
-    pub fn new(receipt: &'r mut Receipt, output_format: &str) -> Self {
+    pub fn new(receipt: &'r mut Receipt) -> Self {
         Self {
             receipt,
-            mime_type: mime_type(output_format),
             text: Bounded::default(),
             image: Vec::new(),
             image_result_digest: None,
@@ -229,7 +209,7 @@ impl<'r> ImageStream<'r> {
             billing: self.receipt.billing.clone(),
             text: self.text.as_str().trim().to_owned(),
             image_data: self.image,
-            mime_type: self.mime_type.to_owned(),
+            mime_type: OUTPUT_MIME_TYPE.to_owned(),
             model: self.receipt.model.clone(),
         })
     }

@@ -47,12 +47,26 @@ async fn seed_summary_history(path: &std::path::Path) {
     db.close().await.unwrap();
 }
 
+async fn notice_import_second(db: &StateDb) -> i64 {
+    db.read(|db| {
+        db.query_row(
+            "SELECT applied_at_ms / 1000 FROM sqlitedb_migrations WHERE version = 13",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(sqlitedb::Error::from)
+    })
+    .await
+    .unwrap()
+}
+
 #[tokio::test]
 async fn the_first_upgrade_filters_pre_migration_notices_in_pending_and_completed_rooms() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("private/state.db");
     seed_summary_history(&path).await;
     let db = Arc::new(statedb::open(path).await.unwrap());
+    let imported_at = notice_import_second(&db).await;
     let cursors = SummaryCursors::new(Arc::clone(&db));
     db.write(sqlitedb::WriteOptions::default(), |tx| {
         tx.execute(
@@ -71,14 +85,10 @@ async fn the_first_upgrade_filters_pre_migration_notices_in_pending_and_complete
     ] {
         let prior = cursors.notices(room, edited(), deadline()).await.unwrap();
         for text in [" 이전 진행 ", "이전 빈 대화", "이전 보류"] {
-            assert_eq!(
-                prior.contains(text, now_unix() - 1),
-                expected,
-                "room {room}"
-            );
-            assert!(!prior.contains(text, now_unix() + 2));
+            assert_eq!(prior.contains(text, imported_at), expected, "room {room}");
+            assert!(!prior.contains(text, imported_at + 1));
         }
-        assert!(!prior.contains("보류", now_unix() - 1));
+        assert!(!prior.contains("보류", imported_at));
     }
     db.write(sqlitedb::WriteOptions::default(), |tx| {
         tx.execute("DELETE FROM chat_summary_deliveries", [])
@@ -90,7 +100,7 @@ async fn the_first_upgrade_filters_pre_migration_notices_in_pending_and_complete
             .notices("4", edited(), deadline())
             .await
             .unwrap()
-            .contains("이전 진행", now_unix() - 1)
+            .contains("이전 진행", imported_at)
     );
     check_import_expiration(&db, &cursors).await;
     db.close().await.unwrap();

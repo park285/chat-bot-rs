@@ -61,11 +61,11 @@ ChatBotRs의 현재 릴리즈 버전 단일 기준은 저장소 루트의 `VERSI
   로컬과 같은 `rust-gate.sh`(rustfmt, clippy, 일회용 Valkey를 쓰는 workspace 테스트)를 실행하고, `fast-gate`가 그 결과를
   모읍니다. `security`는 `main` push, 매주, 수동 실행에서 고정 버전의 cargo-audit·cargo-deny를 설치하고 로컬
   pre-push와 같은 `--audit` 경로를 실행합니다.
-- SQL 검사는 `cargo run -q -p chatbot-tools --locked -- check-sql` 한 경로에서 migration 번호·위험한 `SET NOT NULL`,
+- SQL 검사는 `cargo run -q -p chatbot-tools --locked -- check-sql` 한 경로에서 migration 번호,
   runtime SQL의 DDL, 그리고 inbox 소유 구현
   (`crates/state/src/storage/webhook_inbox/queries/`) 밖의 inbox 직접 쓰기를 확인합니다. SQL 자산은 하위 디렉터리까지
   순회하고, 소스의 인라인 SQL 문자열 리터럴도
-  읽습니다. SQL 식별자·문자열·중첩 주석을 구분하며 migration의 dollar 본문만 내부를 검사합니다.
+  읽습니다. SQL 식별자·문자열·주석을 구분합니다.
   동적으로 조립되는 SQL 전체를 증명하는 검사기는 아니며, 실제 DB 계약 테스트는 유지합니다.
   테스트 fixture는 runtime 검사에서 제외합니다.
 - Quadlet unit은 실제 생성기(`quadlet -dryrun`)로 설치 가능성과 생성되는 service 집합(bot·preflight·network)을 검사합니다.

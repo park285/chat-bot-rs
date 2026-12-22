@@ -12,44 +12,29 @@ fn status(code: u16) -> Error {
 #[test]
 fn breaker_verdicts_follow_the_exclusion_list() {
     let cases = [
-        (Ok(()), false, Verdict::Success),
-        (
-            Err(Error::Output(OutputError::Empty)),
-            false,
-            Verdict::Excluded,
-        ),
-        (
-            Err(Error::Output(OutputError::Refusal)),
-            false,
-            Verdict::Excluded,
-        ),
-        (Err(Error::NoImage), false, Verdict::Excluded),
-        (Err(Error::Refused(None)), false, Verdict::Excluded),
-        (Err(Error::OutputTooLarge), false, Verdict::Excluded),
-        (Err(status(400)), true, Verdict::Excluded),
-        (Err(status(400)), false, Verdict::Failure),
-        (Err(status(500)), true, Verdict::Failure),
-        (Err(status(429)), false, Verdict::Failure),
-        (
-            Err(Error::Malformed(Malformed::Event)),
-            false,
-            Verdict::Failure,
-        ),
+        (Ok(()), Verdict::Success),
+        (Err(Error::Output(OutputError::Empty)), Verdict::Excluded),
+        (Err(Error::Output(OutputError::Refusal)), Verdict::Excluded),
+        (Err(Error::NoImage), Verdict::Excluded),
+        (Err(Error::Refused(None)), Verdict::Excluded),
+        (Err(Error::OutputTooLarge), Verdict::Excluded),
+        (Err(status(400)), Verdict::Failure),
+        (Err(status(500)), Verdict::Failure),
+        (Err(status(429)), Verdict::Failure),
+        (Err(Error::Malformed(Malformed::Event)), Verdict::Failure),
         (
             Err(Error::StreamFailed("error".to_owned())),
-            false,
             Verdict::Failure,
         ),
-        (Err(Error::StreamIncomplete), false, Verdict::Failure),
-        (Err(Error::ImageStreamIncomplete), false, Verdict::Failure),
+        (Err(Error::StreamIncomplete), Verdict::Failure),
+        (Err(Error::ImageStreamIncomplete), Verdict::Failure),
         (
             Err(Error::Transport(TransportError::new("streaming", false))),
-            false,
             Verdict::Failure,
         ),
     ];
-    for (result, exempt, expected) in cases {
-        assert_eq!(verdict(&result, exempt), expected, "{result:?} {exempt}");
+    for (result, expected) in cases {
+        assert_eq!(verdict(&result), expected, "{result:?}");
     }
 }
 

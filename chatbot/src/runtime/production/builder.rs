@@ -6,13 +6,12 @@ use chatbot_commands::adminchat;
 use chatbot_commands::answer;
 use chatbot_commands::chatstats::{JobLimits, Summarizer, SummaryCursors};
 use chatbot_commands::image::observed;
-use chatbot_commands::question::{self, Policy, Retention, SaturationObserver, Timeouts};
+use chatbot_commands::question::{self, Policy, Retention, SaturationObserver};
 use chatbot_commands::sessioncmd::{self, Limits};
 use chatbot_draw::Creator;
 use chatbot_emoticon::Emoticons;
 use chatbot_features::abuse::StateTracker;
 use chatbot_features::questionhelp::{DEFAULT_WINDOW, Help, Limiter};
-use chatbot_features::types::normalize_string_set;
 use chatbot_guard::promptguard::BlockingGuard;
 use chatbot_media::ImageDownloader;
 use chatbot_media::profile::{NicknameProjection, Roster};
@@ -23,20 +22,18 @@ use chatbot_provider::websearch::Grounder;
 use chatbot_quota::Enforcer;
 use chatbot_quota::usage;
 use chatbot_service::access::AccessLists;
-use chatbot_service::assembly::{
-    self as service, Banned, Drawing, Extras, MentionInbox, Parts, Service,
-};
-use chatbot_service::core::{StartError, Stores, Wiring};
-use chatbot_service::options::{Attached, Exempt, Options};
+use chatbot_service::assembly::{self as service, Extras, MentionInbox, Parts, Service};
+use chatbot_service::core::{Stores, Wiring};
+use chatbot_service::options::Options;
 use chatbot_session::{Catalog as SessionCatalog, CompactionSettings, MemoryOptions, MetadataRepo};
 use chatbot_state::storage::statedb::StateDb;
 use chatbot_state::storage::userprefs;
-use chatbot_valkey::health::Probes;
+use chatbot_valkey::health::{Dependencies, Probes};
 use serde_json::{Map, Value};
 
 use super::Bot;
 use super::loaded::Loaded;
-use crate::app::{Dependency, Origin};
+use crate::app::Origin;
 use crate::runtime::error::StageError;
 use crate::runtime::{Assets, Clients, WebSearch};
 
@@ -114,14 +111,6 @@ impl<'a> Builder<'a> {
         memory: &chatbot_session::Store,
     ) -> Result<Service<Bot>, StageError> {
         let options = self.options(std::mem::take(&mut loaded.schema));
-        let attached = Attached {
-            mention_repository: options.mention_inbox,
-            grounder: self.grounder().is_some(),
-            draw: loaded.creator.is_some(),
-        };
-        options
-            .validate(attached)
-            .map_err(|error| created(StartError::Options(error)))?;
         let metadata = Arc::new(MetadataRepo::new(self.db()));
         let quota = self.quota();
         let wiring = self.wiring(self.stores(memory, &metadata, quota.clone()))?;
@@ -132,17 +121,13 @@ impl<'a> Builder<'a> {
     fn options(&self, schema: Map<String, Value>) -> Options {
         let config = self.config();
         let workers = &config.workers;
-        let answer = self.answer_settings(schema);
-        let image_vision_timeout = answer.vision_timeout;
         Options {
             command: workers.command,
             summary: workers.summary,
             draw: workers.draw,
-            answer,
-            image_vision_timeout,
+            answer: self.answer_settings(schema),
             sessions: session_limits(&config.session),
             lookup_timeout: config.ai_usage.question_status_lookup_timeout,
-            mention_inbox: config.mention_inbox.enabled,
         }
     }
 
@@ -194,10 +179,6 @@ impl<'a> Builder<'a> {
     ) -> Stores {
         let config = self.config();
         let usage = usage::Repository::new(self.db());
-        let timeouts = Timeouts {
-            lookup: config.ai_usage.question_status_lookup_timeout,
-            write: config.ai_usage.write_timeout,
-        };
         Stores {
             sessions: sessioncmd::Stores {
                 db: self.db(),
@@ -206,7 +187,7 @@ impl<'a> Builder<'a> {
                 replies: usage.clone(),
             },
             memory: memory.clone(),
-            questions: question::Replies::new(usage, timeouts),
+            questions: question::Replies::new(usage, config.ai_usage.write_timeout),
             preferences: userprefs::Store::new(self.db()),
             escalation: config
                 .guard
@@ -220,11 +201,12 @@ impl<'a> Builder<'a> {
 
     fn probes(&self) -> Probes {
         let ready = &self.config().ready;
-        let valkey: Arc<dyn Dependency> = Arc::new(self.foundation.valkey.clone());
-        let iris: Arc<dyn Dependency> = self.clients.iris.clone();
-        Probes::new(Arc::new(Origin(self.db())), ready.timeout, ready.cache_ttl)
-            .with_valkey(valkey)
-            .with_iris(iris)
+        let dependencies = Dependencies {
+            valkey: Arc::new(self.foundation.valkey.clone()),
+            iris: self.clients.iris.clone(),
+            state: Arc::new(Origin(self.db())),
+        };
+        Probes::new(dependencies, ready.timeout, ready.cache_ttl)
     }
 
     fn windows(&self) -> ValkeyStore {
@@ -271,7 +253,6 @@ impl<'a> Builder<'a> {
             summarizer: self.summarizer()?,
             roster: self.roster(),
             admin_chat: self.admin_chat(),
-            banned: self.banned(),
             mentions: self.mentions(),
             retention: self.retention()?,
             extras: self.extras(&loaded.help),
@@ -301,23 +282,16 @@ impl<'a> Builder<'a> {
         &self,
         creator: Option<Arc<Creator>>,
         quota: Option<&Arc<Enforcer>>,
-    ) -> Option<Drawing> {
+    ) -> Option<chatbot_draw::Parts> {
         let (creator, quota) = (creator?, quota?);
-        let exempt = &self.config().image.quota;
-        Some(Drawing {
-            parts: chatbot_draw::Parts {
-                creator,
-                states: chatbot_draw::StateStore::new(self.db()),
-                quota: Arc::clone(quota),
-                prompts: Arc::clone(&self.assets().prompts),
-                guard: self.guard.clone(),
-                messages: Arc::clone(&self.assets().messages),
-                metrics: Arc::clone(&self.foundation.metrics),
-            },
-            exempt: Exempt {
-                rooms: normalize_string_set(&exempt.exempt_room_ids),
-                users: normalize_string_set(&exempt.exempt_user_ids),
-            },
+        Some(chatbot_draw::Parts {
+            creator,
+            states: chatbot_draw::StateStore::new(self.db()),
+            quota: Arc::clone(quota),
+            prompts: Arc::clone(&self.assets().prompts),
+            guard: self.guard.clone(),
+            messages: Arc::clone(&self.assets().messages),
+            metrics: Arc::clone(&self.foundation.metrics),
         })
     }
 
@@ -360,19 +334,11 @@ impl<'a> Builder<'a> {
         )
     }
 
-    fn banned(&self) -> Banned {
-        let access = &self.config().access;
-        Banned {
-            users: normalize_string_set(&access.banned_user_ids),
-            rooms: normalize_string_set(&access.banned_room_ids),
-        }
-    }
-
     fn mentions(&self) -> Option<MentionInbox> {
         let inbox = &self.config().mention_inbox;
         inbox.enabled.then(|| MentionInbox {
             store: (*self.foundation.mentions).clone(),
-            access: AccessPolicy::new(true, &inbox.disabled_room_ids, &inbox.disabled_user_ids),
+            access: AccessPolicy::new(&inbox.disabled_room_ids, &inbox.disabled_user_ids),
         })
     }
 

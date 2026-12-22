@@ -67,7 +67,7 @@ fn exhausted_inspection_fails_closed_within_one_extra_base_budget() {
     for answer in [DECODE_HEAVY_ANSWER, candidate_saturating.as_str()] {
         let finishing = 16 * normalize_units(answer) + inspection_limit("");
         for limit in [1 << 12, 1 << 16, 1 << 20, 1 << 24] {
-            let inspection = Inspection::new(Some(&index), limit);
+            let inspection = Inspection::new(&index, limit);
             let mut evaluation = Evaluation::new(answer.len());
             inspection.run(answer, &mut evaluation);
             let overshoot = inspection.spent_units().saturating_sub(limit);
@@ -91,7 +91,7 @@ fn ordinary_answer_stays_far_below_its_limit() {
     let answer = "설치 절차는 저장소를 내려받은 뒤 의존성을 설치하고, 설정 파일의 포트와 로그 수준을 조정하는 순서로 진행합니다. 오류가 나면 로그의 타임스탬프와 요청 ID를 확인하세요.\n".repeat(64);
     let index = ProtectedIndex::new(&[PROTECTED]).expect("protected index");
     let limit = inspection_limit(&answer);
-    let inspection = Inspection::new(Some(&index), limit);
+    let inspection = Inspection::new(&index, limit);
     let mut evaluation = Evaluation::new(answer.len());
     inspection.run(&answer, &mut evaluation);
     assert_eq!(evaluation.decision(), Decision::Allow, "{evaluation:?}");
@@ -103,17 +103,15 @@ fn each_answer_form_is_normalized_once_per_inspection() {
     let answer = FULLWIDTH_ANSWER_LINE.repeat(64);
     let pass = normalize_units(&answer);
     let index = ProtectedIndex::new(&[PROTECTED]).expect("protected index");
-    for (index, passes) in [(None, 1), (Some(&index), 2)] {
-        let inspection = Inspection::new(index, inspection_limit(&answer));
-        let mut evaluation = Evaluation::new(answer.len());
-        inspection.run(&answer, &mut evaluation);
-        assert_eq!(evaluation.decision(), Decision::Allow, "{evaluation:?}");
-        let spent = inspection.spent_units();
-        assert!(
-            (passes * pass..passes * pass + pass / 2).contains(&spent),
-            "{spent} units spent, want {passes} passes of {pass} units"
-        );
-    }
+    let inspection = Inspection::new(&index, inspection_limit(&answer));
+    let mut evaluation = Evaluation::new(answer.len());
+    inspection.run(&answer, &mut evaluation);
+    assert_eq!(evaluation.decision(), Decision::Allow, "{evaluation:?}");
+    let spent = inspection.spent_units();
+    assert!(
+        (2 * pass..2 * pass + pass / 2).contains(&spent),
+        "{spent} units spent, want two passes of {pass} units"
+    );
 }
 
 #[test]

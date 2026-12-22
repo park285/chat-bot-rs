@@ -24,10 +24,7 @@ pub use lookup::{BoxError, IrisLookup, Lookup, LookupError, RoomDirectory};
 pub use media::{
     MediaDownloader, PROFILE_MEDIA_LIMIT, PROFILE_MEDIA_TIMEOUT, VIDEO_MP4, media_content_type,
 };
-pub use projection::{
-    EventRow, MAX_LOOKUP_ROWS, NicknameProjection, ProjectionError, ProjectionStore,
-    SearchSnapshot, event_rows, source_log_id,
-};
+pub use projection::{NicknameProjection, ProjectionError, ProjectionStore, SearchSnapshot};
 pub use render::{
     MAX_NICK_SEARCH_SHOWN, MAX_WHO_REPLY_CHARS, NickSearchMatch, NickSearchSource,
     WHO_TRUNCATED_NOTE, render_designated_list, render_designated_search, render_nick_search,

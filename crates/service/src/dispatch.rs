@@ -5,7 +5,7 @@ use std::time::Duration;
 use chatbot_commands::answer::Ask;
 use chatbot_commands::image::Commands;
 use chatbot_commands::question::Dashboard;
-use chatbot_emoticon::parse::{AdminCommand, Command};
+use chatbot_emoticon::parse::{AdminCommand, Command, EmoticonCommand};
 use chatbot_features::types::{LockScope, Locker, MessageContext, PolicyReplier, ReplyPolicy};
 use chatbot_inbox::Processing;
 use chatbot_observability::Event;
@@ -19,12 +19,6 @@ use super::jobs::{ASK, CommandJob, STOCK};
 use super::ports::Ports;
 use super::queuefull::Notice;
 use super::scope::Attribution;
-
-pub use route::{
-    ChatRoute, CoreRoute, DrawRoute, ImageRoute, ProfileRoute, QuestionRoute, Route, SessionRoute,
-};
-
-mod route;
 
 pub const DIRECT_CHAT_ONLY_REPLY: &str = "이 명령은 1:1 대화에서만 사용할 수 있습니다.";
 
@@ -49,109 +43,84 @@ pub struct Dispatch<'a> {
 }
 
 impl<P: Ports> Service<P> {
-    pub async fn dispatch(&self, dispatch: Dispatch<'_>, command: Command<'_>) -> bool {
-        let Some(route) = Route::of(command) else {
-            return false;
-        };
-        let Dispatch {
+    pub fn dispatch<'a>(
+        &'a self,
+        Dispatch {
             processing,
             meta,
             question,
-        } = dispatch;
-        let pending: Pending<'_> = match route {
-            Route::Question(QuestionRoute::Ask) => Box::pin(self.ask(processing, meta, question)),
-            Route::Question(QuestionRoute::Usage { text_only }) => {
-                Box::pin(self.ask_usage(meta, text_only))
+        }: Dispatch<'a>,
+        command: Command<'a>,
+    ) -> Pending<'a> {
+        let image = &self.controllers.image;
+        let profiles = &self.controllers.profiles;
+        let chats = &self.controllers.chats;
+        let sessions = &self.handle.sessions;
+        match command {
+            Command::AskUsage => Box::pin(self.ask_usage(meta, false)),
+            Command::AskUsageText => Box::pin(self.ask_usage(meta, true)),
+            Command::Ask(_) => Box::pin(self.ask(processing, meta, question)),
+            Command::RoomId => {
+                Box::pin(self.context_id(meta, &meta.room_id, "send_room_id_failed"))
             }
-            Route::Core(route) => self.core(processing, meta, route),
-            Route::Image(ImageRoute::Ask) => {
-                Box::pin(self.controllers.image.ask_without_image(meta))
+            Command::UserId => {
+                Box::pin(self.context_id(meta, &meta.user_id, "send_user_id_failed"))
             }
-            Route::Image(ImageRoute::Usage) => Box::pin(self.controllers.image.tip(meta)),
-            Route::Draw(route) => Box::pin(self.draw(processing, meta, route)),
-            Route::Profile(route) => self.profile(meta, route),
-            Route::Session(route) => self.session(meta, route),
-            Route::Chat(route) => Box::pin(self.chat(processing, meta, route)),
-            Route::Admin(admin) => Box::pin(self.admin(meta, admin)),
-        };
-        pending.await;
-        true
+            Command::ThreadRepliesOn => Box::pin(self.toggle_thread_replies(meta, true)),
+            Command::ThreadRepliesOff => Box::pin(self.toggle_thread_replies(meta, false)),
+            Command::AskImage(_) => Box::pin(image.ask_without_image(meta)),
+            Command::AskImageTip => Box::pin(image.tip(meta)),
+            Command::DrawImage(prompt) => Box::pin(self.draw(processing, meta, prompt)),
+            Command::DrawImageTip => Box::pin(self.draw_usage(meta)),
+            Command::Profile(prompt) => Box::pin(profiles.profile(meta, prompt)),
+            Command::ProfileTip => Box::pin(profiles.profile_usage(meta)),
+            Command::Who(prompt) => Box::pin(profiles.who(meta, prompt)),
+            Command::WhoTip => Box::pin(profiles.who_usage(meta)),
+            Command::NickSearch(prompt) => Box::pin(profiles.nick_search(meta, prompt)),
+            Command::NickSearchTip => Box::pin(profiles.nick_search_usage(meta)),
+            Command::DesignatedList => Box::pin(profiles.designated_list(meta)),
+            Command::DesignatedSearch(prompt) => Box::pin(profiles.designated_search(meta, prompt)),
+            Command::Reset => Box::pin(sessions.reset(meta)),
+            Command::Admin(admin) => Box::pin(self.admin(meta, admin)),
+            Command::Hangang => Box::pin(self.hangang(meta)),
+            Command::Emoticon(command) => Box::pin(self.emoticon(meta, command)),
+            Command::Stock(prompt) => Box::pin(self.stock(processing, meta, prompt)),
+            Command::StockTip => Box::pin(self.stock(processing, meta, "")),
+            Command::ChatSummary => Box::pin(self.chat_summary(processing, meta)),
+            Command::ChatVolume => Box::pin(chats.handle_chat_volume(meta)),
+            Command::ChatStats(prompt) => Box::pin(chats.handle_chat_stats(meta, prompt)),
+            Command::SessionList => Box::pin(sessions.list(meta)),
+            Command::SessionLoad(prompt) => Box::pin(sessions.load(meta, prompt)),
+            Command::SessionNew => Box::pin(sessions.create(meta)),
+            Command::SessionDelete(prompt) => Box::pin(sessions.delete(meta, prompt)),
+            Command::SessionPin(prompt) => Box::pin(sessions.pin(meta, prompt)),
+            Command::SessionUnpin(prompt) => Box::pin(sessions.unpin(meta, prompt)),
+            Command::PersonaStatus => Box::pin(self.persona_status(meta)),
+            Command::PersonaSet(prompt) => Box::pin(self.persona_set(meta, prompt)),
+        }
     }
 
     async fn admin(&self, meta: &MessageContext, admin: AdminCommand<'_>) {
         self.controllers.admin.handle(meta, &admin).await;
     }
 
-    fn core<'a>(
-        &'a self,
-        processing: &'a Processing,
-        meta: &'a mut MessageContext,
-        route: CoreRoute<'a>,
-    ) -> Pending<'a> {
-        let replies = &self.handle.replies;
-        let preferences = &self.handle.preferences;
-        match route {
-            CoreRoute::RoomId => {
-                Box::pin(self.context_id(meta, &meta.room_id, "send_room_id_failed"))
-            }
-            CoreRoute::UserId => {
-                Box::pin(self.context_id(meta, &meta.user_id, "send_user_id_failed"))
-            }
-            CoreRoute::ThreadReplies(enabled) => {
-                Box::pin(self.toggle_thread_replies(meta, enabled))
-            }
-            CoreRoute::PersonaStatus => Box::pin(async move {
-                persona::persona_status(replies, preferences, meta).await;
-            }),
-            CoreRoute::PersonaSet(prompt) => Box::pin(async move {
-                Attribution::report(persona::persona_set(replies, preferences, meta, prompt).await);
-            }),
-            CoreRoute::Hangang => Box::pin(async move {
-                hangang::hangang(replies, self.extras.hangang.as_ref(), meta).await;
-            }),
-            CoreRoute::Emoticon(command) => Box::pin(async move {
-                emoticon::emoticon(replies, &self.extras.emoticons, meta, command).await;
-            }),
-            CoreRoute::Stock(prompt) => Box::pin(self.stock(processing, meta, prompt)),
-        }
+    async fn persona_status(&self, meta: &mut MessageContext) {
+        persona::persona_status(&self.handle.replies, &self.handle.preferences, meta).await;
     }
 
-    fn profile<'a>(&'a self, meta: &'a MessageContext, route: ProfileRoute<'a>) -> Pending<'a> {
-        let profiles = &self.controllers.profiles;
-        match route {
-            ProfileRoute::Profile(prompt) => Box::pin(profiles.profile(meta, prompt)),
-            ProfileRoute::ProfileUsage => Box::pin(profiles.profile_usage(meta)),
-            ProfileRoute::Who(prompt) => Box::pin(profiles.who(meta, prompt)),
-            ProfileRoute::WhoUsage => Box::pin(profiles.who_usage(meta)),
-            ProfileRoute::NickSearch(prompt) => Box::pin(profiles.nick_search(meta, prompt)),
-            ProfileRoute::NickSearchUsage => Box::pin(profiles.nick_search_usage(meta)),
-            ProfileRoute::DesignatedList => Box::pin(profiles.designated_list(meta)),
-            ProfileRoute::DesignatedSearch(prompt) => {
-                Box::pin(profiles.designated_search(meta, prompt))
-            }
-        }
+    async fn persona_set(&self, meta: &mut MessageContext, prompt: &str) {
+        let handle = &self.handle;
+        Attribution::report(
+            persona::persona_set(&handle.replies, &handle.preferences, meta, prompt).await,
+        );
     }
 
-    fn session<'a>(&'a self, meta: &'a mut MessageContext, route: SessionRoute<'a>) -> Pending<'a> {
-        let sessions = &self.handle.sessions;
-        match route {
-            SessionRoute::Reset => Box::pin(sessions.reset(meta)),
-            SessionRoute::List => Box::pin(sessions.list(meta)),
-            SessionRoute::Load(prompt) => Box::pin(sessions.load(meta, prompt)),
-            SessionRoute::New => Box::pin(sessions.create(meta)),
-            SessionRoute::Delete(prompt) => Box::pin(sessions.delete(meta, prompt)),
-            SessionRoute::Pin(prompt) => Box::pin(sessions.pin(meta, prompt)),
-            SessionRoute::Unpin(prompt) => Box::pin(sessions.unpin(meta, prompt)),
-        }
+    async fn hangang(&self, meta: &MessageContext) {
+        hangang::hangang(&self.handle.replies, self.extras.hangang.as_ref(), meta).await;
     }
 
-    async fn chat(&self, processing: &Processing, meta: &MessageContext, route: ChatRoute<'_>) {
-        let chats = &self.controllers.chats;
-        match route {
-            ChatRoute::Summary => self.chat_summary(processing, meta).await,
-            ChatRoute::Volume => chats.handle_chat_volume(meta).await,
-            ChatRoute::Stats(prompt) => chats.handle_chat_stats(meta, prompt).await,
-        }
+    async fn emoticon(&self, meta: &MessageContext, command: EmoticonCommand<'_>) {
+        emoticon::emoticon(&self.handle.replies, &self.extras.emoticons, meta, command).await;
     }
 
     async fn context_id(&self, meta: &MessageContext, value: &str, failure_log: &'static str) {
@@ -239,25 +208,26 @@ impl<P: Ports> Service<P> {
         self.controllers.generation.answer.ask(ask).await;
     }
 
-    async fn draw(&self, processing: &Processing, meta: &MessageContext, route: DrawRoute<'_>) {
-        let generation = &self.controllers.generation;
-        match route {
-            DrawRoute::Create(prompt) => {
-                let command = chatbot_draw::Command {
-                    prompt: prompt.to_owned(),
-                    base: chatbot_draw::Base::Previous,
-                };
-                generation.draw(processing, meta, command).await;
+    async fn draw(&self, processing: &Processing, meta: &MessageContext, prompt: &str) {
+        let command = chatbot_draw::Command {
+            prompt: prompt.to_owned(),
+            base: chatbot_draw::Base::Previous,
+        };
+        self.controllers
+            .generation
+            .draw(processing, meta, command)
+            .await;
+    }
+
+    async fn draw_usage(&self, meta: &MessageContext) {
+        match &self.controllers.generation.draw {
+            Some(controller) => controller.usage(meta).await,
+            None => {
+                self.handle
+                    .replies
+                    .send_message(meta, "bot.draw.usage", "send_draw_usage_message_failed")
+                    .await;
             }
-            DrawRoute::Usage => match &generation.draw {
-                Some(controller) => controller.usage(meta).await,
-                None => {
-                    self.handle
-                        .replies
-                        .send_message(meta, "bot.draw.usage", "send_draw_usage_message_failed")
-                        .await;
-                }
-            },
         }
     }
 

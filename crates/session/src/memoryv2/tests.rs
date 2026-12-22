@@ -8,11 +8,12 @@ mod repository;
 
 use std::sync::{Mutex, PoisonError};
 
+use chatbot_guard::promptguard::{Decision, Source};
 use chatbot_provider::ai::{CompletionRequest, CompletionResult, Generation, Generator};
 use tokio::time::Instant;
 
 use super::memtypes::{Role, Timestamp, Turn};
-use super::{GuardSource, GuardUnavailable, GuardVerdict, MemoryGuard};
+use super::{GuardUnavailable, MemoryGuard};
 
 const PATCH_REPLY: &str = r#"{"patch_schema_version":1,"merge_version":1,"segment_summary":"s"}"#;
 
@@ -31,7 +32,7 @@ impl MarkerGuard {
 }
 
 impl MemoryGuard for MarkerGuard {
-    fn check(&self, text: &str, source: GuardSource) -> Result<GuardVerdict, GuardUnavailable> {
+    fn check(&self, text: &str, source: Source) -> Result<Decision, GuardUnavailable> {
         self.calls
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -40,12 +41,12 @@ impl MemoryGuard for MarkerGuard {
             return Err(GuardUnavailable);
         }
         if text.contains("BLOCK") {
-            return Ok(GuardVerdict::Block);
+            return Ok(Decision::Block);
         }
         if text.contains("REVIEW") {
-            return Ok(GuardVerdict::Review);
+            return Ok(Decision::Review);
         }
-        Ok(GuardVerdict::Allow)
+        Ok(Decision::Allow)
     }
 }
 

@@ -136,7 +136,6 @@ impl VideoClip {
 pub struct InputImage {
     pub data: Bytes,
     pub mime_type: String,
-    pub detail: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -169,8 +168,5 @@ pub struct ImageGenerationRequest {
     pub size: Option<String>,
     pub quality: Option<String>,
     pub moderation: Option<String>,
-    pub action: Option<String>,
-    pub output_format: Option<String>,
     pub input_images: Vec<InputImage>,
-    pub input_fidelity: Option<String>,
 }

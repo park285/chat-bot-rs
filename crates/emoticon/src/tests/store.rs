@@ -7,13 +7,14 @@ use std::time::{Duration, Instant};
 use chatbot_state::testsupport::TempState;
 
 use crate::fixture::{
-    JPEG, Pack, Recorder, jpeg, sample_manifest, sample_pack, sample_store, sync_fixture_pack,
-    sync_manifest,
+    JPEG, Pack, Recorder, decode_hex, jpeg, sample_manifest, sample_pack, sample_store,
+    sync_fixture_pack, sync_manifest,
 };
 use crate::root::PackRoot;
 use crate::store::Picker;
 use crate::{
-    Error, MAX_MANIFEST_BYTES, PreparedPack, Settings, Store, SyncStatus, delete_pack, sync_pack,
+    DEFAULT_RATE_LIMIT, Error, MAX_MANIFEST_BYTES, PreparedPack, Settings, Store, SyncStatus,
+    sync_pack,
 };
 
 async fn select(store: &Store, room: &str, query: &str) -> Result<String, Error> {
@@ -22,6 +23,12 @@ async fn select(store: &Store, room: &str, query: &str) -> Result<String, Error>
         .select(&selection, room)
         .await
         .map(|image| image.file.to_string())
+}
+
+async fn catalog(store: &Store) -> Result<Arc<str>, Error> {
+    store
+        .rendered_catalog("packcon", DEFAULT_RATE_LIMIT.get())
+        .await
 }
 
 async fn warm(store: &Store) -> Result<usize, Error> {
@@ -57,16 +64,9 @@ async fn selection_avoids_repeating_the_previous_image_in_a_room() {
         select(&store, "room", " VB ").await,
         Ok("images/003.jpg".to_owned())
     );
-    let image = store
-        .select(
-            &store.prepare("packcon", "욕").await.expect("alias"),
-            "room",
-        )
-        .await
-        .expect("alias image");
     assert_eq!(
-        (image.category.as_str(), image.command.as_str()),
-        ("욕설", "팩콘")
+        select(&store, "room", "욕").await,
+        Ok("images/001.jpg".to_owned())
     );
     state.close().await;
 }
@@ -164,21 +164,26 @@ async fn repeated_paths_are_excluded_in_manifest_order_across_scopes_and_reloads
 #[tokio::test]
 async fn catalog_and_category_list_keys_with_counts() {
     let (state, store) = sample_store(Settings::default()).await;
-    let summary = store.catalog("packcon").await.expect("catalog");
-    assert_eq!((summary.total_count, summary.key_count), (4, 3));
+    let catalog = catalog(&store).await.expect("catalog");
+    assert!(
+        catalog.starts_with("[팩콘 목록] 총 4장 · 3개 키\n"),
+        "{catalog}"
+    );
     let swearing = store
-        .category("packcon", "욕")
+        .rendered_category("packcon", "욕")
         .await
         .expect("category")
         .expect("known category");
-    let keys: Vec<_> = swearing
-        .keys
-        .iter()
-        .map(|key| (key.key.as_str(), key.count))
-        .collect();
-    assert_eq!(keys, vec![("썰스", 2), ("vb", 1)]);
+    assert!(
+        swearing.starts_with("[팩콘 · 욕설 · 욕] 3장\n"),
+        "{swearing}"
+    );
+    assert!(swearing.ends_with("\n키: 썰스(2), vb"), "{swearing}");
     assert_eq!(
-        store.category("packcon", "없음").await.expect("lookup"),
+        store
+            .rendered_category("packcon", "없음")
+            .await
+            .expect("lookup"),
         None
     );
     state.close().await;
@@ -207,6 +212,18 @@ async fn missing_packs_unknown_keys_and_escaping_paths_fail() {
 }
 
 #[test]
+fn the_content_digest_of_an_imported_pack_never_changes() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    sample_pack().write(directory.path());
+    let prepared =
+        PreparedPack::from_dir("packcon", &directory.path().join("packcon")).expect("prepare pack");
+    assert_eq!(
+        prepared.content_sha256.as_slice(),
+        decode_hex("bc8ba2531946e31b7a695698ea91b0beab05ead26abb97010e005f3572a0149d")
+    );
+}
+
+#[test]
 fn symlinks_leaving_the_pack_are_rejected_when_imported() {
     let directory = tempfile::tempdir().expect("tempdir");
     fs::write(directory.path().join("secret.jpg"), jpeg(9)).expect("outside file");
@@ -226,6 +243,26 @@ fn files_opened_outside_the_pack_are_rejected() {
     let outside = fs::File::open(directory.path().join("secret.jpg")).expect("outside file");
     let error = root.admit(outside).expect_err("outside file admitted");
     assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+}
+
+async fn remove_pack(state: &TempState) {
+    let removed = state
+        .exec("DELETE FROM emoticon_packs WHERE name = 'packcon'", vec![])
+        .await
+        .expect("remove pack");
+    assert_eq!(removed, 1);
+}
+
+async fn blob_count(state: &TempState) -> i64 {
+    state
+        .db
+        .read(|connection| {
+            connection
+                .query_row("SELECT count(*) FROM emoticon_blobs", [], |row| row.get(0))
+                .map_err(sqlitedb::Error::from)
+        })
+        .await
+        .expect("count blobs")
 }
 
 #[tokio::test]
@@ -252,26 +289,16 @@ async fn sync_is_idempotent_and_reloads_drop_stale_cache_and_orphan_blobs() {
     );
     assert_eq!(entries(&store), 1);
 
-    assert!(
-        delete_pack(&state.db, "packcon")
-            .await
-            .expect("delete pack")
-    );
+    assert_eq!(blob_count(&state).await, 4);
+    sync_manifest(&state.db, &manifest(&[1, 2])).await;
+    assert_eq!(blob_count(&state).await, 2);
+
+    remove_pack(&state).await;
     assert!(matches!(
-        store.catalog("packcon").await,
+        store.prepare("packcon", "").await,
         Err(Error::PackNotFound(_))
     ));
     assert_eq!(entries(&store), 0);
-    let remaining_blobs: i64 = state
-        .db
-        .read(|connection| {
-            connection
-                .query_row("SELECT count(*) FROM emoticon_blobs", [], |row| row.get(0))
-                .map_err(sqlitedb::Error::from)
-        })
-        .await
-        .expect("count blobs");
-    assert_eq!(remaining_blobs, 0);
     state.close().await;
 }
 
@@ -392,15 +419,26 @@ async fn stat_interval_defers_revision_checks_until_it_elapses() {
 
 #[tokio::test]
 async fn padded_pack_names_share_one_pack() {
-    let (state, store) = sample_store(Settings::default()).await;
+    let state = TempState::open().await;
+    sync_fixture_pack(&state.db, &sample_pack()).await;
+    let recorder = Arc::new(Recorder::default());
+    let store = Store::new(
+        Arc::clone(&state.db),
+        Settings::default(),
+        Some(recorder.clone()),
+    );
     let padded = store.prepare(" packcon ", "죽어").await.expect("padded");
     store.select(&padded, "room").await.expect("padded select");
     let plain = store.prepare("packcon", "죽어").await.expect("plain");
     store.select(&plain, "room").await.expect("plain select");
-    let snapshot = store.stats();
+    let lookups = recorder.take().lookups;
+    assert_eq!(entries(&store), 1);
     assert_eq!(
-        (snapshot.entries, snapshot.hits, snapshot.misses),
-        (1, 1, 1)
+        lookups.into_iter().collect::<Vec<_>>(),
+        [
+            ("request:hit".to_owned(), 1),
+            ("request:miss".to_owned(), 1)
+        ]
     );
     state.close().await;
 }
@@ -424,7 +462,7 @@ async fn select_repeatedly(store: Arc<Store>, room: String) {
     for round in 0..100 {
         let _ = select(&store, &room, "").await;
         if round % 25 == 0 {
-            let _ = store.catalog("packcon").await;
+            let _ = catalog(&store).await;
         }
     }
 }
@@ -448,13 +486,9 @@ async fn concurrent_reloads_and_selections_never_resurrect_a_removed_pack() {
     for task in tasks {
         task.await.expect("worker finished");
     }
-    assert!(
-        delete_pack(&state.db, "packcon")
-            .await
-            .expect("delete pack")
-    );
+    remove_pack(&state).await;
     let gone = (
-        matches!(store.catalog("packcon").await, Err(Error::PackNotFound(_))),
+        matches!(catalog(&store).await, Err(Error::PackNotFound(_))),
         entries(&store),
         matches!(
             store.prepare("packcon", "").await,
@@ -537,11 +571,8 @@ async fn largest_accepted_manifest_compiles_and_answers_within_budget() {
     sync_pack(&state.db, prepared).await.expect("sync");
     let store = Store::new(Arc::clone(&state.db), Settings::default(), None);
     let started = Instant::now();
-    let summary = store
-        .catalog("packcon")
-        .await
-        .expect("largest manifest compiles");
-    assert_eq!((summary.total_count, summary.key_count), (4096, 1024));
+    let catalog = catalog(&store).await.expect("largest manifest compiles");
+    assert!(catalog.starts_with("[팩콘 목록] 총 4096장 · 1024개 키\n"));
     let long_query = "가".repeat(100_000);
     assert_eq!(
         select(&store, "room", &long_query).await,
@@ -569,9 +600,9 @@ async fn live_image_replacement_within_stat_interval_reloads_and_serves_new_imag
         ..Settings::default()
     };
     let emoticons = crate::Emoticons::open(Arc::clone(&state.db), settings, None);
-    let _ = emoticons
+    emoticons
         .store()
-        .catalog("packcon")
+        .prepare("packcon", "")
         .await
         .expect("prime catalog");
 
@@ -652,8 +683,11 @@ fn swapped_manifest() -> String {
 
 async fn read_layout_repeatedly(store: Arc<Store>, room: String) {
     for _ in 0..40 {
-        let catalog = store.catalog("packcon").await.expect("no torn read");
-        assert_eq!(catalog.total_count, 4);
+        let catalog = catalog(&store).await.expect("no torn read");
+        assert!(
+            catalog.starts_with("[팩콘 목록] 총 4장 · 3개 키\n"),
+            "{catalog}"
+        );
         let _ = select(&store, &room, "").await;
     }
 }

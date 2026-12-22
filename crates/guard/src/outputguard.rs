@@ -5,7 +5,6 @@ mod rules;
 mod surfaces;
 #[cfg(test)]
 mod tests;
-mod token;
 mod work;
 
 use std::fmt;
@@ -136,14 +135,6 @@ impl std::error::Error for Restricted {}
 #[error("outputguard: invalid protected texts")]
 pub struct InvalidProtectedTexts;
 
-pub fn check(text: &str) -> Evaluation {
-    evaluate(text, None)
-}
-
-pub fn validate(text: &str) -> Result<(), Restricted> {
-    check(text).into_result()
-}
-
 pub struct ProtectedGuard {
     index: ProtectedIndex,
 }
@@ -154,7 +145,13 @@ impl ProtectedGuard {
     }
 
     pub fn check(&self, text: &str) -> Evaluation {
-        evaluate(text, Some(&self.index))
+        let mut evaluation = Evaluation::new(text.len());
+        if text.len() > MAX_OUTPUT_BYTES {
+            evaluation.add_reason(ReasonCode::OutputOversize);
+            return evaluation;
+        }
+        Inspection::new(&self.index, inspection_limit(text)).run(text, &mut evaluation);
+        evaluation
     }
 
     pub fn validate(&self, text: &str) -> Result<(), Restricted> {
@@ -166,14 +163,4 @@ impl fmt::Debug for ProtectedGuard {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("ProtectedGuard(redacted)")
     }
-}
-
-fn evaluate(text: &str, index: Option<&ProtectedIndex>) -> Evaluation {
-    let mut evaluation = Evaluation::new(text.len());
-    if text.len() > MAX_OUTPUT_BYTES {
-        evaluation.add_reason(ReasonCode::OutputOversize);
-        return evaluation;
-    }
-    Inspection::new(index, inspection_limit(text)).run(text, &mut evaluation);
-    evaluation
 }

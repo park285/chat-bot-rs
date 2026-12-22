@@ -14,6 +14,7 @@ use iris_client::webhook::{Message, MessageJson, WebhookMention};
 use sqlitedb::WriteOptions;
 use sqlitedb::rusqlite::OptionalExtension;
 
+use super::admission::input::Admission;
 use super::error::Error;
 use super::{
     AdmissionMetrics, AdmissionRecorder, ClaimResult, PolicyPhase, PolicyScope, RecordResult,
@@ -31,10 +32,7 @@ pub fn record_message(
     message: &Message,
     admitted_at: SystemTime,
 ) -> Result<AfterCommit, Error> {
-    recorder.prepare(message).map_or_else(
-        || Ok(Box::new(|| {}) as AfterCommit),
-        |input| recorder.record(tx, &input, admitted_at),
-    )
+    recorder.record(tx, &Admission::from_message(message), admitted_at)
 }
 
 fn row(target: &str, state: &str, resolution: &str) -> ItemRow {
@@ -49,7 +47,6 @@ fn row(target: &str, state: &str, resolution: &str) -> ItemRow {
 fn digest(body: &str) -> Digest {
     Digest {
         markdown_body: body.to_owned(),
-        body_sha256: String::new(),
         rich_text: true,
     }
 }
@@ -116,7 +113,6 @@ impl RepositoryMetrics for Metrics {
 
 fn policy() -> Policy {
     Policy {
-        enabled: true,
         recent_window: Duration::from_mins(10),
         retention: Duration::from_hours(24 * 7),
         claim_limit: 50,

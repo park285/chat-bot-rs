@@ -4,8 +4,8 @@ use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time};
 
 use super::{
     ExecutionLane, ExecutionPartition, IncomingMentionTarget, IncomingMessage, JobOutcome, KST,
-    LockScope, MessageContext, OutboundThread, ReplyMetric, ReplyObserver, ReplyPolicy, date_only,
-    kst_date, normalize_string_set, resolve_stored_model,
+    LockScope, MessageContext, OutboundThread, date_only, kst_date, normalize_string_set,
+    resolve_stored_model,
 };
 
 fn utc(year: i32, month: Month, day: u8, hms: (u8, u8, u8)) -> OffsetDateTime {
@@ -206,27 +206,6 @@ fn lock_scopes_keep_their_wire_names() {
     ]
     .map(LockScope::as_str);
     assert_eq!(names, ["ask", "image", "draw", "summary", "session"]);
-}
-
-struct Recorder(std::cell::RefCell<Vec<ReplyMetric>>);
-
-impl ReplyObserver for Recorder {
-    fn observe_reply(&self, metric: ReplyMetric) {
-        self.0.borrow_mut().push(metric);
-    }
-}
-
-#[test]
-fn reply_policy_observes_only_configured_outcomes() {
-    let recorder = Recorder(std::cell::RefCell::new(Vec::new()));
-    let policy = ReplyPolicy {
-        request_phase: "help",
-        on_success: Some(ReplyMetric::UsageReply),
-        ..ReplyPolicy::new("send_help_failed")
-    };
-    policy.observe(true, &recorder);
-    policy.observe(false, &recorder);
-    assert_eq!(recorder.0.into_inner(), [ReplyMetric::UsageReply]);
 }
 
 #[test]

@@ -26,6 +26,10 @@ pub fn bound(texts: &[&str]) -> ProtectedGuard {
     ProtectedGuard::bind(texts).expect("bind protected texts")
 }
 
+pub fn check(text: &str) -> Evaluation {
+    bound(&[]).check(text)
+}
+
 #[track_caller]
 pub fn assert_blocked_by(evaluation: &Evaluation, reason: ReasonCode) {
     assert_eq!(evaluation.decision(), Decision::Block, "{evaluation:?}");

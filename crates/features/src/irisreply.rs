@@ -17,7 +17,7 @@ pub use identity::{
     draw_image_client_request_id, image_client_request_id, image_reply_command, truncated_hash,
     truncated_log_hash,
 };
-pub use policy::{InvalidPollPolicy, PollPolicy, RetryPolicy};
+pub use policy::{PollPolicy, RetryPolicy};
 pub use reply::{MAX_MARKDOWN_BYTES, MarkdownTooLarge, TextReply};
 pub use sender::Sender;
 pub use transport::{ConflictCode, FailureClass, ReplyTransport, TransportError};

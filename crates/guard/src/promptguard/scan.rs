@@ -236,11 +236,11 @@ impl<'e> Scan<'e> {
         let would_block = |candidate: &str| self.candidate_would_block(candidate);
         let cannot = |input: &str| self.input_cannot_contribute(input);
         let callbacks = RuleCallbacks {
-            may_contribute: Some(&may),
-            context_may_contribute: Some(&context),
-            oversized_would_block: Some(&oversized),
-            candidate_would_block: Some(&would_block),
-            input_cannot_contribute: Some(&cannot),
+            may_contribute: &may,
+            context_may_contribute: &context,
+            oversized_would_block: &oversized,
+            candidate_would_block: &would_block,
+            input_cannot_contribute: &cannot,
         };
         let (result, blocking) =
             decode_candidates_with_context_for_rule_owner(input, callbacks, budget);

@@ -5,8 +5,8 @@ use serde_json::json;
 
 use super::{GEMINI_KEY, MODEL, OK_CHUNK, Setup, ask, events, gemini, token_reply, tokens, vertex};
 use crate::{
-    ChunkFailure, Client, CompleteFailure, GeminiSettings, Invalid, ProviderError, RequestFailure,
-    VertexSettings,
+    ChunkFailure, Client, CompleteFailure, CountError, GeminiSettings, Invalid, ProviderError,
+    RequestFailure, VertexSettings,
 };
 use chatbot_provider::ai::exchange::fixture::{Reply, Stub, deadline, http, policy};
 use chatbot_provider::ai::{
@@ -73,6 +73,19 @@ async fn gemini_counts_contents_only() {
         "{\"contents\":[{\"parts\":[{\"text\":\"[APPLICATION INVARIANTS]\\nrules\"}],\"role\":\"user\"},{\"parts\":[{\"text\":\"question\"}],\"role\":\"user\"}]}"
     );
     assert!(recorded.observations().is_empty());
+}
+
+#[tokio::test]
+async fn a_token_count_without_a_positive_total_is_invalid() {
+    for body in ["null", "{}", r#"{"totalTokens":0}"#] {
+        let stub = Stub::start(vec![Reply::json(200, body)]).await;
+        let (client, _) = gemini(&stub.url);
+        let counted = client.count_input_tokens(&ask("q"), deadline()).await;
+        assert!(
+            matches!(counted, Err(CountError::Invalid)),
+            "{body}: {counted:?}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -224,6 +237,28 @@ async fn native_grounding_becomes_normalized_citations() {
             .search_requests,
         2
     );
+}
+
+#[tokio::test]
+async fn image_search_tool_calls_count_as_search_requests() {
+    let chunk = json!({"candidates": [{"finishReason": "STOP", "content": {"parts": [
+        {"toolCall": {"toolType": "GOOGLE_SEARCH_IMAGE", "args": {"queries": ["cat", "kitten"]}}},
+        {"text": "grounded"}]}}]})
+    .to_string();
+    let stub = Stub::start(vec![events(&[&chunk])]).await;
+    let (client, recorded) = gemini(&stub.url);
+    let mut request = ask("q");
+    request.web_search = WebSearch::Allowed;
+    let result = client
+        .complete(&request, deadline(), None)
+        .await
+        .expect("complete");
+    assert_eq!(
+        (result.web_search_calls, result.additional_cost_unknown),
+        (2, true)
+    );
+    let observation = recorded.observations().pop().expect("observation");
+    assert_eq!(observation.search_requests, 2);
 }
 
 #[tokio::test]

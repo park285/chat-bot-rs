@@ -7,6 +7,7 @@ use chatbot_provider::config::{Command, Draw, Pool};
 use serde_json::{Map, Value};
 
 use super::{Attached, Options, OptionsError};
+use crate::access::AccessLists;
 use crate::core::StartError;
 
 const fn secs(value: u64) -> Duration {
@@ -60,14 +61,12 @@ fn baseline() -> Options {
             native_web_search: false,
             response_schema: schema,
         },
-        image_vision_timeout: secs(90),
         sessions: Limits {
             max_count: 50,
             max_list: 20,
             max_pinned: 10,
         },
         lookup_timeout: secs(2),
-        mention_inbox: false,
     }
 }
 
@@ -93,7 +92,7 @@ const CASES: [Case; 32] = [
     ),
     (
         "vision",
-        |o| o.image_vision_timeout = Duration::ZERO,
+        |o| o.answer.vision_timeout = Duration::ZERO,
         "validate service options: validate worker options: image vision timeout must be positive",
     ),
     (
@@ -271,27 +270,6 @@ fn option_sets_are_refused_with_the_previous_messages() {
 }
 
 #[test]
-fn mention_inbox_requires_its_repository() {
-    let mut options = baseline();
-    options.mention_inbox = true;
-    assert_eq!(
-        refusal(&options, Attached::default()),
-        "validate service options: validate mention inbox options: mention inbox repository is required when mention inbox is enabled"
-    );
-    assert_eq!(
-        refusal(
-            &options,
-            Attached {
-                mention_repository: true,
-                grounder: false,
-                draw: false,
-            }
-        ),
-        ""
-    );
-}
-
-#[test]
 fn enabled_draw_without_its_parts_is_refused_before_any_lane_starts() {
     let mut options = baseline();
     options.draw.enabled = true;
@@ -314,7 +292,6 @@ fn grounding_budget_counts_only_when_grounding_is_configured() {
     options.answer.grounding_timeout = secs(600);
     assert_eq!(refusal(&options, Attached::default()), "");
     let grounded = Attached {
-        mention_repository: false,
         grounder: true,
         draw: false,
     };
@@ -346,10 +323,27 @@ fn several_invalid_durations_report_the_first_in_a_fixed_order() {
 
 #[test]
 fn lock_timeouts_cover_all_reserved_finalizer_batches_and_slack() {
-    let options = baseline();
+    let mut options = baseline();
+    options.summary.cleanup_timeout = secs(7);
+    options.summary.finalize_capacity = 20;
+    options.draw.pool.cleanup_timeout = secs(11);
+    options.draw.pool.finalize_capacity = 12;
     assert_eq!(options.ask_lock_timeout(), secs(30 + 195 + 33 * 15 + 15));
     assert_eq!(options.image_lock_timeout(), secs(30 + 135 + 33 * 15 + 15));
-    assert_eq!(options.summary_lock_timeout(), secs(30 + 60 + 33 * 15 + 15));
-    let draw = options.draw_settings(super::Exempt::default());
-    assert_eq!(draw.quota_lease, secs(30 + 60 + 33 * 15 + 15));
+    assert_eq!(options.summary_lock_timeout(), secs(30 + 60 + 5 * 7 + 15));
+    let draw = options.draw_settings(&AccessLists::default());
+    assert_eq!(draw.quota_lease, secs(30 + 60 + 3 * 11 + 15));
+}
+
+#[test]
+fn draw_settings_take_the_exempt_rooms_and_users_from_the_access_lists() {
+    let access = AccessLists::new(
+        &["banned-user"],
+        &["banned-room"],
+        &["exempt-room"],
+        &["exempt-user"],
+    );
+    let settings = baseline().draw_settings(&access);
+    assert_eq!(settings.exempt_rooms, ["exempt-room".to_owned()].into());
+    assert_eq!(settings.exempt_users, ["exempt-user".to_owned()].into());
 }

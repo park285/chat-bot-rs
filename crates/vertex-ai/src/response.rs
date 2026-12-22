@@ -4,13 +4,14 @@ use serde_json::Value;
 
 use super::error::{CompleteError, CompleteFailure, Invalid, ProviderError};
 use super::request::Videos;
-use super::stream::{Candidate, Chunk, ModalityCount, UsageMetadata};
+use super::stream::{Candidate, Chunk, GroundingMetadata, ModalityCount, UsageMetadata};
 use chatbot_provider::ai::{Citation, CompletionRequest, CompletionResult, TokenUsage};
 use chatbot_provider::websearch::normalize_sources;
 
-const FINISH_STOP: &str = "STOP";
-const FINISH_UNSPECIFIED: &str = "FINISH_REASON_UNSPECIFIED";
+pub const FINISH_STOP: &str = "STOP";
+pub const FINISH_UNSPECIFIED: &str = "FINISH_REASON_UNSPECIFIED";
 const GOOGLE_SEARCH_WEB: &str = "GOOGLE_SEARCH_WEB";
+const GOOGLE_SEARCH_IMAGE: &str = "GOOGLE_SEARCH_IMAGE";
 const MEDIA_PROCESSING: &str = "MEDIA_PROCESSING";
 const VIDEO: &str = "VIDEO";
 const AUDIO: &str = "AUDIO";
@@ -38,7 +39,7 @@ impl Search {
             .grounding_metadata
             .as_ref()
             .map(|metadata| Grounding {
-                queries: metadata.web_search_queries.len() + metadata.image_search_queries.len(),
+                queries: metadata_queries(metadata),
                 sources: metadata
                     .grounding_chunks
                     .iter()
@@ -50,22 +51,9 @@ impl Search {
                     })
                     .collect(),
             });
-        let tool_queries = candidate
-            .content
-            .iter()
-            .flat_map(|content| content.parts.iter().flatten())
-            .filter_map(|part| part.tool_call.as_ref())
-            .filter(|call| call.tool_type == GOOGLE_SEARCH_WEB)
-            .map(
-                |call| match call.args.get("queries").and_then(Value::as_array) {
-                    Some(queries) if !queries.is_empty() => queries.len(),
-                    _ => 1,
-                },
-            )
-            .sum();
         Self {
             grounding,
-            tool_queries,
+            tool_queries: tool_queries(candidate),
         }
     }
 
@@ -85,6 +73,31 @@ impl Search {
             });
         i64::try_from(calls).unwrap_or(i64::MAX)
     }
+}
+
+pub const fn metadata_queries(metadata: &GroundingMetadata) -> usize {
+    metadata.web_search_queries.len() + metadata.image_search_queries.len()
+}
+
+pub fn tool_queries(candidate: &Candidate) -> usize {
+    candidate
+        .content
+        .iter()
+        .flat_map(|content| content.parts.iter().flatten())
+        .filter_map(|part| part.tool_call.as_ref())
+        .filter(|call| {
+            matches!(
+                call.tool_type.as_str(),
+                GOOGLE_SEARCH_WEB | GOOGLE_SEARCH_IMAGE
+            )
+        })
+        .map(
+            |call| match call.args.get("queries").and_then(Value::as_array) {
+                Some(queries) if !queries.is_empty() => queries.len(),
+                _ => 1,
+            },
+        )
+        .sum()
 }
 
 #[derive(Default)]

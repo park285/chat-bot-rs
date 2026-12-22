@@ -1,6 +1,6 @@
 use std::fmt;
 
-use chatbot_platform::plaintext::{self, fold_eq_ascii};
+use chatbot_platform::plaintext::{self, fold_eq_ascii, is_bidi_control};
 
 use super::Format;
 
@@ -169,13 +169,6 @@ fn validate_shape(file_name: &str) -> Result<(), FileNameError> {
         return Err(FileNameError::ControlCharacter);
     }
     Ok(())
-}
-
-const fn is_bidi_control(character: char) -> bool {
-    matches!(
-        character,
-        '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
-    )
 }
 
 fn extension(file_name: &str) -> &str {

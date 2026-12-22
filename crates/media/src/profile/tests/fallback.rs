@@ -1,38 +1,45 @@
 use std::future::{Future, ready};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 
 use chatbot_state::testsupport::TempState;
 use iris_client::{
-    NicknameHistoryEntry, NicknameHistorySearchMatch, NicknameHistorySearchResponse,
+    MemberListResponse, NicknameHistoryEntry, NicknameHistorySearchMatch,
+    NicknameHistorySearchResponse, RoomEventRecord,
 };
 
 use sqlitedb::rusqlite;
 
 use super::super::{
-    IrisLookup, Lookup, LookupError, NicknameMatch, NicknameProjection, ProjectionError,
-    ProjectionStore, SearchSnapshot,
+    IrisLookup, Lookup, LookupError, NicknameProjection, ProjectionError, ProjectionStore,
+    RoomDirectory, SearchSnapshot,
 };
 use super::{Directory, ROOM, Requests, guard};
 
 const NAME: &str = "카푸";
 const ABSENT: &str = "없는닉";
 
-struct Setup {
+struct Setup<D> {
     state: TempState,
     projection: NicknameProjection,
-    lookup: IrisLookup<Directory>,
+    lookup: IrisLookup<D>,
     requests: Requests,
 }
 
-impl Setup {
+impl Setup<Directory> {
     async fn open(search: NicknameHistorySearchResponse) -> Self {
-        let state = TempState::open().await;
         let directory = Directory {
             search,
             ..Directory::default()
         };
         let requests = Arc::clone(&directory.requests);
+        Self::over(directory, requests).await
+    }
+}
+
+impl<D: RoomDirectory> Setup<D> {
+    async fn over(directory: D, requests: Requests) -> Self {
+        let state = TempState::open().await;
         let projection = NicknameProjection::new(Arc::clone(&state.db));
         let lookup = IrisLookup::with_projection(directory, projection.clone());
         Self {
@@ -75,20 +82,22 @@ impl Setup {
     }
 }
 
+fn renamed(user_id: i64, previous: &str, current: &str) -> NicknameHistorySearchMatch {
+    let mut entry = NicknameHistoryEntry::default();
+    entry.previous_display_name = previous.to_owned();
+    entry.current_display_name = current.to_owned();
+    entry.source_log_id = user_id;
+    entry.created_at_ms = 1_700_000_000_000 + user_id;
+    let mut found = NicknameHistorySearchMatch::default();
+    found.user_id = user_id;
+    found.latest_nickname = current.to_owned();
+    found.history = vec![entry];
+    found
+}
+
 fn response(complete: bool, users: i64) -> NicknameHistorySearchResponse {
     let matches = (1..=users)
-        .map(|user_id| {
-            let mut entry = NicknameHistoryEntry::default();
-            entry.previous_display_name = "알파".to_owned();
-            entry.current_display_name = NAME.to_owned();
-            entry.source_log_id = user_id;
-            entry.created_at_ms = 1_700_000_000_000 + user_id;
-            let mut found = NicknameHistorySearchMatch::default();
-            found.user_id = user_id;
-            found.latest_nickname = NAME.to_owned();
-            found.history = vec![entry];
-            found
-        })
+        .map(|user_id| renamed(user_id, "알파", NAME))
         .collect();
     let mut search = NicknameHistorySearchResponse::default();
     search.complete = complete;
@@ -136,23 +145,14 @@ async fn incomplete_iris_response_is_an_error_not_an_empty_result() {
 }
 
 #[tokio::test]
-async fn expired_projection_and_marker_fall_back_to_iris() {
+async fn expired_marker_falls_back_to_iris() {
     let setup = Setup::open(response(true, 1)).await;
-    assert_eq!(setup.found(NAME).await, 1);
-    assert_eq!(setup.found(NAME).await, 1);
-    assert_eq!(setup.searches(), 1);
-    setup
-        .exec("UPDATE nickname_projection_sync_state SET expires_at = 0")
-        .await;
-    assert_eq!(setup.found(NAME).await, 1);
-    assert_eq!(setup.searches(), 2);
     setup.mark_absent(ABSENT).await;
-    assert_eq!(setup.found(ABSENT).await, 0);
+    assert_eq!((setup.found(ABSENT).await, setup.searches()), (0, 0));
     setup
         .exec("UPDATE nickname_projection_negative_queries SET expires_at = 0")
         .await;
-    assert_eq!(setup.found(ABSENT).await, 1);
-    assert_eq!(setup.searches(), 3);
+    assert_eq!((setup.found(ABSENT).await, setup.searches()), (1, 1));
     setup.close().await;
 }
 
@@ -162,24 +162,11 @@ fn broken() -> ProjectionError {
 
 #[derive(Default)]
 struct Faulty {
-    lookup_fails: bool,
     negative_fails: bool,
     writes: Arc<AtomicUsize>,
 }
 
 impl ProjectionStore for Faulty {
-    fn lookup(
-        &self,
-        _: &str,
-        _: &str,
-    ) -> impl Future<Output = Result<Option<Vec<NicknameMatch>>, ProjectionError>> + Send {
-        ready(if self.lookup_fails {
-            Err(broken())
-        } else {
-            Ok(None)
-        })
-    }
-
     fn negative_lookup(
         &self,
         _: &str,
@@ -220,16 +207,6 @@ async fn search_with(store: Faulty, complete: bool) -> (Result<usize, LookupErro
 }
 
 #[tokio::test]
-async fn projection_lookup_error_falls_back_to_iris_and_writes_through() {
-    let store = Faulty {
-        lookup_fails: true,
-        ..Faulty::default()
-    };
-    let (found, searches, writes) = search_with(store, true).await;
-    assert_eq!((found.expect("search"), searches, writes), (1, 1, 1));
-}
-
-#[tokio::test]
 async fn negative_lookup_error_falls_back_to_iris() {
     let store = Faulty {
         negative_fails: true,
@@ -249,54 +226,82 @@ async fn incomplete_iris_response_is_never_written_through() {
     assert_eq!((searches, writes), (1, 0));
 }
 
-fn toggling(user_id: i64, changes: i64) -> NicknameHistorySearchMatch {
-    let history = (0..changes)
-        .rev()
-        .map(|index| {
-            let other = format!("다른닉{}", index / 2);
-            let (previous, current) = if index % 2 == 0 {
-                (NAME.to_owned(), other)
-            } else {
-                (other, NAME.to_owned())
-            };
-            let mut entry = NicknameHistoryEntry::default();
-            entry.previous_display_name = previous;
-            entry.current_display_name = current;
-            entry.source_log_id = 10 + index;
-            entry.created_at_ms = 1_700_000_000_000 + index;
-            entry
-        })
-        .collect();
-    let mut found = NicknameHistorySearchMatch::default();
-    found.user_id = user_id;
-    found.latest_nickname = NAME.to_owned();
-    found.history = history;
-    found
+struct RenameLog {
+    head: Arc<AtomicI64>,
+    requests: Requests,
 }
 
-fn renamed_once(user_id: i64, current: &str) -> NicknameHistorySearchMatch {
-    let mut entry = NicknameHistoryEntry::default();
-    entry.previous_display_name = NAME.to_owned();
-    entry.current_display_name = current.to_owned();
-    entry.source_log_id = 5000;
-    entry.created_at_ms = 1_700_000_005_000;
-    let mut found = NicknameHistorySearchMatch::default();
-    found.user_id = user_id;
-    found.latest_nickname = current.to_owned();
-    found.history = vec![entry];
-    found
+impl RoomDirectory for RenameLog {
+    type Error = std::io::Error;
+
+    fn members(
+        &self,
+        _: i64,
+    ) -> impl Future<Output = Result<MemberListResponse, Self::Error>> + Send {
+        ready(Ok(MemberListResponse::default()))
+    }
+
+    fn members_refreshing_profile(
+        &self,
+        _: i64,
+        _: i64,
+    ) -> impl Future<Output = Result<MemberListResponse, Self::Error>> + Send {
+        ready(Ok(MemberListResponse::default()))
+    }
+
+    fn latest_nickname_events(
+        &self,
+        _: i64,
+        _: i64,
+        _: u64,
+    ) -> impl Future<Output = Result<Vec<RoomEventRecord>, Self::Error>> + Send {
+        ready(Ok(Vec::new()))
+    }
+
+    fn search_nickname_exact(
+        &self,
+        _: i64,
+        name: &str,
+        _: u64,
+    ) -> impl Future<Output = Result<NicknameHistorySearchResponse, Self::Error>> + Send {
+        guard(&self.requests).push(vec![name.to_owned()]);
+        let mut search = response(true, 0);
+        search.durable_head_source_log_id = self.head.load(Ordering::SeqCst);
+        search.matches = [(1, "알파", NAME), (2, "베타", NAME)]
+            .into_iter()
+            .filter(|(_, previous, current)| [*previous, *current].contains(&name))
+            .map(|(user_id, previous, current)| renamed(user_id, previous, current))
+            .collect();
+        ready(Ok(search))
+    }
+}
+
+async fn rename_log() -> (Setup<RenameLog>, Arc<AtomicI64>) {
+    let head = Arc::new(AtomicI64::new(7));
+    let requests = Requests::default();
+    let directory = RenameLog {
+        head: Arc::clone(&head),
+        requests: Arc::clone(&requests),
+    };
+    (Setup::over(directory, requests).await, head)
 }
 
 #[tokio::test]
-async fn long_history_is_projected_whole_so_its_oldest_names_still_match() {
-    let mut search = response(true, 0);
-    search.matches = vec![toggling(7, 1002), renamed_once(8, "다른닉0")];
-    let setup = Setup::open(search).await;
-    assert_eq!(setup.found(NAME).await, 2);
-    let found = setup.lookup.search_nickname_exact(ROOM, "다른닉0").await;
-    let found = found.expect("projected search");
-    let users: Vec<&str> = found.iter().map(|found| found.user_id.as_str()).collect();
-    assert_eq!(users, ["8", "7"]);
-    assert_eq!(setup.searches(), 1);
+async fn searching_one_name_never_hides_users_of_another_name() {
+    let (setup, _) = rename_log().await;
+    assert_eq!(setup.found("알파").await, 1);
+    assert_eq!((setup.found(NAME).await, setup.searches()), (2, 2));
+    setup.close().await;
+}
+
+#[tokio::test]
+async fn an_unrelated_search_after_a_new_event_does_not_revive_older_results() {
+    let (setup, head) = rename_log().await;
+    assert_eq!(setup.found("알파").await, 1);
+    head.store(8, Ordering::SeqCst);
+    let advanced = setup.projection.advance_head(ROOM, 8).await;
+    advanced.expect("advance head");
+    assert_eq!(setup.found(ABSENT).await, 0);
+    assert_eq!((setup.found(NAME).await, setup.searches()), (2, 3));
     setup.close().await;
 }

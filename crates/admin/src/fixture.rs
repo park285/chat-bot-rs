@@ -142,18 +142,6 @@ impl SessionTargets for Fake {
 }
 
 impl AuditTrail for Fake {
-    fn append_audit(
-        &self,
-        event: audit::Event,
-    ) -> impl Future<Output = Result<(), audit::Error>> + Send {
-        ready(if self.append_fails {
-            Err(audit::Error::ClockOutOfRange)
-        } else {
-            self.record().appended.push(event);
-            Ok(())
-        })
-    }
-
     fn list_audit(
         &self,
         options: ListOptions,

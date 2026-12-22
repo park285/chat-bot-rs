@@ -6,7 +6,7 @@ use chatbot_platform::errorchain::Chain;
 use crate::fixture::{
     API_KEY, Fixture, Reply, events, json, policy, response, stream, stream_headers,
 };
-use crate::{Error, Malformed};
+use crate::{Error, InvalidRequest, Malformed};
 use chatbot_provider::ai::llm::OutputError;
 use chatbot_provider::ai::{
     CompletionRequest, Failure, ImageGenerationRequest, InputImage, Message, Role, WebSearch,
@@ -153,8 +153,9 @@ async fn labeled_completion_overrides_operation() {
     let fixture = Fixture::new(policy(1, None), vec![Reply::Full(answer())]).await;
     fixture
         .client
-        .complete_labeled(Some("context_memory"), &request(), deadline())
+        .complete_metered(Some("context_memory"), &request(), deadline())
         .await
+        .0
         .expect("completion");
     assert_eq!(fixture.observed.taken()[0].operation, "context_memory");
 }
@@ -249,8 +250,7 @@ fn edit_request() -> ImageGenerationRequest {
         model: Some("gpt-image-2".to_owned()),
         input_images: vec![InputImage {
             data: PNG.to_vec().into(),
-            mime_type: String::new(),
-            detail: String::new(),
+            mime_type: "image/png".to_owned(),
         }],
         ..ImageGenerationRequest::default()
     }
@@ -334,6 +334,23 @@ async fn image_edit_rejections() {
 }
 
 #[tokio::test]
+async fn image_edit_without_a_media_type_is_rejected_before_sending() {
+    let fixture = Fixture::new(policy(1, None), Vec::new()).await;
+    let mut request = edit_request();
+    request.input_images[0].mime_type.clear();
+    let error = fixture
+        .client
+        .generate_image_edit(&request, deadline())
+        .await
+        .expect_err("empty media type");
+    assert!(
+        matches!(error, Error::InvalidRequest(InvalidRequest::EditMediaType)),
+        "{error:?}"
+    );
+    assert!(fixture.server.requests().is_empty());
+}
+
+#[tokio::test]
 async fn array_containers_in_image_events_are_malformed() {
     let replies = [
         (
@@ -398,7 +415,6 @@ async fn image_generation_returns_final_image() {
     .await;
     let image = ImageGenerationRequest {
         prompt: "cat".to_owned(),
-        output_format: Some("jpeg".to_owned()),
         ..ImageGenerationRequest::default()
     };
     let result = fixture
@@ -408,10 +424,10 @@ async fn image_generation_returns_final_image() {
         .expect("image");
     assert_eq!(
         (result.image_data.as_slice(), result.mime_type.as_str()),
-        (PNG, "image/jpeg")
+        (PNG, "image/png")
     );
     let body = fixture.server.requests()[0].json();
-    assert_eq!(body["tools"][0]["output_format"], "jpeg");
+    assert_eq!(body["tools"][0]["output_format"], "png");
     assert_eq!(body["tool_choice"]["type"], "image_generation");
     assert!(fixture.observed.taken()[0].additional_cost_unknown);
 }

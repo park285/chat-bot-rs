@@ -1,4 +1,4 @@
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -6,7 +6,7 @@ use tokio::net::TcpListener;
 use super::dns::filter_public_addrs;
 use super::{
     DownloadError, DownloadLimit, UrlError, download_with_client, image_content_type,
-    image_http_client, is_public_ip, test_image_http_client, validate_image_download_url,
+    image_http_client, test_image_http_client, validate_image_download_url,
 };
 
 fn denied(host: &str) -> UrlError {
@@ -144,54 +144,6 @@ async fn truncated_bodies_do_not_echo_the_request_url() {
 }
 
 #[test]
-fn public_ip_guard_rejects_non_public_and_mapped_addresses() {
-    for addr in [
-        "0.0.0.0",
-        "10.0.0.1",
-        "100.64.0.1",
-        "100.127.255.254",
-        "127.0.0.1",
-        "169.254.169.254",
-        "172.16.0.1",
-        "172.31.255.254",
-        "192.0.0.1",
-        "192.0.2.1",
-        "192.88.99.1",
-        "192.168.1.1",
-        "198.18.0.1",
-        "198.51.100.1",
-        "203.0.113.1",
-        "224.0.0.1",
-        "240.0.0.1",
-        "255.255.255.255",
-        "::",
-        "::1",
-        "fc00::1",
-        "fd12:3456:789a::1",
-        "fe80::1",
-        "ff02::1",
-        "2001:db8::1",
-        "::ffff:127.0.0.1",
-        "::ffff:10.0.0.1",
-        "::ffff:169.254.169.254",
-        "::ffff:100.64.0.1",
-    ] {
-        let ip: IpAddr = addr.parse().expect("ip");
-        assert!(!is_public_ip(ip), "{addr} should be rejected");
-    }
-
-    for addr in [
-        "1.1.1.1",
-        "8.8.8.8",
-        "2606:4700:4700::1111",
-        "::ffff:8.8.8.8",
-    ] {
-        let ip: IpAddr = addr.parse().expect("ip");
-        assert!(is_public_ip(ip), "{addr} should be allowed");
-    }
-}
-
-#[test]
 fn dns_filter_fails_closed_on_empty_or_mixed_addresses() {
     assert!(filter_public_addrs(Vec::<SocketAddr>::new()).is_err());
 
@@ -208,6 +160,11 @@ fn dns_filter_fails_closed_on_empty_or_mixed_addresses() {
             .expect("mapped"),
     ];
     assert!(filter_public_addrs(mapped_mixed).is_err());
+
+    for address in ["[2001:1::1]:443", "[2001:100::1]:443"] {
+        let reserved = address.parse::<SocketAddr>().expect("v6");
+        assert!(filter_public_addrs([reserved]).is_err(), "{address}");
+    }
 
     let valid = vec![
         SocketAddr::from(([1, 1, 1, 1], 443)),

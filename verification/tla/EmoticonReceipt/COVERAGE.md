@@ -14,7 +14,7 @@
 |---|---|
 | `Read` | `emoticon`에서 `Store::load_delivery`가 기존 영수증을 읽는다. 없으면 이미지를 고르고, 준비된 영수증은 저장된 명령으로 복원한다. 종결 상태면 전송 없이 결과만 보고한다. |
 | `Prepare` | `prepare_delivery`는 `crates/features/src/irisreply/identity.rs`에서 이미지 요청 ID를 만든다. `insert_command_reply.sql`의 충돌 무시와 `read_command_reply.sql` 재조회를 같은 쓰기 트랜잭션으로 실행한다. 두 실행이 모두 빈 행을 읽었어도 먼저 저장된 선택을 사용한다. |
-| `PrepareFailure` | 준비 트랜잭션이 반영되지 않은 오류에서 발신하지 않는다. 반영됐지만 응답을 받지 못한 경우는 `Prepare` 뒤 `Abandon`으로 표현한다. |
+| `PrepareFailure` | 준비 트랜잭션이 반영되지 않은 오류에서 발신하지 않는다. 반영됐지만 응답을 받지 못한 경우는 `Prepare` 뒤 `Abandon`으로 표현한다. 두 경우와 `Read`의 조회 오류는 이 실행이 보내기 전에 끝나므로 구현이 `Outcome::Failed`로 보고하고, 다음 실행은 영수증부터 다시 읽는다. 저장하지 못한 이미지의 발송 한도를 되돌리는 메모리 상태는 모델에 없다. |
 | `Dispatch` | `send_prepared`가 저장된 이미지와 요청 ID를 `send_image`에 전달한다. 영수증을 읽은 뒤 발신하기 전에 다른 실행이 정산할 수 있다. |
 | `Settle` | `record_send`와 `settle_command_reply.sql`은 `prepared`인 행만 바꾼다. 재시도 가능하면 본문을 유지하고, `handoff_completed`·`outcome_unknown`·`failed`면 본문을 비운다. 재조회 결과가 최종 판정을 정한다. |
 | `Abandon`, `Restart` | 발신 전후 중단이나 정산 미반영은 저장된 행을 그대로 둔다. 재시작은 모든 실행의 작업 상태를 잃고 영수증부터 다시 읽는다. |

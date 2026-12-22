@@ -155,13 +155,6 @@ impl<T: SessionTargets> SessionTargets for Console<T> {
 }
 
 impl<T: Send + Sync> AuditTrail for Console<T> {
-    fn append_audit(
-        &self,
-        event: audit::Event,
-    ) -> impl Future<Output = Result<(), audit::Error>> + Send {
-        self.audit.append(event)
-    }
-
     fn list_audit(
         &self,
         options: ListOptions,

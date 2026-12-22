@@ -5,6 +5,8 @@ mod build_metadata;
 #[cfg(test)]
 mod daily_rollup;
 #[cfg(test)]
+mod emoticon_sync;
+#[cfg(test)]
 mod fakes;
 #[cfg(test)]
 mod flow;

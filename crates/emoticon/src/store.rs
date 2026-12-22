@@ -1,10 +1,10 @@
 mod delivery;
-pub use delivery::StoredDelivery;
+pub use delivery::{DeliverySettlement, StoredDelivery};
 
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use cache::flight::{FlightOptions, SingleFlight};
@@ -17,7 +17,6 @@ use super::cache::{Admit, Image, ImageCache, Key};
 use super::catalog::{Candidates, Catalog, CategoryRecord, ItemRecord, Scope, normalize_token};
 use super::import::is_safe_pack_name;
 use super::reply::format_catalog;
-use super::summary::{CatalogSummary, CategorySummary};
 use super::{
     CachePath, DEFAULT_MAX_CACHE_BYTES, DEFAULT_MAX_CACHE_ENTRIES, Error, LoadOutcome, Observer,
 };
@@ -47,26 +46,21 @@ impl Default for Settings {
     }
 }
 
-type RenderedCatalogs = HashMap<usize, Arc<str>>;
-
 struct Pack {
     name: String,
     generation: u64,
     revision: i64,
     checked_at_ms: AtomicU64,
     catalog: Catalog,
-    rendered_catalogs: Mutex<RenderedCatalogs>,
+    rendered_catalog: OnceLock<Arc<str>>,
 }
 
 impl Pack {
     fn rendered_catalog(&self, rate_limit: usize) -> Arc<str> {
-        let mut cache = locked(&self.rendered_catalogs);
-        if let Some(rendered) = cache.get(&rate_limit) {
-            return Arc::clone(rendered);
-        }
-        let rendered: Arc<str> = Arc::from(format_catalog(self.catalog.summary(), rate_limit));
-        cache.insert(rate_limit, Arc::clone(&rendered));
-        rendered
+        let rendered = self
+            .rendered_catalog
+            .get_or_init(|| Arc::from(format_catalog(self.catalog.summary(), rate_limit)));
+        Arc::clone(rendered)
     }
 }
 
@@ -86,8 +80,6 @@ impl Selection {
 pub struct SelectedImage {
     pub revision: i64,
     pub pack: String,
-    pub command: String,
-    pub category: String,
     pub key: String,
     pub file: Arc<str>,
     pub content_type: &'static str,
@@ -254,17 +246,11 @@ impl Store {
         Ok(SelectedImage {
             revision: pack.revision,
             pack: pack.name.clone(),
-            command: catalog.command.clone(),
-            category: catalog.categories[item.category].name.clone(),
             key: item.key.clone(),
             file: Arc::clone(&catalog.files[item.file].path),
             content_type: fetched.image.content_type,
             data: fetched.image.data,
         })
-    }
-
-    pub async fn catalog(&self, pack: &str) -> Result<Arc<CatalogSummary>, Error> {
-        Ok(self.pack(pack).await?.catalog.summary_arc())
     }
 
     pub(super) async fn rendered_catalog(
@@ -273,14 +259,6 @@ impl Store {
         rate_limit: usize,
     ) -> Result<Arc<str>, Error> {
         Ok(self.pack(pack).await?.rendered_catalog(rate_limit))
-    }
-
-    pub async fn category(
-        &self,
-        pack: &str,
-        query: &str,
-    ) -> Result<Option<CategorySummary>, Error> {
-        Ok(self.pack(pack).await?.catalog.category(query).cloned())
     }
 
     pub(super) async fn rendered_category(
@@ -588,14 +566,14 @@ impl Store {
             .db
             .read(move |connection| read_pack_snapshot(connection, &pack_name))
             .await?;
-        let catalog = Catalog::compile_records(name, &command, &categories, &items)?;
+        let catalog = Catalog::compile_records(&command, &categories, &items)?;
         Ok(Pack {
             name: name.to_owned(),
             generation: self.generations.fetch_add(1, Ordering::Relaxed) + 1,
             revision,
             checked_at_ms: AtomicU64::new(self.now_ms()),
             catalog,
-            rendered_catalogs: Mutex::new(HashMap::new()),
+            rendered_catalog: OnceLock::new(),
         })
     }
 }

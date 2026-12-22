@@ -8,7 +8,7 @@ use chatbot_platform::errorchain::Chain;
 use chatbot_platform::plaintext;
 use chatbot_platform::yamldoc::UniqueMap;
 
-use super::super::policy::{CompiledPolicy, PolicyInput, SegmentKind, View};
+use super::super::policy::{CompiledPolicy, SegmentKind, View};
 use super::compile::compile_rules;
 use super::lint::lint_rulepack;
 use super::{CompiledRule, RULEPACK_VERSION, check_unique_ids};
@@ -102,43 +102,43 @@ impl RawPolicy {
         entries
     }
 
-    fn compile(&self) -> CompiledPolicy {
-        let segments = Self::entries(self.segment_multipliers.as_ref());
-        let views = Self::entries(self.view_multipliers.as_ref());
-        CompiledPolicy::compile(&PolicyInput {
-            review_threshold: self.review_threshold.unwrap_or_default(),
-            block_threshold: self.block_threshold.unwrap_or_default(),
-            min_block_families: self.min_block_families.unwrap_or_default(),
-            segment_multipliers: &segments,
-            view_multipliers: &views,
-        })
-    }
-
-    fn validate(&self) -> Result<(), String> {
-        let review = self.review_threshold.unwrap_or_default();
-        let block = self.block_threshold.unwrap_or_default();
-        let thresholds_valid = review.is_finite()
-            && block.is_finite()
-            && review > 0.0
-            && block > 0.0
-            && review <= block;
+    fn compile(&self) -> Result<CompiledPolicy, String> {
+        let review_threshold = self.review_threshold.unwrap_or_default();
+        let block_threshold = self.block_threshold.unwrap_or_default();
+        let thresholds_valid = review_threshold.is_finite()
+            && block_threshold.is_finite()
+            && review_threshold > 0.0
+            && block_threshold > 0.0
+            && review_threshold <= block_threshold;
         if !thresholds_valid {
             return Err("invalid v3 review/block thresholds".to_owned());
         }
-        if self.min_block_families.unwrap_or_default() <= 0 {
-            return Err("min_block_families must be positive".to_owned());
-        }
+        let min_block_families = self
+            .min_block_families
+            .and_then(|families| usize::try_from(families).ok())
+            .filter(|families| *families > 0)
+            .ok_or("min_block_families must be positive")?;
+        let mut segment_multipliers = [1.0; 4];
         for (name, value) in Self::entries(self.segment_multipliers.as_ref()) {
-            if SegmentKind::parse(&name).is_none() || !value.is_finite() || value <= 0.0 {
-                return Err(format!("invalid segment multiplier {name:?}"));
-            }
+            let kind = SegmentKind::parse(&name)
+                .filter(|_| value.is_finite() && value > 0.0)
+                .ok_or_else(|| format!("invalid segment multiplier {name:?}"))?;
+            segment_multipliers[kind.index()] = value;
         }
+        let mut view_multipliers = [1.0; 5];
         for (name, value) in Self::entries(self.view_multipliers.as_ref()) {
-            if View::parse(&name).is_none() || !value.is_finite() || value <= 0.0 {
-                return Err(format!("invalid view multiplier {name:?}"));
-            }
+            let view = View::parse(&name)
+                .filter(|_| value.is_finite() && value > 0.0)
+                .ok_or_else(|| format!("invalid view multiplier {name:?}"))?;
+            view_multipliers[view.index()] = value;
         }
-        Ok(())
+        Ok(CompiledPolicy {
+            review_threshold,
+            block_threshold,
+            min_block_families,
+            segment_multipliers,
+            view_multipliers,
+        })
     }
 }
 
@@ -221,9 +221,7 @@ pub fn decode_embedded(files: &[(&str, &str)]) -> Result<Vec<LoadedFile>, String
 
 pub fn decode_dir(dir: &Path) -> Result<Vec<LoadedFile>, String> {
     let mut paths = Vec::new();
-    if walk_rulepack_files(dir, &mut paths).is_err() {
-        paths.clear();
-    }
+    walk_rulepack_files(dir, &mut paths)?;
     if paths.is_empty() {
         return Err(format!("no rulepacks found in {}", dir.display()));
     }
@@ -243,18 +241,27 @@ pub fn decode_dir(dir: &Path) -> Result<Vec<LoadedFile>, String> {
         .collect()
 }
 
-fn walk_rulepack_files(dir: &Path, paths: &mut Vec<PathBuf>) -> std::io::Result<()> {
-    let metadata = fs::symlink_metadata(dir)?;
+fn walk_rulepack_files(dir: &Path, paths: &mut Vec<PathBuf>) -> Result<(), String> {
+    let walk_error = |error: std::io::Error| {
+        format!(
+            "walk rulepacks {}: {error}",
+            dir.display(),
+            error = Chain(&error)
+        )
+    };
+    let metadata = fs::symlink_metadata(dir).map_err(walk_error)?;
     if !metadata.is_dir() {
         if is_rulepack_name(dir) {
             paths.push(dir.to_path_buf());
         }
         return Ok(());
     }
-    let mut entries: Vec<_> = fs::read_dir(dir)?.collect::<Result<_, _>>()?;
+    let mut entries: Vec<_> = fs::read_dir(dir)
+        .and_then(Iterator::collect::<std::io::Result<_>>)
+        .map_err(walk_error)?;
     entries.sort_by_key(fs::DirEntry::file_name);
     for entry in entries {
-        if entry.file_type()?.is_dir() {
+        if entry.file_type().map_err(walk_error)?.is_dir() {
             walk_rulepack_files(&entry.path(), paths)?;
         } else if is_rulepack_name(&entry.path()) {
             paths.push(entry.path());
@@ -285,18 +292,8 @@ fn read_rulepack_file(path: &Path) -> Result<String, String> {
 }
 
 pub fn compile_set(files: &[LoadedFile]) -> Result<CompiledRules, String> {
-    let Some(first) = files.first() else {
+    if files.is_empty() {
         return Err("rulepack set is empty".to_owned());
-    };
-    let version = first.raw.version.unwrap_or_default();
-    if version != RULEPACK_VERSION {
-        return Err("rulepack version must be 3".to_owned());
-    }
-    if files
-        .iter()
-        .any(|file| file.raw.version.unwrap_or_default() != version)
-    {
-        return Err("mixed rulepack versions are unsupported".to_owned());
     }
     let mut policy_file = None;
     for file in files {
@@ -310,18 +307,17 @@ pub fn compile_set(files: &[LoadedFile]) -> Result<CompiledRules, String> {
         }
     }
     let policy_file = policy_file.ok_or("rulepack v3 requires exactly one policy file")?;
-    let raw_policy = &policy_file.raw.policy.value;
-    raw_policy
-        .validate()
+    let policy = policy_file
+        .raw
+        .policy
+        .value
+        .compile()
         .map_err(|error| format!("{}: {error}", policy_file.path))?;
     let rules = collect_rules(files.iter().filter(|file| file.kind() == KIND_RULES))?;
     if rules.is_empty() {
         return Err("rulepack v3 requires at least one rule".to_owned());
     }
-    Ok(CompiledRules {
-        policy: raw_policy.compile(),
-        rules,
-    })
+    Ok(CompiledRules { policy, rules })
 }
 
 fn collect_rules<'f>(

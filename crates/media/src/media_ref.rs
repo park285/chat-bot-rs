@@ -190,10 +190,6 @@ impl MediaRef {
         Self::new(MediaRefParts::parse(text)?)
     }
 
-    pub fn parts(&self) -> MediaRefParts {
-        MediaRefParts::from(self.clone())
-    }
-
     pub fn message_id(&self) -> &str {
         &self.message_id
     }

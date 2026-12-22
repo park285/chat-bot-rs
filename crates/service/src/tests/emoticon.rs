@@ -3,16 +3,20 @@ use std::time::{Duration, Instant};
 
 use chatbot_emoticon::fixture::{sample_pack, sync_fixture_pack};
 use chatbot_emoticon::parse::EmoticonCommand;
-use chatbot_emoticon::{Emoticons, Settings, StoredDelivery};
+use chatbot_emoticon::{
+    DEFAULT_RATE_LIMIT, DeliverySettlement, Emoticons, Settings, StoredDelivery,
+};
 use chatbot_features::types::IncomingMessage;
 use chatbot_features::types::MessageContext;
-use chatbot_inbox::Processing;
+use chatbot_inbox::{Outcome, Processing};
 use chatbot_state::testsupport::TempState;
 use chatbot_state::testsupport::logs::Logs;
 
 use super::fixture::{Fixture, ROOM, Setup, message};
 use super::{Transport, bodies, meta, replies, sent};
 use crate::commands::emoticon::emoticon;
+use crate::reply::Replies;
+use crate::scope::Attribution;
 
 const SEND_FAILED: &str = "이모티콘을 전송하지 못했습니다. 잠시 후 다시 시도해주세요.";
 const NOT_READY: &str = "이모티콘 데이터가 아직 준비되지 않았습니다.";
@@ -207,15 +211,17 @@ async fn competing_image_selections_keep_the_first_persisted_bytes_and_identity(
 
 #[tokio::test]
 async fn selected_image_and_request_id_survive_restart_and_pack_removal() {
-    use chatbot_emoticon::{RateLimiter, Store, delete_pack};
+    use chatbot_emoticon::{RateLimiter, Store};
     let state = TempState::open().await;
     sync_fixture_pack(&state.db, &sample_pack()).await;
     let first = selected_reply(&state).await;
-    state.db.close().await.expect("stop");
-    let reopened = Arc::new(state.reopen().await);
-    delete_pack(&reopened, "packcon")
+    let removed = state
+        .exec("DELETE FROM emoticon_packs WHERE name = 'packcon'", vec![])
         .await
         .expect("remove pack");
+    assert_eq!(removed, 1);
+    state.db.close().await.expect("stop");
+    let reopened = Arc::new(state.reopen().await);
     let emoticons = Arc::new(Emoticons::new(
         Store::new(Arc::clone(&reopened), Settings::default(), None),
         RateLimiter::default(),
@@ -242,26 +248,123 @@ async fn selected_image_and_request_id_survive_restart_and_pack_removal() {
     reopened.close().await.expect("close");
 }
 
+async fn settled_outcome(replies: &Replies<Transport>, emoticons: &Arc<Emoticons>) -> Outcome {
+    let processing = Processing::default();
+    Attribution::Message(processing.clone())
+        .scope(emoticon(
+            replies,
+            emoticons,
+            &meta(),
+            EmoticonCommand::packcon("썰스"),
+        ))
+        .await;
+    processing.settled().await
+}
+
+#[tokio::test]
+async fn an_unreadable_receipt_before_any_send_is_retried() {
+    let (state, emoticons) = seeded().await;
+    state
+        .exec("DROP TABLE emoticon_command_replies", vec![])
+        .await
+        .expect("fault");
+    let replies = replies(Transport::default());
+    let outcome = settled_outcome(&replies, &emoticons).await;
+    assert_eq!((outcome, sent(&replies).len()), (Outcome::Failed, 0));
+    state.close().await;
+}
+
+#[tokio::test]
+async fn an_unstored_selection_before_any_send_is_retried_and_then_sent_once() {
+    let (state, emoticons) = seeded().await;
+    state
+        .exec(
+            "CREATE TRIGGER fail_selection BEFORE INSERT ON emoticon_command_replies BEGIN SELECT RAISE(ABORT,'fixture'); END",
+            vec![],
+        )
+        .await
+        .expect("fault");
+    let replies = replies(Transport::default());
+    let outcome = settled_outcome(&replies, &emoticons).await;
+    assert_eq!((outcome, sent(&replies).len()), (Outcome::Failed, 0));
+    state
+        .exec("DROP TRIGGER fail_selection", vec![])
+        .await
+        .expect("repair");
+    let outcome = settled_outcome(&replies, &emoticons).await;
+    assert_eq!((outcome, sent(&replies).len()), (Outcome::Success, 1));
+    state.close().await;
+}
+
+#[tokio::test]
+async fn unstored_selections_never_spend_the_senders_image_allowance() {
+    let (state, emoticons) = seeded().await;
+    let replies = replies(Transport::default());
+    let send_as = async |id: &str| {
+        let meta = MessageContext {
+            canonical_message_id: id.into(),
+            ..meta()
+        };
+        emoticon(
+            &replies,
+            &emoticons,
+            &meta,
+            EmoticonCommand::packcon("죽어"),
+        )
+        .await
+    };
+    let kinds = || -> Vec<_> { sent(&replies).into_iter().map(|sent| sent.kind).collect() };
+    assert!(send_as("earlier-image").await);
+    state
+        .exec(
+            "CREATE TRIGGER fail_selection BEFORE INSERT ON emoticon_command_replies BEGIN SELECT RAISE(ABORT,'fixture'); END",
+            vec![],
+        )
+        .await
+        .expect("fault");
+    for _ in 0..=DEFAULT_RATE_LIMIT.get() {
+        let outcome = settled_outcome(&replies, &emoticons).await;
+        assert_eq!((outcome, kinds()), (Outcome::Failed, vec!["image"]));
+    }
+    state
+        .exec("DROP TRIGGER fail_selection", vec![])
+        .await
+        .expect("repair");
+    let outcome = settled_outcome(&replies, &emoticons).await;
+    assert_eq!(
+        (outcome, kinds()),
+        (Outcome::Success, vec!["image", "image"])
+    );
+    assert!(send_as("over-the-limit").await);
+    assert_eq!(kinds(), vec!["image", "image", "message"]);
+    state.close().await;
+}
+
 #[tokio::test]
 async fn terminal_emoticon_deliveries_never_resend_and_release_the_image_bytes() {
     use chatbot_emoticon::{RateLimiter, Store};
-    use chatbot_inbox::Outcome;
-
-    use crate::scope::Attribution;
-    for (state_name, stored, expected) in [
+    for (settlement, stored, expected) in [
         (
-            "handoff_completed",
+            DeliverySettlement::Delivered,
             StoredDelivery::Delivered,
             Outcome::Success,
         ),
-        ("outcome_unknown", StoredDelivery::Unknown, Outcome::Unknown),
-        ("failed", StoredDelivery::Failed, Outcome::Permanent),
+        (
+            DeliverySettlement::Unknown,
+            StoredDelivery::Unknown,
+            Outcome::Unknown,
+        ),
+        (
+            DeliverySettlement::Failed,
+            StoredDelivery::Failed,
+            Outcome::Permanent,
+        ),
     ] {
         let (state, emoticons) = seeded().await;
         selected_reply(&state).await;
         emoticons
             .store()
-            .settle_delivery(&meta(), state_name)
+            .settle_delivery(&meta(), settlement)
             .await
             .expect("settle");
         state.db.close().await.expect("stop");
@@ -279,76 +382,78 @@ async fn terminal_emoticon_deliveries_never_resend_and_release_the_image_bytes()
             Some(stored)
         );
         let replies = replies(Transport::default());
-        let processing = Processing::default();
-        Attribution::Message(processing.clone())
-            .scope(emoticon(
-                &replies,
-                &emoticons,
-                &meta(),
-                EmoticonCommand::packcon("썰스"),
-            ))
-            .await;
-        assert_eq!(processing.settled().await, expected);
+        assert_eq!(settled_outcome(&replies, &emoticons).await, expected);
         assert_eq!(sent(&replies).len(), 0);
-        assert_eq!(stored_image_bytes(&reopened).await, 0);
+        assert_eq!(stored_receipt(&reopened).await.1, 0);
         reopened.close().await.expect("close");
     }
 }
 
-async fn stored_image_bytes(db: &chatbot_state::storage::statedb::StateDb) -> i64 {
+async fn stored_receipt(db: &chatbot_state::storage::statedb::StateDb) -> (String, i64) {
     db.read(|connection| {
         connection
             .query_row(
-                "SELECT length(data) FROM emoticon_command_replies",
+                "SELECT state, length(data) FROM emoticon_command_replies",
                 [],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .map_err(|source| chatbot_emoticon::Error::Storage(source.to_string()))
     })
     .await
-    .expect("bytes")
+    .expect("receipt")
 }
 
 #[tokio::test]
 async fn late_settlements_preserve_the_first_terminal_receipt() {
     let outcomes = [
-        ("prepared", None),
-        ("handoff_completed", Some(StoredDelivery::Delivered)),
-        ("outcome_unknown", Some(StoredDelivery::Unknown)),
-        ("failed", Some(StoredDelivery::Failed)),
+        (DeliverySettlement::Retry, "prepared", None),
+        (
+            DeliverySettlement::Delivered,
+            "handoff_completed",
+            Some(StoredDelivery::Delivered),
+        ),
+        (
+            DeliverySettlement::Unknown,
+            "outcome_unknown",
+            Some(StoredDelivery::Unknown),
+        ),
+        (
+            DeliverySettlement::Failed,
+            "failed",
+            Some(StoredDelivery::Failed),
+        ),
     ];
-    for (first, initial) in &outcomes {
-        for (late, updated) in &outcomes {
-            check_settlements(first, late, initial.as_ref().or(updated.as_ref())).await;
+    for first in &outcomes {
+        for late in &outcomes {
+            check_settlements(first, late).await;
         }
     }
 }
 
-async fn check_settlements(
-    first: &'static str,
-    late: &'static str,
-    terminal: Option<&StoredDelivery>,
-) {
+type SettlementCase = (DeliverySettlement, &'static str, Option<StoredDelivery>);
+
+async fn check_settlements(first: &SettlementCase, late: &SettlementCase) {
+    let (_, column, terminal) = first.2.as_ref().map_or(late, |_| first);
     let (state, emoticons) = seeded().await;
     let prepared = selected_reply(&state).await;
     let store = emoticons.store();
     store
-        .settle_delivery(&meta(), first)
+        .settle_delivery(&meta(), first.0)
         .await
         .expect("first settlement");
     let observed = store
-        .settle_delivery(&meta(), late)
+        .settle_delivery(&meta(), late.0)
         .await
         .expect("late settlement");
-    let bytes = terminal.map_or_else(
+    let bytes = terminal.as_ref().map_or_else(
         || i64::try_from(prepared.image_data.len()).expect("image length"),
         |_| 0,
     );
     let expected = terminal
-        .cloned()
+        .clone()
         .unwrap_or(StoredDelivery::Prepared(prepared));
-    assert_eq!(observed, expected, "{first} then {late}");
-    assert_stored_receipt(&state, &emoticons, expected, bytes).await;
+    assert_eq!(observed, expected, "{first:?} then {late:?}");
+    assert_stored_receipt(&state, &emoticons, expected, ((*column).to_owned(), bytes)).await;
     state.close().await;
 }
 
@@ -356,7 +461,7 @@ async fn assert_stored_receipt(
     state: &TempState,
     emoticons: &Emoticons,
     expected: StoredDelivery,
-    bytes: i64,
+    receipt: (String, i64),
 ) {
     let stored = emoticons
         .store()
@@ -364,5 +469,5 @@ async fn assert_stored_receipt(
         .await
         .expect("reload");
     assert_eq!(stored, Some(expected));
-    assert_eq!(stored_image_bytes(&state.db).await, bytes);
+    assert_eq!(stored_receipt(&state.db).await, receipt);
 }

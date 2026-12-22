@@ -22,8 +22,8 @@ fn settings(base_url: &str) -> Settings<'_> {
         base_url,
         api_key: API_KEY,
         model: MODEL,
-        max_uses: 0,
-        timeout: Duration::ZERO,
+        max_uses: 3,
+        timeout: Duration::from_secs(30),
     }
 }
 

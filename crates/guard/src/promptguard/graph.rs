@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::guardtext::{
-    SHARE_UNITS_PER_BYTE, compose_jamo_sequences, is_letter, is_mark, is_number,
-    is_space_separator_punct_or_symbol, normalize_fragment, sanitize_utf8,
+    SHARE_UNITS_PER_BYTE, compose_jamo_sequences, is_space_separator_punct_or_symbol, is_wordish,
+    normalize_fragment, sanitize_utf8,
 };
 
 use super::policy::View;
@@ -182,7 +182,7 @@ fn write_graph_view_char(output: &mut String, state: &mut ViewState, view: View,
         state.separators = (state.separators + 1).min(5);
         return;
     }
-    let word = is_letter(value) || is_number(value) || is_mark(value);
+    let word = is_wordish(value);
     let separate = match state.joined {
         Joined::Nothing => false,
         Joined::Word => !word || state.separators > 4,

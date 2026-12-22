@@ -145,16 +145,7 @@ impl Client {
         request: &CompletionRequest,
         deadline: Instant,
     ) -> Result<CompletionResult, Error> {
-        self.complete_labeled(None, request, deadline).await
-    }
-
-    pub async fn complete_labeled(
-        &self,
-        label: Option<&str>,
-        request: &CompletionRequest,
-        deadline: Instant,
-    ) -> Result<CompletionResult, Error> {
-        self.complete_metered(label, request, deadline).await.0
+        self.complete_metered(None, request, deadline).await.0
     }
 
     async fn complete_metered(
@@ -206,9 +197,7 @@ impl Client {
             content_type: JSON,
             model: self.preset.model(request),
             operation: analytics::operation(label, operation),
-            format: "",
             required_search,
-            exempt_bad_request: false,
         };
         let call = Call {
             policy,
@@ -234,9 +223,7 @@ impl Client {
             content_type: JSON,
             model,
             operation: "image_generation",
-            format: image::output_format(request),
             required_search: false,
-            exempt_bad_request: request.input_fidelity.is_some(),
         };
         let call = Call {
             policy: self.policy.single(),
@@ -264,9 +251,7 @@ impl Client {
             content_type: &multipart.content_type,
             model: request.model.as_deref().unwrap_or_default(),
             operation: "image_edit",
-            format: image::output_format(request),
             required_search: false,
-            exempt_bad_request: false,
         };
         let policy = Policy {
             header_timeout: deadline.saturating_duration_since(Instant::now()),
@@ -301,9 +286,7 @@ impl Client {
             content_type: JSON,
             model: self.preset.model(request),
             operation: "input_tokens",
-            format: "",
             required_search: false,
-            exempt_bad_request: false,
         };
         let call = Call {
             policy: self.policy.without_hedge(),

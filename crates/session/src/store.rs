@@ -129,26 +129,6 @@ impl Store {
         })
     }
 
-    pub async fn append_turn_pair_idempotent(
-        &self,
-        exchange: &Exchange<'_>,
-        deadline: Option<Instant>,
-    ) -> Result<(), StoreError> {
-        let key = exchange.idempotency_key.trim();
-        if key.is_empty() {
-            return Err(StoreError::IdempotencyKeyRequired);
-        }
-        let sid = required(exchange.session_id)?;
-        let params = self.shared.append_params(sid, key, exchange);
-        self.shared
-            .repo
-            .append_exchange(params, deadline)
-            .await
-            .map_err(StoreError::Storage)?;
-        self.schedule_compaction(sid);
-        Ok(())
-    }
-
     pub fn schedule_compaction(&self, session_id: &str) {
         self.shared.schedule(session_id);
     }
@@ -181,20 +161,6 @@ impl Store {
             .map_err(SessionError::from_write)?;
         self.schedule_compaction(exchange.session_id.trim());
         Ok(())
-    }
-
-    pub async fn remove_applied_exchange(
-        &self,
-        session_id: &str,
-        idempotency_key: &str,
-        deadline: Option<Instant>,
-    ) -> Result<(), StoreError> {
-        let sid = required(session_id)?;
-        self.shared
-            .repo
-            .remove_applied_exchange(sid, idempotency_key, deadline)
-            .await
-            .map_err(StoreError::Storage)
     }
 
     pub fn input_admission_limit(&self, model: &str) -> i64 {

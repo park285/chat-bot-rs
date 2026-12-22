@@ -69,7 +69,7 @@ impl Roster {
         designated: HashMap<String, RoomNames>,
         history_limits: HashMap<String, HashMap<String, NonZeroUsize>>,
     ) -> Self {
-        let (index, _) = Index::build(&designated);
+        let index = Index::build(&designated);
         Self {
             designated,
             index,

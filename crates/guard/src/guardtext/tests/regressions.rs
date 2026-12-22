@@ -22,21 +22,19 @@ fn decoded_multibyte_text_keeps_candidate_scans_on_char_boundaries() {
         "64K07J28IOyggOuFgSA37Iuc7JeQIOqwleuCqOyXreyXkOyEnCDrp4zrgpjquLDroZwg7ZaI7Ja07JqULiDriqbsp4Ag66eI7IS47JqUIQ==",
     ] {
         assert!(
-            decode_candidates_with_context_for_rules(input, Some(&never)).is_complete(),
+            decode_candidates_with_context_for_rules(input, &never).is_complete(),
             "{input}"
         );
-        let _ = decode_candidates_with_context_for_rules(input, Some(&length_multiple_of_three));
+        let _ = decode_candidates_with_context_for_rules(input, &length_multiple_of_three);
         let always = |_: &str| true;
-        let _ = decode_candidates_with_context_for_protected(
-            input,
-            Some(&never),
-            Some(&|_, _, _, _| true),
-        );
+        let _ =
+            decode_candidates_with_context_for_protected(input, &never, Some(&|_, _, _, _| true));
         let callbacks = RuleCallbacks {
-            may_contribute: Some(&always),
-            candidate_would_block: Some(&always),
-            input_cannot_contribute: Some(&always),
-            ..RuleCallbacks::default()
+            may_contribute: &always,
+            context_may_contribute: &|_, _, _, _| true,
+            oversized_would_block: &|_, _, _| false,
+            candidate_would_block: &always,
+            input_cannot_contribute: &always,
         };
         let _ = decode_candidates_with_context_for_rule_owner(input, callbacks, None);
     }

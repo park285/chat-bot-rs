@@ -18,7 +18,6 @@ use url::{Host, ParseError};
 
 use super::MAX_IMAGE_BYTES;
 use chatbot_features::types::ImageDownloadResult;
-pub use dns::is_public_ip;
 
 pub const IMAGE_DOWNLOAD_TIMEOUT: Duration = REFERENCED_IMAGE_DOWNLOAD_TIMEOUT;
 pub const IMAGE_DOWNLOAD_ALLOWED_SUFFIXES: [&str; 2] = [".kakao.com", ".kakaocdn.net"];

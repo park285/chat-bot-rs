@@ -61,28 +61,15 @@ impl Repository {
         self.recording_errors.fetch_add(1, Ordering::Relaxed);
     }
 
-    pub async fn persist(
-        &self,
-        observation: Observation,
-        deadline: Instant,
-    ) -> Result<(), RecordError> {
-        let outcome = self.insert(observation, deadline).await;
-        if let Err(error) = &outcome {
-            self.count_recording_error();
-            if matches!(error, RecordError::Write(_)) {
-                tracing::warn!("admin_analytics_record_failed");
-            }
-        }
-        outcome
-    }
-
     pub async fn persist_batch(&self, observations: Vec<Observation>, deadline: Instant) {
         let rows: Vec<InsertRow> = observations
             .into_iter()
             .filter_map(|observation| {
-                InsertRow::new(observation)
-                    .inspect_err(|_| self.count_recording_error())
-                    .ok()
+                let row = InsertRow::new(observation);
+                if row.is_none() {
+                    self.count_recording_error();
+                }
+                row
             })
             .collect();
         if rows.is_empty() {
@@ -104,18 +91,6 @@ impl Repository {
                 .fetch_add(u64::try_from(count).unwrap_or(u64::MAX), Ordering::Relaxed);
             tracing::warn!(rows = count, "admin_analytics_record_failed");
         }
-    }
-
-    async fn insert(&self, observation: Observation, deadline: Instant) -> Result<(), RecordError> {
-        let row = InsertRow::new(observation)?;
-        let options = WriteOptions {
-            deadline: Some(deadline),
-            ..WriteOptions::default()
-        };
-        self.db
-            .write(options, move |tx| row.insert(tx))
-            .await
-            .map_err(RecordError::Write)
     }
 
     pub async fn read(&self, window: Window) -> Result<Snapshot, ReadError> {
@@ -263,13 +238,13 @@ struct InsertRow {
 }
 
 impl InsertRow {
-    fn new(observation: Observation) -> Result<Self, RecordError> {
+    fn new(observation: Observation) -> Option<Self> {
         if !is_observation_id(&observation.id) || !observation.is_valid() {
-            return Err(RecordError::Invalid);
+            return None;
         }
         let estimate = observation.estimate();
-        let billing = serde_json::to_string(&observation.billing).map_err(RecordError::Billing)?;
-        Ok(Self {
+        let billing = serde_json::to_string(&observation.billing).ok()?;
+        Some(Self {
             observation,
             cost: estimate.nanodollars,
             complete: estimate.complete,
@@ -311,16 +286,6 @@ impl InsertRow {
 fn is_observation_id(id: &str) -> bool {
     let urn = id.len() == URN_PREFIX.len() + HYPHENATED_ID_LEN;
     Uuid::parse_str(id).is_ok() && (!urn || id.starts_with(URN_PREFIX))
-}
-
-#[derive(Debug, Error)]
-pub enum RecordError {
-    #[error("analytics observation is invalid")]
-    Invalid,
-    #[error("encode analytics billing")]
-    Billing(#[source] serde_json::Error),
-    #[error("insert observation")]
-    Write(#[source] WriteError<rusqlite::Error>),
 }
 
 #[derive(Debug, Error)]

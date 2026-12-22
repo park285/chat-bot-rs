@@ -22,7 +22,7 @@ async fn grounded_answer_pipeline_sends_reply_with_web_grounding() {
         sources: Vec::new(),
         search_requests: 1,
     }));
-    let mut configured = parts(&generator, FakeMemory::default(), &metrics);
+    let mut configured = parts(&generator, Arc::new(FakeMemory::default()), &metrics);
     configured.grounder = Some(grounder);
     let controller =
         Controller::new(configured, settings(), FakeRuntime::default()).expect("controller");

@@ -7,7 +7,7 @@ use tokio::time::Instant;
 
 use super::super::SessionOwner;
 use super::super::memoryv2::memtypes::{Role, Timestamp};
-use super::super::memoryv2::{CatalogTouch, touch_session_catalog};
+use super::super::memoryv2::{CatalogTouch, ContextError, touch_session_catalog};
 use super::super::{
     Session, SessionError, ThreadResolutionSource, Turn, context_messages, normalize_turn_messages,
     prune_expired,
@@ -133,7 +133,7 @@ async fn invalid_session_ids_are_rejected_before_storage() {
             Err(SessionError::InvalidSessionId)
         );
         assert_eq!(
-            fixture.catalog.load_session(&binding("t", id), None).await,
+            fixture.load(binding("t", id), None).await,
             Err(SessionError::PublicationBlocked)
         );
     }
@@ -184,9 +184,7 @@ async fn catalog_mutations_wait_for_a_held_writer() {
     fixture.upsert_all(&[metadata(&id, "", 1)]).await;
     let held = hold_writer(&fixture.state.db).await;
     let deadline = || Some(Instant::now() + Duration::from_millis(100));
-    let expired = Err(SessionError::Storage(
-        super::super::memoryv2::ContextError::Expired,
-    ));
+    let expired = Err(SessionError::Storage(ContextError::Expired));
     assert_eq!(
         fixture
             .catalog
@@ -201,10 +199,7 @@ async fn catalog_mutations_wait_for_a_held_writer() {
     );
     assert_eq!(fixture.delete_owned(OWNER, &id, deadline()).await, expired);
     assert_eq!(
-        fixture
-            .catalog
-            .load_session(&binding("thread", &id), deadline())
-            .await,
+        fixture.load(binding("thread", &id), deadline()).await,
         expired
     );
     held.release().await;
@@ -275,9 +270,13 @@ async fn explicit_load_rolls_back_thread_replacement_on_pointer_failure() {
     );
     fixture.exec(&trigger, Vec::new()).await;
     let load = binding("reply", &next);
-    assert_eq!(
-        fixture.catalog.load_session(&load, None).await,
-        Err(SessionError::CatalogUnavailable)
+    let rejected = fixture.load(load.clone(), None).await;
+    assert!(
+        matches!(
+            rejected,
+            Err(SessionError::Storage(ContextError::Storage { .. }))
+        ),
+        "{rejected:?}"
     );
     let kept = fixture
         .repo
@@ -290,7 +289,7 @@ async fn explicit_load_rolls_back_thread_replacement_on_pointer_failure() {
     );
     assert_eq!(fixture.active().await, Some(first));
     fixture.exec("DROP TRIGGER reject_next", Vec::new()).await;
-    assert_eq!(fixture.catalog.load_session(&load, None).await, Ok(()));
+    assert_eq!(fixture.load(load, None).await, Ok(()));
     let moved = fixture
         .repo
         .resolve_thread(OWNER, "reply")

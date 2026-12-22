@@ -44,27 +44,32 @@ check_chatbotrs_templates() {
   podman "${args[@]}" "$CHATBOTRS_CANDIDATE_IMAGE_ID" templates check >/dev/null
 }
 
-run_chatbotrs_state_init() {
+chatbotrs_state_container_args() {
+  local -n state_args=$1
   local conf="$CHATBOTRS_QUADLET_DIR/chatbotrs-runtime.conf" network id level line value
-  local -a args
   network=$(sed -n 's/^NetworkName=//p' "$CHATBOTRS_QUADLET_DIR/chatbotrs.network") || return 1
   [[ $network == chat-bot-rs_default ]] || return 1
   id=$(podman network inspect --format '{{.ID}}' "$network") || return 1
   [[ $id =~ ^[0-9a-f]{64}$ ]] || return 1
   level=$(installed_mcs_policy chatbotrs-bot) || return 1
-  chatbotrs_scoped_container_args args "$id" 900
-  args+=(--security-opt "label=level:${level}" --env-file "$CHATBOTRS_BOT_ENV_FILE" --env-file "$CHATBOTRS_BOT_INTERPOLATED_ENV_FILE")
+  chatbotrs_scoped_container_args "$1" "$id" 900 || return 1
+  state_args+=(--security-opt "label=level:${level}" --env-file "$CHATBOTRS_BOT_ENV_FILE" --env-file "$CHATBOTRS_BOT_INTERPOLATED_ENV_FILE")
   while IFS= read -r line; do
     value=${line#*=}
     value=${value//'${CHATBOTRS_ROOT}'/$ROOT_DIR}
     value=${value//\/var\/lib\/chat-bot-rs\//$CHATBOTRS_STATE_DIR/}
     value=${value//'${IRIS_PEER_IPV4}'/$IRIS_PEER_IPV4}
     case "$line" in
-      Environment=*) args+=(--env "$value") ;;
-      AddHost=*) args+=(--add-host "$value") ;;
-      Volume=*) args+=(--volume "$value") ;;
+      Environment=*) state_args+=(--env "$value") ;;
+      AddHost=*) state_args+=(--add-host "$value") ;;
+      Volume=*) state_args+=(--volume "$value") ;;
     esac
   done <"$conf" || return 1
+}
+
+run_chatbotrs_state_init() {
+  local -a args
+  chatbotrs_state_container_args args || return 1
   require_chatbotrs_writer_absent || return 1
   record_chatbotrs_fresh_install_pending || return 1
   podman "${args[@]}" --entrypoint /app/chat-bot "$CHATBOTRS_CANDIDATE_IMAGE_ID" --fresh-install 2>/dev/null || return 1
@@ -144,40 +149,22 @@ run_chatbotrs_emoticon_sync() {
   local source_dir="$1"
   validate_chatbotrs_emoticons_dir "$source_dir" || return 1
   (
-    set -euo pipefail
-    local conf="$CHATBOTRS_QUADLET_DIR/chatbotrs-runtime.conf" network id level line value resolved entry name stage=""
+    local resolved entry name stage=""
     local -a args
     trap '[[ -z "$stage" ]] || rm -rf -- "$stage"' EXIT INT TERM
-    resolved="$(realpath -e -- "$source_dir")"
-    network=$(sed -n 's/^NetworkName=//p' "$CHATBOTRS_QUADLET_DIR/chatbotrs.network")
-    [[ $network == chat-bot-rs_default ]]
-    id=$(podman network inspect --format '{{.ID}}' "$network")
-    [[ $id =~ ^[0-9a-f]{64}$ ]]
-    level=$(installed_mcs_policy chatbotrs-bot)
-    chatbotrs_scoped_container_args args "$id" 900
-    args+=(--security-opt "label=level:${level}" --env-file "$CHATBOTRS_BOT_ENV_FILE" --env-file "$CHATBOTRS_BOT_INTERPOLATED_ENV_FILE")
-    while IFS= read -r line; do
-      value=${line#*=}
-      value=${value//'${CHATBOTRS_ROOT}'/$ROOT_DIR}
-      value=${value//\/var\/lib\/chat-bot-rs\//$CHATBOTRS_STATE_DIR/}
-      value=${value//'${IRIS_PEER_IPV4}'/$IRIS_PEER_IPV4}
-      case "$line" in
-        Environment=*) args+=(--env "$value") ;;
-        AddHost=*) args+=(--add-host "$value") ;;
-        Volume=*) args+=(--volume "$value") ;;
-      esac
-    done <"$conf"
-    stage="$(mktemp -d "${CHATBOTRS_STATE_DIR}/.emoticon-sync.XXXXXX")"
+    resolved="$(realpath -e -- "$source_dir")" || exit 1
+    chatbotrs_state_container_args args || exit 1
+    stage="$(mktemp -d "${CHATBOTRS_STATE_DIR}/.emoticon-sync.XXXXXX")" || exit 1
     for entry in "$resolved"/*; do
       [[ -d "$entry" && ! -L "$entry" ]] || continue
       name="${entry##*/}"
       [[ "$name" =~ ^[a-z0-9_-]{1,64}$ ]] || continue
-      cp -RP -- "$entry" "${stage}/${name}"
+      cp -RP -- "$entry" "${stage}/${name}" || exit 1
     done
-    chown -R "${CHATBOTRS_UID}:${CHATBOTRS_GID}" -- "$stage"
-    chmod -R u=rX,go= -- "$stage"
+    chown -R "${CHATBOTRS_UID}:${CHATBOTRS_GID}" -- "$stage" || exit 1
+    chmod -R u=rX,go= -- "$stage" || exit 1
     args+=(--volume "${stage}:/run/chatbotrs/emoticons-import:ro,idmap,Z")
-    require_chatbotrs_writer_absent
+    require_chatbotrs_writer_absent || exit 1
     podman "${args[@]}" --entrypoint /app/chat-bot "$CHATBOTRS_CANDIDATE_IMAGE_ID" \
       sync-emoticons -dir /run/chatbotrs/emoticons-import -migrate
   )

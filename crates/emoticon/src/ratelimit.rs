@@ -79,6 +79,20 @@ impl RateLimiter {
         }
     }
 
+    pub fn release(&self, room: &str, user: &str, admitted_at: Instant) {
+        let subject = subject(room, user);
+        let mut history = self.history.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(entries) = history.subjects.get_mut(&subject) else {
+            return;
+        };
+        if let Some(index) = entries.iter().rposition(|sent| *sent == admitted_at) {
+            entries.remove(index);
+        }
+        if entries.is_empty() {
+            history.subjects.remove(&subject);
+        }
+    }
+
     fn make_room(&self, history: &mut History, now: Instant) -> Option<Duration> {
         if let Some(sweep_at) = history.sweep_at
             && now < sweep_at

@@ -1,5 +1,3 @@
-use sqlitedb::WriteOptions;
-
 use super::{Fixture, OUTBOX_ROWS, answer_mut, answer_reply};
 use crate::usage::{Error, Tokens};
 
@@ -51,10 +49,7 @@ async fn blank_identifiers_are_rejected_without_a_query() {
     let fixture = Fixture::open().await;
     let usage = fixture.repo.daily_usage(" ").await;
     assert!(matches!(usage, Err(Error::Invalid(_))));
-    let delivered = fixture
-        .repo
-        .mark_reply_delivered("", WriteOptions::default())
-        .await;
+    let delivered = fixture.deliver("").await;
     assert!(matches!(delivered, Err(Error::Invalid(_))));
     assert!(fixture.repo.load_reply(" ").await.expect("load").is_none());
     fixture.state.close().await;

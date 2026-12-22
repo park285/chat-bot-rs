@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use chatbot_commands::question::{self, Draft, Replies, Timeouts};
+use chatbot_commands::question::{self, Draft, Replies};
 use chatbot_features::types::{
     ChildJob, ExecutionLane, ExecutionPartition, IncomingMessage, MessageContext,
 };
@@ -39,11 +39,7 @@ fn meta(id: &str) -> MessageContext {
 
 async fn staged_notice(state: &TempState, id: &str) -> (Replies, Repository) {
     let repository = Repository::new(Arc::clone(&state.db));
-    let timeouts = Timeouts {
-        lookup: Duration::from_secs(5),
-        write: Duration::from_secs(5),
-    };
-    let questions = Replies::new(repository.clone(), timeouts);
+    let questions = Replies::new(repository.clone(), Duration::from_secs(5));
     let draft = Draft {
         rich_text: false,
         reply_text: "안내".to_owned(),
@@ -532,13 +528,7 @@ async fn disabled_escalation_counts_but_never_mutes() {
 async fn an_interrupted_receipt_waits_at_most_the_cleanup_budget_for_writer_admission() {
     let state = TempState::open().await;
     let (_, repository) = staged_notice(&state, "bounded").await;
-    let questions = Replies::new(
-        repository.clone(),
-        Timeouts {
-            lookup: Duration::from_secs(1),
-            write: Duration::from_secs(3600),
-        },
-    );
+    let questions = Replies::new(repository.clone(), Duration::from_secs(3600));
     let tracker = TaskTracker::new();
     let recorder = CommandStage::with_cleanup_timeout(Duration::from_secs(2));
     let context = meta("bounded");

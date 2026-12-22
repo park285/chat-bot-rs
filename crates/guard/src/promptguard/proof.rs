@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::guardtext::{is_letter, is_mark, is_number, normalize_view};
+use crate::guardtext::{is_wordish, normalize_view};
 use chatbot_platform::plaintext;
 
 use super::automaton::{LiteralAutomaton, MAX_AUTOMATON_NODES};
@@ -25,9 +25,7 @@ pub struct DecodeLiteralFilter {
 }
 
 pub fn proof_word_text(text: &str) -> String {
-    text.chars()
-        .filter(|&value| is_letter(value) || is_number(value) || is_mark(value))
-        .collect()
+    text.chars().filter(|&value| is_wordish(value)).collect()
 }
 
 type Branches = Vec<Vec<Vec<String>>>;

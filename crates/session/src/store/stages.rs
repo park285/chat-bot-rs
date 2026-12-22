@@ -118,7 +118,8 @@ fn persistable(
     let patcher = shared.patcher.as_ref().ok_or(CompactError::Generation)?;
     let mut patch = patcher.parse(text).map_err(|error| match error {
         PatchGenerationError::Restricted => CompactError::Restricted,
-        _ => CompactError::Decode,
+        PatchGenerationError::Decode(source) => CompactError::Decode(source),
+        _ => CompactError::Generation,
     })?;
     let oversized_items = drop_oversized(&mut patch);
     validate_patch(&patch, &batch.snapshot.state, &batch.prefix.turns)

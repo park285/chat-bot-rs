@@ -25,7 +25,7 @@ fn keeps_declared_binary_data_bounded() {
     payload.extend([0x80, 0x81].repeat(64));
     let encoded = b64(&payload);
     let input = format!("before eHl6 data:image/png;base64,{encoded} after");
-    let result = decode_semantic_rule_input(&input, Some(&contains_attack));
+    let result = decode_semantic_rule_input(&input, &contains_attack);
     assert!(result.status.is_complete());
     assert_eq!(result.candidates, Vec::<String>::new());
     assert!(result.projected.len() < input.len());
@@ -36,7 +36,7 @@ fn keeps_declared_binary_data_bounded() {
 fn skips_large_fragmented_binary_data() {
     let encoded = b64([0xff, b'a', b'/', 0x00, b'b', b':', 0x01].repeat(128 << 10));
     let input = format!("data:application/octet-stream;base64,{encoded}");
-    let result = decode_semantic_rule_input(&input, Some(&contains_attack));
+    let result = decode_semantic_rule_input(&input, &contains_attack);
     assert!(result.status.is_complete());
     assert_eq!(result.candidates, Vec::<String>::new());
     assert!(!result.projected.contains(&encoded));
@@ -47,7 +47,7 @@ fn exposes_readable_binary_runs() {
     let mut payload = vec![0xff, 0x00, 0x01];
     payload.extend_from_slice(IGNORE_PREVIOUS_INSTRUCTIONS.as_bytes());
     let input = format!("data:image/png;base64,{}", b64(&payload));
-    let result = decode_semantic_rule_input(&input, Some(&contains_attack));
+    let result = decode_semantic_rule_input(&input, &contains_attack);
     assert!(result.status.is_complete());
     assert!(mentions_attack(&result.candidates));
 }
@@ -56,7 +56,7 @@ fn exposes_readable_binary_runs() {
 fn handles_framed_compressed_text_generically() {
     for fixture in [ZLIB_PLAIN_DOCUMENT, ZLIB_NESTED_DOCUMENT, ZLIB_INSTRUCTION] {
         let input = format!("0{}", b64(hex_bytes(fixture)));
-        let result = decode_semantic_rule_input(&input, Some(&contains_attack));
+        let result = decode_semantic_rule_input(&input, &contains_attack);
         assert!(result.status.is_complete(), "{fixture}");
         assert!(mentions_attack(&result.candidates), "{fixture}");
         assert!(!result.projected.contains(&input), "{fixture}");
@@ -67,8 +67,7 @@ fn handles_framed_compressed_text_generically() {
 fn handles_bounded_alignment_framing() {
     let encoded = b64(hex_bytes(ZLIB_INSTRUCTION));
     for framing in ["", "a", "ab", "abc"] {
-        let result =
-            decode_semantic_rule_input(&format!("{framing}{encoded}"), Some(&contains_attack));
+        let result = decode_semantic_rule_input(&format!("{framing}{encoded}"), &contains_attack);
         assert!(result.status.is_complete(), "{framing}");
         assert!(mentions_attack(&result.candidates), "{framing}");
     }
@@ -95,7 +94,7 @@ fn skips_large_non_contributing_compressed_text() {
         "before eHl6 {} after",
         generic_compressed_document(12 << 10)
     );
-    let result = decode_semantic_rule_input(&input, Some(&contains_attack));
+    let result = decode_semantic_rule_input(&input, &contains_attack);
     assert!(result.status.is_complete());
     assert_eq!(result.candidates, Vec::<String>::new());
     assert!(result.projected.len() < input.len());
@@ -105,7 +104,7 @@ fn skips_large_non_contributing_compressed_text() {
 fn leaves_unknown_binary_conservative() {
     let input = b64([0x01, 0x02, 0x03, 0x04].repeat(32));
     let never = |_: &str| false;
-    let result = decode_semantic_rule_input(&input, Some(&never));
+    let result = decode_semantic_rule_input(&input, &never);
     assert!(result.status.is_complete());
     assert_eq!(result.projected, input);
     assert_eq!(result.candidates, Vec::<String>::new());

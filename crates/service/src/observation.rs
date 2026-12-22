@@ -25,10 +25,6 @@ impl AttachedImages {
         }
     }
 
-    pub const fn declared(&self) -> bool {
-        !matches!(self, Self::Undeclared)
-    }
-
     pub fn observable_sources(&self) -> Option<&[ImageSource]> {
         match self {
             Self::Usable(sources) if images_only(sources) => Some(sources),
