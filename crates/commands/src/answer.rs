@@ -33,7 +33,7 @@ mod tests;
 use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use chatbot_guard::promptguard::BlockingGuard;
 use chatbot_observability::Metrics;
@@ -142,7 +142,6 @@ pub struct Parts<M> {
     pub messages: Arc<Catalog>,
     pub metrics: Arc<Metrics>,
     pub grounder: Option<Arc<dyn Grounder>>,
-    pub clock: fn() -> SystemTime,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

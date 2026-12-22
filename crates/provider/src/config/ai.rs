@@ -240,7 +240,6 @@ pub struct Ai {
     pub openai_api_key: Secret,
     pub chat_model: String,
     pub reasoning_effort: String,
-    pub max_idle_conns: u64,
     pub max_idle_conns_per_host: u64,
     pub breaker: Option<Breaker>,
     pub timeout: Duration,
@@ -257,7 +256,6 @@ pub struct Ai {
 impl Ai {
     pub(super) fn read(reader: &mut Reader<'_>, provider: ChatProvider) -> Self {
         Self {
-            max_idle_conns: reader.count("AI_MAX_IDLE_CONNS", 20),
             max_idle_conns_per_host: reader.count("AI_MAX_IDLE_CONNS_PER_HOST", 20),
             breaker: read_breaker(reader),
             openai_api_key: reader.secret("OPENAI_API_KEY"),
@@ -284,13 +282,9 @@ impl Ai {
             ),
             (!self.chat_model.is_empty(), "CHAT_MODEL is required"),
         ]);
-        problems.extend(at_least_one(&[
-            ("AI_MAX_IDLE_CONNS", self.max_idle_conns),
-            ("AI_MAX_IDLE_CONNS_PER_HOST", self.max_idle_conns_per_host),
-        ]));
-        problems.extend(failed(&[(
-            self.max_idle_conns_per_host <= self.max_idle_conns,
-            "AI_MAX_IDLE_CONNS_PER_HOST must be <= AI_MAX_IDLE_CONNS",
+        problems.extend(at_least_one(&[(
+            "AI_MAX_IDLE_CONNS_PER_HOST",
+            self.max_idle_conns_per_host,
         )]));
         problems.extend(self.breaker.iter().flat_map(Breaker::problems));
         problems.extend(non_zero(&[

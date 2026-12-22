@@ -279,7 +279,7 @@ impl<R: Runtime> Controller<R> {
         if !guard.permits().await {
             return Finish::unknown();
         }
-        self.runtime.send_guarded_mention(meta, &guard).await;
+        self.mention(meta, &guard).await;
         let handoff = Handoff {
             command: image_command(meta, &delivery),
             guard: Some(&guard),
@@ -295,6 +295,13 @@ impl<R: Runtime> Controller<R> {
         cell.set(Stage::Done(Finish::delivered()));
         self.remember(meta, operation, delivery).await;
         Finish::delivered()
+    }
+
+    async fn mention(&self, meta: &MessageContext, guard: &DrawHandoff<'_>) {
+        let send = self.runtime.send_guarded_mention(meta, guard);
+        if timeout(DEPENDENCY_TIMEOUT, send).await.is_err() {
+            tracing::warn!(room = %meta.room_id, "draw_mention_send_timed_out");
+        }
     }
 
     async fn remember(&self, meta: &MessageContext, operation: &DrawOperation, delivery: Delivery) {

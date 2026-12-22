@@ -1,8 +1,6 @@
 mod casual;
 mod search;
 
-use std::time::SystemTime;
-
 use chatbot_guard::outputguard::Restricted;
 use chatbot_platform::digest::log_ref;
 use chatbot_platform::plaintext::{lossy_string, render_math_markdown};
@@ -66,7 +64,6 @@ impl Fallback {
 
 pub struct Presenter<'a> {
     pub renderer: &'a Renderer,
-    pub now: SystemTime,
     pub context: &'a MessageContext,
     pub prompt: &'a str,
     pub kind: CommandKind,
@@ -142,7 +139,6 @@ impl Presenter<'_> {
         }
         let context = RenderContext {
             locale: resolve_locale(self.prompt).to_owned(),
-            current_time: Some(self.now),
         };
         let rendered = match self.renderer.render(&parsed, &context) {
             Ok(rendered) => rendered,

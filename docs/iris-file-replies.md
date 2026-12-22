@@ -43,7 +43,8 @@ returns.
   normalized to Kakao's file-reply scope `2`. Inbound scope `3` must never leak into the multipart
   metadata. Invalid or missing thread IDs continue to downgrade to the room root without a scope.
 - Queued replies are confirmed through `/reply-status`; a missing accepted response is an error, not
-  a successful no-op.
+  a successful no-op. Confirmation ends 35 seconds after admission, including retries of failed status
+  reads. A reply still unconfirmed at that point has an unknown outcome and is not sent again.
 - `iris-client` validates file name, MIME type, size, digest, multipart envelope,
   per-attempt body, and admission cancellation.
 - The Iris limits are one file, 30 MiB maximum file size, 31 MiB maximum multipart body, 64 KiB

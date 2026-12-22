@@ -1,32 +1,26 @@
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use chatbot_platform::plaintext;
 use chatbot_platform::yamldoc::first_document;
 use chatbot_provider::youtube;
 use chatbot_session::messages::fill;
 use serde::Deserialize;
-use time::OffsetDateTime;
 
 use super::citations::{compact_citation_links, compact_sources};
 use super::text;
 use super::{AssistantResponse, Error, LabelCatalog, Labels, SearchStatus, Source};
-use crate::types::in_kst;
 
 const DEFAULT_SECTION_ORDER: [&str; 3] = ["answer_body", "sources", "search_status"];
 
 #[derive(Debug, Clone, Default)]
 pub struct RenderContext {
     pub locale: String,
-    pub current_time: Option<SystemTime>,
 }
 
 #[derive(Deserialize)]
 struct RawConfig {
     #[serde(default)]
     fallback_locale: Option<String>,
-    #[serde(default)]
-    timestamp_format: Option<String>,
     #[serde(default)]
     section_order: Option<Vec<Option<String>>>,
     #[serde(default)]
@@ -42,7 +36,6 @@ struct RawSearchStatus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Config {
     fallback_locale: String,
-    timestamp_format: String,
     section_order: Vec<String>,
     omit_search_status: Vec<String>,
 }
@@ -57,7 +50,6 @@ impl Config {
             .map_err(|error| Error::Yaml("new renderer: unmarshal renderer config", error))?;
         let raw = raw.unwrap_or(RawConfig {
             fallback_locale: None,
-            timestamp_format: None,
             section_order: None,
             search_status: None,
         });
@@ -71,7 +63,6 @@ impl Config {
         }
         Ok(Self {
             fallback_locale,
-            timestamp_format: text(raw.timestamp_format),
             section_order,
             omit_search_status: texts(raw.search_status.and_then(|status| status.omit_when)),
         })
@@ -128,19 +119,7 @@ impl Renderer {
             }
             response.input_video_urls = canonical_input_videos(&response.input_video_urls)?;
         }
-        let header = self.header_lines(context);
-        let body = self.body_sections(&response, labels);
-        Ok(join_sections(&header, &body))
-    }
-
-    fn header_lines(&self, context: &RenderContext) -> Vec<String> {
-        self.config
-            .section_order
-            .iter()
-            .filter(|section| *section == "timestamp")
-            .map(|_| render_timestamp(&self.config.timestamp_format, context.current_time))
-            .filter(|line| !line.is_empty())
-            .collect()
+        Ok(self.body_sections(&response, labels).join("\n\n"))
     }
 
     fn body_sections(&self, response: &AssistantResponse, labels: &Labels) -> Vec<String> {
@@ -203,47 +182,6 @@ impl Renderer {
             .get(status.as_str())
             .map_or_default(|label| fill(label.trim(), &[("sourceCount", &source_count)]))
     }
-}
-
-fn join_sections(header: &[String], body: &[String]) -> String {
-    match (header.is_empty(), body.is_empty()) {
-        (true, _) => body.join("\n\n"),
-        (false, true) => header.join("\n"),
-        (false, false) => format!("{}\n\n{}", header.join("\n"), body.join("\n\n")),
-    }
-}
-
-fn kst_hms(now: SystemTime) -> (u8, u8, u8) {
-    let unix_seconds = match now.duration_since(UNIX_EPOCH) {
-        Ok(after) => i64::try_from(after.as_secs()).unwrap_or(i64::MAX),
-        Err(before) => {
-            let duration = before.duration();
-            let whole = i64::try_from(duration.as_secs()).unwrap_or(i64::MAX);
-            if duration.subsec_nanos() == 0 {
-                whole.saturating_neg()
-            } else {
-                whole.saturating_neg().saturating_sub(1)
-            }
-        }
-    };
-    if let Some(local) = OffsetDateTime::from_unix_timestamp(unix_seconds)
-        .ok()
-        .and_then(in_kst)
-    {
-        return (local.hour(), local.minute(), local.second());
-    }
-    let local_secs = unix_seconds.saturating_add(9 * 3_600).rem_euclid(86_400);
-    (
-        u8::try_from(local_secs / 3_600).unwrap_or(0),
-        u8::try_from(local_secs / 60 % 60).unwrap_or(0),
-        u8::try_from(local_secs % 60).unwrap_or(0),
-    )
-}
-
-fn render_timestamp(format: &str, current_time: Option<SystemTime>) -> String {
-    let (hour, minute, second) = kst_hms(current_time.unwrap_or_else(SystemTime::now));
-    let clock = format!("{hour:02}:{minute:02}:{second:02}");
-    fill(format, &[("currentTime", &clock)])
 }
 
 fn canonical_input_videos(raw_urls: &[String]) -> Result<Vec<String>, Error> {

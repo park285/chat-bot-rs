@@ -8,7 +8,7 @@ use iris_client::{
     ReplyStatusSnapshot, classify_reply_status, reissued_client_request_id,
     reply_status_room_not_joined, send_with_reissue,
 };
-use tokio::time::{Instant, MissedTickBehavior};
+use tokio::time::Instant;
 
 use super::failure::{DeliveryError, ReplyKind};
 use super::policy::{PollPolicy, RetryPolicy};
@@ -75,7 +75,13 @@ impl<T: ReplyTransport> Delivery<'_, T> {
             let Some(delay) = retry.backoff(attempt, &error) else {
                 return Err(error);
             };
-            tokio::time::sleep(delay).await;
+            let resume_at = Instant::now() + delay;
+            if let Some((_, admitted_at)) = &cached
+                && resume_at >= *admitted_at + self.poll.timeout()
+            {
+                return Err(error);
+            }
+            tokio::time::sleep_until(resume_at).await;
             attempt += 1;
         }
     }
@@ -83,10 +89,10 @@ impl<T: ReplyTransport> Delivery<'_, T> {
     async fn attempt(
         &self,
         base: &str,
-        cached: &mut Option<ReplyAcceptedResponse>,
+        cached: &mut Option<(ReplyAcceptedResponse, Instant)>,
     ) -> Result<DeliveryOutcome, DeliveryError> {
-        let accepted = match cached.take() {
-            Some(accepted) => {
+        let (accepted, admitted_at) = match cached.take() {
+            Some(admitted) => {
                 if QUESTION_REPLY.try_get().is_ok() {
                     tracing::info!(
                         reply_ref = %log_ref(base),
@@ -94,11 +100,12 @@ impl<T: ReplyTransport> Delivery<'_, T> {
                         "iris_reply_confirmation_retry"
                     );
                 }
-                accepted
+                admitted
             }
             None => self
                 .admit(base)
                 .await
+                .map(|accepted| (accepted, Instant::now()))
                 .map_err(|error| match error.conflict() {
                     Some(ConflictCode::OutcomeUnknown) => DeliveryError::OutcomeUnknown {
                         kind: self.kind,
@@ -111,9 +118,9 @@ impl<T: ReplyTransport> Delivery<'_, T> {
                 })?,
         };
         let outcome = DeliveryOutcome::of(&accepted);
-        let confirmed = self.confirm(&accepted).await;
+        let confirmed = self.confirm(&accepted, admitted_at).await;
         if !accepted.request_id.trim().is_empty() {
-            *cached = Some(accepted);
+            *cached = Some((accepted, admitted_at));
         }
         confirmed.map(|()| outcome)
     }
@@ -159,13 +166,20 @@ impl<T: ReplyTransport> Delivery<'_, T> {
         })
     }
 
-    async fn confirm(&self, accepted: &ReplyAcceptedResponse) -> Result<(), DeliveryError> {
+    async fn confirm(
+        &self,
+        accepted: &ReplyAcceptedResponse,
+        admitted_at: Instant,
+    ) -> Result<(), DeliveryError> {
         match self.confirmation(accepted) {
             Confirmation::Poll(request_id) => {
                 let _timer = PhaseTimer::start(self.tracker, DeliveryPhase::IrisConfirmation);
-                tokio::time::timeout(self.poll.timeout(), self.poll_until_settled(request_id))
-                    .await
-                    .unwrap_or(Err(DeliveryError::StatusTimeout(self.kind)))
+                tokio::time::timeout_at(
+                    admitted_at + self.poll.timeout(),
+                    self.poll_until_settled(request_id, admitted_at),
+                )
+                .await
+                .unwrap_or(Err(DeliveryError::StatusTimeout(self.kind)))
             }
             Confirmation::Immediate(settled) => {
                 if let Some(tracker) = self.tracker {
@@ -219,11 +233,12 @@ impl<T: ReplyTransport> Delivery<'_, T> {
         }
     }
 
-    async fn poll_until_settled(&self, request_id: &str) -> Result<(), DeliveryError> {
-        let mut ticker = tokio::time::interval(self.poll.interval());
-        ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    async fn poll_until_settled(
+        &self,
+        request_id: &str,
+        admitted_at: Instant,
+    ) -> Result<(), DeliveryError> {
         loop {
-            ticker.tick().await;
             let status = self
                 .transport
                 .reply_status(request_id)
@@ -232,6 +247,7 @@ impl<T: ReplyTransport> Delivery<'_, T> {
             if let Some(settled) = settle(self.kind, &status) {
                 return settled;
             }
+            tokio::time::sleep(self.poll.delay(admitted_at.elapsed())).await;
         }
     }
 }

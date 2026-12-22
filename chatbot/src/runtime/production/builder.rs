@@ -1,6 +1,6 @@
 use std::num::NonZeroUsize;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use chatbot_commands::adminchat;
 use chatbot_commands::answer;
@@ -274,7 +274,6 @@ impl<'a> Builder<'a> {
             messages: Arc::clone(&self.assets().messages),
             metrics: Arc::clone(&self.foundation.metrics),
             grounder: self.grounder(),
-            clock: SystemTime::now,
         }
     }
 

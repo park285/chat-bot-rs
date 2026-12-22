@@ -519,7 +519,6 @@ impl Common {
             messages: Arc::clone(&self.messages),
             metrics: Arc::clone(&self.metrics),
             grounder: None,
-            clock: fixed_clock,
         }
     }
 

@@ -85,6 +85,7 @@ pub struct Fake {
     pub held: Arc<AtomicUsize>,
     pub reject: AtomicBool,
     pub hang_finalize: AtomicBool,
+    pub hang_mention: AtomicBool,
     pub session: Mutex<Option<Session>>,
     pub session_error: AtomicBool,
     pub upload: Mutex<Option<Upload>>,
@@ -193,7 +194,12 @@ impl Runtime for Fake {
 
     fn send_mention(&self, _context: &MessageContext) -> impl Future<Output = ()> + Send {
         locked(&self.replies).push("mention".to_owned());
-        ready(())
+        let hang = self.hang_mention.load(Ordering::SeqCst);
+        async move {
+            if hang {
+                pending::<()>().await;
+            }
+        }
     }
 
     fn finalize_draw(&self, turn: super::DrawTurn) -> impl Future<Output = bool> + Send {
@@ -234,7 +240,7 @@ pub fn settings() -> Settings {
     }
 }
 
-async fn advance(run: &mut JobFuture<()>, reached: impl Fn() -> bool) -> bool {
+pub async fn advance(run: &mut JobFuture<()>, reached: impl Fn() -> bool) -> bool {
     while !reached() {
         if tokio::time::timeout(STEP, &mut *run).await.is_ok() {
             return false;
