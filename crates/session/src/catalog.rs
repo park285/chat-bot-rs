@@ -6,7 +6,7 @@ use tokio::time::Instant;
 
 use super::error::SessionError;
 use super::id::SessionId;
-use super::memoryv2::memtypes::{Timestamp, exact_f64};
+use super::memoryv2::memtypes::Timestamp;
 use super::memoryv2::{CatalogTouch, touch_session_catalog};
 use super::queries::{
     COUNT_OWNED_SESSIONS, DELETE_EXPIRED_CONTEXT, DELETE_METADATA, DELETE_SESSION_ACTIVE,
@@ -78,7 +78,7 @@ impl Activation {
             room_id: owner.room_id.trim().to_owned(),
             user_id: owner.user_id.trim().to_owned(),
             session_id: session_id.to_owned(),
-            activity: exact_f64(last_activity.unix_seconds()),
+            activity: chatbot_platform::numeric::i64_to_f64(last_activity.unix_seconds()),
             ttl_ms: self.ttl_ms,
         };
         publish(tx, &publication)?;
@@ -140,7 +140,7 @@ impl Catalog {
             room_id: owner.room_id.trim().to_owned(),
             user_id: owner.user_id.trim().to_owned(),
             session_id: session_id.to_owned(),
-            activity: exact_f64(at),
+            activity: chatbot_platform::numeric::i64_to_f64(at),
             ttl_ms: self.activation().ttl_ms,
         }
     }

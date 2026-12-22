@@ -21,13 +21,6 @@ pub use state::{
 };
 pub use timestamp::{Timestamp, TimestampError};
 
-pub fn exact_f64(value: i64) -> f64 {
-    let [b0, b1, b2, b3, b4, b5, b6, b7] = value.to_le_bytes();
-    let low = f64::from(u32::from_le_bytes([b0, b1, b2, b3]));
-    let high = f64::from(i32::from_le_bytes([b4, b5, b6, b7]));
-    high.mul_add(4_294_967_296.0, low)
-}
-
 fn nullable<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: Deserializer<'de>,

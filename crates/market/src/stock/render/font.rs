@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use skrifa::instance::{LocationRef, Size};
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::{FontRef, GlyphId, MetadataProvider};
@@ -153,7 +156,8 @@ fn fixed_to_pixels(value: i32) -> f32 {
     let [high0, high1, low0, low1] = value.to_be_bytes();
     let high = f32::from(i16::from_be_bytes([high0, high1]));
     let low = f32::from(u16::from_be_bytes([low0, low1]));
-    high.mul_add(65_536.0, low) / 64.0
+    let scaled = high * 65_536.0;
+    (scaled + low) / 64.0
 }
 
 #[derive(Clone)]

@@ -1,4 +1,4 @@
-use super::{saturating_i32, saturating_i64, truncate_i64};
+use super::{i64_to_f64, saturating_i32, saturating_i64, truncate_i64, u64_to_f64};
 
 #[test]
 fn truncation_drops_the_fraction_toward_zero() {
@@ -61,5 +61,31 @@ fn saturating_conversions_clamp_out_of_range_values_and_map_nan_to_zero() {
     for (value, wide, narrow) in cases {
         assert_eq!(saturating_i64(value), wide, "{value:e}");
         assert_eq!(saturating_i32(value), narrow, "{value:e}");
+    }
+}
+
+#[test]
+fn integers_become_the_nearest_float_with_ties_to_even() {
+    let unsigned: [(u64, f64); 5] = [
+        (0, 0.0),
+        (1_766_417_123, 1_766_417_123.0),
+        (9_007_199_254_740_993, 9_007_199_254_740_992.0),
+        (9_007_199_254_740_995, 9_007_199_254_740_996.0),
+        (u64::MAX, 18_446_744_073_709_551_616.0),
+    ];
+    for (value, expected) in unsigned {
+        assert_eq!(u64_to_f64(value).to_bits(), expected.to_bits(), "{value}");
+    }
+    let signed: [(i64, f64); 7] = [
+        (0, 0.0),
+        (1_766_417_123, 1_766_417_123.0),
+        (-1_766_417_123, -1_766_417_123.0),
+        (-9_007_199_254_740_993, -9_007_199_254_740_992.0),
+        (-9_007_199_254_740_995, -9_007_199_254_740_996.0),
+        (i64::MAX, 9_223_372_036_854_775_808.0),
+        (i64::MIN, -9_223_372_036_854_775_808.0),
+    ];
+    for (value, expected) in signed {
+        assert_eq!(i64_to_f64(value).to_bits(), expected.to_bits(), "{value}");
     }
 }

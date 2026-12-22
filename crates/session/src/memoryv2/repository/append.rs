@@ -2,7 +2,7 @@ use sqlitedb::rusqlite::params;
 
 use super::super::budget::estimate_tokens;
 use super::super::codec::{decode, encode};
-use super::super::memtypes::{RecentMeta, RequestUsage, Role, Timestamp, Turn, exact_f64};
+use super::super::memtypes::{RecentMeta, RequestUsage, Role, Timestamp, Turn};
 use super::catalog::{CatalogTouch, touch_session_catalog};
 use super::error::ContextError;
 use super::load::{Window, matches_window, valid_recent_counters};
@@ -154,7 +154,7 @@ fn finish(tx: &Tx<'_>, params: &AppendParams, now: Timestamp) -> Result<(), Cont
         room_id: &params.room_id,
         user_id: &params.user_id,
         session_id: &params.sid,
-        activity: exact_f64(now.unix_seconds()),
+        activity: chatbot_platform::numeric::i64_to_f64(now.unix_seconds()),
         ttl_ms: params.ttl_seconds.saturating_mul(1000),
         activate: false,
     };
