@@ -70,9 +70,9 @@ http-body-util = "0.1.5"
 httputil = { package = "iris-shared-httputil", version = "0.2.2" }
 hyper = { version = "1.13.1", default-features = false }
 hyper-util = { version = "0.1.22", default-features = false }
-iris-client = { package = "iris-client-rs", git = "https://github.com/park285/iris-client-rs.git", rev = "5a5017f687f0eab424f12ead36ddd3a16ff05270" }
+iris-client = { package = "iris-client-rs", git = "https://github.com/park285/iris-client-rs.git", rev = "4f90005e602354666a89849c82cf1f4fea38f81a" }
 iris-h3 = { package = "iris-shared-h3", version = "0.3.4" }
-kakaoformat = { package = "iris-shared-kakaoformat", version = "0.2.1" }
+kakaoformat = { package = "iris-shared-kakaoformat", version = "0.2.2" }
 logging = { package = "iris-shared-logging", version = "0.2.3" }
 redis = { version = "1.8.5", default-features = false }
 regex = "1.13.2"
