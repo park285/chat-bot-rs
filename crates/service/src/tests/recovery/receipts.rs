@@ -115,7 +115,7 @@ async fn delivered_and_finalized_long_text_notices_recover_as_permanent() {
             content: Content::Notice,
         };
         questions
-            .stage_reply(&context, draft, None)
+            .stage_reply(&context, draft, || {})
             .await
             .expect("notice");
         repo.effect_claim(&item)

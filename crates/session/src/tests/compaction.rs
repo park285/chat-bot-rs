@@ -1,6 +1,6 @@
 use chatbot_guard::promptguard::Source;
 use chatbot_platform::digest::log_ref;
-use chatbot_provider::ai::Role;
+use chatbot_provider::ai::{Role, provider_status};
 use serde_json::error::Category;
 
 use super::super::memoryv2::memtypes::{Patch, PatchArtifact, PatchItem, Snapshot};
@@ -56,7 +56,7 @@ fn unchanged(before: &Snapshot, after: &Snapshot) -> bool {
 #[tokio::test]
 async fn history_below_the_trigger_is_not_compacted() {
     let fixture = seeded(Setup::compacting(), "sid-skip", 5000).await;
-    assert_eq!(compact(&fixture, "sid-skip").await, Ok(false));
+    assert!(matches!(compact(&fixture, "sid-skip").await, Ok(false)));
     assert_eq!(fixture.generator.calls(), 0);
     fixture.close().await;
 }
@@ -67,7 +67,10 @@ async fn history_above_the_trigger_is_compacted_with_the_request_contract() {
     let started = tokio::time::Instant::now();
     let distant = started + std::time::Duration::from_mins(1);
     let shared = &fixture.store.shared;
-    assert_eq!(shared.maybe_compact("sid-compact", distant).await, Ok(true));
+    assert!(matches!(
+        shared.maybe_compact("sid-compact", distant).await,
+        Ok(true)
+    ));
     let seen = fixture.generator.seen();
     let first = seen.first().expect("patch generation request");
     assert_eq!(first.operation.as_deref(), Some(PATCH_OPERATION));
@@ -94,10 +97,10 @@ async fn guard_outage_keeps_the_source_turns_and_skips_generation() {
     };
     let fixture = seeded(setup, "sid-guard", 13_000).await;
     let before = fixture.snapshot("sid-guard").await;
-    assert_eq!(
+    assert!(matches!(
         compact(&fixture, "sid-guard").await,
         Err(CompactError::GuardUnavailable)
-    );
+    ));
     assert_eq!(fixture.generator.calls(), 0);
     assert!(unchanged(&before, &fixture.snapshot("sid-guard").await));
     fixture.close().await;
@@ -122,10 +125,10 @@ async fn a_prefix_over_the_render_cap_is_compacted_without_its_largest_content()
         fixture.seed_with(&seed).await;
     }
     let render_budget = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
-    assert_eq!(
+    assert!(matches!(
         fixture.store.shared.maybe_compact(sid, render_budget).await,
         Ok(true)
-    );
+    ));
     let user = &fixture.generator.seen()[0].request.messages[2].content;
     assert!(user.len() <= MAX_RENDERED_BYTES);
     assert!(user.contains(OMITTED_CHAT_CONTENT) && user.contains("first question"));
@@ -162,7 +165,7 @@ async fn rejected_chat_content_never_reaches_the_generator_or_the_logs() {
         };
         fixture.seed_with(&seed).await;
     }
-    assert_eq!(compact(&fixture, sid).await, Ok(true));
+    assert!(matches!(compact(&fixture, sid).await, Ok(true)));
     let request = &fixture.generator.seen()[0].request;
     let user = &request.messages[2].content;
     assert!(!user.contains(SENTINEL) && user.contains(OMITTED_CHAT_CONTENT));
@@ -198,7 +201,10 @@ async fn only_guard_approved_patch_items_are_persisted() {
         fact(SENTINEL, "normal", evidence),
     ];
     fixture.generator.reply(&patch_json("safe summary", facts));
-    assert_eq!(compact(&fixture, "sid-patch-filter").await, Ok(true));
+    assert!(matches!(
+        compact(&fixture, "sid-patch-filter").await,
+        Ok(true)
+    ));
     let state = fixture.snapshot("sid-patch-filter").await.state;
     let texts: Vec<&str> = state.facts.iter().map(|item| item.text.as_str()).collect();
     assert_eq!(texts, ["safe fact"]);
@@ -222,7 +228,10 @@ async fn invalid_patch_errors_do_not_echo_model_output() {
         vec![fact("fact", SENTINEL, evidence)],
     ));
     let failed = compact(&fixture, "sid-invalid").await;
-    assert_eq!(failed, Err(CompactError::Invalid(PatchError::Schema)));
+    assert!(
+        matches!(failed, Err(CompactError::Invalid(PatchError::Schema))),
+        "{failed:?}"
+    );
     fixture.generator.reply(&format!("{SENTINEL} not json"));
     let undecodable = compact(&fixture, "sid-invalid").await;
     assert!(
@@ -285,7 +294,10 @@ async fn oversized_upserts_are_dropped_and_the_rest_of_the_patch_is_committed() 
     fixture
         .generator
         .reply(&encode(&patch).expect("encode patch"));
-    assert_eq!(compact(&fixture, "sid-oversized-field").await, Ok(true));
+    assert!(matches!(
+        compact(&fixture, "sid-oversized-field").await,
+        Ok(true)
+    ));
     let state = fixture.snapshot("sid-oversized-field").await.state;
     let facts: Vec<&str> = state.facts.iter().map(|item| item.text.as_str()).collect();
     assert_eq!(
@@ -314,7 +326,10 @@ async fn patch_whose_only_upsert_is_oversized_still_compacts() {
     fixture
         .generator
         .reply(&encode(&patch).expect("encode patch"));
-    assert_eq!(compact(&fixture, "sid-oversized-only").await, Ok(true));
+    assert!(matches!(
+        compact(&fixture, "sid-oversized-only").await,
+        Ok(true)
+    ));
     let state = fixture.snapshot("sid-oversized-only").await.state;
     assert_eq!(state.artifacts.len(), 0);
     fixture.close().await;
@@ -339,7 +354,10 @@ async fn fully_omitted_patches_keep_the_stored_session() {
             .generator
             .reply(&patch_json(&format!("{ITEM} summary"), facts));
         let omitted = compact(&fixture, "sid-omitted").await;
-        assert_eq!(omitted, Err(CompactError::FullyOmitted), "{blocked}");
+        assert!(
+            matches!(omitted, Err(CompactError::FullyOmitted)),
+            "{blocked}: {omitted:?}"
+        );
         assert!(unchanged(&before, &fixture.snapshot("sid-omitted").await));
         fixture.close().await;
     }
@@ -358,7 +376,7 @@ async fn fallback_window_logs_carry_only_a_session_reference() {
         ..TriggerDecision::default()
     };
     let shared = &fixture.store.shared;
-    assert_eq!(
+    assert!(matches!(
         shared
             .compact_with(
                 crate::store::CompactionTarget {
@@ -370,7 +388,7 @@ async fn fallback_window_logs_carry_only_a_session_reference() {
             )
             .await,
         Ok(false)
-    );
+    ));
     let lines = logs.lines("session_memoryv2_context_window_fallback");
     assert!(!lines.is_empty(), "{:?}", logs.messages());
     let reference = lines[0].fields.get("sid_ref").cloned().unwrap_or_default();
@@ -387,18 +405,39 @@ async fn failed_generation_and_restricted_output_leave_the_session_untouched() {
         failing: 1,
         ..Script::default()
     });
-    assert_eq!(
+    assert!(matches!(
         compact(&fixture, "sid-failure").await,
-        Err(CompactError::Generation)
-    );
+        Err(CompactError::Provider(_))
+    ));
     fixture
         .generator
         .reply(&padded(super::super::memoryv2::PATCH_SYSTEM_PROMPT));
-    assert_eq!(
+    assert!(matches!(
         compact(&fixture, "sid-failure").await,
         Err(CompactError::Restricted)
-    );
+    ));
     assert!(unchanged(&before, &fixture.snapshot("sid-failure").await));
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn background_provider_failures_log_their_status_without_partial_output() {
+    const SENTINEL: &str = "PARTIAL_PATCH_SENTINEL";
+    let (logs, _guard) = Logs::capture();
+    let fixture = seeded(Setup::compacting(), "sid-background", 13_000).await;
+    fixture.generator.reply(SENTINEL);
+    fixture.generator.script(Script {
+        failing: 1,
+        ..Script::default()
+    });
+    assert_eq!(fixture.append("sid-background", "질문").await, Ok(()));
+    fixture.idle("sid-background").await;
+    let error = logs.field("session_memoryv2_compact_failed", "error");
+    assert!(
+        error.contains("generate memoryv2 patch failed") && error.contains("status 429"),
+        "{error}"
+    );
+    logs.assert_absent(&[SENTINEL]);
     fixture.close().await;
 }
 
@@ -431,11 +470,32 @@ fn overridden(model: &str, window: u64) -> Setup {
 async fn current_input_above_the_budget_compacts_before_generation() {
     let fixture = seeded(Setup::compacting(), "sid-pre", 1000).await;
     let request = pre("sid-pre", MODEL, 13_000, false);
-    assert_eq!(
+    assert!(matches!(
         fixture.store.compact_before_generation(request).await,
         Ok(true)
-    );
+    ));
     assert!(fixture.generator.calls() > 0);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn failed_compaction_before_generation_keeps_the_provider_status() {
+    let fixture = seeded(Setup::compacting(), "sid-pre-status", 1000).await;
+    fixture.generator.script(Script {
+        failing: 1,
+        ..Script::default()
+    });
+    let request = pre("sid-pre-status", MODEL, 13_000, false);
+    let failed = fixture
+        .store
+        .compact_before_generation(request)
+        .await
+        .expect_err("failed compaction");
+    assert_eq!(
+        provider_status(&failed).map(|status| status.status),
+        Some(429),
+        "{failed}"
+    );
     fixture.close().await;
 }
 
@@ -443,10 +503,10 @@ async fn current_input_above_the_budget_compacts_before_generation() {
 async fn argon_still_compacts_history_below_its_provider_limit() {
     let fixture = seeded(Setup::compacting(), "argon-history", 1000).await;
     let request = pre("argon-history", "gemini-4-argon", 200_000, true);
-    assert_eq!(
+    assert!(matches!(
         fixture.store.compact_before_generation(request).await,
         Ok(true)
-    );
+    ));
     assert!(fixture.generator.calls() > 0);
     fixture.close().await;
 }
@@ -474,10 +534,13 @@ async fn waiting_for_an_in_flight_compaction_times_out() {
     let mut setup = Setup::default();
     setup.compaction.job_timeout = std::time::Duration::from_millis(30);
     let fixture = StoreFixture::open(setup).await;
-    assert_eq!(fixture.store.shared.occupy("busy"), Ok(true));
+    assert!(matches!(fixture.store.shared.occupy("busy"), Ok(true)));
     let request = pre("busy", MODEL, 13_000, false);
     let waited = fixture.store.compact_before_generation(request).await;
-    assert_eq!(waited, Err(StoreError::StartTimeout));
+    assert!(
+        matches!(waited, Err(StoreError::StartTimeout)),
+        "{waited:?}"
+    );
     assert_eq!(fixture.store.shared.claimed("busy"), (true, false));
     fixture.close().await;
 }
@@ -494,11 +557,14 @@ async fn required_budget_rejects_an_unresolved_provider_model() {
     let unresolved = store
         .compact_before_generation(pre("video-budget", MODEL_PATH, 999_999, true))
         .await;
-    assert_eq!(unresolved, Err(StoreError::NoContextWindow));
+    assert!(
+        matches!(unresolved, Err(StoreError::NoContextWindow)),
+        "{unresolved:?}"
+    );
     let text = store
         .compact_before_generation(pre("text-budget", MODEL_PATH, 999_999, false))
         .await;
-    assert_eq!((text, fixture.generator.calls()), (Ok(false), 0));
+    assert!(matches!((text, fixture.generator.calls()), (Ok(false), 0)));
     fixture.close().await;
     let setup = Setup {
         windows: windows(&[(MODEL_PATH, 272_000)], None),
@@ -516,7 +582,7 @@ async fn required_budget_rejects_an_unresolved_provider_model() {
     let admitted = store
         .compact_before_generation(pre("video-budget", MODEL_PATH, 200_000, true))
         .await;
-    assert_eq!(admitted, Ok(false));
+    assert!(matches!(admitted, Ok(false)), "{admitted:?}");
     fixture.close().await;
 }
 
@@ -603,9 +669,12 @@ async fn storage_failures_surface_without_content() {
         .exec("UPDATE session_context_parts SET body='not-json' WHERE session_id=?1 AND part='recent_meta'", vec![chatbot_state::testsupport::text("sid-storage")])
         .await;
     let failed = compact(&fixture, "sid-storage").await;
-    assert_eq!(
-        failed,
-        Err(CompactError::Storage(ContextError::Unsupported))
+    assert!(
+        matches!(
+            failed,
+            Err(CompactError::Storage(ContextError::Unsupported))
+        ),
+        "{failed:?}"
     );
     fixture.close().await;
 }

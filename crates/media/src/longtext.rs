@@ -22,14 +22,14 @@ pub const MAX_BYTES: usize = 256 << 10;
 pub const RESOLVE_TIMEOUT: Duration = Duration::from_secs(15);
 const TEXT_MESSAGE_TYPE: &str = "1";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[derive(Debug, Error)]
 pub enum LongTextError {
     #[error("long text source unavailable or mismatched")]
-    Source,
+    Source(#[source] Option<FetchError>),
     #[error("long text attachment invalid")]
     Attachment,
     #[error("long text download failed")]
-    Download,
+    Download(#[source] Option<FetchError>),
     #[error("long text content invalid or incomplete")]
     Content,
 }
@@ -88,7 +88,7 @@ impl<E: EventReader> Resolver<E> {
         let fetched = fetch_verified_text(&self.client, verified, &metadata, &message.text);
         timeout_at(deadline, fetched)
             .await
-            .unwrap_or(Err(LongTextError::Download))
+            .map_err(|elapsed| LongTextError::Download(Some(Box::new(elapsed))))?
     }
 
     async fn sliced_attachment(
@@ -109,14 +109,16 @@ impl<E: EventReader> Resolver<E> {
         message: &IncomingMessage,
         deadline: Instant,
     ) -> Result<SourcePayload, LongTextError> {
-        let identity = SourceIdentity::from_message(message).ok_or(LongTextError::Source)?;
-        let lookup = timeout_at(deadline, self.events.room_events(&identity.query())).await;
-        match lookup {
-            Ok(Ok(events)) => match events.as_slice() {
-                [event] => identity.bind(event, message).ok_or(LongTextError::Source),
-                _ => Err(LongTextError::Source),
-            },
-            _ => Err(LongTextError::Source),
+        let identity = SourceIdentity::from_message(message).ok_or(LongTextError::Source(None))?;
+        let events = timeout_at(deadline, self.events.room_events(&identity.query()))
+            .await
+            .map_err(|elapsed| LongTextError::Source(Some(Box::new(elapsed))))?
+            .map_err(|error| LongTextError::Source(Some(error)))?;
+        match events.as_slice() {
+            [event] => identity
+                .bind(event, message)
+                .ok_or(LongTextError::Source(None)),
+            _ => Err(LongTextError::Source(None)),
         }
     }
 }

@@ -13,7 +13,9 @@ use chatbot_features::types::IncomingMessage;
 use chatbot_features::types::{JobOutcome, MessageContext};
 use chatbot_guard::promptguard::{Blocked, BlockedError, CheckError, Decision, Evaluation, Source};
 use chatbot_inbox::{Job, Outcome, Processing, ProcessingTiming};
-use chatbot_market::stock::GenerateError;
+use chatbot_market::stock::{
+    AmbiguousError, DataError, Failure, GenerateError, ResolveError, SnapshotError,
+};
 use chatbot_media::FetchError;
 use chatbot_media::longtext::{EventReader, PREVIEW_UNITS, Resolver};
 use chatbot_observability::{Metrics, Moment, Scrape};
@@ -73,6 +75,66 @@ async fn stock_card_permanent_rejection_remains_permanent_during_settlement() {
         stage.settle(JobOutcome::Timeout),
         Settlement::Settled(Outcome::Permanent)
     );
+}
+
+struct FailingCards(fn() -> SnapshotError);
+
+impl StockCards for FailingCards {
+    fn generate(
+        &self,
+        _query: &str,
+    ) -> impl Future<Output = Result<Vec<u8>, GenerateError>> + Send {
+        ready(Err(GenerateError::Snapshot(self.0())))
+    }
+}
+
+async fn stock_failure_logs(query: &str, failure: fn() -> SnapshotError) -> Logs {
+    let (logs, _guard) = Logs::capture();
+    let replies = replies(Transport::default());
+    let job = StockJob {
+        replies: &replies,
+        cards: &FailingCards(failure),
+    };
+    assert_eq!(
+        job.run(&meta(), query, &CommandStage::default()).await,
+        Outcome::Success
+    );
+    assert_eq!(logs.count("stock_cards_failed"), 1);
+    logs
+}
+
+#[tokio::test]
+async fn a_stock_provider_failure_logs_its_cause() {
+    let logs = stock_failure_logs("삼성전자", || {
+        SnapshotError::Stock(DataError {
+            failure: Failure::Unavailable,
+            source: "decode stocks response".into(),
+        })
+    })
+    .await;
+    assert_eq!(
+        logs.field("stock_cards_failed", "error_class"),
+        "provider_unavailable"
+    );
+    let error = logs.field("stock_cards_failed", "error");
+    assert!(error.contains("decode stocks response"), "{error:?}");
+}
+
+#[tokio::test]
+async fn an_ambiguous_stock_query_is_not_logged() {
+    const QUERY: &str = "모호한 종목";
+    let logs = stock_failure_logs(QUERY, || {
+        SnapshotError::Resolve(ResolveError::Ambiguous(AmbiguousError {
+            query: QUERY.to_owned(),
+            candidates: Vec::new(),
+            total: 2,
+        }))
+    })
+    .await;
+    let failed = logs.lines("stock_cards_failed").remove(0);
+    assert_eq!(failed.field("error_class"), "ambiguous");
+    assert!(!failed.fields.contains_key("error"), "{failed:?}");
+    logs.assert_absent(&[QUERY]);
 }
 
 fn usage_replies(state: &TempState) -> question::Replies {
@@ -427,7 +489,7 @@ fn blocked(source: Source) -> CheckError {
             threshold: 5.0,
             families: vec!["override".to_owned()],
             rules: vec!["rule".to_owned()],
-            source: Some(source),
+            source,
             decision: Decision::Block,
         },
     }))

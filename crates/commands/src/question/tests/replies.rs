@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use chatbot_features::artifact::{self, Format, Request};
@@ -15,7 +16,7 @@ use sqlitedb::WriteOptions;
 use sqlitedb::rusqlite::types::Value;
 use tokio::time::Instant;
 
-use crate::question::{Draft, Error, Replies, ReplyStage, SettlementFailed};
+use crate::question::{Draft, Error, Replies, SettlementFailed};
 
 const SEED_SESSION: &str = "INSERT INTO session_metadata(session_id,room_id,user_id,thread_id,seq,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,0,0)";
 
@@ -47,7 +48,7 @@ impl Fixture {
             reply_text: "답변".to_owned(),
             content,
         };
-        self.replies.stage_reply(meta, draft, None).await
+        self.replies.stage_reply(meta, draft, || {}).await
     }
 
     async fn delete_session(&self, session: &str) {
@@ -180,9 +181,9 @@ async fn artifact_answers_use_the_artifact_request_identity() {
 }
 
 #[tokio::test]
-async fn staging_without_identity_writes_nothing_and_leaves_the_stage_untouched() {
+async fn staging_without_identity_writes_nothing_and_never_announces_a_write() {
     let fixture = Fixture::open(Duration::from_secs(5)).await;
-    let stage = ReplyStage::default();
+    let writes = AtomicUsize::new(0);
     for blank in [
         MessageContext {
             user_id: " ".to_owned(),
@@ -201,11 +202,13 @@ async fn staging_without_identity_writes_nothing_and_leaves_the_stage_untouched(
         };
         let staged = fixture
             .replies
-            .stage_reply(&blank, draft, Some(&stage))
+            .stage_reply(&blank, draft, || {
+                writes.fetch_add(1, Ordering::Relaxed);
+            })
             .await;
         assert!(matches!(staged, Err(Error::IdentityRequired)), "{staged:?}");
     }
-    assert!(!stage.started());
+    assert_eq!(writes.into_inner(), 0);
     assert_eq!(
         fixture
             .repository
@@ -218,9 +221,9 @@ async fn staging_without_identity_writes_nothing_and_leaves_the_stage_untouched(
 }
 
 #[tokio::test]
-async fn stage_is_marked_before_the_write_even_when_the_write_fails() {
+async fn a_write_is_announced_once_even_when_it_fails() {
     let fixture = Fixture::open(Duration::from_secs(5)).await;
-    let stage = ReplyStage::default();
+    let writes = AtomicUsize::new(0);
     let message = MessageContext {
         active_session_id: "session-missing".to_owned(),
         ..meta("message:bound")
@@ -233,15 +236,40 @@ async fn stage_is_marked_before_the_write_even_when_the_write_fails() {
     let (logs, _guard) = Logs::capture();
     let staged = fixture
         .replies
-        .stage_reply(&message, draft, Some(&stage))
+        .stage_reply(&message, draft, || {
+            writes.fetch_add(1, Ordering::Relaxed);
+        })
         .await;
     assert!(staged.is_err());
-    assert!(stage.started());
+    assert_eq!(writes.into_inner(), 1);
     let logged = logs.count("question_usage_record_failed");
     let permanent = staged
         .as_ref()
         .is_err_and(Error::is_thread_binding_permanent);
     assert_eq!(logged, usize::from(!permanent));
+    fixture.state.close().await;
+}
+
+#[tokio::test]
+async fn a_write_is_announced_before_the_writer_admits_it() {
+    let fixture = Fixture::open(Duration::from_secs(5)).await;
+    let writes = AtomicUsize::new(0);
+    let message = meta("message:held-write");
+    let draft = Draft {
+        rich_text: false,
+        reply_text: "x".to_owned(),
+        content: Content::Notice,
+    };
+    let release = fixture.state.hold_writer().await;
+    tokio::select! {
+        biased;
+        _ = fixture.replies.stage_reply(&message, draft, || {
+            writes.fetch_add(1, Ordering::Relaxed);
+        }) => panic!("the writer is held"),
+        () = std::future::ready(()) => {}
+    }
+    assert_eq!(writes.into_inner(), 1);
+    release.send(()).expect("release writer");
     fixture.state.close().await;
 }
 

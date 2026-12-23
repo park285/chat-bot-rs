@@ -46,7 +46,7 @@ async fn staged_notice(state: &TempState, id: &str) -> (Replies, Repository) {
         content: Content::Notice,
     };
     questions
-        .stage_reply(&meta(id), draft, None)
+        .stage_reply(&meta(id), draft, || {})
         .await
         .expect("stage notice");
     (questions, repository)

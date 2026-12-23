@@ -370,11 +370,8 @@ fn observe(metrics: &Metrics, event: &EvaluationEvent) {
     if event.decision == Decision::Review {
         metrics.count(Event::GuardReview);
     }
-    let Some(source) = event.source else {
-        return;
-    };
     metrics.observe_guard_evaluation(GuardEvaluation {
-        source: guard_source(source),
+        source: guard_source(event.source),
         decision: match event.decision {
             Decision::Allow => GuardDecision::Allow,
             Decision::Review => GuardDecision::Review,

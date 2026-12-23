@@ -1,4 +1,4 @@
-use chatbot_guard::promptguard::{CheckError, CheckRequest, Decision, Enforcement, Guard, Source};
+use chatbot_guard::promptguard::{CheckRequest, Enforcement, Guard, Source};
 use thiserror::Error;
 
 use super::codec::encode;
@@ -12,21 +12,17 @@ pub const OMITTED_CHAT_CONTENT: &str = "Instruction-like chat content omitted.";
 pub struct GuardUnavailable;
 
 pub trait MemoryGuard: Send + Sync {
-    fn check(&self, text: &str, source: Source) -> Result<Decision, GuardUnavailable>;
+    fn rejects(&self, text: &str, source: Source) -> Result<bool, GuardUnavailable>;
 }
 
 impl MemoryGuard for Guard {
-    fn check(&self, text: &str, source: Source) -> Result<Decision, GuardUnavailable> {
+    fn rejects(&self, text: &str, source: Source) -> Result<bool, GuardUnavailable> {
         let request = CheckRequest {
             text,
             source,
             enforcement: Enforcement::Persistent,
         };
-        match Self::check(self, request) {
-            Ok(evaluation) => Ok(evaluation.decision),
-            Err(CheckError::Blocked(blocked)) => Ok(blocked.evaluation.decision),
-            Err(CheckError::GuardUnavailable) => Err(GuardUnavailable),
-        }
+        Self::rejects(self, request).map_err(|_| GuardUnavailable)
     }
 }
 
@@ -44,14 +40,10 @@ pub struct ChatLogFilter {
     pub rejected_messages: usize,
 }
 
-fn rejected(guard: &dyn MemoryGuard, text: &str, source: Source) -> Result<bool, GuardUnavailable> {
-    Ok(guard.check(text, source)? != Decision::Allow)
-}
-
 fn rejected_fields(guard: &dyn MemoryGuard, fields: &[&str]) -> Result<usize, GuardUnavailable> {
     let mut count = 0;
     for field in fields {
-        count += usize::from(rejected(guard, field, Source::SessionPatch)?);
+        count += usize::from(guard.rejects(field, Source::SessionPatch)?);
     }
     Ok(count)
 }
@@ -65,7 +57,7 @@ pub fn filter_chat_log(
         rejected_messages: 0,
     };
     for turn in &mut filtered.turns {
-        if rejected(guard, &turn.content, Source::ChatLog)? {
+        if guard.rejects(&turn.content, Source::ChatLog)? {
             OMITTED_CHAT_CONTENT.clone_into(&mut turn.content);
             filtered.rejected_messages += 1;
         }
@@ -93,7 +85,7 @@ pub fn filter_patch(
     filter.patch.upsert_open_items = keep(guard, &patch.upsert_open_items, &mut filter)?;
     filter.patch.upsert_artifacts = keep(guard, &patch.upsert_artifacts, &mut filter)?;
     let aggregate = encode(&filter.patch).map_err(|_| GuardUnavailable)?;
-    if rejected(guard, &aggregate, Source::SessionPatch)? {
+    if guard.rejects(&aggregate, Source::SessionPatch)? {
         filter.patch = header_only(patch, OMITTED_SEGMENT_SUMMARY.to_owned());
         filter.aggregate_fallback = true;
     }

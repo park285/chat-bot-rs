@@ -19,6 +19,11 @@
 - 웹 검색 출처와 미디어 다운로드가 같은 공개 주소 기준을 씁니다. 출처에서는 `fec0::/10`과 `64:ff9b::/48`을, 다운로드에서는 `2001::/23` 전체를 추가로 거절합니다.
 - `GUARD_RULEPACKS_DIR`을 읽지 못하면 `walk rulepacks <경로>: <원인>` 오류로 기동을 멈춥니다. 종전에는 원인 없이 규칙 파일이 없다고만 알렸습니다. v3가 아닌 규칙 파일은 경로와 버전을 함께 알립니다.
 - `session_memoryv2_compact_failed` 로그의 `error`에 해석 실패의 원인과 행·열을 남깁니다. 모델 응답 원문은 남기지 않습니다.
+- 답변을 만들기 전 대화 압축이 실패하면 `generation_failed` 로그의 `failure_class`와 `chat_bot_llm_generation_failures_total`의 `reason`에 `generator_error` 대신 `rate_limited`·`provider_4xx`·`provider_5xx`·`transport_error`·`deadline_exceeded`로 원인을 구분해 남깁니다. 압축 결과를 해석하지 못하거나 검사에서 거절한 경우는 전처럼 `generator_error`입니다. `session_memoryv2_compact_failed`와 `pre_generation_compaction_failed` 로그의 `error`에도 공급자 오류가 나옵니다.
+- Iris가 대기열이나 저장 한도 때문에 답장 접수를 거절(429)하면 같은 요청 ID로 처음을 포함해 최대 7번까지 보냅니다. `Retry-After`가 있으면 한 번에 5초, 모두 합쳐 30초까지 기다리고, 없으면 모두 합쳐 약 11초를 기다립니다. 그동안 작업 슬롯과 방 순서를 잡습니다. 끝까지 거절되면 전처럼 결과 불명으로 끝나 수동 검토에 남습니다. 다시 보내다가 연결 거절이나 전송 실패로 끝나도, 영구 실패가 아니면 결과 불명으로 남기고 원인을 `iris_reply_unsent_after_rate_limit` 로그에 기록합니다. 그림 앞에 보내는 멘션은 10초 제한에서 재전송이 끊기며, 이때도 전처럼 결과 불명으로 남습니다. 5xx와 연결 단절은 전처럼 다시 보내지 않습니다.
+- 닉네임 변경 알림을 보내지 못한 것이 확인되면 수신함이 다시 처리할 때 같은 요청 ID로 다시 보냅니다. 종전에는 이미 알린 변경으로 보고 알림 없이 완료로 처리했습니다. 같은 변경을 담은 다른 메시지는 전처럼 알리지 않습니다.
+- 주식 카드 실패 로그 `stock_cards_failed`의 `error`에 원인을 남깁니다. 종목을 찾지 못했거나, 후보가 여럿이거나, 데이터가 부족한 경우에는 `error`를 남기지 않습니다.
+- 긴 글 복원 실패 로그 `long_text_restore_failed`의 `error`에 Iris 조회 오류, 다운로드의 HTTP 상태나 시간 초과 같은 원인을 남깁니다.
 - `chat_bot_bot_reply_failures_total`의 설명에 저장된 답변과 산출물 파일의 전송 실패만 센다고 밝혔습니다. 지표 이름과 집계 방식은 그대로입니다.
 - 일일 로그 롤업이 강제 종료돼도 다음 실행을 막지 않습니다. 사본을 끝까지 쓰지 못하면 원본 로그를 비우지 않고 실패합니다. 원본을 비우는 중이나 그 뒤에 실패하면 사본을 보존하고 경로를 오류에 적습니다. 종전 스크립트로 되돌릴 때 필요한 절차는 [로그 롤링 정책](docs/current/architecture/log-rolling-policy.md)에 있습니다.
 - 재배포의 `--emoticons-dir`은 팩 복사, 소유권·권한 변경, writer 정지 확인 중 하나라도 실패하면 가져오기 전에 멈춥니다.

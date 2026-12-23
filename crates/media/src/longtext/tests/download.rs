@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use chatbot_platform::errorchain::Chain;
 use reqwest::redirect::Policy;
 
 use crate::longtext::download::{attachment_url, fetch_text};
@@ -9,13 +10,14 @@ use crate::test_http_client;
 use crate::tests::support::{Reply, serve, serve_recording};
 
 const LONG_TEXT_MIME: &str = "longtext/plain";
+const CONTENT_ERROR: &str = "long text content invalid or incomplete";
 
 struct ResponseCase {
     name: &'static str,
     status: &'static str,
     mime: &'static str,
     body: Vec<u8>,
-    want: LongTextError,
+    want: &'static str,
 }
 
 const fn case(
@@ -23,7 +25,7 @@ const fn case(
     status: &'static str,
     mime: &'static str,
     body: Vec<u8>,
-) -> impl FnOnce(LongTextError) -> ResponseCase {
+) -> impl FnOnce(&'static str) -> ResponseCase {
     move |want| ResponseCase {
         name,
         status,
@@ -62,6 +64,13 @@ fn declared_size(body: &[u8]) -> i64 {
     }
 }
 
+fn attachment_refused(path: &str, size: i64) -> bool {
+    matches!(
+        attachment_url(&attachment(path, size)),
+        Err(LongTextError::Attachment)
+    )
+}
+
 #[test]
 fn attachment_urls_reject_untrusted_targets() {
     for path in [
@@ -79,27 +88,17 @@ fn attachment_urls_reject_untrusted_targets() {
         "/x//y.txt",
         "/가.txt",
     ] {
-        assert_eq!(
-            attachment_url(&attachment(path, 100)),
-            Err(LongTextError::Attachment),
-            "{path}"
-        );
+        assert!(attachment_refused(path, 100), "{path}");
     }
     let max = i64::try_from(MAX_BYTES).expect("max");
     for size in [-1, 0, max + 1] {
-        assert_eq!(
-            attachment_url(&attachment("/test/x.txt", size)),
-            Err(LongTextError::Attachment)
-        );
+        assert!(attachment_refused("/test/x.txt", size), "{size}");
     }
     let long_path = format!("/{}.txt", "a".repeat(1019));
     assert_eq!(long_path.len(), 1024);
     assert!(attachment_url(&attachment(&long_path, max)).is_ok());
     let too_long = format!("/{}.txt", "a".repeat(1020));
-    assert_eq!(
-        attachment_url(&attachment(&too_long, max)),
-        Err(LongTextError::Attachment)
-    );
+    assert!(attachment_refused(&too_long, max));
 }
 
 fn response_cases() -> [ResponseCase; 7] {
@@ -110,38 +109,40 @@ fn response_cases() -> [ResponseCase; 7] {
             "404 Not Found",
             "text/plain",
             b"missing".to_vec(),
-        )(LongTextError::Download),
+        )("long text download failed: download image status 404"),
         case(
             "html",
             "200 OK",
             "text/html",
             format!("{PREVIEW} tail").into_bytes(),
-        )(LongTextError::Content),
+        )(CONTENT_ERROR),
         case(
             "wrong prefix",
             "200 OK",
             LONG_TEXT_MIME,
             b"other question".to_vec(),
-        )(LongTextError::Content),
+        )(CONTENT_ERROR),
         case(
             "preview only",
             "200 OK",
             LONG_TEXT_MIME,
             PREVIEW.as_bytes().to_vec(),
-        )(LongTextError::Content),
+        )(CONTENT_ERROR),
         case(
             "invalid UTF8",
             "200 OK",
             LONG_TEXT_MIME,
             [PREVIEW.as_bytes(), b"\xff"].concat(),
-        )(LongTextError::Content),
+        )(CONTENT_ERROR),
         case(
             "NUL",
             "200 OK",
             LONG_TEXT_MIME,
             [PREVIEW.as_bytes(), b"\0tail"].concat(),
-        )(LongTextError::Content),
-        case("too large", "200 OK", LONG_TEXT_MIME, too_large)(LongTextError::Download),
+        )(CONTENT_ERROR),
+        case("too large", "200 OK", LONG_TEXT_MIME, too_large)(
+            "long text download failed: image exceeds 262144 bytes",
+        ),
     ]
 }
 
@@ -155,9 +156,29 @@ async fn invalid_or_incomplete_responses_are_classified_without_leaking_the_path
         let error = fetch(reply, declared_size(&case.body))
             .await
             .expect_err(case.name);
-        assert_eq!(error, case.want, "{}", case.name);
-        assert!(!error.to_string().contains("capability"), "{}", case.name);
+        assert_eq!(Chain(&error).to_string(), case.want, "{}", case.name);
     }
+}
+
+#[tokio::test]
+async fn interrupted_downloads_keep_their_cause_without_the_path() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind responder");
+    let address = listener.local_addr().expect("responder address");
+    tokio::spawn(async move { while listener.accept().await.is_ok() {} });
+    let client = test_http_client(Policy::none()).expect("client");
+    let endpoint = format!("http://{address}/private/capability.txt");
+    let metadata = attachment("/private/capability.txt", 100);
+    let error = fetch_text(&client, &endpoint, &metadata, PREVIEW)
+        .await
+        .expect_err("interrupted download");
+    let shown = Chain(&error).to_string();
+    assert!(
+        shown.starts_with("long text download failed: download image: "),
+        "{shown}"
+    );
+    assert!(!shown.contains("capability"), "{shown}");
 }
 
 #[tokio::test]
@@ -170,9 +191,12 @@ async fn redirects_are_not_followed() {
         body: Vec::new(),
         delay: Duration::ZERO,
     };
+    let error = fetch(reply, declared_size(full.as_bytes()))
+        .await
+        .expect_err("redirect");
     assert_eq!(
-        fetch(reply, declared_size(full.as_bytes())).await,
-        Err(LongTextError::Download)
+        Chain(&error).to_string(),
+        "long text download failed: download image status 302"
     );
 }
 
@@ -182,10 +206,7 @@ async fn declared_size_must_match_the_body() {
     let base = serve(Reply::ok(LONG_TEXT_MIME, body.as_bytes())).await;
     let client = test_http_client(Policy::none()).expect("client");
     let size = i64::try_from(body.len()).expect("size");
-    for (declared, want) in [
-        (size + 1, Err(LongTextError::Content)),
-        (size, Ok(body.to_owned())),
-    ] {
+    for (declared, want) in [(size + 1, None), (size, Some(body))] {
         let metadata = attachment("/test/long.txt", declared);
         let result = fetch_text(
             &client,
@@ -194,7 +215,12 @@ async fn declared_size_must_match_the_body() {
             "preview",
         )
         .await;
-        assert_eq!(result, want);
+        let text = match result {
+            Ok(text) => Some(text),
+            Err(LongTextError::Content) => None,
+            Err(error) => panic!("{declared}: {error}"),
+        };
+        assert_eq!(text.as_deref(), want, "{declared}");
     }
 }
 
@@ -212,7 +238,7 @@ async fn full_text_is_returned_for_parameterized_long_text() {
         PREVIEW,
     )
     .await;
-    assert_eq!(got, Ok(full));
+    assert_eq!(got.expect("full text"), full);
     let heads = heads.lock().expect("request heads").clone();
     let [head] = heads.as_slice() else {
         panic!("expected one download request, got {heads:?}");

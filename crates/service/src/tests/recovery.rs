@@ -91,7 +91,7 @@ async fn stage_answer(f: &Fixture, context: &MessageContext, delivered: bool) {
     };
     handle
         .questions
-        .stage_reply(context, draft, None)
+        .stage_reply(context, draft, || {})
         .await
         .expect("stage");
     if delivered {

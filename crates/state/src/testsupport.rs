@@ -1,15 +1,20 @@
 pub mod logs;
 pub mod valkey;
 
+use std::future::ready;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::pin::pin;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use chatbot_guard::promptguard::{BlockingGuard, Config, Guard, OnEvaluation};
+use chatbot_guard::promptguard::{
+    BlockingGuard, Config, Enforcement, EvaluationEvent, Guard, OnEvaluation, Source,
+};
 use sqlitedb::WriteOptions;
 use sqlitedb::rusqlite::{self, params_from_iter, types::Value};
 use tempfile::TempDir;
+use tokio::sync::Notify;
 
 use crate::storage::statedb::{self, StateDb};
 
@@ -100,4 +105,46 @@ pub fn guard(enabled: bool, on_evaluation: Option<OnEvaluation>) -> BlockingGuar
     })
     .expect("build prompt guard");
     BlockingGuard::new(Arc::new(guard), NonZeroUsize::MIN, Duration::from_secs(5))
+}
+
+pub async fn sources_checked_beside_a_waiting_check<F: Future>(
+    work: impl FnOnce(BlockingGuard) -> F,
+) -> (F::Output, Vec<Source>) {
+    let sources = Arc::new(Mutex::new(Vec::new()));
+    let entered = Arc::new(Notify::new());
+    let (release, hold) = std::sync::mpsc::channel();
+    let observer = {
+        let (sources, entered) = (Arc::clone(&sources), Arc::clone(&entered));
+        let hold = Mutex::new(Some(hold));
+        move |event: &EvaluationEvent| {
+            sources.lock().expect("sources").push(event.source);
+            if event.source != Source::SessionContext {
+                return;
+            }
+            let first = hold.lock().expect("hold").take();
+            if let Some(hold) = first {
+                entered.notify_one();
+                hold.recv_timeout(Duration::from_secs(5)).expect("release");
+            }
+        }
+    };
+    let guard = guard(true, Some(Arc::new(observer)));
+    let waiting = guard.clone();
+    let compete = async {
+        tokio::time::timeout(Duration::from_secs(5), entered.notified())
+            .await
+            .expect("history check starts");
+        let mut check =
+            pin!(waiting.check("안녕".to_owned(), Source::ChatLog, Enforcement::Observe));
+        tokio::select! {
+            biased;
+            _ = &mut check => unreachable!("the history check holds the only permit"),
+            () = ready(()) => {}
+        }
+        release.send(()).expect("history check is held");
+        check.await.expect("waiting check");
+    };
+    let (output, ()) = tokio::join!(work(guard), compete);
+    let sources = sources.lock().expect("sources").clone();
+    (output, sources)
 }

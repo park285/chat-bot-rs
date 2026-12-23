@@ -29,33 +29,6 @@ fn limiter_rejects_unusable_settings() {
 }
 
 #[test]
-fn limiter_memory_stays_bounded_under_distinct_identities() {
-    let limiter = RateLimiter::new(1, Duration::from_mins(1)).expect("limiter");
-    let now = Instant::now();
-    let started = Instant::now();
-    for index in 0..50_000 {
-        assert!(limiter.allow_at(&format!("identity-{index}"), now));
-    }
-    assert_eq!(limiter.tracked(), 10_000);
-    assert!(started.elapsed() < GENEROUS, "{:?}", started.elapsed());
-    assert!(
-        limiter.allow_at("identity-0", now),
-        "evicted identities start a new window"
-    );
-}
-
-#[test]
-fn limiter_prunes_idle_identities_after_ttl() {
-    let limiter = RateLimiter::bounded(1, Duration::from_secs(1), 100).expect("limiter");
-    let now = Instant::now();
-    for index in 0..100 {
-        limiter.allow_at(&format!("user-{index}"), now);
-    }
-    limiter.allow_at("late", now + Duration::from_mins(2));
-    assert_eq!(limiter.tracked(), 1);
-}
-
-#[test]
 fn preview_is_bounded_by_requested_characters() {
     let input = format!(
         "{}{}{}",

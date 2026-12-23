@@ -157,7 +157,7 @@ impl Guard {
         })
     }
 
-    pub(super) fn rejects(&self, request: CheckRequest<'_>) -> Result<bool, CheckError> {
+    pub fn rejects(&self, request: CheckRequest<'_>) -> Result<bool, CheckError> {
         let active = self.active.as_ref().ok_or(CheckError::GuardUnavailable)?;
         Ok(
             active.evaluate_parts(&[request.text], request.source, |evaluation| {
@@ -174,18 +174,18 @@ impl Guard {
         if !request.enforcement.rejects(evaluation.decision) {
             return Ok(evaluation);
         }
-        let error = blocked_error(&evaluation);
+        let error = blocked_error(&evaluation, request.source);
         Err(CheckError::Blocked(Box::new(Blocked { evaluation, error })))
     }
 }
 
-fn blocked_error(evaluation: &Evaluation) -> BlockedError {
+fn blocked_error(evaluation: &Evaluation, source: Source) -> BlockedError {
     BlockedError {
         score: evaluation.score,
         threshold: evaluation.threshold,
         families: distinct_positive_families(&evaluation.hits),
         rules: rejection_rules(evaluation),
-        source: evaluation.source,
+        source,
         decision: evaluation.decision,
     }
 }
@@ -286,7 +286,7 @@ impl Active {
         rule_ids.extend(decode_incomplete_rules(evaluation));
         rule_ids.sort();
         on_evaluation(&EvaluationEvent {
-            source: Some(input.source),
+            source: input.source,
             decision: evaluation.decision,
             cache_hit,
             policy_digest: Arc::clone(&self.digest),

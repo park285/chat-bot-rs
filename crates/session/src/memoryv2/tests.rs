@@ -8,7 +8,7 @@ mod repository;
 
 use std::sync::{Mutex, PoisonError};
 
-use chatbot_guard::promptguard::{Decision, Source};
+use chatbot_guard::promptguard::Source;
 use chatbot_provider::ai::{CompletionRequest, CompletionResult, Generation, Generator};
 use tokio::time::Instant;
 
@@ -32,7 +32,7 @@ impl MarkerGuard {
 }
 
 impl MemoryGuard for MarkerGuard {
-    fn check(&self, text: &str, source: Source) -> Result<Decision, GuardUnavailable> {
+    fn rejects(&self, text: &str, source: Source) -> Result<bool, GuardUnavailable> {
         self.calls
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -40,13 +40,7 @@ impl MemoryGuard for MarkerGuard {
         if text.contains("FAIL") {
             return Err(GuardUnavailable);
         }
-        if text.contains("BLOCK") {
-            return Ok(Decision::Block);
-        }
-        if text.contains("REVIEW") {
-            return Ok(Decision::Review);
-        }
-        Ok(Decision::Allow)
+        Ok(text.contains("BLOCK") || text.contains("REVIEW"))
     }
 }
 

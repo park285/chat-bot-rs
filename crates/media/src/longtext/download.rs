@@ -1,3 +1,4 @@
+use chatbot_features::types::ImageDownloadResult;
 use chatbot_platform::mediatype::parse_media_type;
 use reqwest::Client;
 
@@ -20,6 +21,8 @@ impl std::fmt::Display for ContentInvalid {
         LongTextError::Content.fmt(formatter)
     }
 }
+
+impl std::error::Error for ContentInvalid {}
 
 const fn allowed_path_char(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || matches!(ch, '/' | '.' | '-' | '_')
@@ -68,6 +71,16 @@ pub fn validate_content(
     }
 }
 
+fn verified_text(
+    downloaded: Result<ImageDownloadResult, DownloadError<ContentInvalid>>,
+) -> Result<String, LongTextError> {
+    match downloaded {
+        Ok(result) => String::from_utf8(result.data.into()).map_err(|_| LongTextError::Content),
+        Err(DownloadError::ContentType(ContentInvalid)) => Err(LongTextError::Content),
+        Err(error) => Err(LongTextError::Download(Some(Box::new(error)))),
+    }
+}
+
 pub async fn fetch_verified_text(
     client: &Client,
     endpoint: VerifiedUrl,
@@ -81,11 +94,7 @@ pub async fn fetch_verified_text(
         |raw, body| validate_content(raw, body, metadata.size, preview),
     )
     .await;
-    match downloaded {
-        Ok(result) => String::from_utf8(result.data.into()).map_err(|_| LongTextError::Content),
-        Err(DownloadError::ContentType(ContentInvalid)) => Err(LongTextError::Content),
-        Err(_) => Err(LongTextError::Download),
-    }
+    verified_text(downloaded)
 }
 
 #[cfg(test)]
@@ -102,9 +111,5 @@ pub async fn fetch_text(
         |raw, body| validate_content(raw, body, metadata.size, preview),
     )
     .await;
-    match downloaded {
-        Ok(result) => String::from_utf8(result.data.into()).map_err(|_| LongTextError::Content),
-        Err(DownloadError::ContentType(ContentInvalid)) => Err(LongTextError::Content),
-        Err(_) => Err(LongTextError::Download),
-    }
+    verified_text(downloaded)
 }

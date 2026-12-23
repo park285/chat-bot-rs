@@ -1,3 +1,5 @@
+use std::iter;
+
 use chatbot_guard::promptguard::{BlockingGuard, Enforcement, Source};
 use chatbot_provider::ai::{Message, Role};
 use chatbot_session::Session;
@@ -8,38 +10,40 @@ pub(super) async fn session_context(
     guard: &BlockingGuard,
     session: &Session,
 ) -> Result<Session, ComposeError> {
-    let mut rejected = 0_usize;
-    let mut kept = Session::default();
-    if keep(guard, &session.summary, &mut rejected).await? {
-        kept.summary.clone_from(&session.summary);
+    let fields: Vec<String> = iter::once(&session.summary)
+        .chain(session.turns.iter().map(|turn| &turn.content))
+        .filter(|text| has_text(text))
+        .cloned()
+        .collect();
+    if fields.is_empty() {
+        return Ok(Session::default());
     }
-    for turn in &session.turns {
-        if keep(guard, &turn.content, &mut rejected).await? {
-            kept.turns.push(turn.clone());
-        }
-    }
+    let blocked = guard
+        .blocked_fields(fields, Source::SessionContext, Enforcement::Persistent)
+        .await
+        .map_err(ComposeError::Guard)?;
+    let rejected = blocked.iter().filter(|blocked| **blocked).count();
     if rejected > 0 {
         tracing::warn!(guard_rejected = rejected, "session_context_excluded");
     }
+    let mut verdicts = blocked.into_iter();
+    let mut keep = |text: &str| has_text(text) && verdicts.next() == Some(false);
+    let mut kept = Session::default();
+    if keep(&session.summary) {
+        kept.summary.clone_from(&session.summary);
+    }
+    kept.turns.extend(
+        session
+            .turns
+            .iter()
+            .filter(|turn| keep(&turn.content))
+            .cloned(),
+    );
     Ok(kept)
 }
 
-async fn keep(
-    guard: &BlockingGuard,
-    text: &str,
-    rejected: &mut usize,
-) -> Result<bool, ComposeError> {
-    if text.trim().is_empty() {
-        return Ok(false);
-    }
-    let kept = guard
-        .keeps_session_context(text)
-        .await
-        .map_err(ComposeError::Guard)?;
-    if !kept {
-        *rejected += 1;
-    }
-    Ok(kept)
+fn has_text(text: &str) -> bool {
+    !text.trim().is_empty()
 }
 
 pub(super) async fn bundle(

@@ -11,7 +11,7 @@ fn key(index: usize) -> i64 {
 }
 
 fn mark(deduper: &NicknameEventDeduper, index: usize) -> bool {
-    deduper.mark_unseen(key(index), key(index))
+    deduper.mark_unseen(key(index), key(index), &format!("message:{index}"))
 }
 
 fn size(deduper: &NicknameEventDeduper) -> usize {
@@ -28,7 +28,7 @@ fn contains(deduper: &NicknameEventDeduper, index: usize) -> bool {
         .events
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
-    events.seen.contains(&(key(index), key(index)))
+    events.seen.contains_key(&(key(index), key(index)))
 }
 
 #[test]
@@ -47,8 +47,10 @@ fn recent_key_is_still_a_duplicate_near_capacity() {
     for index in 0..DEDUPER_CAPACITY - 1 {
         mark(&deduper, index);
     }
-    assert!(deduper.mark_unseen(7777, 7777));
-    assert!(!deduper.mark_unseen(7777, 7777));
+    assert!(deduper.mark_unseen(7777, 7777, "message:first"));
+    assert!(!deduper.mark_unseen(7777, 7777, "message:second"));
+    assert!(deduper.mark_unseen(7777, 7777, "message:first"));
+    assert_eq!(size(&deduper), DEDUPER_CAPACITY);
 }
 
 #[test]

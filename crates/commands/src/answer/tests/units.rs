@@ -1,14 +1,21 @@
+use std::error::Error;
+use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
 use chatbot_emoticon::parse::CommandKind;
 use chatbot_features::types::MessageContext;
 use chatbot_observability::answermetrics::FirstProgressOutcome;
-use chatbot_observability::llmmetrics::InputTokenPreflightReason;
-use chatbot_provider::ai::{Video, VideoClip, VideoProcessing};
+use chatbot_observability::llmmetrics::{FailureReason, InputTokenPreflightReason};
+use chatbot_provider::ai::{
+    CompletionResult, DeadlineExceeded, GenerationError, StatusError, TransportError, Video,
+    VideoClip, VideoProcessing,
+};
+use chatbot_session::memoryv2::PatchGenerationError;
+use chatbot_session::{CompactError, StoreError};
 
 use crate::answer::cache::{SHARED_PROMPT_CACHE_KEY, prompt_cache_key};
 use crate::answer::delivery::should_mention;
-use crate::answer::failure::status_reason;
+use crate::answer::failure::{GenerationFailure, VIDEO_GENERATION_FAILED, status_reason};
 use crate::answer::output::{compact_casual_text, is_casual_prompt};
 use crate::answer::progress::{NoticeTimes, sent_observation};
 use crate::answer::video::{
@@ -141,6 +148,62 @@ fn preflight_reasons_are_bounded() {
         (503, "", InputTokenPreflightReason::Provider5xx),
     ] {
         assert_eq!(status_reason(status, code), want, "{status} {code}");
+    }
+}
+
+fn failed_compaction(cause: CompactError) -> GenerationFailure {
+    GenerationFailure::Compaction(StoreError::Compact(cause))
+}
+
+fn failed_patch(source: impl Error + Send + Sync + 'static) -> GenerationFailure {
+    let generation = GenerationError::new(CompletionResult::default(), source);
+    failed_compaction(CompactError::Provider(Arc::new(
+        PatchGenerationError::Generation(generation),
+    )))
+}
+
+#[test]
+fn compaction_failures_are_classified_by_their_cause() {
+    for (failure, want) in [
+        (
+            failed_patch(StatusError::new("patch", 429)),
+            FailureReason::RateLimited,
+        ),
+        (
+            failed_patch(StatusError::new("patch", 503)),
+            FailureReason::Provider5xx,
+        ),
+        (
+            failed_patch(TransportError::new("patch", false)),
+            FailureReason::TransportError,
+        ),
+        (
+            failed_patch(DeadlineExceeded),
+            FailureReason::DeadlineExceeded,
+        ),
+        (
+            failed_compaction(CompactError::Restricted),
+            FailureReason::GeneratorError,
+        ),
+        (
+            failed_compaction(CompactError::FullyOmitted),
+            FailureReason::GeneratorError,
+        ),
+        (
+            failed_compaction(CompactError::Timeout),
+            FailureReason::DeadlineExceeded,
+        ),
+        (
+            GenerationFailure::Compaction(StoreError::StartTimeout),
+            FailureReason::DeadlineExceeded,
+        ),
+    ] {
+        assert_eq!(failure.reason(), want, "{failure:?}");
+        assert_eq!(
+            failure.message_key("https://youtu.be/J-uSa6gguww 요약해줘"),
+            VIDEO_GENERATION_FAILED,
+            "{failure:?}"
+        );
     }
 }
 

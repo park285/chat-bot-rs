@@ -1,10 +1,13 @@
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use chatbot_guard::promptguard::Source;
 use chatbot_inbox::Outcome;
 use chatbot_media::ImageSource;
 use chatbot_openaicompat::fixture::Captured;
 use chatbot_session::memoryv2::memtypes::{Role, Timestamp};
 use chatbot_session::{Session, Turn};
+use chatbot_state::testsupport::sources_checked_beside_a_waiting_check;
 
 use super::{Fake, Harness, PROMPT, context, locked};
 use crate::controller::Base;
@@ -146,9 +149,7 @@ async fn unloadable_uploads_are_explained_before_reserving() {
     harness.close().await;
 }
 
-#[tokio::test]
-async fn session_context_is_screened_and_bounded() {
-    let fake = Fake::default();
+fn history() -> Session {
     let turns = (0..10)
         .map(|index| Turn {
             role: if index % 2 == 0 {
@@ -165,11 +166,36 @@ async fn session_context_is_screened_and_bounded() {
             persona: None,
         })
         .collect();
-    *locked(&fake.session) = Some(Session {
+    Session {
         revision: chatbot_session::SessionRevision::default(),
         summary: String::new(),
         turns,
-    });
+    }
+}
+
+#[tokio::test]
+async fn a_whole_history_is_screened_before_a_check_that_waits_for_the_permit() {
+    let mut harness = Harness::new(Vec::new()).await;
+    *locked(&harness.fake().session) = Some(history());
+    let ((), sources) = sources_checked_beside_a_waiting_check(async |guard| {
+        let controller = Arc::get_mut(&mut harness.controller).expect("unshared controller");
+        controller.parts.guard = guard;
+        harness.submit(Base::Previous).await;
+    })
+    .await;
+    let screened = sources
+        .iter()
+        .skip_while(|source| **source != Source::SessionContext)
+        .take_while(|source| **source == Source::SessionContext)
+        .count();
+    assert_eq!(screened, 8, "{sources:?}");
+    harness.close().await;
+}
+
+#[tokio::test]
+async fn session_context_is_screened_and_bounded() {
+    let fake = Fake::default();
+    *locked(&fake.session) = Some(history());
     let harness = Harness::with(vec![grounding_reply(1, BRIEF), image_reply()], fake).await;
     harness.submit(Base::Previous).await;
     assert_eq!(harness.complete().await, Outcome::Success);

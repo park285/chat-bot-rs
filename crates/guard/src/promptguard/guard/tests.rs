@@ -151,7 +151,7 @@ fn blocked_error_formats_score_and_threshold() {
         threshold: 1.0,
         families: Vec::new(),
         rules: Vec::new(),
-        source: None,
+        source: Source::UserPrompt,
         decision: Decision::Block,
     };
     assert_eq!(
@@ -164,7 +164,7 @@ fn blocked_error_formats_score_and_threshold() {
 fn blocked_check_carries_source_families_and_rules() {
     let guard = embedded_guard(None);
     let blocked = blocked(check(&guard, KOREAN_INJECTION, Enforcement::Interactive));
-    assert_eq!(blocked.error.source, Some(Source::UserPrompt));
+    assert_eq!(blocked.error.source, Source::UserPrompt);
     assert_eq!(blocked.error.decision, Decision::Block);
     assert_ne!(blocked.error.families, Vec::<String>::new());
     assert_ne!(blocked.error.rules, Vec::<String>::new());
@@ -237,7 +237,7 @@ fn decision_only_checks_keep_observations_local_to_the_current_request() {
         Ok(false)
     );
     let detailed = blocked(check(&guard, REVIEW_TEXT, Enforcement::Persistent));
-    assert_eq!(detailed.error.source, Some(Source::UserPrompt));
+    assert_eq!(detailed.error.source, Source::UserPrompt);
     assert_eq!(detailed.evaluation.source, Some(Source::UserPrompt));
     assert_eq!(detailed.error.rules, ["policy_bypass"]);
     assert_eq!(
@@ -254,10 +254,10 @@ fn decision_only_checks_keep_observations_local_to_the_current_request() {
     assert_eq!(
         observed,
         [
-            (Some(Source::SessionContext), false, Decision::Review),
-            (Some(Source::ChatLog), true, Decision::Review),
-            (Some(Source::UserPrompt), true, Decision::Review),
-            (Some(Source::SessionContext), false, Decision::Block),
+            (Source::SessionContext, false, Decision::Review),
+            (Source::ChatLog, true, Decision::Review),
+            (Source::UserPrompt, true, Decision::Review),
+            (Source::SessionContext, false, Decision::Block),
         ]
     );
 }
@@ -271,7 +271,7 @@ fn assert_review(guard: &Guard, request: CheckRequest<'_>, detailed: bool) {
     let result = guard.check(request);
     let evaluation = if rejected {
         let rejection = blocked(result);
-        assert_eq!(rejection.error.source, Some(request.source));
+        assert_eq!(rejection.error.source, request.source);
         rejection.evaluation
     } else {
         result.expect("review")
@@ -308,10 +308,7 @@ fn concurrent_decisions_and_details_use_each_callers_source_and_enforcement() {
     let events = recorded(&events);
     assert_eq!(events.len(), cases.len());
     for (source, _, _) in cases {
-        let seen = events
-            .iter()
-            .filter(|event| event.source == Some(source))
-            .count();
+        let seen = events.iter().filter(|event| event.source == source).count();
         assert_eq!(seen, cases.iter().filter(|case| case.0 == source).count());
     }
     assert_eq!(cached_entries(&guard), 1);
@@ -358,8 +355,8 @@ fn decode_incomplete_rules_reach_events_on_miss_and_hit() {
     assert_eq!(
         observed,
         [
-            (Some(Source::UserPrompt), false, true, true, true),
-            (Some(Source::PromptBundle), true, true, true, true)
+            (Source::UserPrompt, false, true, true, true),
+            (Source::PromptBundle, true, true, true, true)
         ]
     );
 }
@@ -413,7 +410,7 @@ fn miss_and_hit_emit_equivalent_events_and_isolate_callers() {
         let rule = vec!["policy_bypass".to_owned()];
         (
             cache_hit,
-            Some(Source::UserPrompt),
+            Source::UserPrompt,
             Decision::Review,
             REVIEW_TEXT.len(),
             rule.clone(),

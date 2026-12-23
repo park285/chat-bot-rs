@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
+use chatbot_commands::answer::{Runtime as _, Staging};
 use chatbot_features::abuse;
 use chatbot_features::irisreply::client_request_id;
 use chatbot_features::types::{
@@ -15,11 +16,12 @@ use chatbot_mentioninbox::delivery::Disposition;
 use chatbot_mentioninbox::{MAX_CLAIM_ITEMS, Policy, StateRepository};
 use chatbot_observability::Metrics;
 use chatbot_platform::digest::log_ref;
+use chatbot_quota::usage::Content;
 use chatbot_state::storage::webhook_inbox::AdmissionRecorder;
 use chatbot_state::testsupport::guard;
 use chatbot_state::testsupport::logs::Logs;
-use iris_client::EVENT_TYPE_MEMBER_NICKNAME_UPDATED;
 use iris_client::webhook::{Message, MessageJson, WebhookMention};
+use iris_client::{EVENT_TYPE_MEMBER_NICKNAME_UPDATED, ReplyAcceptedResponse};
 use sqlitedb::WriteOptions;
 
 use crate::access::{AccessLists, Banned};
@@ -29,6 +31,7 @@ use crate::failure::{FailureNotice, ReplyLedger};
 use crate::paidwork::{Limiter, Limits, Refusal};
 use crate::queuefull::{Notice, QueueFullNotices, Windows, queue_full_notice_key};
 use crate::routing::feed_type;
+use crate::scope::Attribution;
 use crate::userlock::{UserLocks, user_lock_key};
 
 use super::fixture::{Fixture, ROOM, Setup, USER, message};
@@ -518,6 +521,22 @@ fn banned_users_and_rooms_are_ignored_and_exemptions_apply() {
     assert!(lists.quota_exempt(&meta()));
 }
 
+fn nickname_update(id: &str, user: i64) -> IncomingMessage {
+    let event = serde_json::json!({
+        "type": EVENT_TYPE_MEMBER_NICKNAME_UPDATED,
+        "sourceLogId": user,
+        "chatId": 505,
+        "userId": user,
+        "previousDisplayName": "이전닉",
+        "currentDisplayName": "현재닉",
+        "createdAtMs": 1_778_226_335_000_i64,
+    });
+    IncomingMessage {
+        message_type: EVENT_TYPE_MEMBER_NICKNAME_UPDATED.to_owned(),
+        ..message(id, &event.to_string())
+    }
+}
+
 #[tokio::test]
 async fn nickname_updates_are_announced_unless_the_user_is_banned() {
     let fixture = Fixture::start(Setup {
@@ -526,26 +545,87 @@ async fn nickname_updates_are_announced_unless_the_user_is_banned() {
     })
     .await;
     for (id, user, announced) in [("801", 666, 0), ("802", 667, 1)] {
-        let event = serde_json::json!({
-            "type": EVENT_TYPE_MEMBER_NICKNAME_UPDATED,
-            "sourceLogId": user,
-            "chatId": 505,
-            "userId": user,
-            "previousDisplayName": "이전닉",
-            "currentDisplayName": "현재닉",
-            "createdAtMs": 1_778_226_335_000_i64,
-        });
-        let update = IncomingMessage {
-            message_type: EVENT_TYPE_MEMBER_NICKNAME_UPDATED.to_owned(),
-            ..message(id, &event.to_string())
-        };
         fixture
             .service
-            .handle_incoming(&Processing::default(), update)
+            .handle_incoming(&Processing::default(), nickname_update(id, user))
             .await;
         assert_eq!(fixture.bodies().len(), announced, "{user}");
     }
     assert!(fixture.bodies()[0].contains("현재닉"));
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn an_unsent_nickname_announcement_is_repeated_when_the_inbox_redelivers_it() {
+    let fixture = Fixture::start(Setup::default()).await;
+    let mut refused = ReplyAcceptedResponse::default();
+    refused.success = true;
+    refused.delivery = "failed".to_owned();
+    fixture
+        .iris
+        .0
+        .transport
+        .script()
+        .responses
+        .push_back(Ok(refused));
+    let update = nickname_update("804", 667);
+    for expected in [Outcome::Failed, Outcome::Success] {
+        let processing = Processing::default();
+        Box::pin(
+            Attribution::Message(processing.clone())
+                .scope(fixture.service.handle_incoming(&processing, update.clone())),
+        )
+        .await;
+        assert_eq!(processing.settled().await, expected);
+    }
+    let sent = fixture.iris.sent();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0], sent[1]);
+    fixture.close().await;
+}
+
+async fn settle_timeout_after_staging(
+    fixture: &Fixture,
+    context: &MessageContext,
+) -> (bool, Settlement) {
+    let stage = CommandStage::default();
+    let staging = Staging {
+        reply_text: "안내".to_owned(),
+        content: Content::Notice,
+    };
+    let staged = Attribution::Job(stage.clone())
+        .scope(fixture.service.handle.stage_reply(context, staging))
+        .await;
+    (staged.is_ok(), stage.settle(JobOutcome::Timeout))
+}
+
+#[tokio::test]
+async fn staging_a_reply_advances_the_job_only_with_a_complete_identity() {
+    let fixture = Fixture::start(Setup::default()).await;
+    assert_eq!(
+        settle_timeout_after_staging(&fixture, &meta()).await,
+        (true, Settlement::Settled(Outcome::Timeout))
+    );
+    for blank in [
+        MessageContext {
+            canonical_message_id: " ".to_owned(),
+            ..meta()
+        },
+        MessageContext {
+            user_id: String::new(),
+            ..meta()
+        },
+        MessageContext {
+            room_id: " ".to_owned(),
+            ..meta()
+        },
+    ] {
+        assert_eq!(
+            settle_timeout_after_staging(&fixture, &blank).await,
+            (false, Settlement::FailedBeforeWork),
+            "{blank:?}"
+        );
+    }
     fixture.close().await;
 }
 

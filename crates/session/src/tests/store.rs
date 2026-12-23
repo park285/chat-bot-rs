@@ -205,10 +205,10 @@ async fn expired_recent_part_cannot_publish_phantom_turns() {
             vec![text("session")],
         )
         .await;
-    assert_eq!(
+    assert!(matches!(
         fixture.store.load("session").await.map(drop),
         Err(StoreError::Storage(ContextError::Unsupported))
-    );
+    ));
     assert_eq!(
         append(&fixture, "session", ["", ""], "second").await,
         Err(SessionError::Storage(ContextError::Unsupported))
@@ -372,7 +372,16 @@ async fn blank_session_ids_are_rejected_by_every_entry_point() {
             store.load(sid).await.map(drop),
             store.compact_before_generation(request).await.map(drop),
         ];
-        assert_eq!(rejected, [Err(StoreError::SessionIdRequired); 2]);
+        assert!(
+            matches!(
+                rejected,
+                [
+                    Err(StoreError::SessionIdRequired),
+                    Err(StoreError::SessionIdRequired)
+                ]
+            ),
+            "{rejected:?}"
+        );
         assert_eq!(
             append(&fixture, sid, ["p", "a"], "message:empty").await,
             Err(SessionError::IdentityRequired)
@@ -453,10 +462,10 @@ async fn idle_checks_read_only_the_recent_meta() {
     );
     fixture.idle(sid).await;
     let shared = &fixture.store.shared;
-    assert_eq!(
+    assert!(matches!(
         shared.maybe_compact(sid, StoreFixture::deadline()).await,
         Ok(false)
-    );
+    ));
     let request = PreGeneration {
         revision: None,
         session_id: sid,
@@ -464,10 +473,10 @@ async fn idle_checks_read_only_the_recent_meta() {
         input_tokens: 5000,
         require_budget: false,
     };
-    assert_eq!(
+    assert!(matches!(
         fixture.store.compact_before_generation(request).await,
         Ok(false)
-    );
+    ));
     assert_eq!(fixture.generator.calls(), 0);
     assert!(fixture.store.load(sid).await.is_err());
     fixture.close().await;

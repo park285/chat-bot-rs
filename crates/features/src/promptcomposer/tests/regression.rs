@@ -89,7 +89,7 @@ fn bundle_event(events: &[EvaluationEvent]) -> &EvaluationEvent {
     events
         .iter()
         .rev()
-        .find(|event| event.source == Some(Source::PromptBundle))
+        .find(|event| event.source == Source::PromptBundle)
         .expect("bundle evaluation")
 }
 

@@ -92,7 +92,7 @@ pub struct PartsCheckRequest<'t> {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct EvaluationEvent {
-    pub source: Option<Source>,
+    pub source: Source,
     pub decision: Decision,
     pub cache_hit: bool,
     pub policy_digest: Arc<str>,
@@ -141,7 +141,7 @@ pub struct BlockedError {
     pub threshold: f64,
     pub families: Vec<String>,
     pub rules: Vec<String>,
-    pub source: Option<Source>,
+    pub source: Source,
     pub decision: Decision,
 }
 

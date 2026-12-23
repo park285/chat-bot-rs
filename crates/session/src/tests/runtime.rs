@@ -97,12 +97,12 @@ async fn appends_during_a_run_trigger_a_rerun_that_drains_the_work() {
     fixture.idle("sid-rerun").await;
     assert!(fixture.generator.calls() >= 2);
     let shared = &fixture.store.shared;
-    assert_eq!(
+    assert!(matches!(
         shared
             .maybe_compact("sid-rerun", StoreFixture::deadline())
             .await,
         Ok(false)
-    );
+    ));
     fixture.close().await;
 }
 
@@ -238,19 +238,19 @@ async fn a_commit_that_misses_its_deadline_behind_the_writer_leaves_a_loadable_s
     let held = hold_writer(&fixture.state.db).await;
     let shared = Arc::clone(&fixture.store.shared);
     let deadline = Instant::now() + Duration::from_millis(300);
-    assert_eq!(
+    assert!(matches!(
         shared.maybe_compact("sid-writer", deadline).await,
         Err(CompactError::Timeout)
-    );
+    ));
     held.release().await;
     let after = fixture.snapshot("sid-writer").await;
     assert!(before.recent == after.recent && before.state == after.state);
-    assert_eq!(
+    assert!(matches!(
         shared
             .maybe_compact("sid-writer", StoreFixture::deadline())
             .await,
         Ok(true)
-    );
+    ));
     assert!(contiguous(&fixture.snapshot("sid-writer").await));
     fixture.close().await;
 }
@@ -371,7 +371,7 @@ async fn close_drains_queued_work_and_refuses_new_compactions() {
         require_budget: false,
     };
     let refused = fixture.store.compact_before_generation(request).await;
-    assert_eq!(refused, Err(StoreError::Closed));
+    assert!(matches!(refused, Err(StoreError::Closed)), "{refused:?}");
     fixture.close().await;
 }
 
@@ -472,10 +472,10 @@ async fn a_compaction_waiting_for_the_cpu_permit_gives_up_at_its_deadline() {
     let second = timeout(WAIT_FOR_GUARD, pre_generate(&fixture, "sid-cpu-b")).await;
     let waited = started.elapsed();
     fixture.guard.release();
-    assert_eq!(
+    assert!(matches!(
         second.map(|joined| joined.expect("join")),
         Ok(Err(StoreError::Compact(CompactError::Timeout)))
-    );
+    ));
     assert!(waited < Duration::from_secs(2), "waited {waited:?}");
     assert!(first.await.expect("join").is_err());
     fixture.close().await;
@@ -489,7 +489,10 @@ async fn dropping_pre_generation_mid_commit_holds_the_claim_until_the_commit_lan
     sleep(Duration::from_millis(100)).await;
     assert_eq!(fixture.generator.calls(), 1);
     drop(blocker);
-    assert_eq!(second.await.expect("second caller finished"), Ok(false));
+    assert!(matches!(
+        second.await.expect("second caller finished"),
+        Ok(false)
+    ));
     assert_eq!(fixture.store.shared.claimed("sid-commit"), (false, false));
     let after = fixture.snapshot("sid-commit").await;
     assert!(after.state_meta.summary_version == 1 && contiguous(&after));
@@ -549,7 +552,7 @@ async fn a_waiting_request_recomposes_instead_of_reusing_a_stale_count() {
             .is_err()
     );
     f.generator.release(1);
-    assert_eq!(first.await.unwrap(), Ok(true));
+    assert!(matches!(first.await.unwrap(), Ok(true)));
     let result = waiting.await;
     let new = f.snapshot(sid).await;
     let control = f
@@ -564,7 +567,7 @@ async fn a_waiting_request_recomposes_instead_of_reusing_a_stale_count() {
         old.state_meta.summary_version,
         new.state_meta.summary_version
     );
-    assert_eq!(result, Ok(true));
-    assert_eq!(control, Ok(false));
+    assert!(matches!(result, Ok(true)), "{result:?}");
+    assert!(matches!(control, Ok(false)), "{control:?}");
     f.close().await;
 }

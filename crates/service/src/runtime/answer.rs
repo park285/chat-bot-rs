@@ -195,17 +195,10 @@ impl<P: Ports> answer::Runtime for Handle<P> {
             reply_text: staging.reply_text,
             content: staging.content,
         };
-        if [
-            &context.canonical_message_id,
-            &context.user_id,
-            &context.room_id,
-        ]
-        .iter()
-        .all(|field| !field.trim().is_empty())
-        {
-            Attribution::reply_stage_started();
-        }
-        let stored = self.questions.stage_reply(context, draft, None).await?;
+        let stored = self
+            .questions
+            .stage_reply(context, draft, Attribution::reply_stage_started)
+            .await?;
         if canceled_with_session(&stored) {
             return Err(question::Error::Usage(usage::Error::SessionDeleted));
         }
