@@ -1,13 +1,12 @@
 use std::collections::BTreeMap;
-use std::fmt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use chatbot_guard::promptguard::{Decision, Source};
+use chatbot_guard::promptguard::Source;
 use chatbot_provider::ai::{
     CompletionRequest, CompletionResult, ContextWindowResolver, Generation, GenerationError,
-    Generator, TokenUsage,
+    Generator, StatusError, TokenUsage,
 };
 use sqlitedb::rusqlite::types::Value;
 use tokio::sync::{Semaphore, mpsc};
@@ -15,7 +14,8 @@ use tokio::time::{Instant, timeout};
 
 use super::super::memoryv2::memtypes::{BudgetPolicy, RequestUsage, Snapshot};
 use super::super::memoryv2::{
-    AppendParams, DEFAULT_RECENT_EMERGENCY_CEILING, GuardUnavailable, MemoryGuard, Repository,
+    AppendParams, DEFAULT_RECENT_EMERGENCY_CEILING, GuardUnavailable, MemoryGuard, PATCH_OPERATION,
+    Repository,
 };
 use super::super::{CompactionSettings, Exchange, MemoryOptions, SessionError, Store};
 use super::{ROOM, USER, append_turn};
@@ -43,17 +43,6 @@ pub(super) struct Seen {
     pub(super) deadline: Instant,
     pub(super) operation: Option<String>,
 }
-
-#[derive(Debug)]
-struct ProviderFailure;
-
-impl fmt::Display for ProviderFailure {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("provider failure")
-    }
-}
-
-impl std::error::Error for ProviderFailure {}
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Script {
@@ -129,9 +118,13 @@ impl FakeGenerator {
         }
         assert!(call > script.panicking, "scripted generator panic");
         if call <= script.failing {
+            let partial = CompletionResult {
+                text: lock(&self.text).clone(),
+                ..CompletionResult::default()
+            };
             return Err(GenerationError::new(
-                CompletionResult::default(),
-                ProviderFailure,
+                partial,
+                StatusError::new(PATCH_OPERATION, 429),
             ));
         }
         Ok(CompletionResult {
@@ -216,7 +209,7 @@ impl TestGuard {
 }
 
 impl MemoryGuard for TestGuard {
-    fn check(&self, text: &str, source: Source) -> Result<Decision, GuardUnavailable> {
+    fn rejects(&self, text: &str, source: Source) -> Result<bool, GuardUnavailable> {
         lock(&self.checks).push((text.to_owned(), source));
         let mut held = lock(&self.held);
         while *held {
@@ -229,10 +222,7 @@ impl MemoryGuard for TestGuard {
         if self.unavailable {
             return Err(GuardUnavailable);
         }
-        if !self.blocked.is_empty() && text.contains(&self.blocked) {
-            return Ok(Decision::Review);
-        }
-        Ok(Decision::Allow)
+        Ok(!self.blocked.is_empty() && text.contains(&self.blocked))
     }
 }
 

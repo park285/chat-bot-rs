@@ -3,7 +3,6 @@ mod presentation;
 mod prune;
 mod pruner;
 mod replies;
-mod stage;
 mod targets;
 #[cfg(test)]
 mod tests;
@@ -18,5 +17,4 @@ pub use prune::{
 };
 pub use pruner::{Pruner, StopError};
 pub use replies::{Draft, Replies};
-pub use stage::ReplyStage;
 pub use targets::state_targets;

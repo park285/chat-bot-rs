@@ -169,7 +169,9 @@ impl Shared {
             biased;
             () = self.stop.cancelled() => Err(CompactError::Canceled),
             () = sleep_until(deadline) => Err(CompactError::Timeout),
-            text = patcher.complete(request, deadline) => text.map_err(|_| CompactError::Generation),
+            text = patcher.complete(request, deadline) => {
+                text.map_err(|error| CompactError::Provider(Arc::new(error)))
+            }
         }
     }
 }

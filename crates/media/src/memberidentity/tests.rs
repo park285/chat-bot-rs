@@ -19,6 +19,7 @@ const DEFAULT_TEMPLATES: &str = "bot:\n  profile:\n    nickname_changed: |-\n   
 struct Recorded {
     sends: Vec<Value>,
     heads: Vec<String>,
+    refuse_sends: bool,
     refuse_heads: bool,
 }
 
@@ -39,6 +40,7 @@ impl PolicyReplier for Recorder {
         policy: ReplyPolicy,
     ) -> impl Future<Output = bool> + Send {
         let send = json!({
+            "canonical": context.canonical_message_id,
             "room": context.room_id,
             "user": context.user_id,
             "thread": context.thread_id,
@@ -46,8 +48,11 @@ impl PolicyReplier for Recorder {
             "message": message,
             "log": policy.failure_log,
         });
-        self.with(|recorded| recorded.sends.push(send));
-        ready(true)
+        let refused = self.with(|recorded| {
+            recorded.sends.push(send);
+            recorded.refuse_sends
+        });
+        ready(!refused)
     }
 }
 

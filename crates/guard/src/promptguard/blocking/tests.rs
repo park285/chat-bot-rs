@@ -5,6 +5,16 @@ use std::time::Duration;
 use super::BlockingGuard;
 use crate::promptguard::{CheckError, CheckRequest, Config, Decision, Enforcement, Guard, Source};
 
+async fn blocked_history(
+    blocking: &BlockingGuard,
+    texts: &[&str],
+) -> Result<Vec<bool>, CheckError> {
+    let fields = texts.iter().map(|text| (*text).to_owned()).collect();
+    blocking
+        .blocked_fields(fields, Source::SessionContext, Enforcement::Persistent)
+        .await
+}
+
 fn embedded() -> Arc<Guard> {
     Arc::new(
         Guard::new(Config {
@@ -78,15 +88,17 @@ async fn session_filter_reuses_field_decisions_but_preserves_unavailability() {
             .await,
         Ok(vec![false])
     );
-    assert_eq!(blocking.keeps_session_context(text).await, Ok(false));
-    assert_eq!(blocking.keeps_session_context("안녕하세요").await, Ok(true));
+    assert_eq!(
+        blocked_history(&blocking, &[text, "안녕하세요"]).await,
+        Ok(vec![true, false])
+    );
     let disabled = BlockingGuard::new(
         Arc::new(Guard::new(Config::default()).expect("disabled guard")),
         NonZeroUsize::MIN,
         Duration::from_secs(5),
     );
     assert_eq!(
-        disabled.keeps_session_context(text).await,
+        blocked_history(&disabled, &[text]).await,
         Err(CheckError::GuardUnavailable)
     );
 }
@@ -112,7 +124,7 @@ async fn cancelling_a_session_check_keeps_its_permit_until_evaluation_finishes()
     .expect("guard");
     let blocking = BlockingGuard::new(Arc::new(guard), NonZeroUsize::MIN, Duration::from_secs(5));
     let work = blocking.clone();
-    let task = tokio::spawn(async move { work.keeps_session_context("안녕").await });
+    let task = tokio::spawn(async move { blocked_history(&work, &["안녕"]).await });
     tokio::time::timeout(Duration::from_secs(5), entered.notified())
         .await
         .expect("evaluating");
@@ -120,7 +132,7 @@ async fn cancelling_a_session_check_keeps_its_permit_until_evaluation_finishes()
     assert!(task.await.expect_err("cancelled").is_cancelled());
     assert!(blocking.permits.try_acquire().is_err());
     release.send(()).expect("finish");
-    assert_eq!(blocking.keeps_session_context("안녕").await, Ok(true));
+    assert_eq!(blocked_history(&blocking, &["안녕"]).await, Ok(vec![false]));
 }
 
 #[tokio::test]

@@ -287,22 +287,27 @@ impl<R: Runtime> Controller<R> {
         let Some(session) = session else {
             return Ok(prompt.to_owned());
         };
-        let messages = recent_context_messages(session, CONTEXT_TITLE, CONTEXT_MESSAGES);
+        let mut messages = recent_context_messages(session, CONTEXT_TITLE, CONTEXT_MESSAGES);
+        messages.retain(|message| !message.content.trim().is_empty());
+        if messages.is_empty() {
+            return Ok(with_context(&[], prompt));
+        }
+        let fields = messages
+            .iter()
+            .map(|message| message.content.clone())
+            .collect::<Vec<String>>();
+        let blocked = self
+            .parts
+            .guard
+            .blocked_fields(fields, Source::SessionContext, Enforcement::Persistent)
+            .await?;
         let mut lines = Vec::new();
         let mut excluded = 0_usize;
-        for message in &messages {
-            if message.content.trim().is_empty() {
-                continue;
-            }
-            if self
-                .parts
-                .guard
-                .keeps_session_context(&message.content)
-                .await?
-            {
-                lines.push(context_line(message));
-            } else {
+        for (message, blocked) in messages.iter().zip(blocked) {
+            if blocked {
                 excluded += 1;
+            } else {
+                lines.push(context_line(message));
             }
         }
         if excluded > 0 {

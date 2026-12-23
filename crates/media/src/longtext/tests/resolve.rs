@@ -1,8 +1,10 @@
 use std::future::Future;
 use std::num::{NonZeroU32, NonZeroU64};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
+use chatbot_platform::errorchain::Chain;
 use iris_client::{RoomEventRecord, RoomEventsQuery};
+use reqwest::dns::{Name, Resolve, Resolving};
 use serde_json::{Value, json};
 
 use crate::longtext::download::attachment_url;
@@ -110,8 +112,8 @@ async fn sliced_sources_bind_to_the_owned_event_and_attachment_url() {
         }
     );
     assert_eq!(
-        attachment_url(&metadata).as_deref(),
-        Ok("https://dn-m.talk.kakao.com/test/long.txt")
+        attachment_url(&metadata).expect("attachment url"),
+        "https://dn-m.talk.kakao.com/test/long.txt"
     );
     let queries = resolver.events.queries.lock().expect("queries").clone();
     let expected = RoomEventsQuery {
@@ -127,7 +129,7 @@ async fn sliced_sources_bind_to_the_owned_event_and_attachment_url() {
 
 #[tokio::test]
 async fn unbound_sources_are_rejected_before_download() {
-    let mutations: [(&str, Mutation); 9] = [
+    let mutations: [(&str, Mutation); 8] = [
         ("room", |_, s, _| s.event.chat_id = 2),
         ("user", |_, s, _| s.event.user_id = 8),
         ("event", |_, s, _| s.event.id = 99),
@@ -135,14 +137,16 @@ async fn unbound_sources_are_rejected_before_download() {
         ("raw source", |_, _, p| p["rawSourceLogId"] = json!(51)),
         ("chat log", |_, _, p| p["chatLogId"] = json!("other")),
         ("preview", |_, _, p| p["text"] = json!("different")),
-        ("lookup failure", |_, s, _| s.fail = true),
         ("missing identity", |m, _, _| m.source_generation_id = None),
     ];
     for (name, mutate) in mutations {
         let (mut message, mut stub, mut payload) = fixture();
         mutate(&mut message, &mut stub, &mut payload);
         let result = resolver(stub, &payload).resolve(&message).await;
-        assert_eq!(result, Err(LongTextError::Source), "{name}");
+        assert!(
+            matches!(result, Err(LongTextError::Source(None))),
+            "{name}: {result:?}"
+        );
     }
 }
 
@@ -165,7 +169,10 @@ async fn payload_json_follows_strict_struct_decoding() {
         let (mut message, mut stub, mut payload) = fixture();
         mutate(&mut message, &mut stub, &mut payload);
         let result = resolver(stub, &payload).resolve(&message).await;
-        assert_eq!(result, Err(LongTextError::Source), "{name}");
+        assert!(
+            matches!(result, Err(LongTextError::Source(None))),
+            "{name}: {result:?}"
+        );
     }
 }
 
@@ -182,7 +189,7 @@ async fn unsliced_messages_keep_the_preview() {
         let (message, stub, mut payload) = fixture();
         payload["attachment"] = json!(raw);
         let result = resolver(stub, &payload).resolve(&message).await;
-        assert_eq!(result.as_deref(), Ok(message.text.as_str()), "{raw:?}");
+        assert_eq!(result.expect(raw), message.text, "{raw:?}");
     }
 }
 
@@ -200,7 +207,10 @@ async fn malformed_attachments_are_rejected() {
         let (message, stub, mut payload) = fixture();
         payload["attachment"] = json!(raw);
         let result = resolver(stub, &payload).resolve(&message).await;
-        assert_eq!(result, Err(LongTextError::Attachment), "{raw}");
+        assert!(
+            matches!(result, Err(LongTextError::Attachment)),
+            "{raw}: {result:?}"
+        );
     }
 }
 
@@ -210,13 +220,62 @@ fn hung_lookups_expire_at_the_resolve_deadline() {
     stub.hang = true;
     let resolver = resolver(stub, &payload);
     let started = std::time::Instant::now();
-    let result = resolve_blocking(async {
+    let (error, waited) = resolve_blocking(async {
         let before = tokio::time::Instant::now();
         let result = resolver.resolve(&message).await;
-        (result, before.elapsed())
+        (result.expect_err("hung lookup"), before.elapsed())
     });
-    assert_eq!(result, (Err(LongTextError::Source), RESOLVE_TIMEOUT));
+    assert_eq!(
+        Chain(&error).to_string(),
+        "long text source unavailable or mismatched: deadline has elapsed"
+    );
+    assert_eq!(waited, RESOLVE_TIMEOUT);
     assert!(started.elapsed() < RESOLVE_TIMEOUT);
+}
+
+#[tokio::test]
+async fn failed_lookups_keep_the_reader_error() {
+    let (message, mut stub, payload) = fixture();
+    stub.fail = true;
+    let error = resolver(stub, &payload)
+        .resolve(&message)
+        .await
+        .expect_err("failed lookup");
+    assert_eq!(
+        Chain(&error).to_string(),
+        "long text source unavailable or mismatched: unavailable"
+    );
+}
+
+struct HungDns;
+
+impl Resolve for HungDns {
+    fn resolve(&self, _: Name) -> Resolving {
+        Box::pin(std::future::pending())
+    }
+}
+
+#[test]
+fn hung_downloads_expire_at_the_resolve_deadline() {
+    let (message, stub, payload) = fixture();
+    let client = reqwest::Client::builder()
+        .dns_resolver(Arc::new(HungDns))
+        .build()
+        .expect("client");
+    let resolver = Resolver {
+        client,
+        ..resolver(stub, &payload)
+    };
+    let (error, waited) = resolve_blocking(async {
+        let before = tokio::time::Instant::now();
+        let result = resolver.resolve(&message).await;
+        (result.expect_err("hung download"), before.elapsed())
+    });
+    assert_eq!(
+        Chain(&error).to_string(),
+        "long text download failed: deadline has elapsed"
+    );
+    assert_eq!(waited, RESOLVE_TIMEOUT);
 }
 
 #[test]

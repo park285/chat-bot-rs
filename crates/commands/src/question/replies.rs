@@ -11,7 +11,6 @@ use tokio::time::{Instant, timeout_at};
 
 use super::error::{Error, SettlementFailed};
 use super::presentation::STATUS_UNAVAILABLE;
-use super::stage::ReplyStage;
 use crate::sessioncmd::submission;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,16 +94,14 @@ impl Replies {
         &self,
         meta: &MessageContext,
         draft: Draft,
-        stage: Option<&ReplyStage>,
+        on_write: impl FnOnce() + Send,
     ) -> Result<StoredReply, Error> {
         let reply = staged_reply(meta, draft)?;
         let options = WriteOptions {
             deadline: Some(self.write_deadline()),
             ..WriteOptions::default()
         };
-        if let Some(stage) = stage {
-            stage.mark_started();
-        }
+        on_write();
         let mut submission = match &meta.session_plan {
             Some(plan) if reply.content.answer().is_some() => submission(plan.clone(), reply),
             _ => reply.into(),

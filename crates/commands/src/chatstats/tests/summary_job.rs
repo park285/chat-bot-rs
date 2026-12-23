@@ -537,10 +537,7 @@ async fn instruction_like_fields_are_omitted_and_logged_without_text() {
         "1"
     );
     logs.assert_absent(&[BLOCKED_TEXT]);
-    assert_eq!(
-        *locked(&evaluations),
-        [Some(Source::ChatLog), Some(Source::ChatLog)]
-    );
+    assert_eq!(*locked(&evaluations), [Source::ChatLog, Source::ChatLog]);
 }
 
 #[tokio::test]

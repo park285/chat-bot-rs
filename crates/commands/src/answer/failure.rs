@@ -11,8 +11,8 @@ use chatbot_provider::ai::{
     provider_failure, provider_status, provider_transport,
 };
 use chatbot_provider::youtube;
-use chatbot_session::StoreError;
 use chatbot_session::prompt::ProtectionError;
+use chatbot_session::{CompactError, StoreError};
 
 use super::engine::LoadError;
 use super::video::VideoError;
@@ -111,7 +111,7 @@ impl GenerationFailure {
         if matches!(self, Self::Budget { .. }) {
             return FailureReason::InsufficientGenerationBudget;
         }
-        if is_deadline_exceeded(self) {
+        if is_deadline_exceeded(self) || self.compaction_timed_out() {
             return FailureReason::DeadlineExceeded;
         }
         match provider_status(self).map(|status| status.status) {
@@ -121,6 +121,13 @@ impl GenerationFailure {
             _ if provider_transport(self).is_some() => FailureReason::TransportError,
             _ => FailureReason::GeneratorError,
         }
+    }
+
+    const fn compaction_timed_out(&self) -> bool {
+        matches!(
+            self,
+            Self::Compaction(StoreError::StartTimeout | StoreError::Compact(CompactError::Timeout))
+        )
     }
 
     pub fn restricted(&self) -> bool {

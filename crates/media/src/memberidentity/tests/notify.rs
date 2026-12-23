@@ -55,3 +55,39 @@ async fn a_banned_users_change_raises_the_head_without_an_announcement() {
     let (sends, heads) = recorder.with(|recorded| (recorded.sends.len(), recorded.heads.len()));
     assert_eq!((sends, heads), (0, 1));
 }
+
+async fn announce_in_order(recorder: &Recorder, canonical_message_ids: [&str; 2]) {
+    let controller: Controller<Recorder, Recorder> = Controller::new(Deps {
+        replier: recorder.clone(),
+        catalog: Arc::new(Catalog::from_yaml(DEFAULT_TEMPLATES).expect("templates")),
+        roster: Arc::new(Roster::new(HashMap::new(), HashMap::new())),
+        projection: Some(recorder.clone()),
+        banned_user_ids: HashSet::new(),
+    });
+    for id in canonical_message_ids {
+        let meta = MessageContext {
+            canonical_message_id: id.to_owned(),
+            ..MessageContext::default()
+        };
+        controller.handle_nickname_updated(EVENT, &meta).await;
+    }
+}
+
+#[tokio::test]
+async fn a_redelivered_message_repeats_its_unsent_announcement() {
+    let recorder = Recorder::default();
+    recorder.with(|recorded| recorded.refuse_sends = true);
+    announce_in_order(&recorder, ["message:1", "message:1"]).await;
+    let sends = recorder.with(|recorded| recorded.sends.clone());
+    assert_eq!(sends.len(), 2);
+    assert_eq!(sends[0], sends[1]);
+}
+
+#[tokio::test]
+async fn another_message_carrying_the_same_event_is_ignored() {
+    let recorder = Recorder::default();
+    recorder.with(|recorded| recorded.refuse_sends = true);
+    announce_in_order(&recorder, ["message:1", "message:2"]).await;
+    let (sends, heads) = recorder.with(|recorded| (recorded.sends.len(), recorded.heads.len()));
+    assert_eq!((sends, heads), (1, 1));
+}

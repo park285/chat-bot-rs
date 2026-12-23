@@ -1,4 +1,4 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -41,7 +41,7 @@ impl ProjectionInvalidator for NicknameProjection {
 
 #[derive(Debug, Default)]
 struct SeenEvents {
-    seen: HashSet<(i64, i64)>,
+    seen: HashMap<(i64, i64), String>,
     order: VecDeque<(i64, i64)>,
 }
 
@@ -51,17 +51,18 @@ pub struct NicknameEventDeduper {
 }
 
 impl NicknameEventDeduper {
-    fn mark_unseen(&self, chat_id: i64, source_log_id: i64) -> bool {
+    fn mark_unseen(&self, chat_id: i64, source_log_id: i64, canonical_message_id: &str) -> bool {
         let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
         let key = (chat_id, source_log_id);
-        if !events.seen.insert(key) {
-            return false;
+        if let Some(owner) = events.seen.get(&key) {
+            return owner == canonical_message_id;
         }
         if events.order.len() == DEDUPER_CAPACITY
             && let Some(evicted) = events.order.pop_front()
         {
             events.seen.remove(&evicted);
         }
+        events.seen.insert(key, canonical_message_id.to_owned());
         events.order.push_back(key);
         true
     }
@@ -143,10 +144,11 @@ impl<R: PolicyReplier, P: ProjectionInvalidator> Controller<R, P> {
         let Some(change) = NicknameChange::from_event(&event) else {
             return;
         };
-        if !self
-            .events
-            .mark_unseen(change.chat_id, change.source_log_id)
-        {
+        if !self.events.mark_unseen(
+            change.chat_id,
+            change.source_log_id,
+            &meta.canonical_message_id,
+        ) {
             return;
         }
         let mut target = meta.clone();

@@ -54,7 +54,7 @@ pub enum DeliveryError {
 impl DeliveryError {
     pub fn is_retryable(&self) -> bool {
         match self {
-            Self::Admission(error) => error.is_not_sent() && error.is_retryable(),
+            Self::Admission(error) => error.is_not_admitted() && error.is_retryable(),
             Self::Status(error) => error.is_retryable(),
             _ => false,
         }

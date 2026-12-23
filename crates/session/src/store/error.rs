@@ -1,8 +1,10 @@
+use std::sync::Arc;
+
 use thiserror::Error;
 
-use super::super::memoryv2::{ContextError, PatchDecodeError, PatchError};
+use super::super::memoryv2::{ContextError, PatchDecodeError, PatchError, PatchGenerationError};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[derive(Clone, Debug, Error)]
 pub enum CompactError {
     #[error(transparent)]
     Storage(ContextError),
@@ -12,6 +14,8 @@ pub enum CompactError {
     Request,
     #[error("generate memoryv2 patch failed")]
     Generation,
+    #[error("generate memoryv2 patch failed")]
+    Provider(#[source] Arc<PatchGenerationError>),
     #[error("memoryv2 patch output repeated protected instructions")]
     Restricted,
     #[error("decode memoryv2 patch output failed")]
@@ -28,7 +32,7 @@ pub enum CompactError {
     Panicked,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[derive(Clone, Debug, Error)]
 pub enum StoreError {
     #[error("session id is required")]
     SessionIdRequired,

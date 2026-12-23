@@ -57,10 +57,7 @@ pub fn escalation_key(meta: &MessageContext) -> Option<String> {
 pub fn attributable_to_user(blocked: &BlockedError) -> bool {
     blocked.decision == Decision::Block
         && !blocked.families.is_empty()
-        && matches!(
-            blocked.source,
-            Some(Source::UserPrompt | Source::ImagePrompt)
-        )
+        && matches!(blocked.source, Source::UserPrompt | Source::ImagePrompt)
 }
 
 pub struct Escalation<K> {
@@ -183,7 +180,7 @@ fn log_guard_block(meta: &MessageContext, blocked: &BlockedError) {
     tracing::warn!(
         room = %meta.room_id,
         user_id = %log_ref(&meta.user_id),
-        source = blocked.source.map_or("unknown", Source::as_str),
+        source = blocked.source.as_str(),
         score = blocked.score,
         threshold = blocked.threshold,
         families.count = blocked.families.len(),

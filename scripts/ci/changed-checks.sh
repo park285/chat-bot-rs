@@ -58,6 +58,7 @@ select_chatbot_checks() {
         checks[sql]=true
         checks[rust_packages]=all
         ;;
+      .ast-grep/* | sgconfig.yml | deny.toml | .github/workflows/security.yml) ;;
       *) checks[rust_packages]=all ;;
     esac
     case "$path" in

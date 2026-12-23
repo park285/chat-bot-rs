@@ -101,13 +101,22 @@ impl<T: ReplyTransport, G: StockCards> StockJob<'_, T, G> {
     }
 }
 
+fn log_failure(meta: &MessageContext, error: &GenerateError, failure: Failure<'_>) {
+    let cause = (!matches!(
+        failure,
+        Failure::NotFound | Failure::Ambiguous(_) | Failure::InsufficientData
+    ))
+    .then_some(error as &(dyn std::error::Error + 'static));
+    tracing::warn!(error_class = failure.class(), error = cause, room = %meta.room_id, "stock_cards_failed");
+}
+
 async fn reply_failure<T: ReplyTransport>(
     replies: &Replies<T>,
     meta: &MessageContext,
     error: &GenerateError,
 ) -> Outcome {
     let failure = error.failure();
-    tracing::warn!(error_class = failure.class(), room = %meta.room_id, "stock_cards_failed");
+    log_failure(meta, error, failure);
     let message = match failure {
         Failure::Ambiguous(ambiguous) => {
             let candidates = format_candidates(&ambiguous.candidates);

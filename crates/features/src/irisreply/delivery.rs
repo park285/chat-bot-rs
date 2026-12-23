@@ -13,7 +13,7 @@ use tokio::time::Instant;
 use super::failure::{DeliveryError, ReplyKind};
 use super::policy::{PollPolicy, RetryPolicy};
 use super::transport::{ConflictCode, ReplyTransport, TransportError};
-use super::{DeliveryOutcome, FailureClass, QUESTION_REPLY};
+use super::{DeliveryOutcome, FailureClass, QUESTION_REPLY, Unconfirmed};
 
 struct PhaseTimer<'a> {
     tracker: Option<&'a Tracker>,
@@ -66,6 +66,7 @@ impl<T: ReplyTransport> Delivery<'_, T> {
             .filter(|id| !id.is_empty())
             .ok_or(DeliveryError::MissingClientRequestId)?;
         let mut cached = None;
+        let mut rate_limited = None;
         let mut attempt = 0;
         loop {
             let error = match self.attempt(base, &mut cached).await {
@@ -73,7 +74,7 @@ impl<T: ReplyTransport> Delivery<'_, T> {
                 Err(error) => error,
             };
             let Some(delay) = retry.backoff(attempt, &error) else {
-                return Err(error);
+                return Err(self.last_error(base, rate_limited, error));
             };
             let resume_at = Instant::now() + delay;
             if let Some((_, admitted_at)) = &cached
@@ -81,8 +82,34 @@ impl<T: ReplyTransport> Delivery<'_, T> {
             {
                 return Err(error);
             }
+            if matches!(
+                &error,
+                DeliveryError::Admission(cause) if cause.is_rate_limited() && !cause.is_not_sent()
+            ) {
+                rate_limited = Some(error);
+            }
             tokio::time::sleep_until(resume_at).await;
             attempt += 1;
+        }
+    }
+
+    fn last_error(
+        &self,
+        base: &str,
+        rate_limited: Option<DeliveryError>,
+        last: DeliveryError,
+    ) -> DeliveryError {
+        match rate_limited {
+            Some(refusal) if Unconfirmed::from(&last) == Unconfirmed::NotSent => {
+                tracing::warn!(
+                    reply_ref = %log_ref(base),
+                    kind = self.kind.as_str(),
+                    error = &last as &(dyn std::error::Error + 'static),
+                    "iris_reply_unsent_after_rate_limit"
+                );
+                refusal
+            }
+            _ => last,
         }
     }
 

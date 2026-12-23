@@ -137,6 +137,14 @@ impl TransportError {
         }
     }
 
+    pub(super) fn is_rate_limited(&self) -> bool {
+        matches!(&self.cause, TransportCause::Client(error) if error.is_rate_limited())
+    }
+
+    pub(super) fn is_not_admitted(&self) -> bool {
+        self.is_not_sent() || self.is_rate_limited()
+    }
+
     pub fn is_pre_handoff_conflict(&self) -> bool {
         self.class.conflict == Some(ConflictCode::PreHandoffFailed)
     }
