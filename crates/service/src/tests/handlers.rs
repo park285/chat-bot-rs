@@ -475,9 +475,9 @@ impl Tracker for &Recording {
     fn record(
         &self,
         _key: &str,
-    ) -> impl Future<Output = Result<abuse::Outcome, std::convert::Infallible>> + Send {
+    ) -> impl Future<Output = Result<Option<abuse::Outcome>, std::convert::Infallible>> + Send {
         self.records.fetch_add(1, Ordering::SeqCst);
-        ready(Ok(abuse::Outcome::Counted))
+        ready(Ok(Some(abuse::Outcome::Counted)))
     }
 }
 

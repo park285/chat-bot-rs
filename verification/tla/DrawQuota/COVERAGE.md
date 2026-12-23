@@ -123,3 +123,7 @@ TLC_WORKERS=2 bash scripts/ci/verify-tools.sh tlc verification/tla/DrawQuota/Dra
 `crates/features/src/irisreply/delivery.rs`는 Iris가 이미지 접수를 429로 거절하면 같은 이미지와 요청 ID로 최대 7번까지 보냅니다. 보낼 때마다 `DrawHandoff`가 처리권을 새로 확인하므로 `CheckClaim` 뒤에 `SendImage`가 오는 순서는 그대로입니다. 끝까지 거절되거나, 429를 받은 뒤 전송되지 않은 것이 확인된 채 끝나도 전처럼 `outcome_unknown`으로 정산하고 환불하지 않습니다. 모델은 한 실행 안의 전송 횟수를 다루지 않으므로 예약, 공급자 호출과 환불의 전이는 그대로입니다.
 
 `crates/features/src/irisreply/delivery.rs`는 접수 재전송 횟수와 접수 뒤 상태 조회의 재시도 횟수를 따로 셉니다. 이미지는 전처럼 최대 7번까지 보내고, 조회 재시도는 접수 시점부터 35초 안에서 끝납니다. 모델은 한 실행 안의 전송 횟수와 대기 시간을 다루지 않으므로 예약, 공급자 호출과 환불의 전이는 그대로입니다.
+
+`crates/service/src/reply.rs`는 세션 초기화·생성이나 가드 위반 횟수를 저장한 뒤 답장을 보내지 못하면 명령을 다시 실행하지 않고 영구 실패로 보고합니다. 그림 요청에서는 예약 전에 입력이 차단된 경우만 여기에 해당합니다. 예약과 이미지 정산에 쓰는 안내는 이 표시를 쓰지 않으므로 예약, 공급자 호출과 환불의 전이는 그대로입니다.
+
+`crates/draw/src/controller/settle.rs`는 원장에 `failed`를 저장한 뒤 실패 안내를 보내지 못하면 수신함에 영구 실패를 보고합니다. 정산 기한이 지나 안내를 시도하지 못한 경우도 같습니다. 보고는 `Finish`의 원장 쓰기가 끝난 다음에 정해지고 사용량을 바꾸지 않습니다. 수신함은 이 메시지를 다시 실행하지 않는데, 모델은 두 번째 시도가 없는 경로도 이미 포함합니다. 따라서 예약, 공급자 호출과 환불의 전이는 그대로입니다. `crates/service/src/tests/recovery/charged.rs`에서 공급자를 다시 부르지 않고 사용량이 1로 남는지 확인합니다.

@@ -129,6 +129,9 @@ impl<T> Replies<T> {
                 policy.failure_log
             };
             tracing::error!(error = &error as &(dyn std::error::Error + 'static), room = %meta.room_id, "{failure_log}");
+            if policy.effect_committed && error.outcome() == Outcome::Failed {
+                Attribution::report(Outcome::Permanent);
+            }
         }
         delivered
     }

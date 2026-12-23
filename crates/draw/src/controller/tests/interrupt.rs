@@ -1,12 +1,15 @@
+use std::pin::pin;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use chatbot_inbox::Outcome;
 use chatbot_openaicompat::fixture::{Reply, stream_headers};
+use tokio::time::Instant;
 
 use super::{Fake, Harness, LIMIT, locked};
 use crate::controller::Base;
-use crate::tests::support::{BRIEF, grounding_reply, image_reply};
-use chatbot_features::types::JobOutcome;
+use crate::tests::support::{BRIEF, empty_image_reply, grounding_reply, image_reply};
+use chatbot_features::types::{Finalization, JobOutcome};
 
 #[tokio::test]
 async fn interruptions_before_the_provider_call_are_refunded() {
@@ -177,4 +180,42 @@ async fn cancellation_while_waiting_for_the_start_write_refunds_the_unsent_reque
     assert_eq!(harness.used().await, 0);
     assert_eq!(harness.fake().held.load(Ordering::SeqCst), 0);
     harness.close().await;
+}
+
+#[tokio::test]
+async fn a_charged_failure_with_no_time_left_for_its_notice_is_reported_as_permanent() {
+    let charged = vec![grounding_reply(1, BRIEF), empty_image_reply()];
+    let refunded = vec![grounding_reply(0, BRIEF)];
+    for (replies, used, expected) in [
+        (charged, 1, Outcome::Permanent),
+        (refunded, 0, Outcome::Success),
+    ] {
+        let harness = Harness::new(replies).await;
+        harness.submit(Base::Previous).await;
+        let (meta, job) = harness.take_job();
+        (job.run)(meta.clone()).await;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let settle = (job.settle)(meta, JobOutcome::Success);
+        let mut settling = pin!(Finalization::run(deadline, settle));
+        tokio::select! {
+            biased;
+            _ = &mut settling => panic!("the ledger write must be pending"),
+            () = std::future::ready(()) => {}
+        }
+        harness
+            .state
+            .exec(
+                "UPDATE draw_operations SET updated_at = updated_at",
+                Vec::new(),
+            )
+            .await
+            .expect("the writer is free only after the ledger write");
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(31)).await;
+        assert_eq!(settling.await, Some(expected));
+        tokio::time::resume();
+        assert_eq!(harness.replies(), ["accepted"]);
+        assert_eq!(harness.used().await, used);
+        harness.close().await;
+    }
 }

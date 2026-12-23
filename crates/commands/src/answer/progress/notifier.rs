@@ -127,7 +127,7 @@ impl<R: PolicyReplier> Notices<'_, R> {
         let text = self.messages.get_in(&self.context.room_id, notice.key, &[]);
         let policy = ReplyPolicy {
             request_phase: notice.phase,
-            failure_log: FAILURE_LOG,
+            ..ReplyPolicy::new(FAILURE_LOG)
         };
         let sent = timeout_at(
             self.deadline,

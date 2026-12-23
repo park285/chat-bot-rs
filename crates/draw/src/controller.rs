@@ -136,7 +136,7 @@ impl Notice {
     const fn policy(self) -> ReplyPolicy {
         ReplyPolicy {
             request_phase: self.phase,
-            failure_log: self.failure_log,
+            ..ReplyPolicy::new(self.failure_log)
         }
     }
 }
