@@ -144,3 +144,5 @@ SQL의 기준 경로는 `crates/state/src/storage/webhook_inbox/queries/`, Rust 
 `crates/features/src/irisreply/delivery.rs`는 전송 확인을 접수 시점부터 35초까지 기다리고, 상태 조회를 재시도해도 같은 기한을 씁니다. 기한 안에 확인하지 못한 답장은 전처럼 다시 보내지 않고 `Unknown`으로 보고합니다. 멘션 모음은 전처럼 사용자의 다음 메시지에서 같은 요청 ID로 다시 보냅니다. `crates/draw/src/controller/job.rs`는 그림 앞에 보내는 멘션을 10초까지만 기다립니다. 모델은 대기 시간과 조회 횟수를 다루지 않으므로 `HandlerDone`의 결과 집합과 복구 전이는 그대로입니다.
 
 `crates/features/src/irisreply/failure.rs`는 Iris가 접수를 거절한 429를 같은 요청 ID로 최대 7번까지 보냅니다. 끝까지 거절되면 전처럼 `Unknown`으로 보고하므로 명령을 다시 실행하지 않고 수동 검토로 보냅니다. `crates/features/src/irisreply/delivery.rs`는 429를 받은 답장이 그 뒤 연결 거절, Iris의 `failed` 응답, 인계 직전의 승인 거절처럼 `Failed`에 해당하는 오류로 끝나도 `Unknown`으로 보고합니다. 승인 거절은 처리권 조회에 실패해도 생기므로 예외로 두지 않습니다. `crates/draw/src/controller/job.rs`의 10초 제한은 그림 앞에 보내는 멘션의 재전송도 끊으며, 이때는 `Unknown`입니다. 모델은 전송 횟수와 대기 시간을 다루지 않으므로 `HandlerDone`의 결과 집합과 복구 전이는 그대로입니다.
+
+`crates/features/src/irisreply/delivery.rs`는 접수 재전송 횟수와 접수 뒤 상태 조회의 재시도 횟수를 따로 셉니다. 전송은 전처럼 최대 7번이고 조회 재시도는 접수 시점부터 35초 안에서 끝나며, 확인하지 못한 답장은 전처럼 `Unknown`으로 보고합니다. 모델은 전송 횟수, 조회 횟수와 대기 시간을 다루지 않으므로 `HandlerDone`의 결과 집합과 복구 전이는 그대로입니다.

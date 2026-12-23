@@ -121,3 +121,5 @@ TLC_WORKERS=2 bash scripts/ci/verify-tools.sh tlc verification/tla/DrawQuota/Dra
 `crates/features/src/irisreply/delivery.rs`는 전송 확인을 접수 시점부터 35초까지 기다리고, 상태 조회를 재시도해도 같은 기한을 씁니다. 확인하지 못한 이미지는 전처럼 `outcome_unknown`으로 정산하며 다시 생성하거나 보내지 않습니다. 그림 앞에 보내는 멘션은 `crates/draw/src/controller/job.rs`에서 10초까지만 기다린 뒤 이미지 인계 직전의 검사로 넘어갑니다. 모델은 대기 시간을 다루지 않으므로 예약, 공급자 호출과 환불의 전이는 그대로입니다.
 
 `crates/features/src/irisreply/delivery.rs`는 Iris가 이미지 접수를 429로 거절하면 같은 이미지와 요청 ID로 최대 7번까지 보냅니다. 보낼 때마다 `DrawHandoff`가 처리권을 새로 확인하므로 `CheckClaim` 뒤에 `SendImage`가 오는 순서는 그대로입니다. 끝까지 거절되거나, 429를 받은 뒤 전송되지 않은 것이 확인된 채 끝나도 전처럼 `outcome_unknown`으로 정산하고 환불하지 않습니다. 모델은 한 실행 안의 전송 횟수를 다루지 않으므로 예약, 공급자 호출과 환불의 전이는 그대로입니다.
+
+`crates/features/src/irisreply/delivery.rs`는 접수 재전송 횟수와 접수 뒤 상태 조회의 재시도 횟수를 따로 셉니다. 이미지는 전처럼 최대 7번까지 보내고, 조회 재시도는 접수 시점부터 35초 안에서 끝납니다. 모델은 한 실행 안의 전송 횟수와 대기 시간을 다루지 않으므로 예약, 공급자 호출과 환불의 전이는 그대로입니다.

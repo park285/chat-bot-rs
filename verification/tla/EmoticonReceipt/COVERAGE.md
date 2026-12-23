@@ -71,3 +71,5 @@ cargo test --locked -p chatbot-service -p chatbot-state --lib -- tests::emoticon
 `crates/features/src/irisreply/delivery.rs`는 전송 확인을 접수 시점부터 35초까지 기다리고, 상태 조회를 재시도해도 같은 기한을 씁니다. 기한 안에 확인하지 못한 팩콘은 전처럼 다시 보내지 않고 `outcome_unknown`으로 남깁니다. 모델은 대기 시간을 다루지 않으므로 선택한 이미지, 요청 ID와 종결 상태의 전이는 그대로입니다.
 
 `crates/features/src/irisreply/failure.rs`는 Iris가 접수를 거절한 429를 같은 이미지와 요청 ID로 최대 7번까지 보냅니다. 끝까지 거절된 팩콘은 전처럼 `outcome_unknown`으로 남깁니다. `crates/features/src/irisreply/delivery.rs`는 429를 받은 뒤 연결이 거절되거나 Iris가 `failed`로 답한 팩콘도 결과 불명으로 판정하므로 같은 상태로 남습니다. 모델은 한 실행 안의 전송 횟수를 다루지 않으므로 선택한 이미지, 요청 ID와 종결 상태의 전이는 그대로입니다.
+
+`crates/features/src/irisreply/delivery.rs`는 접수 재전송 횟수와 접수 뒤 상태 조회의 재시도 횟수를 따로 셉니다. 팩콘은 전처럼 최대 7번까지 보내고, 조회 재시도는 접수 시점부터 35초 안에서 끝납니다. 모델은 한 실행 안의 전송 횟수와 대기 시간을 다루지 않으므로 선택한 이미지, 요청 ID와 종결 상태의 전이는 그대로입니다.
