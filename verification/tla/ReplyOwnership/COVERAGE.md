@@ -45,3 +45,5 @@ TLC 2.19는 300개 상태를 생성하고 고유 상태 164개를 깊이 13까�
 `crates/features/src/irisreply/delivery.rs`는 전송 확인을 접수 시점부터 35초까지 기다리고, 상태 조회를 재시도해도 같은 기한을 씁니다. 조회 재시도는 새 인계를 만들지 않고 인계 직전의 승인 검사도 그대로이므로 `Authorize`, `Dispatch`, `Response` 전이는 바뀌지 않습니다.
 
 `crates/features/src/irisreply/failure.rs`는 Iris가 접수를 거절한 429를 같은 요청 ID로 다시 보냅니다. 다시 보낼 때마다 `handoff`가 승인을 새로 확인하므로 인계 전 거절로 재발급할 때와 같은 `Response`, `Authorize`, `Dispatch` 전이에 해당합니다. 끝까지 거절되면 추가 인계 없이 멈추고 전처럼 결과 불명으로 분류합니다. 다시 보내기 직전에 승인이 거절돼도 인계하지 않으며, 이미 429를 받은 답장이므로 결과 불명으로 분류합니다.
+
+`crates/features/src/irisreply/delivery.rs`는 접수 재전송 횟수와 접수 뒤 상태 조회의 재시도 횟수를 따로 셉니다. 접수 시도는 전처럼 최대 7번입니다. 한 시도 안에서 인계 전 거절로 요청 ID를 재발급하는 경우(최대 2번)를 포함해, 인계할 때마다 `handoff`가 승인을 확인합니다. 조회 재시도는 새 인계를 만들지 않으므로 `Authorize`, `Dispatch`, `Response` 전이는 바뀌지 않습니다.

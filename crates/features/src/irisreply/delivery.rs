@@ -67,13 +67,19 @@ impl<T: ReplyTransport> Delivery<'_, T> {
             .ok_or(DeliveryError::MissingClientRequestId)?;
         let mut cached = None;
         let mut rate_limited = None;
-        let mut attempt = 0;
+        let mut sends = 0;
+        let mut queries = 0;
         loop {
             let error = match self.attempt(base, &mut cached).await {
                 Ok(outcome) => return Ok(outcome),
                 Err(error) => error,
             };
-            let Some(delay) = retry.backoff(attempt, &error) else {
+            let attempt = if cached.is_some() {
+                &mut queries
+            } else {
+                &mut sends
+            };
+            let Some(delay) = retry.backoff(*attempt, &error) else {
                 return Err(self.last_error(base, rate_limited, error));
             };
             let resume_at = Instant::now() + delay;
@@ -89,7 +95,7 @@ impl<T: ReplyTransport> Delivery<'_, T> {
                 rate_limited = Some(error);
             }
             tokio::time::sleep_until(resume_at).await;
-            attempt += 1;
+            *attempt += 1;
         }
     }
 

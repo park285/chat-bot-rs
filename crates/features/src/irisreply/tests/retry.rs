@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use chatbot_platform::digest::log_ref;
 use chatbot_state::testsupport::logs::Logs;
-use iris_client::{ErrorKind, HttpError, REPLY_FAILURE_REASON_ROOM_NOT_JOINED};
+use iris_client::{
+    ErrorKind, HttpError, REPLY_FAILURE_REASON_ROOM_NOT_JOINED, ReplyStatusSnapshot,
+};
 use tokio::time::Instant;
 
 use super::{BASE_ID, FakeTransport, accepted, not_sent, permanent, retryable, status};
@@ -137,6 +139,54 @@ async fn persistent_rate_limiting_ends_as_unknown_after_seven_sends_with_one_req
     assert_eq!(Unconfirmed::from(&error), Unconfirmed::Unknown);
     assert_eq!(sender.transport().sent_ids(), [BASE_ID; 7]);
     assert_eq!(started.elapsed(), Duration::from_millis(11_200));
+}
+
+fn admitted_on_the_last_send(
+    statuses: impl IntoIterator<Item = Result<ReplyStatusSnapshot, TransportError>>,
+) -> Sender<FakeTransport> {
+    let sends = (0..6)
+        .map(|_| Err(refused(429, None)))
+        .chain([Ok(accepted("queued", "req-1"))]);
+    Sender::new(FakeTransport::with(sends, statuses))
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reply_admitted_on_the_last_send_still_retries_its_status() {
+    let sender = admitted_on_the_last_send([
+        Err(retryable(Duration::ZERO)),
+        Ok(status("req-1", "handoff_completed")),
+    ]);
+    let started = Instant::now();
+    let sent = sender.send_text(&reply(), None).await;
+    assert_eq!(sent.expect("delivered"), DeliveryOutcome::Fresh);
+    assert_eq!(sender.transport().sent_ids(), [BASE_ID; 7]);
+    assert_eq!(sender.transport().polled(), 2);
+    assert_eq!(started.elapsed(), Duration::from_millis(11_400));
+}
+
+#[tokio::test(start_paused = true)]
+async fn status_retries_after_a_late_admission_stop_at_the_budget_or_the_window() {
+    let budget = (0, Duration::ZERO, 7, Duration::from_millis(11_200));
+    let window = (48, Duration::from_secs(5), 51, Duration::from_secs(31));
+    for (pending, retry_after, polled, confirming) in [budget, window] {
+        let statuses = (0..pending)
+            .map(|_| Ok(status("req-1", "sending")))
+            .chain([Err(retryable(retry_after))]);
+        let sender = admitted_on_the_last_send(statuses);
+        let started = Instant::now();
+        let error = sender
+            .send_text(&reply(), None)
+            .await
+            .expect_err("unconfirmed");
+        assert!(matches!(error, DeliveryError::Status(_)));
+        assert_eq!(Unconfirmed::from(&error), Unconfirmed::Unknown);
+        assert_eq!(sender.transport().sent_ids(), [BASE_ID; 7]);
+        assert_eq!(sender.transport().polled(), polled);
+        assert_eq!(
+            started.elapsed(),
+            Duration::from_millis(11_200) + confirming
+        );
+    }
 }
 
 #[tokio::test(start_paused = true)]

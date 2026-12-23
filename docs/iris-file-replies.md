@@ -32,8 +32,9 @@ returns.
 - `client_request_id` is mandatory in ChatBotRs's file reply adapter. It must be deterministic for the
   same semantic file reply and satisfy Iris's 8..160 byte ASCII contract.
 - ChatBotRs가 파일 답변의 유한 앱 재시도를 소유합니다. Iris가 조회 가능한 request ID로 접수하면
-  그 ID를 보존하고 이후 일시적인 확인 실패는 상태 조회만 재시도합니다. 시도 횟수·backoff와 원래
-  timeout/deadline 예산은 입장과 확인에 공통으로 적용합니다.
+  그 ID를 보존하고 이후 일시적인 확인 실패는 상태 조회만 재시도합니다. 접수 재전송과 상태 조회 재시도는
+  같은 횟수 한도와 backoff를 쓰되 횟수는 따로 세며, 상태 조회 재시도는 접수된 뒤 처음부터 셉니다.
+  원래 timeout/deadline 예산은 둘 다에 적용합니다.
   `iris-client`(`iris-client-rs`)의 일반 admission 시도는 앱 시도당 한 번이며,
   `401 AUTH_EPOCH_MISMATCH`에 한해서만 같은 논리 호출 안에서 epoch를 다시 조회하고 최대 한 번 재서명합니다.
   epoch 조회·재서명은 원래 deadline 안에서 수행하고, bootstrap 실패 시 보호 요청은 보내지 않습니다.

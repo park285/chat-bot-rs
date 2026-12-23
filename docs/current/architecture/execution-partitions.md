@@ -49,7 +49,7 @@ repository는 이 raw key를 `sha256:<lowercase-hex>`로 변환합니다. 공용
 
 [후보 선택 SQL](../../../crates/state/src/storage/webhook_inbox/queries/claim_candidates.sql)과 소유권 갱신은 SQLite 단일 작성자의 같은 트랜잭션에서 실행합니다. 실행 가능한 `pending` 행을 `available_at, created_at, id` 순으로 읽고 같은 `ordering_key`에 더 작은 `id`의 `pending` 또는 `processing` 행이 있으면 건너뜁니다. 선행 행이 재시도 대기 중이어도 뒤 행이 먼저 실행되지 않습니다.
 
-[처리 가능 시각 인덱스와 순서 키 인덱스](../../../crates/state/src/storage/webhook_inbox/store.rs)를 함께 사용합니다. 시각 순서에서 막힌 행이 나오면 [키별 첫 행](../../../crates/state/src/storage/webhook_inbox/queries/partition_heads.sql)도 하나씩 읽습니다. 시각 순서의 결과가 확정되면 그대로 사용합니다. 모든 키를 먼저 확인했다면 그중 실행 가능한 행을 같은 기준으로 정렬합니다. 두 결과는 섞지 않습니다. 비어 있는 경우에는 읽기 연결에서 감지하고 쓰기를 생략합니다. 실제 빈 실행 슬롯 수를 넘겨 선점하지 않습니다. 다음 실행 기한과 작업 완료 신호를 기다리며, 별도 신호가 없는 경우에도 설정된 주기로 확인합니다.
+[처리 가능 시각 인덱스와 순서 키 인덱스](../../../crates/state/src/storage/webhook_inbox/store.rs)를 함께 사용합니다. 시각 순서에서 막힌 행이 나오면 [키별 첫 행](../../../crates/state/src/storage/webhook_inbox/queries/partition_heads.sql)도 하나씩 읽습니다. 시각 순서의 결과가 확정되면 그대로 사용합니다. 모든 키를 먼저 확인했다면 그중 실행 가능한 행을 같은 기준으로 정렬합니다. 두 결과는 섞지 않습니다. 비어 있는 경우에는 읽기 연결에서 감지하고 쓰기를 생략합니다. 대기열의 남은 자리와 정산 허용량의 남은 자리 중 적은 쪽을 넘겨 선점하지 않습니다. 선점한 행은 작업자 자리가 날 때까지 기다릴 수 있습니다. 다음 실행 기한과 작업 완료 신호를 기다리며, 별도 신호가 없는 경우에도 설정된 주기로 확인합니다.
 
 작업을 소유하려면 `UPDATE ... RETURNING`에서 상태를 바꾸고 시도 수, 토큰, 임대 기한을 받아야 합니다. 만료된 작업은 [복구 절차](../runbooks/webhook-inbox.md)를 거칩니다. 이전 토큰으로는 결과를 정산하거나 새 부수 효과를 시작할 수 없습니다. 이미 외부에 전달된 요청의 취소까지 보장할 수는 없습니다.
 
