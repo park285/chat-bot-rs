@@ -103,20 +103,16 @@ impl<R: Runtime> Controller<R> {
         let landed = self
             .finish_operation(&ticket.operation, finish.outcome)
             .await;
-        let unknown = landed == DrawOutcome::Unknown;
         let (notice, remaining) =
             settlement_feedback(stage, finish, landed, ticket.operation.remaining);
+        let mut untold = notice.is_some();
         if Finalization::deadline().is_none_or(|deadline| tokio::time::Instant::now() < deadline) {
             if let Some(notice) = notice {
-                self.say(meta, notice).await;
+                untold = !self.say(meta, notice).await;
             }
             self.remaining(meta, remaining).await;
         }
-        match stage {
-            _ if unknown => Outcome::Unknown,
-            Stage::Done(_) => Outcome::Success,
-            Stage::Queued | Stage::Started | Stage::ProviderRequested => Outcome::from(outcome),
-        }
+        reported(stage, landed, untold, outcome)
     }
 
     fn observe_interruption(&self, meta: &MessageContext, outcome: JobOutcome) {
@@ -185,6 +181,15 @@ const fn interruption_notice(outcome: JobOutcome) -> Option<Notice> {
             Some(FAILED)
         }
         JobOutcome::Success | JobOutcome::Rejected | JobOutcome::Shutdown => None,
+    }
+}
+
+fn reported(stage: Stage, landed: DrawOutcome, untold: bool, outcome: JobOutcome) -> Outcome {
+    match stage {
+        _ if landed == DrawOutcome::Unknown => Outcome::Unknown,
+        Stage::Done(_) if untold && landed == DrawOutcome::Failed => Outcome::Permanent,
+        Stage::Done(_) => Outcome::Success,
+        Stage::Queued | Stage::Started | Stage::ProviderRequested => Outcome::from(outcome),
     }
 }
 

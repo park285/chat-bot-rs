@@ -602,6 +602,7 @@ pub struct Setup {
     pub help: Option<questionhelp::Help>,
     pub roster: Roster,
     pub admin_chat: Option<Chat>,
+    pub escalation: bool,
 }
 
 impl Default for Setup {
@@ -615,6 +616,7 @@ impl Default for Setup {
             help: None,
             roster: Roster::default(),
             admin_chat: None,
+            escalation: true,
         }
     }
 }
@@ -630,7 +632,10 @@ pub struct Fixture {
 impl Fixture {
     pub async fn start(mut setup: Setup) -> Self {
         let common = Common::open().await;
-        let wiring = common.wiring(mem::take(&mut setup.access));
+        let mut wiring = common.wiring(mem::take(&mut setup.access));
+        if !setup.escalation {
+            wiring.stores.escalation = None;
+        }
         let parts = common.parts(&mut setup);
         let service = Service::start(wiring, parts, setup.options).expect("service starts");
         Self {

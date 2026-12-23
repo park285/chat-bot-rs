@@ -35,6 +35,8 @@ Claim 수는 managed inbox queue의 실제 빈 slot로 제한하므로 local poo
 | 마지막으로 확인된 내용 | 다음 동작 |
 | --- | --- |
 | 외부 작업을 시작하기 전의 거절 또는 미실행 확인 | 횟수와 나이 한도 안에서 재시도합니다. |
+| 관리자 세션 초기화, 새 세션 또는 가드 위반 횟수를 저장한 뒤 답장 미전송 확인 | `manual_review / permanent`로 보냅니다. 저장한 결과는 그대로 두고 명령을 다시 실행하지 않습니다. |
+| 횟수를 돌려주지 않는 그림 실패를 저장한 뒤 실패 안내의 미전송 확인 또는 정산 기한 초과로 안내를 시도하지 못함 | `manual_review / permanent`로 보냅니다. 그림을 다시 요청하지 않고 횟수도 그대로 둡니다. |
 | 생성·검색 시작 후 결과 없음, 전송 여부 미확정 | `manual_review / outcome_unknown`으로 보냅니다. 실패 안내가 전달됐어도 동일합니다. |
 | 앞선 작업 없이 공급자가 HTTP 요청을 명확히 거절함 | `provider_rejected`를 기록하고 `permanent`로 종결합니다. HTTP 성공 뒤 스트림 내부의 오류, 검색·보정·다른 요청의 미확정 결과는 이 근거가 될 수 없습니다. |
 | 답변이나 장문 복원 실패 안내만 `staged`, 발송 시작 증거 없음 | 동일한 본문과 요청 ID를 씁니다. 잠금이 바쁘면 보존하고 다시 시도합니다. |
@@ -229,6 +231,22 @@ HTTP/3의 유예 기한에 도달하면 남은 요청의 강제 종료를 시작
 ## 명령 응답과 초기화의 실패 경계
 
 일반 명령과 비동기 명령의 직접 응답도 실제 Iris 전송 결과를 inbox 정산에 보고합니다. 전송 전 미실행이 확인되고 재시도 가능한 오류만 재처리합니다. 접수 후 상태 조회 실패, 응답 단절과 전송 중 취소는 `outcome_unknown`으로 수동 검토하며, 영구 거절은 `permanent`로 보류합니다. 이미 접수된 같은 요청은 동일 request ID로 확인합니다.
+
+`!관리자 세션리셋`, `!세션 새로`와 가드 위반을 센 차단 안내는 예외입니다. 결과를 SQLite에 저장한 뒤 답장이 전송되지 않은 것이 확인되면 재시도하지 않고 바로 `permanent`로 보류합니다. 다시 실행하면 대상의 기억을 또 지우거나, 세션을 하나 더 만들거나, 메시지 하나를 여러 번 위반으로 세기 때문입니다. 이 행은 처리가 끝났고 답장만 빠진 상태이므로 명령을 다시 실행하지 말고, 필요하면 사용자에게 결과를 따로 알립니다. 답변 발송함이 없는 행은 [종결 명령](#dead-보존-종결)이 거절하므로 보존 기간이 지나 지워질 때까지 `chat_bot_worker_inbox_unresolved_dead_rows`에 남습니다. 그동안 스택 경보 `ChatbotrsInboxDeadRows`도 해제되지 않으므로 새 실패는 `chat_bot_worker_inbox_dead_total`의 증가량으로 구분합니다. `webhook_inbox_dead_letter`에는 명령 이름이 없습니다. 그보다 먼저 남는 오류 로그 `send_admin_message_failed`, `send_session_new_done_message_failed`, `send_safety_block_message_failed`로 구분합니다. 저장하지 못했다는 안내, 위반을 세지 않은 차단 안내, `!관리자`의 조회 명령은 전처럼 다시 실행합니다.
+
+이미지를 요청한 뒤 실패해 횟수를 돌려주지 않는 `!그림`도 실패 안내가 전송되지 않은 것이 확인되거나 정산 기한이 지나 안내를 시도하지 못하면 `permanent`로 보류합니다. 사용자는 횟수가 줄어든 이유를 듣지 못한 상태이므로 그림을 다시 실행하지 말고, 필요하면 이유를 따로 알립니다. 할당량을 면제받은 사용자는 줄어든 횟수가 없지만 같은 방식으로 보류합니다. 종결 명령과 경보는 위 명령들과 같습니다. 실패 이유는 먼저 남는 로그로 구분합니다.
+
+| 실패 이유 | 먼저 남는 로그 | 안내 미전송 로그 |
+| --- | --- | --- |
+| 공급자가 안전 정책으로 거절함 | `draw_generation_refused` | `send_safety_block_message_failed` |
+| 응답에 이미지가 없음 | `draw_generation_no_image` | `send_draw_no_image_message_failed` |
+| 이미지가 허용 크기를 넘음 | `draw_generation_failed`(`error`가 `generated image has N bytes`) | `send_draw_failure_message_failed` |
+
+공급자에 보내지 못해 환불한 실패와 예약 전에 끝난 실패도 `draw_generation_failed`와 `send_draw_failure_message_failed`를 남기고, Iris가 안내를 영구 거절하면 `permanent`로 끝납니다. `error`가 위와 다르면 크기 초과로 보지 마십시오. 횟수를 돌려줬는지는 `message_id`가 같은 `draw_operations` 행의 `state`로 확인합니다. `failed`이면 돌려주지 않았고 `released`이면 돌려줬습니다. 예약 전에 끝났으면 이 행이 없습니다.
+
+`send_safety_block_message_failed`는 가드 차단 안내뿐 아니라 공급자가 거절한 그림에서도 남으므로, 같은 방에 `draw_generation_refused`가 먼저 남았는지 보고 구분합니다. 정산 기한이 지나 안내를 시도하지 못한 행에는 안내 미전송 로그가 없습니다. 남은 횟수 안내만 전송되지 않았거나, 환불한 실패이거나, 안내의 전송 여부를 확인하지 못했다면 이 규칙을 적용하지 않고 전과 같이 처리합니다.
+
+그림 실패를 저장한 뒤 inbox 행을 정산하기 전에 프로세스가 끝나면 이 보류가 적용되지 않습니다. 저장한 그림 기록에는 안내를 보냈는지가 없어, 복구가 실패한 그림을 처리 완료로 보고 행을 `completed`로 끝냅니다.
 
 장문 복원 실패 안내는 `long-text-error` ID와 본문을 답변 outbox의 notice로 먼저 저장합니다. 안내 재처리는 이 notice만 전달하므로 원문 복원이 나중에 회복돼도 원래 질문을 생성하지 않습니다. 안내 전달이 확인된 뒤에만 기존 영구 종결 규칙을 적용합니다.
 

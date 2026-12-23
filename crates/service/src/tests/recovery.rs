@@ -1,3 +1,5 @@
+mod charged;
+mod committed;
 mod delivery;
 mod draw;
 mod ownership;
@@ -173,8 +175,8 @@ impl chatbot_observability::analytics::Recorder for Analytics {
 
 const QUESTION: &str = "!질문 저장 응답입니다";
 
-async fn admit(f: &Fixture, text: &str) -> (Arc<Repository>, IncomingMessage) {
-    let request = WebhookRequest {
+fn request(text: &str) -> WebhookRequest {
+    WebhookRequest {
         route: "chatbotrs".into(),
         message_id: "79061".into(),
         text: text.into(),
@@ -185,8 +187,18 @@ async fn admit(f: &Fixture, text: &str) -> (Arc<Repository>, IncomingMessage) {
         message_type: "1".into(),
         room_type: iris_client::webhook::ROOM_TYPE_DIRECT_CHAT.into(),
         ..WebhookRequest::default()
-    };
-    let body = tokio_util::bytes::Bytes::from(serde_json::to_vec(&request).expect("fixture"));
+    }
+}
+
+async fn admit(f: &Fixture, text: &str) -> (Arc<Repository>, IncomingMessage) {
+    admit_request(f, &request(text)).await
+}
+
+async fn admit_request(
+    f: &Fixture,
+    request: &WebhookRequest,
+) -> (Arc<Repository>, IncomingMessage) {
+    let body = tokio_util::bytes::Bytes::from(serde_json::to_vec(request).expect("fixture"));
     let message = decode_message(&body).expect("fixture");
     let policy = InboxPolicy {
         lease: Duration::from_mins(32),

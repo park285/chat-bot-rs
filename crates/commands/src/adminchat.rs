@@ -86,11 +86,17 @@ impl<R: Runtime> Controller<R> {
         let Ok(principal) = chat.authorize_user(&context.user_id, Role::Viewer) else {
             return;
         };
-        let (message, failure_log) = match self
+        let (message, policy) = match self
             .execute(chat, (&principal, &context.room_id), command)
             .await
         {
-            Ok(message) => (message, "send_admin_message_failed"),
+            Ok(message) => (
+                message,
+                ReplyPolicy {
+                    effect_committed: command.action == AdminAction::SessionReset,
+                    ..ReplyPolicy::new("send_admin_message_failed")
+                },
+            ),
             Err(failure) => {
                 tracing::warn!(
                     error = %failure.detail(),
@@ -100,10 +106,9 @@ impl<R: Runtime> Controller<R> {
                     "admin_chat_command_failed"
                 );
                 let reply = failure.reply(command.action, &self.messages, &context.room_id);
-                (reply, "send_admin_failure_message_failed")
+                (reply, ReplyPolicy::new("send_admin_failure_message_failed"))
             }
         };
-        let policy = ReplyPolicy::new(failure_log);
         self.runtime
             .send_reply_with_policy(context, &message, policy)
             .await;

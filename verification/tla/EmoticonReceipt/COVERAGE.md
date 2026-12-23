@@ -73,3 +73,5 @@ cargo test --locked -p chatbot-service -p chatbot-state --lib -- tests::emoticon
 `crates/features/src/irisreply/failure.rs`는 Iris가 접수를 거절한 429를 같은 이미지와 요청 ID로 최대 7번까지 보냅니다. 끝까지 거절된 팩콘은 전처럼 `outcome_unknown`으로 남깁니다. `crates/features/src/irisreply/delivery.rs`는 429를 받은 뒤 연결이 거절되거나 Iris가 `failed`로 답한 팩콘도 결과 불명으로 판정하므로 같은 상태로 남습니다. 모델은 한 실행 안의 전송 횟수를 다루지 않으므로 선택한 이미지, 요청 ID와 종결 상태의 전이는 그대로입니다.
 
 `crates/features/src/irisreply/delivery.rs`는 접수 재전송 횟수와 접수 뒤 상태 조회의 재시도 횟수를 따로 셉니다. 팩콘은 전처럼 최대 7번까지 보내고, 조회 재시도는 접수 시점부터 35초 안에서 끝납니다. 모델은 한 실행 안의 전송 횟수와 대기 시간을 다루지 않으므로 선택한 이미지, 요청 ID와 종결 상태의 전이는 그대로입니다.
+
+`crates/service/src/reply.rs`는 저장을 마친 명령으로 표시된 답장이 전송되지 않으면 영구 실패를 함께 보고합니다. 팩콘은 이 표시를 쓰지 않으며 발송 판정과 영수증 정산도 그대로이므로 선택한 이미지, 요청 ID와 종결 상태의 전이는 바뀌지 않습니다.

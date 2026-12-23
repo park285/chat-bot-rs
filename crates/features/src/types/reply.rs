@@ -113,6 +113,7 @@ pub trait ReplySender: Sync {
 pub struct ReplyPolicy {
     pub request_phase: &'static str,
     pub failure_log: &'static str,
+    pub effect_committed: bool,
 }
 
 impl ReplyPolicy {
@@ -120,6 +121,7 @@ impl ReplyPolicy {
         Self {
             request_phase: "",
             failure_log,
+            effect_committed: false,
         }
     }
 }

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use chatbot_features::types::{LockScope, MessageContext};
+use chatbot_features::types::{LockScope, MessageContext, ReplyPolicy};
 use chatbot_platform::digest::log_ref;
 use chatbot_session::{SessionError, SessionId, SessionMetadata, ThreadBinding};
 use sqlitedb::WriteOptions;
@@ -224,7 +224,12 @@ impl<R: Runtime> Controller<R> {
                     "bot.session.new_done",
                     &[("Seq", &seq)],
                 );
-                self.reply(context, &message, "send_session_new_done_message_failed")
+                let policy = ReplyPolicy {
+                    effect_committed: true,
+                    ..ReplyPolicy::new("send_session_new_done_message_failed")
+                };
+                self.runtime
+                    .send_reply_with_policy(context, &message, policy)
                     .await;
             }
             Err(error) => self.reply_create_failure(context, &error).await,

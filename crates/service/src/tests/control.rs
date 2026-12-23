@@ -454,8 +454,8 @@ impl Tracker for FakeTracker {
     fn record(
         &self,
         _key: &str,
-    ) -> impl Future<Output = Result<abuse::Outcome, std::io::Error>> + Send {
-        ready(self.recorded.map_err(std::io::Error::other))
+    ) -> impl Future<Output = Result<Option<abuse::Outcome>, std::io::Error>> + Send {
+        ready(self.recorded.map(Some).map_err(std::io::Error::other))
     }
 }
 

@@ -510,16 +510,13 @@ async fn reference_attachments_at_the_size_cap_parse_within_budget() {
 }
 
 #[tokio::test]
-async fn disabled_escalation_counts_but_never_mutes() {
-    use chatbot_features::abuse::{Outcome, StateTracker};
+async fn disabled_escalation_records_nothing_and_never_mutes() {
+    use chatbot_features::abuse::StateTracker;
 
     use crate::escalation::Tracker;
     let disabled: Option<StateTracker> = None;
     for _ in 0..64 {
-        assert_eq!(
-            disabled.record("room:user").await.ok(),
-            Some(Outcome::Counted)
-        );
+        assert_eq!(disabled.record("room:user").await.ok(), Some(None));
     }
     assert_eq!(disabled.muted("room:user").await.ok(), Some(false));
 }

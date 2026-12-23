@@ -52,17 +52,19 @@ EvidenceProgress(m) ==
     /\ \E next \in CASE ev[m] = "none" -> {"live", "started", "waiting", "done", "permanent"}
                     [] ev[m] = "live" -> {"none", "started", "done"}
                     [] ev[m] = "waiting" -> {"started", "done", "permanent"}
-                    [] ev[m] = "started" -> {"waiting", "done", "permanent"}
+                    [] ev[m] = "started" -> {"none", "waiting", "done", "permanent"}
+                    [] ev[m] = "permanent" -> {"done"}
                     [] OTHER -> {} :
           ev' = [ev EXCEPT ![m] = next]
     /\ UNCHANGED <<rowVars, nextTok, exec, held, wrongRecovery>>
 
 HandlerOutcomes(m) ==
     CASE ev[m] = "none" -> {"success", "failed", "permanent", "unknown"}
+      [] ev[m] = "live" -> {"unknown"}
+      [] ev[m] = "started" -> {"permanent", "unknown"}
       [] ev[m] = "waiting" -> {"failed", "permanent", "unknown"}
-      [] ev[m] = "done" -> {"success", "unknown"}
-      [] ev[m] = "permanent" -> {"permanent", "unknown"}
-      [] OTHER -> {"unknown"}
+      [] ev[m] = "done" -> {"success", "failed", "permanent", "unknown"}
+      [] ev[m] = "permanent" -> {"failed", "permanent", "unknown"}
 
 HandlerDone(t) ==
     /\ exec[t].phase = "run"
@@ -87,6 +89,11 @@ ToTerminal(m, status) ==
     /\ tok' = [tok EXCEPT ![m] = 0]
     /\ live' = [live EXCEPT ![m] = FALSE]
     /\ UNCHANGED att
+
+UnattemptedVerdicts(m) ==
+    CASE ev[m] \in {"live", "started", "permanent"} -> {"pending", "manual_review"}
+      [] ev[m] = "done" -> {"pending", "completed"}
+      [] OTHER -> {"pending"}
 
 EvidenceVerdict(m, stale) ==
     CASE ev[m] = "permanent" -> IF Mutation = "FailedAsDone" THEN "completed" ELSE "manual_review"
@@ -122,7 +129,12 @@ Settle(t) ==
     /\ CASE o = "success" /\ allowed("CompleteWithoutToken") -> ToTerminal(m, "completed") /\ UNCHANGED wrongRecovery
           [] dead /\ allowed("ReviewWithoutToken") -> ToTerminal(m, "manual_review") /\ UNCHANGED wrongRecovery
           [] o = "failed" /\ ~dead /\ allowed("ReleaseWithoutToken") -> ToPending(m, att[m]) /\ UNCHANGED wrongRecovery
-          [] o = "unattempted" /\ owned -> ToPending(m, IF att[m] > 0 THEN att[m] - 1 ELSE 0) /\ UNCHANGED wrongRecovery
+          [] o = "unattempted" /\ owned ->
+                /\ \E verdict \in UnattemptedVerdicts(m) :
+                      IF verdict = "pending"
+                         THEN ToPending(m, IF att[m] > 0 THEN att[m] - 1 ELSE 0)
+                         ELSE ToTerminal(m, verdict)
+                /\ UNCHANGED wrongRecovery
           [] o = "stale" /\ owned /\ live[m] /\ ev[m] # "live" -> Reconcile(m, TRUE)
           [] OTHER -> UNCHANGED <<rowVars, wrongRecovery>>
     /\ expiredWrite' = (~live[m] /\ st[m] # st'[m])
