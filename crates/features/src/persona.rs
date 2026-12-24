@@ -19,16 +19,16 @@ pub enum PersonaId {
     Default,
     Sosuke,
     Miku,
+    Mesugaki,
 }
 
 impl PersonaId {
-    pub const ALL: [Self; 3] = [Self::Default, Self::Sosuke, Self::Miku];
+    pub const ALL: [Self; 4] = [Self::Default, Self::Sosuke, Self::Miku, Self::Mesugaki];
 
     pub const fn stored(self) -> &'static str {
         match self {
             Self::Default => "",
-            Self::Sosuke => "sosuke",
-            Self::Miku => "miku",
+            _ => self.config_key(),
         }
     }
 
@@ -47,6 +47,7 @@ impl PersonaId {
             Self::Default => "카푸봇",
             Self::Sosuke => "Aizen Sousuke",
             Self::Miku => "Hatsune Miku",
+            Self::Mesugaki => "메스가키",
         }
     }
 
@@ -69,6 +70,7 @@ impl PersonaId {
                 "初音ミク",
                 "miku",
             ],
+            Self::Mesugaki => &["メスガキ", "mesugaki"],
         }
     }
 
@@ -77,15 +79,12 @@ impl PersonaId {
             Self::Default => "default",
             Self::Sosuke => "sosuke",
             Self::Miku => "miku",
+            Self::Mesugaki => "mesugaki",
         }
     }
 
     const fn index(self) -> usize {
-        match self {
-            Self::Default => 0,
-            Self::Sosuke => 1,
-            Self::Miku => 2,
-        }
+        self as usize
     }
 }
 

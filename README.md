@@ -19,7 +19,7 @@
 
 ## 페르소나 평가
 
-`eval/persona/run-eval.sh`는 Promptfoo 0.127.0을 사용합니다. `ab`와 `quality`는 기준 태그 `r1.0.37`과 현재 작업 트리를 비교합니다. `p0`는 현재 버전의 P0 사례만 실행합니다. `simulated`는 `JUDGE_MODEL`로 사용자 발화도 생성합니다. 별도 지정이 없으면 `CHAT_MODEL`을 사용합니다. 다섯 대화를 모두 마치면 사용자 발화 26회, 답변 26회, 채점 5회를 요청합니다.
+`eval/persona/run-eval.sh`는 Promptfoo 0.128.0을 사용합니다. `ab`와 `quality`는 기준 태그 `r1.0.37`과 현재 작업 트리를 비교합니다. `p0`는 현재 버전의 P0 사례만 실행합니다. `simulated`는 `JUDGE_MODEL`로 사용자 발화도 생성합니다. 별도 지정이 없으면 `CHAT_MODEL`을 사용합니다. 여섯 대화를 모두 마치면 사용자 발화 30회, 답변 30회, 채점 6회를 요청합니다.
 
 먼저 `plan`으로 한 번씩 끝까지 실행할 때의 답변·모의 사용자·채점 호출 수를 확인합니다. 로컬 npm 캐시에 있는 Promptfoo의 `js-yaml`을 오프라인으로 실행하므로 인증이나 모델 호출이 없습니다. `--case`는 정확한 `metadata.case_id` 하나를 선택합니다. `--current`는 기준 버전을 제외하므로 A/B 비교에는 사용하지 않습니다.
 
@@ -27,6 +27,7 @@
 bash eval/persona/run-eval.sh plan ab
 bash eval/persona/run-eval.sh plan ab --current --case T02
 bash eval/persona/run-eval.sh plan p0
+bash eval/persona/run-eval.sh plan simulated --case T31-sim
 ```
 
 실제 실행은 사용량 승인을 받은 뒤 `plan`만 빼고 실행합니다. 예를 들어 `PERSONA_MAX_CALLS=6 bash eval/persona/run-eval.sh ab --current --case T02`는 답변 5회와 채점 1회를 합쳐 최대 6회만 허용합니다. 제한은 실행별로 모든 로컬 평가 공급자가 공유하며 실패한 요청도 예약을 소비합니다. 추가 Promptfoo 인수가 없으면 예산 초과를 실행 전에 거부합니다. 추가 인수가 있으면 선택 범위가 달라질 수 있어 실행 중 상한만 적용합니다. `plan`은 추가 Promptfoo 인수를 받지 않습니다. 상한은 토큰이나 금액을 제한하지 않으며 별도로 지정하지 않으면 기존 실행 범위를 유지합니다. 선택 실행은 기본적으로 `<모드>-selected-results.json`에 저장합니다.

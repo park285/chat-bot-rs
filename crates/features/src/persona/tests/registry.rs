@@ -2,6 +2,7 @@ use std::path::Path;
 
 use chatbot_session::prompt::{PromptError, Store, TemplateError};
 
+use super::personas;
 use crate::persona::{
     DeveloperParts, PersonaId, Registry, RegistryError, SharedDeveloperError,
     validate_shared_developer,
@@ -14,13 +15,6 @@ fn repository_store(name: &str) -> Store {
         .join("../../configs")
         .join(name);
     Store::from_path(&path).expect("repository store")
-}
-
-fn personas(default: &str, sosuke: &str, miku: &str) -> Store {
-    let yaml = format!(
-        "persona:\n  default:\n    anchor: {default:?}\n  sosuke:\n    anchor: {sosuke:?}\n  miku:\n    anchor: {miku:?}\n"
-    );
-    Store::from_yaml(&yaml).expect("persona yaml")
 }
 
 fn registry_error(yaml: &str) -> RegistryError {
@@ -51,7 +45,7 @@ fn repository_personas_pair_trimmed_anchors_with_the_shared_prompt() {
 
 #[test]
 fn rejects_missing_or_malformed_anchors() {
-    let missing_map = "persona:\n  default:\n    anchor: \"a\"\n  sosuke:\n    anchor:\n      text: \"a\"\n  miku:\n    anchor: \"a\"\n";
+    let missing_map = "persona:\n  default:\n    anchor: \"a\"\n  sosuke:\n    anchor:\n      text: \"a\"\n  miku:\n    anchor: \"a\"\n  mesugaki:\n    anchor: \"a\"\n";
     assert_eq!(
         registry_error(missing_map),
         RegistryError::Anchor(PromptError::MissingKey("persona.sosuke.anchor".to_owned()))
@@ -85,18 +79,18 @@ fn rejects_missing_or_malformed_anchors() {
 fn rejects_unexpected_persona_keys() {
     for (yaml, keys) in [
         (
-            "persona:\n  sosuke:\n    anchor: \"a\"\n  miku:\n    anchor: \"a\"\n",
-            &["miku", "sosuke"][..],
+            "persona:\n  default:\n    anchor: \"a\"\n  sosuke:\n    anchor: \"a\"\n  miku:\n    anchor: \"a\"\n",
+            &["default", "miku", "sosuke"][..],
         ),
         (
-            "persona:\n  default:\n    anchor: \"a\"\n  sosuke:\n    anchor: \"a\"\n  miku:\n    anchor: \"a\"\n  unknown:\n    anchor: \"a\"\n",
-            &["default", "miku", "sosuke", "unknown"][..],
+            "persona:\n  default:\n    anchor: \"a\"\n  sosuke:\n    anchor: \"a\"\n  miku:\n    anchor: \"a\"\n  mesugaki:\n    anchor: \"a\"\n  unknown:\n    anchor: \"a\"\n",
+            &["default", "mesugaki", "miku", "sosuke", "unknown"][..],
         ),
     ] {
         let keys = keys.iter().map(|key| (*key).to_owned()).collect();
         assert_eq!(registry_error(yaml), RegistryError::PersonaKeys(keys));
     }
-    let extra_field = "persona:\n  default:\n    anchor: \"a\"\n  sosuke:\n    anchor: \"a\"\n    label: \"unused\"\n  miku:\n    anchor: \"a\"\n";
+    let extra_field = "persona:\n  default:\n    anchor: \"a\"\n  sosuke:\n    anchor: \"a\"\n    label: \"unused\"\n  miku:\n    anchor: \"a\"\n  mesugaki:\n    anchor: \"a\"\n";
     assert_eq!(
         registry_error(extra_field),
         RegistryError::PersonaFields {

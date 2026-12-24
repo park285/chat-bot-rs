@@ -71,6 +71,7 @@ impl Registry {
                 part(PersonaId::Default)?,
                 part(PersonaId::Sosuke)?,
                 part(PersonaId::Miku)?,
+                part(PersonaId::Mesugaki)?,
             ],
         })
     }
