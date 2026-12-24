@@ -39,6 +39,7 @@ pub struct FileEntry {
     pub path: Arc<str>,
     pub content_type: &'static str,
     pub blob_sha256: [u8; 32],
+    repeated: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,26 +62,52 @@ type ExcludedRanks = HashMap<Arc<str>, Vec<usize>>;
 #[derive(Debug)]
 pub struct Candidates {
     pub(super) items: Box<[usize]>,
-    excluded_ranks: OnceLock<ExcludedRanks>,
+    repeated_ranks: OnceLock<ExcludedRanks>,
+    by_path: OnceLock<Box<[usize]>>,
 }
 
 impl Candidates {
     fn shared(items: Vec<usize>) -> Arc<Self> {
         Arc::new(Self {
             items: items.into_boxed_slice(),
-            excluded_ranks: OnceLock::new(),
+            repeated_ranks: OnceLock::new(),
+            by_path: OnceLock::new(),
         })
     }
 
-    pub(super) fn excluded_ranks(&self, catalog: &Catalog) -> &ExcludedRanks {
-        self.excluded_ranks.get_or_init(|| {
-            let mut ranks = ExcludedRanks::new();
-            for (position, &item) in self.items.iter().enumerate() {
-                let file = &catalog.files[catalog.items[item].file].path;
-                let excluded = ranks.entry(Arc::clone(file)).or_default();
+    fn subset(items: Vec<usize>, parent: &Arc<Self>) -> Arc<Self> {
+        if items.len() == parent.items.len() {
+            Arc::clone(parent)
+        } else {
+            Self::shared(items)
+        }
+    }
+
+    pub(super) fn repeated_ranks(&self, catalog: &Catalog) -> &ExcludedRanks {
+        self.repeated_ranks
+            .get_or_init(|| self.index_repeated_paths(catalog))
+    }
+
+    fn index_repeated_paths(&self, catalog: &Catalog) -> ExcludedRanks {
+        let mut ranks = ExcludedRanks::new();
+        if !catalog.has_repeats {
+            return ranks;
+        }
+        for (position, &item) in self.items.iter().enumerate() {
+            let file = &catalog.files[catalog.items[item].file];
+            if file.repeated {
+                let excluded = ranks.entry(Arc::clone(&file.path)).or_default();
                 excluded.push(position - excluded.len());
             }
-            ranks
+        }
+        ranks
+    }
+
+    pub(super) fn positions_by_path(&self, catalog: &Catalog) -> &[usize] {
+        self.by_path.get_or_init(|| {
+            let mut order: Box<[usize]> = (0..self.items.len()).collect();
+            order.sort_unstable_by_key(|&position| catalog.path(self.items[position]));
+            order
         })
     }
 }
@@ -91,6 +118,7 @@ pub struct Catalog {
     pub categories: Vec<CategorySummary>,
     pub items: Vec<Item>,
     pub files: Vec<FileEntry>,
+    has_repeats: bool,
     all: Arc<Candidates>,
     by_token: HashMap<String, usize>,
     items_by_category: Vec<Arc<Candidates>>,
@@ -121,6 +149,10 @@ impl Catalog {
                 .map_err(|detail| invalid(&format!("item[{index}]: {detail}")))?;
         }
         Ok(builder.finish(command))
+    }
+
+    pub(super) fn path(&self, item: usize) -> &Arc<str> {
+        &self.files[self.items[item].file].path
     }
 
     pub const fn summary(&self) -> &CatalogSummary {
@@ -211,13 +243,14 @@ fn usable_token(raw: &str) -> Option<String> {
     (!token.is_empty() && !is_reserved(&token)).then_some(token)
 }
 
-type FileKey = (Arc<str>, &'static str, [u8; 32]);
+type VariantKey = (usize, &'static str, [u8; 32]);
 
 struct Builder {
     categories: Categories,
     items: Vec<Item>,
     files: Vec<FileEntry>,
-    file_ids: HashMap<FileKey, usize>,
+    path_ids: HashMap<Arc<str>, usize>,
+    variants: HashMap<VariantKey, usize>,
     items_by_key: HashMap<String, Vec<usize>>,
     owner_by_key: HashMap<String, KeySlot>,
     keys_by_category: Vec<Vec<KeySummary>>,
@@ -230,7 +263,8 @@ impl Builder {
             categories,
             items: Vec::new(),
             files: Vec::new(),
-            file_ids: HashMap::new(),
+            path_ids: HashMap::new(),
+            variants: HashMap::new(),
             items_by_key: HashMap::new(),
             owner_by_key: HashMap::new(),
             keys_by_category: vec![Vec::new(); count],
@@ -292,31 +326,56 @@ impl Builder {
         blob_sha256: [u8; 32],
     ) -> Result<usize, String> {
         let relative = clean_relative(raw).ok_or_else(|| format!("invalid file path {raw:?}"))?;
-        let path: Arc<str> = relative.into();
-        let key = (Arc::clone(&path), content_type, blob_sha256);
-        if let Some(id) = self.file_ids.get(&key) {
-            return Ok(*id);
-        }
         let id = self.files.len();
+        let (path, repeated) = if let Some(&first) = self.path_ids.get(relative.as_str()) {
+            let original = &mut self.files[first];
+            original.repeated = true;
+            if original.content_type == content_type && original.blob_sha256 == blob_sha256 {
+                return Ok(first);
+            }
+            match self.variants.entry((first, content_type, blob_sha256)) {
+                Entry::Occupied(entry) => return Ok(*entry.get()),
+                Entry::Vacant(entry) => {
+                    entry.insert(id);
+                }
+            }
+            (Arc::clone(&original.path), true)
+        } else {
+            let path: Arc<str> = relative.into();
+            self.path_ids.insert(Arc::clone(&path), id);
+            (path, false)
+        };
         self.files.push(FileEntry {
             path,
             content_type,
             blob_sha256,
+            repeated,
         });
-        self.file_ids.insert(key, id);
         Ok(id)
     }
 
-    fn category_candidates(&self) -> Vec<Arc<Candidates>> {
+    fn category_candidates(&self, all: &Arc<Candidates>) -> Vec<Arc<Candidates>> {
         let mut groups = vec![Vec::new(); self.categories.names.len()];
         for (index, item) in self.items.iter().enumerate() {
             groups[item.category].push(index);
         }
-        groups.into_iter().map(Candidates::shared).collect()
+        groups
+            .into_iter()
+            .map(|items| Candidates::subset(items, all))
+            .collect()
     }
 
     fn finish(self, command: String) -> Catalog {
-        let items_by_category = self.category_candidates();
+        let all = Candidates::shared((0..self.items.len()).collect());
+        let items_by_category = self.category_candidates(&all);
+        let items_by_key: HashMap<_, _> = self
+            .items_by_key
+            .into_iter()
+            .map(|(key, items)| {
+                let category = &items_by_category[self.items[items[0]].category];
+                (key, Candidates::subset(items, category))
+            })
+            .collect();
         let categories: Vec<CategorySummary> = self
             .categories
             .names
@@ -340,22 +399,19 @@ impl Builder {
         let summary = CatalogSummary {
             command: command.clone(),
             total_count: self.items.len(),
-            key_count: self.items_by_key.len(),
+            key_count: items_by_key.len(),
             categories: categories.clone(),
         };
         Catalog {
             command,
             categories,
-            all: Candidates::shared((0..self.items.len()).collect()),
+            all,
+            has_repeats: self.path_ids.len() < self.items.len(),
             items: self.items,
             files: self.files,
             by_token: self.categories.by_token,
             items_by_category,
-            items_by_key: self
-                .items_by_key
-                .into_iter()
-                .map(|(key, items)| (key, Candidates::shared(items)))
-                .collect(),
+            items_by_key,
             summary,
             rendered_categories,
             category_inline,
