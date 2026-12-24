@@ -53,13 +53,11 @@ impl Registry {
     pub fn new(personas: &Store, shared_structured_developer: &str) -> Result<Self, RegistryError> {
         validate_shared_developer(shared_structured_developer).map_err(RegistryError::Shared)?;
         validate_keys(personas)?;
-        Ok(Self {
-            identities: [
-                load_anchor(personas, PersonaId::Default)?,
-                load_anchor(personas, PersonaId::Sosuke)?,
-                load_anchor(personas, PersonaId::Miku)?,
-            ],
-        })
+        let mut identities = [const { String::new() }; PersonaId::ALL.len()];
+        for persona in PersonaId::ALL {
+            identities[persona.index()] = load_anchor(personas, persona)?;
+        }
+        Ok(Self { identities })
     }
 
     pub const fn identity(&self, persona: PersonaId) -> &str {

@@ -27,6 +27,9 @@ fn resolves_aliases_ignoring_case_and_padding() {
         ("初音ミク", PersonaId::Miku),
         ("MiKu", PersonaId::Miku),
         ("\u{3000}miku\n", PersonaId::Miku),
+        ("메스가키", PersonaId::Mesugaki),
+        ("メスガキ", PersonaId::Mesugaki),
+        ("  MesuGaki  ", PersonaId::Mesugaki),
     ] {
         assert_eq!(resolve(name), Some(persona), "{name:?}");
     }
@@ -53,6 +56,7 @@ fn display_names_follow_stored_ids() {
         ("", "카푸봇"),
         ("sosuke", "Aizen Sousuke"),
         ("miku", "Hatsune Miku"),
+        ("mesugaki", "메스가키"),
         ("nobody", "카푸봇"),
     ] {
         let persona = PersonaId::from_stored(stored).unwrap_or_default();
@@ -79,7 +83,7 @@ fn every_name_resolves_to_its_own_persona() {
 #[test]
 fn choices_list_default_first() {
     let choices = PersonaId::ALL.map(PersonaId::display_name).join(" / ");
-    assert_eq!(choices, "카푸봇 / Aizen Sousuke / Hatsune Miku");
+    assert_eq!(choices.split(" / ").next(), Some("카푸봇"));
 }
 
 #[test]

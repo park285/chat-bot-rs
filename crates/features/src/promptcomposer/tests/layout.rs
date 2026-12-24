@@ -79,7 +79,7 @@ async fn personas_change_only_the_identity_slot() {
             .expect("compose")
     };
     let baseline = compose(PersonaId::Default).await;
-    for persona in [PersonaId::Sosuke, PersonaId::Miku] {
+    for persona in PersonaId::ALL.into_iter().skip(1) {
         let grafted = compose(persona).await;
         assert_only_identity_differs(&baseline, &grafted, IDENTITY_AFTER_SKILL);
     }
@@ -140,7 +140,7 @@ async fn persona_switch_keeps_the_cached_shared_system_blocks() {
     let (identity, shared) = baseline.split_last().expect("identity block");
     assert!(identity.cache_breakpoint);
     assert!(shared.last().is_some_and(|block| block.cache_breakpoint));
-    for persona in [PersonaId::Sosuke, PersonaId::Miku] {
+    for persona in PersonaId::ALL.into_iter().skip(1) {
         let grafted = system(persona).await;
         assert_eq!(grafted.len(), baseline.len());
         assert_eq!(grafted[..shared.len()], *shared);

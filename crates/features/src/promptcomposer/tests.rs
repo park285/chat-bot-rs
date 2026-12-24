@@ -35,6 +35,8 @@ persona:
     anchor: "sosuke identity"
   miku:
     anchor: "miku identity"
+  mesugaki:
+    anchor: "mesugaki identity"
 "#;
 
 const SKILL: &str = "Installed skills\n\n## Skill: hololive\nDescription: Hololive lookup\nInstructions:\nUse verified Hololive sources.";
