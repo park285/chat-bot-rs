@@ -358,6 +358,52 @@ async fn profile_check_requires_a_complete_flushed_report() {
     assert!(error.contains("write worker profile"), "{error}");
 }
 
+const REVIEW_ROW: &str = "INSERT INTO iris_webhook_inbox
+        (scope, id, message_id, ordering_key, payload, status, attempts, terminal_at,
+         terminal_reason, available_at, created_at, updated_at)
+     VALUES ('chatbotrs', 11, 'case', 'room', '{}', 'manual_review', 1, 10,
+             'outcome_unknown', 1, 1, 10);
+     INSERT INTO chatbot_webhook_inbox_metadata (inbox_id, last_error)
+     VALUES (11, 'outcome_unknown');";
+
+#[tokio::test]
+async fn resolve_dead_closes_a_row_without_an_outbox_only_with_the_switch() {
+    let fixture = Fixture::new();
+    let db = statedb::open(fixture.state_db_path().into())
+        .await
+        .expect("open state");
+    db.write(WriteOptions::default(), |tx| tx.execute_batch(REVIEW_ROW))
+        .await
+        .expect("seed manual review");
+    let args = [
+        "chat-bot",
+        "resolve-webhook-inbox-dead",
+        "-ids=11",
+        "-operator=fixture",
+        "--allow-missing-outbox",
+    ];
+    let refused = command(fixture.env(), &args[..4]).await;
+    assert_eq!((refused.code, refused.stdout.as_str()), (1, ""));
+    assert!(
+        refused.stderr.contains(
+            "dead resolution requires a reply outbox for every inbox row unless --allow-missing-outbox is given"
+        ),
+        "{}",
+        refused.stderr
+    );
+    for newly_resolved_rows in [1, 0] {
+        let closed = command(fixture.env(), &args).await;
+        assert_eq!(closed.code, 0, "{}", closed.stderr);
+        assert_eq!(
+            closed.stdout,
+            format!(
+                "dead resolution checked: target_rows=1, newly_resolved_rows={newly_resolved_rows}, newly_blocked_rows=0, rows_without_outbox=1\n"
+            )
+        );
+    }
+    db.close().await.expect("close state");
+}
+
 #[tokio::test]
 async fn resolution_output_failure_reports_the_commit_and_allows_an_idempotent_check() {
     let fixture = Fixture::new();
@@ -365,15 +411,9 @@ async fn resolution_output_failure_reports_the_commit_and_allows_an_idempotent_c
         .await
         .expect("open state");
     db.write(WriteOptions::default(), |tx| {
+        tx.execute_batch(REVIEW_ROW)?;
         tx.execute_batch(
-            "INSERT INTO iris_webhook_inbox
-                (scope, id, message_id, ordering_key, payload, status, attempts, terminal_at,
-                 terminal_reason, available_at, created_at, updated_at)
-             VALUES ('chatbotrs', 11, 'case', 'room', '{}', 'manual_review', 1, 10,
-                     'outcome_unknown', 1, 1, 10);
-             INSERT INTO chatbot_webhook_inbox_metadata (inbox_id, last_error)
-             VALUES (11, 'outcome_unknown');
-             INSERT INTO question_reply_outbox
+            "INSERT INTO question_reply_outbox
                 (canonical_message_id, user_id, room_id, thread_id, thread_scope,
                  client_request_id, reply_text, storage_text, input_tokens, output_tokens,
                  total_tokens, cached_input_tokens, reasoning_output_tokens, model, created_at)
@@ -402,7 +442,7 @@ async fn resolution_output_failure_reports_the_commit_and_allows_an_idempotent_c
     assert_eq!(check.code, 0, "{}", check.stderr);
     assert_eq!(
         check.stdout,
-        "dead resolution checked: target_rows=1, newly_resolved_rows=0, newly_blocked_rows=0\n"
+        "dead resolution checked: target_rows=1, newly_resolved_rows=0, newly_blocked_rows=0, rows_without_outbox=0\n"
     );
     db.close().await.expect("close state");
 }

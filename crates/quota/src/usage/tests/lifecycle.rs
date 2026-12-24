@@ -293,13 +293,14 @@ async fn dead_resolution_blocks_a_staged_reply() {
         .exec(DEAD_INBOX, vec![text("message:dead"), Value::Integer(1)])
         .await;
     fixture.exec(DEAD_METADATA, Vec::new()).await;
-    let resolution = resolve_dead(&fixture.state.db, &[1], "operator")
+    let resolution = resolve_dead(&fixture.state.db, &[1], "operator", false)
         .await
         .expect("resolve dead");
     let want = DeadResolution {
         target_rows: 1,
         newly_resolved_rows: 1,
         newly_blocked_rows: 1,
+        rows_without_outbox: 0,
     };
     assert_eq!(resolution, want);
     let blocked = fixture.load("message:dead").await;

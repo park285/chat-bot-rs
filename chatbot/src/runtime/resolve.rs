@@ -12,6 +12,8 @@ use super::report;
 pub(super) const COMMAND: &str = "resolve-webhook-inbox-dead";
 pub(super) const DECISIVE_IDS: usize = 9;
 
+const ALLOW_MISSING_OUTBOX: &str = "allow-missing-outbox";
+
 pub(super) const FLAGS: &[Spec] = &[
     Spec {
         name: "ids",
@@ -22,6 +24,11 @@ pub(super) const FLAGS: &[Spec] = &[
         name: "operator",
         kind: Kind::Text,
         usage: "해소를 기록할 운영자 이름",
+    },
+    Spec {
+        name: ALLOW_MISSING_OUTBOX,
+        kind: Kind::Switch,
+        usage: "답변 발송함이 없는 행도 해소",
     },
 ];
 
@@ -83,9 +90,14 @@ pub(super) async fn run(args: &[String], invocation: &mut Invocation<'_>) -> u8 
             return 1;
         }
     };
-    let outcome = resolve_dead(&db, &ids, parsed.text("operator"))
-        .await
-        .map_err(|error| Chain(&error).to_string());
+    let outcome = resolve_dead(
+        &db,
+        &ids,
+        parsed.text("operator"),
+        parsed.switch(ALLOW_MISSING_OUTBOX),
+    )
+    .await
+    .map_err(|error| Chain(&error).to_string());
     let resolution = match finish_state(db, outcome).await {
         Ok(resolution) => resolution,
         Err(error) => {
@@ -94,8 +106,11 @@ pub(super) async fn run(args: &[String], invocation: &mut Invocation<'_>) -> u8 
         }
     };
     let line = format!(
-        "dead resolution checked: target_rows={}, newly_resolved_rows={}, newly_blocked_rows={}\n",
-        resolution.target_rows, resolution.newly_resolved_rows, resolution.newly_blocked_rows
+        "dead resolution checked: target_rows={}, newly_resolved_rows={}, newly_blocked_rows={}, rows_without_outbox={}\n",
+        resolution.target_rows,
+        resolution.newly_resolved_rows,
+        resolution.newly_blocked_rows,
+        resolution.rows_without_outbox
     );
     invocation.write_report(
         "dead resolution committed, write resolution report",
