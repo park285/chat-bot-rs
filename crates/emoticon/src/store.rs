@@ -86,8 +86,13 @@ pub struct SelectedImage {
     pub data: Arc<[u8]>,
 }
 
+struct Previous {
+    path: Arc<str>,
+    position: usize,
+}
+
 type Loaded = Result<Fetched, Error>;
-type Picks = SieveCache<String, Arc<str>>;
+type Picks = SieveCache<String, Previous>;
 type Flights = SingleFlight<Key, Loaded>;
 type Packs = HashMap<String, Arc<Pack>>;
 pub type Clock = Box<dyn Fn() -> Instant + Send + Sync>;
@@ -327,28 +332,51 @@ impl Store {
     fn pick(&self, selection: &Selection, room: &str) -> usize {
         let pack = &selection.pack;
         let catalog = &pack.catalog;
-        let candidates = &selection.candidates.items;
-        let ranks = selection.candidates.excluded_ranks(catalog);
+        let candidates = &selection.candidates;
+        let items = &candidates.items;
+        let repeated = candidates.repeated_ranks(catalog);
         let scope = format!("{}\0{room}\0{}", pack.name, selection.scope);
         let mut picks = locked(&self.picks);
-        let excluded = picks
-            .get(&scope)
-            .map(|last| ranks.get(last).map_or(&[][..], Vec::as_slice));
-        let chosen = match excluded {
-            Some(skips) if skips.len() < candidates.len() => {
-                let eligible = candidates.len() - skips.len();
-                let rank = (self.picker)(eligible);
-                if rank < eligible {
-                    let offset = skips.partition_point(|&before| before <= rank);
-                    candidates[rank + offset]
-                } else {
-                    candidates[0]
-                }
+        let mut last = picks.get(&scope);
+        let position = match last {
+            None => None,
+            Some(previous)
+                if items
+                    .get(previous.position)
+                    .is_some_and(|&item| catalog.path(item) == &previous.path) =>
+            {
+                Some(previous.position)
             }
-            _ => candidates[(self.picker)(candidates.len())],
+            Some(_) => {
+                drop(picks);
+                let order = candidates.positions_by_path(catalog);
+                picks = locked(&self.picks);
+                last = picks.get(&scope);
+                last.and_then(|previous| {
+                    let index = order
+                        .binary_search_by(|&i| catalog.path(items[i]).cmp(&previous.path))
+                        .ok()?;
+                    Some(order[index])
+                })
+            }
         };
-        let file = &catalog.files[catalog.items[chosen].file].path;
-        let _ = picks.insert(scope, Arc::clone(file));
+        let skips = last
+            .and_then(|previous| repeated.get(&previous.path))
+            .map_or(position.as_slice(), Vec::as_slice);
+        let position = if last.is_none() || skips.len() == items.len() {
+            (self.picker)(items.len())
+        } else {
+            let eligible = items.len() - skips.len();
+            let rank = (self.picker)(eligible);
+            if rank < eligible {
+                rank + skips.partition_point(|&before| before <= rank)
+            } else {
+                0
+            }
+        };
+        let chosen = items[position];
+        let path = Arc::clone(catalog.path(chosen));
+        let _ = picks.insert(scope, Previous { path, position });
         chosen
     }
 }

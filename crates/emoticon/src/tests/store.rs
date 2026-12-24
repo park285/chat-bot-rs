@@ -162,6 +162,107 @@ async fn repeated_paths_are_excluded_in_manifest_order_across_scopes_and_reloads
 }
 
 #[tokio::test]
+async fn reload_remaps_the_previous_path_within_each_interleaved_group() {
+    let (state, store) = sample_store(Settings::default()).await;
+    sync_manifest(&state.db, &manifest(&[2, 3, 4, 1])).await;
+    let store = store.with_picker(|len| len - 1);
+    for query in ["", "alias", "tag"] {
+        assert_eq!(
+            select(&store, "room", query).await.as_deref(),
+            Ok("images/001.jpg")
+        );
+    }
+    let updated = serde_json::json!({
+        "version": 1, "pack": "packcon", "command": "팩콘",
+        "categories": [{"name": "other"}, {"name": "group", "aliases": ["alias"]}],
+        "items": [
+            {"key": "else", "category": "other", "file": "images/001.jpg"},
+            {"key": "else", "category": "other", "file": "images/004.jpg"},
+            {"key": "tag", "category": "group", "file": "images/001.jpg"},
+            {"key": "extra", "category": "group", "file": "images/003.jpg"},
+            {"key": "tag", "category": "group", "file": "images/002.jpg"},
+            {"key": "tag", "category": "group", "file": "images/001.jpg"}
+        ]
+    });
+    sync_manifest(&state.db, &updated.to_string()).await;
+    let store = store.with_picker(|_| 0);
+    for (query, expected) in [("", "004"), ("group", "003"), ("TAG", "002")] {
+        assert_eq!(
+            select(&store, "room", query).await,
+            Ok(format!("images/{expected}.jpg"))
+        );
+        assert_eq!(
+            select(&store, "room", query).await.as_deref(),
+            Ok("images/001.jpg")
+        );
+    }
+    state.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_first_picks_after_a_reorder_share_one_room_history() {
+    let (state, store) = sample_store(Settings::default()).await;
+    sync_manifest(&state.db, &manifest(&[1, 2])).await;
+    assert_eq!(
+        select(&store, "room", "tag").await.as_deref(),
+        Ok("images/001.jpg")
+    );
+    let mut files = vec![2; crate::MAX_MANIFEST_ITEMS];
+    *files.last_mut().expect("last") = 1;
+    sync_manifest(&state.db, &manifest(&files)).await;
+    let selection = Arc::new(store.prepare("packcon", "tag").await.expect("selection"));
+    let store = Arc::new(store);
+    let start = Arc::new(tokio::sync::Barrier::new(16));
+    let mut tasks = tokio::task::JoinSet::new();
+    for _ in 0..16 {
+        let store = Arc::clone(&store);
+        let selection = Arc::clone(&selection);
+        let start = Arc::clone(&start);
+        tasks.spawn(async move {
+            start.wait().await;
+            store.select(&selection, "room").await.expect("image").file
+        });
+    }
+    let mut first = 0;
+    for file in tasks.join_all().await {
+        match &*file {
+            "images/001.jpg" => first += 1,
+            "images/002.jpg" => {}
+            other => panic!("unexpected file: {other}"),
+        }
+    }
+    assert_eq!(first, 8);
+    let next = store.select(&selection, "room").await.expect("next");
+    assert_eq!(&*next.file, "images/002.jpg");
+    state.close().await;
+}
+
+#[tokio::test]
+async fn distinct_blobs_at_the_same_path_keep_their_bytes_but_are_excluded_together() {
+    let state = TempState::open().await;
+    let directory = tempfile::tempdir().expect("tempdir");
+    let mut pack = sample_pack();
+    pack.manifest = Some(manifest(&[1, 2, 2, 3]).into_bytes());
+    pack.write(directory.path());
+    let mut prepared =
+        PreparedPack::from_dir("packcon", &directory.path().join("packcon")).expect("prepare");
+    for item in &mut prepared.items[1..3] {
+        "images/001.jpg".clone_into(&mut item.file);
+    }
+    sync_pack(&state.db, prepared).await.expect("sync");
+    let store = Store::new(Arc::clone(&state.db), Settings::default(), None)
+        .with_picker(|len| usize::from(len > 1));
+    let selection = store.prepare("packcon", "tag").await.expect("selection");
+    let first = store.select(&selection, "room").await.expect("first");
+    assert_eq!(first.data.as_ref(), jpeg(2));
+    assert_eq!(&*first.file, "images/001.jpg");
+    let second = store.select(&selection, "room").await.expect("second");
+    assert_eq!(second.data.as_ref(), jpeg(3));
+    assert_eq!(&*second.file, "images/003.jpg");
+    state.close().await;
+}
+
+#[tokio::test]
 async fn catalog_and_category_list_keys_with_counts() {
     let (state, store) = sample_store(Settings::default()).await;
     let catalog = catalog(&store).await.expect("catalog");
