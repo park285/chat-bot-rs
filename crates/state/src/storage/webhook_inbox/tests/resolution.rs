@@ -13,6 +13,11 @@ const OPERATOR: &str = "kapu";
 const BATCH: [i64; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
 const INBOX_SNAPSHOT: &str = "SELECT inbox.*, metadata.* FROM iris_webhook_inbox AS inbox JOIN chatbot_webhook_inbox_metadata AS metadata ON metadata.inbox_id = inbox.id ORDER BY inbox.id";
 const OUTBOX_SNAPSHOT: &str = "SELECT * FROM question_reply_outbox ORDER BY canonical_message_id";
+const WITHOUT_OUTBOX: &str =
+    "DELETE FROM question_reply_outbox WHERE canonical_message_id = 'message:resolution-8'";
+const LATE_OUTBOX: &str = "INSERT INTO question_reply_outbox (canonical_message_id, user_id, room_id, thread_id, thread_scope, client_request_id, reply_text, storage_text, input_tokens, output_tokens, total_tokens, cached_input_tokens, reasoning_output_tokens, model, created_at) SELECT 'message:resolution-8', user_id, room_id, thread_id, thread_scope, 'request-late', 'late reply', storage_text, input_tokens, output_tokens, total_tokens, cached_input_tokens, reasoning_output_tokens, model, created_at FROM question_reply_outbox WHERE canonical_message_id = 'message:resolution-7'";
+const UNSAFE: &str = "resolve webhook inbox dead rows: dead resolution preconditions failed";
+const OUTBOX_REQUIRED: &str = "resolve webhook inbox dead rows: dead resolution requires a reply outbox for every inbox row unless --allow-missing-outbox is given";
 const SEED_INBOX: &str = "WITH RECURSIVE series(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM series WHERE value < 9) INSERT INTO iris_webhook_inbox (scope, id, message_id, ordering_key, payload, status, attempts, terminal_at, terminal_reason, available_at, created_at, updated_at) SELECT 'chatbotrs', value, 'message:resolution-' || value, 'room', '{}', 'manual_review', 6, ?1, 'synthetic permanent failure', ?2, ?2, ?2 FROM series";
 const SEED_METADATA: &str = "INSERT INTO chatbot_webhook_inbox_metadata (inbox_id, last_error) SELECT id, terminal_reason FROM iris_webhook_inbox";
 const SEED_OUTBOX: &str = "WITH RECURSIVE series(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM series WHERE value < 9) INSERT INTO question_reply_outbox (canonical_message_id, user_id, room_id, thread_id, thread_scope, client_request_id, reply_text, storage_text, input_tokens, output_tokens, total_tokens, cached_input_tokens, reasoning_output_tokens, model, state, terminal_at, created_at) SELECT 'message:resolution-' || value, 'user', 'room', '', 0, 'request-' || value, 'synthetic retained reply ' || value, 'synthetic storage', 10, 20, 30, 0, 0, 'test-model', CASE WHEN value = 3 THEN 'blocked' ELSE 'staged' END, CASE WHEN value = 3 THEN ?1 END, ?2 FROM series";
@@ -74,9 +79,23 @@ impl Fixture {
     }
 
     async fn resolve(&self, ids: &[i64], operator: &str) -> Result<DeadResolution, String> {
-        resolve_dead(&self.state.db, ids, operator)
+        self.resolve_in(ids, operator, false).await
+    }
+
+    async fn resolve_in(
+        &self,
+        ids: &[i64],
+        operator: &str,
+        allow_missing_outbox: bool,
+    ) -> Result<DeadResolution, String> {
+        resolve_dead(&self.state.db, ids, operator, allow_missing_outbox)
             .await
             .map_err(|error| error.to_string())
+    }
+
+    async fn unresolved(&self) -> (usize, usize) {
+        let terminal = self.repo.terminal_backlog().await.expect("backlog");
+        (terminal.dead, terminal.unresolved_dead)
     }
 }
 
@@ -138,8 +157,13 @@ fn assert_rejected(result: &Result<DeadResolution, String>, want: &str, context:
 async fn assert_fails_without_changes(setup: &str, want: &str) {
     let fixture = seeded_with(setup).await;
     let before = fixture.resolution_rows().await;
-    assert_rejected(&fixture.resolve(&BATCH, OPERATOR).await, want, setup);
-    assert_eq!(fixture.resolution_rows().await, before, "{setup}");
+    for allow_missing_outbox in [false, true] {
+        let result = fixture
+            .resolve_in(&BATCH, OPERATOR, allow_missing_outbox)
+            .await;
+        assert_rejected(&result, want, setup);
+        assert_eq!(fixture.resolution_rows().await, before, "{setup}");
+    }
     fixture.close().await;
 }
 
@@ -161,6 +185,7 @@ async fn resolves_dead_rows_preserving_evidence_and_is_idempotent() {
             target_rows: 8,
             newly_resolved_rows: 8,
             newly_blocked_rows: 7,
+            rows_without_outbox: 0,
         }
     );
     assert_eq!(fixture.resolution_evidence().await, evidence);
@@ -286,7 +311,6 @@ async fn rejects_invalid_input_without_changes() {
 async fn rejects_unsafe_rows_without_changes() {
     let checked = [
         "UPDATE iris_webhook_inbox SET status = 'pending', terminal_at = NULL, terminal_reason = NULL WHERE id = 8",
-        "DELETE FROM question_reply_outbox WHERE canonical_message_id = 'message:resolution-8'",
         "UPDATE question_reply_outbox SET state = 'delivered', delivered_at = 1 WHERE canonical_message_id = 'message:resolution-8'",
         "UPDATE question_reply_outbox SET state = 'finalized', delivered_at = 1, terminal_at = 1 WHERE canonical_message_id = 'message:resolution-8'",
         "UPDATE question_reply_outbox SET state = 'canceled', terminal_at = 1 WHERE canonical_message_id = 'message:resolution-8'",
@@ -304,12 +328,118 @@ async fn rejects_unsafe_rows_without_changes() {
         .map(str::to_owned)
         .chain(unchecked_cases.into_iter().map(unchecked));
     for setup in setups {
-        assert_fails_without_changes(
-            &setup,
-            "resolve webhook inbox dead rows: dead resolution preconditions failed",
-        )
-        .await;
+        assert_fails_without_changes(&setup, UNSAFE).await;
     }
+}
+
+#[tokio::test]
+async fn rejects_unsafe_rows_without_an_outbox_even_when_allowed() {
+    let checked = [
+        "UPDATE iris_webhook_inbox SET status = 'pending', terminal_at = NULL, terminal_reason = NULL WHERE id = 8",
+        "UPDATE iris_webhook_inbox SET status = 'processing', claim_token = 'live', lease_until = 1, terminal_at = NULL, terminal_reason = NULL WHERE id = 8",
+        "UPDATE iris_webhook_inbox SET status = 'completed' WHERE id = 8",
+        "UPDATE chatbot_webhook_inbox_metadata SET resolved_at = 1, resolved_by = 'other', resolution_disposition = 'closed_without_replay' WHERE inbox_id = 8",
+        "UPDATE question_reply_outbox SET state = 'delivered', delivered_at = 1 WHERE canonical_message_id = 'message:resolution-7'",
+    ];
+    let unchecked_cases = [
+        "UPDATE chatbot_webhook_inbox_metadata SET resolved_at = 1 WHERE inbox_id = 8",
+        "UPDATE chatbot_webhook_inbox_metadata SET resolved_at = 1, resolved_by = 'kapu', resolution_disposition = 'replayed' WHERE inbox_id = 8",
+    ];
+    let setups = checked
+        .into_iter()
+        .map(str::to_owned)
+        .chain(unchecked_cases.into_iter().map(unchecked));
+    for setup in setups {
+        assert_fails_without_changes(&format!("{WITHOUT_OUTBOX}; {setup}"), UNSAFE).await;
+    }
+}
+
+#[tokio::test]
+async fn a_row_without_an_outbox_closes_only_when_allowed() {
+    let fixture = seeded_with(WITHOUT_OUTBOX).await;
+    let before = fixture.resolution_rows().await;
+    let evidence = fixture.resolution_evidence().await;
+    let refused = fixture.resolve(&[8], OPERATOR).await;
+    assert_rejected(&refused, OUTBOX_REQUIRED, "unresolved");
+    assert_eq!(fixture.resolution_rows().await, before);
+    assert_eq!(fixture.unresolved().await, (9, 9));
+
+    let resolved = fixture.resolve_in(&[8], OPERATOR, true).await;
+    let closed = DeadResolution {
+        target_rows: 1,
+        newly_resolved_rows: 1,
+        newly_blocked_rows: 0,
+        rows_without_outbox: 1,
+    };
+    assert_eq!(resolved, Ok(closed));
+    assert_eq!(fixture.unresolved().await, (9, 8));
+    assert_eq!(fixture.resolution_evidence().await, evidence);
+    let after = fixture.resolution_rows().await;
+    assert_eq!(after.1, before.1);
+
+    let repeated = fixture.resolve_in(&[8], OPERATOR, true).await;
+    let unchanged = DeadResolution {
+        newly_resolved_rows: 0,
+        ..closed
+    };
+    assert_eq!(repeated, Ok(unchanged));
+    let refused = fixture.resolve(&[8], OPERATOR).await;
+    assert_rejected(&refused, OUTBOX_REQUIRED, "resolved");
+    let refused = fixture.resolve_in(&[8], "other", true).await;
+    assert_rejected(&refused, UNSAFE, "different operator");
+    assert_eq!(fixture.resolution_rows().await, after);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn a_mixed_batch_closes_every_row_and_blocks_the_staged_reply() {
+    let fixture = seeded_with(WITHOUT_OUTBOX).await;
+    let before = fixture.resolution_rows().await;
+    let refused = fixture.resolve(&[7, 8], OPERATOR).await;
+    assert_rejected(&refused, OUTBOX_REQUIRED, "mixed batch");
+    assert_eq!(fixture.resolution_rows().await, before);
+
+    let resolved = fixture.resolve_in(&[7, 8], OPERATOR, true).await;
+    assert_eq!(
+        resolved,
+        Ok(DeadResolution {
+            target_rows: 2,
+            newly_resolved_rows: 2,
+            newly_blocked_rows: 1,
+            rows_without_outbox: 1,
+        })
+    );
+    assert_eq!(fixture.unresolved().await, (9, 7));
+    assert_eq!(
+        fixture.count("SELECT count(*) FROM question_reply_outbox WHERE canonical_message_id = 'message:resolution-7' AND state = 'blocked' AND terminal_at IS NOT NULL").await,
+        1
+    );
+    assert_eq!(
+        fixture
+            .count("SELECT count(*) FROM question_reply_outbox")
+            .await,
+        8
+    );
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn a_resolved_row_whose_outbox_appears_later_is_rejected() {
+    let fixture = seeded_with(WITHOUT_OUTBOX).await;
+    fixture
+        .resolve_in(&[8], OPERATOR, true)
+        .await
+        .expect("close without outbox");
+    fixture.batch(LATE_OUTBOX).await;
+    let before = fixture.resolution_rows().await;
+    for allow_missing_outbox in [false, true] {
+        let refused = fixture
+            .resolve_in(&[8], OPERATOR, allow_missing_outbox)
+            .await;
+        assert_rejected(&refused, UNSAFE, "late outbox");
+        assert_eq!(fixture.resolution_rows().await, before);
+    }
+    fixture.close().await;
 }
 
 #[tokio::test]
