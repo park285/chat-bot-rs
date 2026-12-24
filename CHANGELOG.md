@@ -6,6 +6,10 @@
 
 ## 미출시
 
+## r1.0.55 - 2026-12-24
+
+- r1.0.53의 미디어 형식과 상태 DB를 유지하는 운영 호환 패치입니다. `resolve-webhook-inbox-dead`에 `--allow-missing-outbox`를 명시하면 발송함이 없는 수동 검토 행도 재전송 없이 종결합니다. 기본값은 거절입니다. [승인 조건과 결과 확인](docs/current/runbooks/webhook-inbox.md#dead-보존-종결)을 참고하십시오.
+
 ## r1.0.53 - 2026-12-21
 
 - 작업 레인이 접수한 `JobRun`을 다시 박싱하지 않고 작업별 기록 범위 안에서 바로 실행합니다. Future를 만드는 중의 결과 보고와 패닉이 그 작업의 정산 한 번으로 이어지는 동작은 같으며, 이를 확인하는 회귀 시험을 추가했습니다.
@@ -21,8 +25,3 @@
 - `chatbot`에 남아 있던 관리 HTTP와 감사 기록을 `chatbot-admin`, 질문·요약·이미지·세션·관리자 명령 처리기를 `chatbot-commands`, 메시지 처리 흐름을 `chatbot-service`로 분리했습니다. `chatbot`에는 앱 조립과 실행만 남으며 실행 동작과 배포 바이너리 구성은 같습니다. 관리 코드가 봇·앱 코드를 참조하지 못하는 규칙은 ast-grep 규칙과 아키텍처 시험 대신 크레이트 경계가 강제합니다. 이번 분리를 모두 마친 뒤 1줄 수정의 `clippy --workspace --all-targets`는 15.6~15.8초에서 7.9~8.0초로 줄었고, `chat-bot` 바이너리는 3.9% 커졌습니다.
 - 큰 라이브러리 크레이트를 더 나눴습니다. 입력 검사(`chatbot-guard`), 지표와 분석(`chatbot-observability`), Valkey 연결(`chatbot-valkey`), 공급자 연동(`chatbot-claude`, `chatbot-openaicompat`, `chatbot-vertexai`), 세션(`chatbot-session`), 웹훅 수신함 처리(`chatbot-inbox`), 그림(`chatbot-draw`), 이모티콘과 명령 해석(`chatbot-emoticon`), 이미지·긴 글·프로필(`chatbot-media`), 사용량(`chatbot-quota`), 멘션 수신함(`chatbot-mentioninbox`)이 각각 크레이트가 됐습니다. 실행 동작과 배포 바이너리 구성은 같습니다.
 - 병렬 시험이 공유 작업 허가를 기다릴 때 가상 시계가 앞서 흘러 답변 시험이 가끔 실패하던 문제를 고쳤습니다. 시험 빌드에만 적용됩니다.
-
-## r1.0.51 - 2026-12-16
-
-- 기동과 정기 점검에서 매번 암호 라이브러리를 초기화하던 비용을 줄였습니다. `iris-shared-h3`와 `iris-shared-healthprobe` 0.3.3을 사용하며 HTTP/3 연결과 인증서 검증은 매번 새로 합니다.
-- 기존처럼 `/health`만 확인하며 주기와 장애 판정 기준을 유지합니다. 이전 이미지로 복구할 때는 이전 Quadlet을 함께 설치합니다.

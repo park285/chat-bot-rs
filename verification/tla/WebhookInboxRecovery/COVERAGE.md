@@ -77,6 +77,8 @@ SQL의 기준 경로는 `crates/state/src/storage/webhook_inbox/queries/`, Rust 
 
 ## 범위와 한계
 
+`resolve_dead`의 `--allow-missing-outbox`는 수동 검토 행의 종결 정보만 기록하며 발송함을 새로 만들지 않습니다. 이 작업은 `manual_review` 상태와 복구 증거를 바꾸지 않으므로 모델의 전이에 포함하지 않습니다. 발송함이 없는 행의 기본 거절, 명시적 종결과 반복 실행, 혼합 배치의 일괄 거절은 `crates/state/src/storage/webhook_inbox/tests/resolution.rs`에서 확인합니다.
+
 - 파티션 하나, 메시지 2개, 선점 4번, 시도 한도 2다(시험용 프로필 값은 6, `crates/provider/src/config/testdata/stack-worker-profile.json:10`). 진행성(모든 행이 끝남)은 검사하지 않는다.
 - 과거 모델의 반례는 만료된 실행이 뒤늦게 그림을 시작하는 순서였습니다. 현재 구현은 예약, 유료 검색, 이미지 생성 직전의 쓰기, 멘션 전과 이미지 발송 전의 읽기에서 수신함과 그림 처리권을 검사합니다. 이 모델은 네트워크 호출 자체를 원자적 동작으로 가정하지 않습니다. 최종 확인 직후 임대가 만료되거나 프로세스가 종료되는 경우까지 외부 인계 횟수를 증명하지 않습니다.
 - `Reconcile`은 같은 트랜잭션 안의 증거와 변경된 행 상태를 비교한다. `live` 제외는 전이의 전제다. 모델은 증거 하나로 분류한 결과를 입력받으므로 두 원장 동시 존재 시 SQL의 우선순위, 사유 문자열, payload 정리까지 검증하지 않는다. 실제 판정은 `crates/state/src/storage/webhook_inbox/tests/recovery.rs`와 `settle.rs`의 시험으로 확인한다.
