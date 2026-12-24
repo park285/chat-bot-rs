@@ -378,7 +378,7 @@ async fn recomposed_messages(persona: PersonaId) -> Vec<Vec<chatbot_provider::ai
 #[tokio::test]
 async fn recomposition_keeps_the_request_persona() {
     let default = recomposed_messages(PersonaId::Default).await;
-    for persona in [PersonaId::Miku, PersonaId::Sosuke] {
+    for persona in PersonaId::ALL.into_iter().skip(1) {
         let counted = recomposed_messages(persona).await;
         assert!(counted.len() >= 2, "{persona:?}");
         assert!(
