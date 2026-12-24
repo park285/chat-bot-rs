@@ -8,7 +8,7 @@ use super::queries::{
     BLOCK_DEAD_RESOLUTION_OUTBOX, CHECK_DEAD_RESOLUTION, READ_DEAD_RESOLUTION_INBOX,
     READ_DEAD_RESOLUTION_METADATA, READ_DEAD_RESOLUTION_OUTBOX, RESOLVE_DEAD_METADATA,
 };
-use super::store::json_list;
+use super::store::{json_list, row_count};
 use crate::storage::statedb::{StateDb, Tx};
 
 const MAX_IDS: usize = 8;
@@ -23,6 +23,7 @@ pub struct DeadResolution {
     pub target_rows: usize,
     pub newly_resolved_rows: usize,
     pub newly_blocked_rows: usize,
+    pub rows_without_outbox: usize,
 }
 
 #[derive(Debug)]
@@ -33,6 +34,7 @@ pub enum ResolveDeadError {
     MissingInbox,
     MissingMetadata,
     UnsafeRows,
+    MissingOutbox,
     CountMismatch(&'static str),
     Postcondition,
     MissingColumn(&'static str),
@@ -71,7 +73,10 @@ impl ResolveDeadError {
                 formatter.write_str("dead resolution requires every inbox metadata row to exist")
             }
             Self::UnsafeRows => formatter.write_str(
-                "dead resolution preconditions failed: require dead inbox, text-only staged/blocked outbox and matching or absent resolution",
+                "dead resolution preconditions failed: require dead inbox, any reply outbox to be text-only staged/blocked and matching or absent resolution",
+            ),
+            Self::MissingOutbox => formatter.write_str(
+                "dead resolution requires a reply outbox for every inbox row unless --allow-missing-outbox is given",
             ),
             Self::CountMismatch(table) => {
                 write!(formatter, "dead resolution {table} update count mismatch")
@@ -115,6 +120,7 @@ struct Batch {
     ids: String,
     count: usize,
     operator: String,
+    allow_missing_outbox: bool,
 }
 
 struct Update {
@@ -148,6 +154,7 @@ pub async fn resolve_dead<R: sqlitedb::Role>(
     db: &StateDb<R>,
     ids: &[i64],
     operator: &str,
+    allow_missing_outbox: bool,
 ) -> Result<DeadResolution, ResolveDeadError> {
     let operator = operator.trim_matches(OPERATOR_SPACE).to_owned();
     validate(ids, &operator)?;
@@ -155,6 +162,7 @@ pub async fn resolve_dead<R: sqlitedb::Role>(
         ids: json_list(ids),
         count: ids.len(),
         operator,
+        allow_missing_outbox,
     };
     db.write(WriteOptions::default(), move |tx| resolve(tx, &batch))
         .await
@@ -179,7 +187,7 @@ fn validate(ids: &[i64], operator: &str) -> Result<(), ResolveDeadError> {
 }
 
 fn resolve(tx: &Tx<'_>, batch: &Batch) -> Result<DeadResolution, ResolveDeadError> {
-    check(tx, batch)?;
+    let rows_without_outbox = check(tx, batch)?;
     let now = tx.now_ms();
     let (expected, newly) = Snapshot::read(tx, &batch.ids)?.resolved(now, &batch.operator)?;
     expect_changed(
@@ -200,16 +208,17 @@ fn resolve(tx: &Tx<'_>, batch: &Batch) -> Result<DeadResolution, ResolveDeadErro
     }
     Ok(DeadResolution {
         target_rows: batch.count,
+        rows_without_outbox,
         ..newly
     })
 }
 
-fn check(tx: &Tx<'_>, batch: &Batch) -> Result<(), ResolveDeadError> {
-    let (inbox, metadata, unsafe_rows): (i64, i64, bool) = tx
+fn check(tx: &Tx<'_>, batch: &Batch) -> Result<usize, ResolveDeadError> {
+    let (inbox, metadata, unsafe_rows, without_outbox): (i64, i64, bool, i64) = tx
         .query_row(
             CHECK_DEAD_RESOLUTION,
             params![batch.ids, batch.operator],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .map_err(|source| ResolveDeadError::Sql("check dead resolution rows", source))?;
     if usize::try_from(inbox).ok() != Some(batch.count) {
@@ -221,7 +230,10 @@ fn check(tx: &Tx<'_>, batch: &Batch) -> Result<(), ResolveDeadError> {
     if unsafe_rows {
         return Err(ResolveDeadError::UnsafeRows);
     }
-    Ok(())
+    if without_outbox > 0 && !batch.allow_missing_outbox {
+        return Err(ResolveDeadError::MissingOutbox);
+    }
+    Ok(row_count(without_outbox))
 }
 
 fn expect_changed(
@@ -256,9 +268,9 @@ impl Snapshot {
                 .indexes(["resolved_at", "resolved_by", "resolution_disposition"])?;
         let outbox = self.outbox.indexes(["state", "terminal_at"])?;
         let newly = DeadResolution {
-            target_rows: 0,
             newly_resolved_rows: resolve_rows(&mut self.metadata.rows, resolution, now, operator),
             newly_blocked_rows: block_rows(&mut self.outbox.rows, outbox, now),
+            ..DeadResolution::default()
         };
         Ok((self, newly))
     }

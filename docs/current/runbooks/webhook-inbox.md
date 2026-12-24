@@ -203,9 +203,25 @@ LIMIT 100;
 
 운영 종결은 대상 DB, inbox ID, 작업자와 무재전송 종결 범위에 대한 명시적 승인을 받은 뒤 수행합니다. 승인된 작업에는 [종결 명령](../../../chatbot/src/runtime/resolve.rs)만 사용합니다. [로컬 시험](../../../crates/state/src/storage/webhook_inbox/tests/resolution.rs)도 같은 [`resolve_dead`](../../../crates/state/src/storage/webhook_inbox/resolution.rs)를 실행합니다. SQL을 직접 작성해 대상 상태를 변경하지 마십시오.
 
-명령은 쉼표로 구분한 양의 정수 ID 1~8개(`-ids`)와 작업자(`-operator`)를 받습니다. 누락·빈 값·잘못된 ID·중복·상한 초과, 존재하지 않거나 dead가 아닌 inbox, 누락되거나 전달 완료·기타 상태인 outbox, artifact가 하나라도 남아 있는 outbox, 충돌하거나 일부만 있는 종결 메타데이터는 전체 거절합니다. 본문은 출력하지 않습니다.
+명령은 쉼표로 구분한 양의 정수 ID 1~8개(`-ids`)와 작업자(`-operator`)를 받습니다. 누락·빈 값·잘못된 ID·중복·상한 초과, 존재하지 않거나 dead가 아닌 inbox, 전달 완료·기타 상태인 outbox, artifact가 하나라도 남아 있는 outbox, 충돌하거나 일부만 있는 종결 메타데이터는 전체 거절합니다. outbox가 없는 행이 하나라도 있으면 마찬가지로 전체 거절하며, 다른 거절 사유가 없으면 오류에 `--allow-missing-outbox`를 적습니다. 본문은 출력하지 않습니다.
 
-검사와 변경은 상태 DB의 쓰기 transaction(`BEGIN IMMEDIATE`) 하나에서 실행됩니다. text-only `staged` outbox만 `blocked`로 바꾸고, `terminal_at`이 비어 있을 때만 현재 시각을 넣습니다. 이미 `blocked`인 outbox와 기존 `terminal_at`은 변경하지 않습니다. 종결 메타데이터는 세 필드가 모두 `NULL`인 행에만 설정합니다. 같은 작업자와 disposition으로 재실행하면 기존 감사값과 행을 변경하지 않습니다. 이미 종결된 inbox의 outbox가 `staged`이거나 다른 작업자의 기록이 있으면 전체 거절합니다. 변경 전후의 대상 행 전체를 비교하므로 허용되지 않은 변경이나 중간 실패는 transaction 전체를 되돌립니다.
+`--allow-missing-outbox`를 붙이면 outbox가 없는 `manual_review` 행도 종결합니다. outbox가 있는 행의 규칙은 그대로이므로 두 종류를 한 번에 지정할 수 있습니다. 이 스위치는 다음 두 조건을 모두 만족할 때만 사용하십시오.
+
+- 대상 행마다 outbox가 없는지, 전송을 막아야 할 답장이 남아 있지 않은지 운영자가 확인했습니다.
+- 종결 승인에 outbox가 없는 행도 종결한다는 범위가 명시돼 있습니다.
+
+outbox가 없는 행은 [읽기 전용 연결](#observation)로 확인합니다. `outbox_state`가 `NULL`이면 outbox가 없습니다.
+
+```sql
+SELECT inbox.id, inbox.terminal_reason, outbox.state AS outbox_state
+FROM iris_webhook_inbox AS inbox
+LEFT JOIN question_reply_outbox AS outbox ON outbox.canonical_message_id = inbox.message_id
+WHERE inbox.scope = 'chatbotrs' AND inbox.id IN (101, 102);
+```
+
+outbox가 없다고 해서 답변을 저장한 적이 없다고 단정하지 마십시오. 발송함의 보존 기간이 먼저 끝나 지워졌을 수 있습니다. 스위치를 붙인 종결도 전송 성공이나 사용자의 미수신을 확정하지 않으며, 이미 Iris에 넘긴 답장의 전송을 막지 않습니다.
+
+검사와 변경은 상태 DB의 쓰기 transaction(`BEGIN IMMEDIATE`) 하나에서 실행됩니다. text-only `staged` outbox만 `blocked`로 바꾸고, `terminal_at`이 비어 있을 때만 현재 시각을 넣습니다. 이미 `blocked`인 outbox와 기존 `terminal_at`은 변경하지 않습니다. outbox가 없는 행에는 outbox를 새로 만들지 않습니다. 종결 메타데이터는 세 필드가 모두 `NULL`인 행에만 설정합니다. 같은 작업자와 disposition으로 재실행하면 기존 감사값과 행을 변경하지 않습니다. 이미 종결된 inbox의 outbox가 `staged`이거나 다른 작업자의 기록이 있으면 스위치와 관계없이 전체 거절합니다. 변경 전후의 대상 행 전체를 비교하므로 허용되지 않은 변경이나 중간 실패는 transaction 전체를 되돌립니다.
 
 이미 이행을 마친 운영 환경에서는 실행 중인 봇 컨테이너 안에서 같은 상태 DB에 연결합니다. 이 명령은 `StateDb::attach`로 접속하며 봇을 새로 기동하거나 스키마를 이행하지 않습니다. 아래 ID와 작업자는 예시이므로 승인된 값으로 바꿉니다.
 
@@ -213,12 +229,18 @@ LIMIT 100;
 sudo podman exec chatbotrs-bot /app/chat-bot resolve-webhook-inbox-dead -ids=101,102 -operator=operator-name
 ```
 
-성공하면 `dead resolution checked: target_rows=…, newly_resolved_rows=…, newly_blocked_rows=…`를 출력하고 0으로 끝납니다. **종료 코드 1만으로는 미반영을 판단할 수 없습니다.**
+승인 범위에 outbox가 없는 행이 있으면 스위치를 붙입니다.
+
+```bash
+sudo podman exec chatbotrs-bot /app/chat-bot resolve-webhook-inbox-dead -ids=101,102 -operator=operator-name --allow-missing-outbox
+```
+
+성공하면 `dead resolution checked: target_rows=…, newly_resolved_rows=…, newly_blocked_rows=…, rows_without_outbox=…`를 출력하고 0으로 끝납니다. `rows_without_outbox`는 대상 가운데 outbox가 없는 행의 수이며, 이미 종결된 행도 셉니다. **종료 코드 1만으로는 미반영을 판단할 수 없습니다.**
 
 - 옵션 해석 오류, ID 생략, 정수 변환 실패는 2입니다. 종결 처리를 시작하지 않습니다.
 - 연결 실패, 중복 ID, 1~8개 범위 위반, 빈 작업자, 대상 검사 거절은 1입니다. 이 경우 해당 명령이 종결한 행은 없습니다.
 - 커밋 결과 불명, DB 닫기 또는 출력 실패도 1입니다. `dead resolution committed`가 포함된 출력 오류는 종결 트랜잭션이 이미 성공한 뒤 발생했습니다. 닫기 오류가 본 작업 오류와 함께 발생하면 두 원인을 확인하십시오.
-- 결과가 불명확하면 승인된 동일한 ID와 작업자로 한 번 더 대조합니다. 이미 반영된 건만 있으면 새 변경 없이 `newly_resolved_rows=0`, `newly_blocked_rows=0`으로 끝납니다. 대상이 사라졌거나 충돌로 거절됐으면 성공으로 간주하지 마십시오. 결과 확인을 위해 원래 메시지를 재전송하지 마십시오.
+- 결과가 불명확하면 승인된 동일한 ID, 작업자, 스위치로 한 번 더 대조합니다. 이미 반영된 건만 있으면 새 변경 없이 `newly_resolved_rows=0`, `newly_blocked_rows=0`으로 끝납니다. 대상이 사라졌거나 충돌로 거절됐으면 성공으로 간주하지 마십시오. 결과 확인을 위해 원래 메시지를 재전송하지 마십시오.
 
 ## 종료와 재시작
 
@@ -232,9 +254,9 @@ HTTP/3의 유예 기한에 도달하면 남은 요청의 강제 종료를 시작
 
 일반 명령과 비동기 명령의 직접 응답도 실제 Iris 전송 결과를 inbox 정산에 보고합니다. 전송 전 미실행이 확인되고 재시도 가능한 오류만 재처리합니다. 접수 후 상태 조회 실패, 응답 단절과 전송 중 취소는 `outcome_unknown`으로 수동 검토하며, 영구 거절은 `permanent`로 보류합니다. 이미 접수된 같은 요청은 동일 request ID로 확인합니다.
 
-`!관리자 세션리셋`, `!세션 새로`와 가드 위반을 센 차단 안내는 예외입니다. 결과를 SQLite에 저장한 뒤 답장이 전송되지 않은 것이 확인되면 재시도하지 않고 바로 `permanent`로 보류합니다. 다시 실행하면 대상의 기억을 또 지우거나, 세션을 하나 더 만들거나, 메시지 하나를 여러 번 위반으로 세기 때문입니다. 이 행은 처리가 끝났고 답장만 빠진 상태이므로 명령을 다시 실행하지 말고, 필요하면 사용자에게 결과를 따로 알립니다. 답변 발송함이 없는 행은 [종결 명령](#dead-보존-종결)이 거절하므로 보존 기간이 지나 지워질 때까지 `chat_bot_worker_inbox_unresolved_dead_rows`에 남습니다. 그동안 스택 경보 `ChatbotrsInboxDeadRows`도 해제되지 않으므로 새 실패는 `chat_bot_worker_inbox_dead_total`의 증가량으로 구분합니다. `webhook_inbox_dead_letter`에는 명령 이름이 없습니다. 그보다 먼저 남는 오류 로그 `send_admin_message_failed`, `send_session_new_done_message_failed`, `send_safety_block_message_failed`로 구분합니다. 저장하지 못했다는 안내, 위반을 세지 않은 차단 안내, `!관리자`의 조회 명령은 전처럼 다시 실행합니다.
+`!관리자 세션리셋`, `!세션 새로`와 가드 위반을 센 차단 안내는 예외입니다. 결과를 SQLite에 저장한 뒤 답장이 전송되지 않은 것이 확인되면 재시도하지 않고 바로 `permanent`로 보류합니다. 다시 실행하면 대상의 기억을 또 지우거나, 세션을 하나 더 만들거나, 메시지 하나를 여러 번 위반으로 세기 때문입니다. 이 행은 처리가 끝났고 답장만 빠진 상태이므로 명령을 다시 실행하지 말고, 필요하면 사용자에게 결과를 따로 알립니다. 답변 발송함이 없는 행은 [종결 명령](#dead-보존-종결)에 `--allow-missing-outbox`를 붙여야 종결할 수 있습니다. 종결하지 않은 행은 보존 기간이 지나 지워질 때까지 `chat_bot_worker_inbox_unresolved_dead_rows`에 남습니다. 그동안 스택 경보 `ChatbotrsInboxDeadRows`도 해제되지 않으므로 새 실패는 `chat_bot_worker_inbox_dead_total`의 증가량으로 구분합니다. `webhook_inbox_dead_letter`에는 명령 이름이 없습니다. 그보다 먼저 남는 오류 로그 `send_admin_message_failed`, `send_session_new_done_message_failed`, `send_safety_block_message_failed`로 구분합니다. 저장하지 못했다는 안내, 위반을 세지 않은 차단 안내, `!관리자`의 조회 명령은 전처럼 다시 실행합니다.
 
-이미지를 요청한 뒤 실패해 횟수를 돌려주지 않는 `!그림`도 실패 안내가 전송되지 않은 것이 확인되거나 정산 기한이 지나 안내를 시도하지 못하면 `permanent`로 보류합니다. 사용자는 횟수가 줄어든 이유를 듣지 못한 상태이므로 그림을 다시 실행하지 말고, 필요하면 이유를 따로 알립니다. 할당량을 면제받은 사용자는 줄어든 횟수가 없지만 같은 방식으로 보류합니다. 종결 명령과 경보는 위 명령들과 같습니다. 실패 이유는 먼저 남는 로그로 구분합니다.
+이미지를 요청한 뒤 실패해 횟수를 돌려주지 않는 `!그림`도 실패 안내가 전송되지 않은 것이 확인되거나 정산 기한이 지나 안내를 시도하지 못하면 `permanent`로 보류합니다. 사용자는 횟수가 줄어든 이유를 듣지 못한 상태이므로 그림을 다시 실행하지 말고, 필요하면 이유를 따로 알립니다. 할당량을 면제받은 사용자는 줄어든 횟수가 없지만 같은 방식으로 보류합니다. 종결 방법과 경보는 위 명령들과 같습니다. 실패 이유는 먼저 남는 로그로 구분합니다.
 
 | 실패 이유 | 먼저 남는 로그 | 안내 미전송 로그 |
 | --- | --- | --- |

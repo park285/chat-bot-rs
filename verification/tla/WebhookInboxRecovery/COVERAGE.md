@@ -149,6 +149,8 @@ SQL의 기준 경로는 `crates/state/src/storage/webhook_inbox/queries/`, Rust 
 
 `crates/features/src/types/reply.rs`의 `ReplyPolicy::effect_committed`는 답장보다 먼저 저장을 마친 명령을 표시합니다. 이 표시가 있는 답장이 `Failed`로 끝나면 `crates/service/src/reply.rs`의 `Replies::settle`이 `Permanent`를 함께 보고해 수신함이 명령을 다시 실행하지 않고 수동 검토로 보냅니다. `!관리자 세션리셋`, `!세션 새로`, 가드 위반을 센 차단 안내가 여기에 해당합니다. 세 명령은 `none` 증거에서 끝나며, 저장된 답변을 재개하다 차단되면 `waiting`입니다. 입력 차단은 모두 생성을 시작하기 전에 일어납니다. 모델은 두 증거에서 `permanent` 보고와 그 뒤의 `manual_review` 전이를 이미 허용합니다. 전송에 성공했거나 결과가 불명인 답장의 보고는 그대로이므로 이 표시 때문에 `HandlerDone`의 결과 집합이나 복구 전이가 바뀌지는 않습니다. 세션과 위반 횟수의 저장 자체는 모델 밖이며 `crates/service/src/tests/recovery/committed.rs`에서 다시 실행하지 않는지 확인합니다.
 
+`crates/state/src/storage/webhook_inbox/resolution.rs`의 `resolve_dead`는 운영자가 `--allow-missing-outbox`를 지정하면 답변 발송함이 없는 `manual_review` 행도 종결합니다. 이때 종결 메타데이터의 세 필드만 바꾸고 발송함 행을 만들지 않으므로, 증거와 `manual_review` 상태는 그대로입니다. 종결은 전처럼 모델에 없고 이 변경도 모델의 전이와 무관합니다. 수신함 상태와 발송함이 바뀌지 않는지는 `crates/state/src/storage/webhook_inbox/tests/resolution.rs`에서, 종결한 명령을 다시 선점하지 않는지는 `crates/service/src/tests/recovery/committed.rs`에서 확인합니다.
+
 ## 증거별 보고 결과
 
 `HandlerOutcomes`의 여섯 행을 코드와 대조했습니다. 아래 보고는 `crates/webhook-inbox/src/processing.rs`의 `finish_parent`와 `join`이 상위 작업과 하위 작업의 결과를 합치고, `command_decision`이 저장된 증거에 따라 고친 뒤의 값입니다. `crates/webhook-inbox/src/settle.rs`의 `settlement`는 처리기가 실행된 뒤의 `Rejected`, `Panic`, `Shutdown`, `Timeout`, `Canceled`도 재시도로 정산하므로 모델에서는 모두 `failed`입니다. 하위 작업이 대기 기한을 넘겨 보고한 `Stale`은 `NotRun`의 `stale`에 해당합니다.
