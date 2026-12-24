@@ -45,6 +45,6 @@ cat "$run/step-1/inbox.txt" "$run/preferences.txt" "$run/exit-codes.txt" "$run/c
 
 ## 모델과 검증 경계
 
-형식 모델은 다섯 가지입니다. [WebhookInbox](../../verification/tla/WebhookInbox/COVERAGE.md)는 파티션 내 수락과 순서, [WebhookInboxRecovery](../../verification/tla/WebhookInboxRecovery/COVERAGE.md)는 임대 만료와 증거별 복구를 다룹니다. [DrawQuota](../../verification/tla/DrawQuota/COVERAGE.md)는 그림 할당량과 공급자 시작·정산을, [EmoticonReceipt](../../verification/tla/EmoticonReceipt/COVERAGE.md)는 같은 팩콘 요청의 선택과 전송 영수증을, [ReplyOwnership](../../verification/tla/ReplyOwnership/COVERAGE.md)은 답장 발송과 영수증 기록의 처리권을 다룹니다. 각 모형은 명시된 상태 범위 안에서 검사합니다.
+형식 모델은 다섯 가지입니다. [WebhookInbox](../../verification/tla/WebhookInbox/COVERAGE.md)는 파티션 내 수락과 순서, [WebhookInboxRecovery](../../verification/tla/WebhookInboxRecovery/COVERAGE.md)는 임대 만료와 증거별 복구를 다룹니다. [DrawQuota](../../verification/tla/DrawQuota/COVERAGE.md)는 그림 할당량과 공급자 시작·정산을, [EmoticonReceipt](../../verification/tla/EmoticonReceipt/COVERAGE.md)는 같은 팩콘 요청의 선택과 전송 영수증을, [ReplyOwnership](../../verification/tla/ReplyOwnership/COVERAGE.md)은 답장 발송과 영수증 기록의 처리권, 재전송과 상태 조회의 한도, 결과 분류를 다룹니다. 각 모형은 명시된 상태 범위 안에서 검사합니다.
 
 Iris 대역이 확인하는 것은 `/reply`에 도착한 내용과 합성 `handoff_completed` 응답이다. 수신 측 카카오 표시나 실제 Iris의 서명 재검증·멱등성·전달 성공을 뜻하지 않는다. 빈 이력·통계, 한강 고정 측정값, 멘션 최근 창 1ms, 비활성 Toss도 드라이버 조건이다. 공개 서비스의 실제 데이터, 유료 모델 품질, DB 장애, 보존 기간 경과는 이 실행으로 판단하지 않는다.
