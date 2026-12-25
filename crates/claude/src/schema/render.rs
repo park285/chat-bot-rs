@@ -66,7 +66,7 @@ fn write_fields(out: &mut String, fields: &Fields) {
     out.push('}');
 }
 
-fn omitted(slot: &Slot) -> bool {
+const fn omitted(slot: &Slot) -> bool {
     match slot {
         Slot::AnyList(items) => items.is_empty(),
         Slot::StrList(items) => items.is_empty(),

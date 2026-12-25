@@ -22,37 +22,26 @@ fi
 echo "[rust] cargo fmt --check"
 cargo fmt --all -- --check
 
-packages=()
-if [[ -n "${RUST_GATE_PACKAGES:-}" && "${RUST_GATE_PACKAGES}" != "all" ]]; then
-  read -r -a packages <<<"${RUST_GATE_PACKAGES}"
-fi
-
-clippy_args=()
-test_args=(--locked)
-needs_valkey=true
-if (( ${#packages[@]} > 0 )); then
-  needs_valkey=false
-  for pkg in "${packages[@]}"; do
-    clippy_args+=(--package "${pkg}")
-    test_args+=(-p "${pkg}")
-    case "${pkg}" in
-      chatbot-tools) ;;
-      *) needs_valkey=true ;;
-    esac
-  done
+if [[ "${RUST_GATE_PACKAGES:-all}" == all ]]; then
+  selection=(--workspace)
+  mapfile -t packages < <(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[].name')
+  wait "$!"
 else
-  test_args+=(--workspace)
+  read -r -a packages <<< "${RUST_GATE_PACKAGES//$'\n'/ }"
+  (( ${#packages[@]} )) || usage
+  selection=("${packages[@]/#/--package=}")
 fi
 
-echo "[rust] clippy gate"
-python3 -I scripts/ci/cargo-clippy-gate.py . "${clippy_args[@]}"
+for pkg in "${packages[@]}"; do
+  cargo clippy --locked --all-targets -p "$pkg" -- -D warnings
+done
+cargo clippy --locked --all-targets "${selection[@]}" --all-features -- -D warnings
 
-if [[ "${needs_valkey}" == true ]]; then
+if [[ "${packages[*]}" != chatbot-tools ]]; then
   source scripts/ci/lib/ephemeral-valkey.sh
   trap ephemeral_valkey_trap_exit EXIT
   trap ephemeral_valkey_trap_int INT
   trap ephemeral_valkey_trap_term TERM
   start_ephemeral_valkey "${VALKEY_TEST_IMAGE:-}" "chatbotrs-rusttest" "${VALKEY_TEST_READY_TIMEOUT:-60}"
 fi
-echo "[rust] cargo test ${test_args[*]}"
-cargo test "${test_args[@]}"
+cargo test --locked "${selection[@]}"

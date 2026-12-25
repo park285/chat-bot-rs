@@ -105,32 +105,36 @@ impl AssistantResponse {
     }
 
     pub fn validate(&self) -> Result<(), Invalid> {
+        self.validate_fields(|value| value)
+    }
+
+    fn validate_fields(&self, field: fn(&str) -> &str) -> Result<(), Invalid> {
         if self.answer_body.trim().is_empty() {
             return Err(Invalid::EmptyAnswerBody);
         }
-        self.validate_artifact()?;
+        self.validate_artifact(field)?;
         for (index, source) in self.sources.iter().enumerate() {
-            if source.title.is_empty() {
+            if field(&source.title).is_empty() {
                 return Err(Invalid::EmptySourceTitle(index));
             }
-            if source.url.is_empty() {
+            if field(&source.url).is_empty() {
                 return Err(Invalid::EmptySourceUrl(index));
             }
         }
         Ok(())
     }
 
-    const fn validate_artifact(&self) -> Result<(), Invalid> {
+    fn validate_artifact(&self, field: fn(&str) -> &str) -> Result<(), Invalid> {
         let artifact = match (self.response_mode, &self.artifact) {
             (Mode::Artifact, Some(artifact)) => artifact,
             (Mode::Artifact, None) => return Err(Invalid::MissingArtifact),
             (_, Some(_)) => return Err(Invalid::UnexpectedArtifact),
             (_, None) => return Ok(()),
         };
-        if artifact.format.is_empty() {
+        if field(&artifact.format).is_empty() {
             return Err(Invalid::EmptyArtifactField("format"));
         }
-        if artifact.file_name.is_empty() {
+        if field(&artifact.file_name).is_empty() {
             return Err(Invalid::EmptyArtifactField("file_name"));
         }
         if artifact.content.is_empty() {

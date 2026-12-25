@@ -170,11 +170,8 @@ impl Fields {
         if line.first() == Some(&b':') {
             return Ok(());
         }
-        let (field, value) = match line.iter().position(|byte| *byte == b':') {
-            Some(colon) => (&line[..colon], &line[colon + 1..]),
-            None => (line, &[][..]),
-        };
-        let value = value.strip_prefix(b" ").unwrap_or(value);
+        let (field, value) = line.split_once(|&byte| byte == b':').unwrap_or((line, &[]));
+        let value = value.trim_prefix(b" ");
         match field {
             b"event" => self.set_type(value),
             b"data" => self.push_data(value),
@@ -215,5 +212,5 @@ impl Fields {
 }
 
 fn line(raw: &[u8]) -> &[u8] {
-    raw.strip_suffix(b"\r").unwrap_or(raw)
+    raw.trim_suffix(b"\r")
 }

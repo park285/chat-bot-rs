@@ -6,10 +6,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 cd "${ROOT_DIR}"
 
-if (( $# )); then
-  [[ $# == 1 && $1 == --audit ]] || { echo "usage: $0 [--audit]" >&2; exit 2; }
-  exec bash scripts/ci/rust-gate.sh --audit
-fi
+(( $# == 0 )) || { echo "usage: $0" >&2; exit 2; }
 
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
 
@@ -26,7 +23,7 @@ if [[ "${FULL_PRE_PUSH:-false}" != "true" && -n "${BASE_SHA:-}" && -n "${HEAD_SH
   if [[ -z "$checkout_status" ]]; then
     declare -A checks=()
     source scripts/ci/changed-checks.sh
-    select_chatbot_checks "$base_commit" "$head_commit"
+    select_chatbot_checks "$base_commit" "$head_commit" --local
     if [[ "${checks[metadata]}" == true ]]; then
       echo "[pre-push] documentation/version-only change; skipping gate"
       exit 0

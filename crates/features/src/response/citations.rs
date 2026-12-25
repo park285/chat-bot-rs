@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -28,12 +29,12 @@ static INLINE_HTTP_URL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)https?://[^\t\n\f\r ]+").expect("inline URL pattern compiles")
 });
 
-pub(super) struct CompactSources {
+pub(super) struct CompactSources<'a> {
     pub(super) labels: Vec<String>,
-    indices: HashMap<String, usize>,
+    indices: HashMap<&'a str, usize>,
 }
 
-pub(super) fn compact_sources(sources: &[Source]) -> CompactSources {
+pub(super) fn compact_sources(sources: &[Source]) -> CompactSources<'_> {
     let mut labels = Vec::new();
     let mut indices = HashMap::new();
     let mut seen = HashMap::new();
@@ -47,47 +48,49 @@ pub(super) fn compact_sources(sources: &[Source]) -> CompactSources {
             labels.push(label);
             labels.len()
         });
-        indices.entry(url.to_owned()).or_insert(index);
+        indices.entry(url).or_insert(index);
     }
     CompactSources { labels, indices }
 }
 
-pub(super) fn compact_citation_links(body: &str, sources: &[Source]) -> String {
-    if body.trim().is_empty() || sources.is_empty() {
-        return body.to_owned();
+impl CompactSources<'_> {
+    pub(super) fn citation_links<'a>(&self, body: &'a str) -> Cow<'a, str> {
+        if self.indices.is_empty() || body.trim().is_empty() {
+            return Cow::Borrowed(body);
+        }
+        let mut body = Cow::Borrowed(body);
+        for (pattern, group) in [(&*MARKDOWN_CITATION, 2), (&*PLAIN_CITATION, 1)] {
+            if let Cow::Owned(replaced) = replace_citations(&body, pattern, group, &self.indices) {
+                body = Cow::Owned(replaced);
+            }
+        }
+        let mut urls: Vec<_> = self.indices.iter().collect();
+        urls.sort_unstable_by(|(left, _), (right, _)| {
+            right.len().cmp(&left.len()).then_with(|| left.cmp(right))
+        });
+        for (url, index) in urls {
+            if body.contains(*url) {
+                body = Cow::Owned(body.replace(*url, &format!("[{index}]")));
+            }
+        }
+        body
     }
-    let CompactSources { indices, .. } = compact_sources(sources);
-    if indices.is_empty() {
-        return body.to_owned();
-    }
-    let body = replace_citations(body, &MARKDOWN_CITATION, 2, &indices);
-    let mut body = replace_citations(&body, &PLAIN_CITATION, 1, &indices);
-    let mut urls: Vec<(&String, &usize)> = indices.iter().collect();
-    urls.sort_by(|(left, _), (right, _)| {
-        right.len().cmp(&left.len()).then_with(|| left.cmp(right))
-    });
-    for (url, index) in urls {
-        body = body.replace(url.as_str(), &format!("[{index}]"));
-    }
-    body
 }
 
-fn replace_citations(
-    body: &str,
+fn replace_citations<'a>(
+    body: &'a str,
     pattern: &Regex,
     group: usize,
-    indices: &HashMap<String, usize>,
-) -> String {
-    pattern
-        .replace_all(body, |captures: &Captures<'_>| {
-            let matched = captures.get(0).map_or("", |found| found.as_str());
-            pattern
-                .captures(matched)
-                .and_then(|isolated| isolated.get(group))
-                .and_then(|url| indices.get(url.as_str().trim()))
-                .map_or_else(|| matched.to_owned(), |index| format!("[{index}]"))
-        })
-        .into_owned()
+    indices: &HashMap<&str, usize>,
+) -> Cow<'a, str> {
+    pattern.replace_all(body, |captures: &Captures<'_>| {
+        let matched = captures.get(0).map_or("", |found| found.as_str());
+        pattern
+            .captures(matched)
+            .and_then(|isolated| isolated.get(group))
+            .and_then(|url| indices.get(url.as_str().trim()))
+            .map_or_else(|| matched.to_owned(), |index| format!("[{index}]"))
+    })
 }
 
 fn format_source_label(source: &Source) -> String {

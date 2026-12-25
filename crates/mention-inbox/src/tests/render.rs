@@ -32,7 +32,7 @@ fn claim(remaining: i64) -> Claim {
     }
 }
 
-fn item(sender: &str, name: &str, (scope, thread): (i64, &str), mentioned: u64) -> Item {
+fn item(sender: &str, name: &str, scope: i64, thread: &str, mentioned: u64) -> Item {
     Item {
         id: 1,
         room_id: "100".to_owned(),
@@ -55,9 +55,9 @@ fn item(sender: &str, name: &str, (scope, thread): (i64, &str), mentioned: u64) 
 #[test]
 fn digest_lists_each_mention_with_its_source() {
     let items = [
-        item("10", "민*수", (1, ""), 299_970),
-        item("11", "old", (2, "900"), 292_800),
-        item("12", " \u{202e} ", (0, ""), 40_800),
+        item("10", "민*수", 1, "", 299_970),
+        item("11", "old", 2, "900", 292_800),
+        item("12", " \u{202e} ", 0, "", 40_800),
     ];
     let names = HashMap::from([("11".to_owned(), " 새이름 ".to_owned())]);
     let body = render_digest(&claim(2), &items, &names).expect("render");
@@ -78,12 +78,12 @@ fn digest_rejects_empty_oversized_and_unlinkable_input() {
         render_digest(&claim(0), &[], &names),
         Err(RenderError::NoItems)
     );
-    let many = vec![item("10", "a", (1, ""), 0); MAX_CLAIM_ITEMS + 1];
+    let many = vec![item("10", "a", 1, "", 0); MAX_CLAIM_ITEMS + 1];
     assert_eq!(
         render_digest(&claim(0), &many, &names),
         Err(RenderError::TooManyItems(MAX_CLAIM_ITEMS + 1))
     );
-    let broken = [item("10", "a", (1, "900"), 0)];
+    let broken = [item("10", "a", 1, "900", 0)];
     assert_eq!(
         render_digest(&claim(0), &broken, &names),
         Err(RenderError::Link(LinkError::OrdinaryWithThread))
@@ -93,7 +93,7 @@ fn digest_rejects_empty_oversized_and_unlinkable_input() {
 #[test]
 fn worst_case_digest_stays_within_the_body_limit() {
     let hostile = "*".repeat(10_000);
-    let items = vec![item("10", &hostile, (2, "9223372036854775807"), 0); MAX_CLAIM_ITEMS];
+    let items = vec![item("10", &hostile, 2, "9223372036854775807", 0); MAX_CLAIM_ITEMS];
     let body = render_digest(&claim(i64::MAX), &items, &HashMap::new()).expect("render");
     assert!(body.chars().count() < 15_000, "{}", body.chars().count());
 }
@@ -102,7 +102,7 @@ fn worst_case_digest_stays_within_the_body_limit() {
 fn blank_canonical_prefix_falls_back_to_the_snapshot() {
     let padded = format!("{}late", " ".repeat(1 << 20));
     let names = HashMap::from([("10".to_owned(), padded)]);
-    let items = [item("10", "snap", (1, ""), 0)];
+    let items = [item("10", "snap", 1, "", 0)];
     let body = render_digest(&claim(0), &items, &names).expect("render");
     assert!(body.contains("snap"), "{body}");
     assert!(!body.contains("late"), "{body}");

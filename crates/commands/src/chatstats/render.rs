@@ -1,6 +1,5 @@
 use std::collections::HashSet;
 use std::fmt::{self, Write as _};
-use std::mem;
 
 use chatbot_features::types::in_kst;
 use chatbot_media::profile::{HistoryEntry, normalize_event_timestamp};
@@ -117,26 +116,42 @@ fn write_weekday(out: &mut String, weekday: &[u64; 7]) -> fmt::Result {
 }
 
 fn write_history(out: &mut String, history: &[HistoryEntry]) -> fmt::Result {
-    let groups = Grouping::of(history);
-    if groups.is_empty() {
+    let mut entries: Vec<_> = history.iter().collect();
+    entries.sort_by_key(|entry| normalize_event_timestamp(entry.timestamp));
+    let Some(first) = entries.first() else {
         out.push_str(NO_HISTORY);
         return Ok(());
+    };
+    let mut current = first.old_nickname.trim();
+    let mut seen = HashSet::new();
+    if !current.is_empty() {
+        seen.insert(current);
     }
-    for (index, group) in groups.iter().enumerate() {
-        if index > 0 {
-            out.push('\n');
+    write!(out, "• {}", display_or(current, NO_PREVIOUS))?;
+    for entry in entries {
+        let old = entry.old_nickname.trim();
+        let new = entry.new_nickname.trim();
+        if !old.is_empty() && !current.is_empty() && old != current {
+            write!(out, "\n• {}", display_or(old, NO_PREVIOUS))?;
+            current = old;
+            seen.insert(old);
         }
-        write!(out, "• {}", display_or(&group.root, NO_PREVIOUS))?;
-        if group.timestamp > 0 {
-            write!(out, " ({})", history_timestamp(group.timestamp))?;
-        }
-        for entry in &group.changes {
+        if !new.is_empty() && new != current && seen.contains(new) {
+            write!(out, "\n• {}", display_or(new, NO_PREVIOUS))?;
+            if entry.timestamp > 0 {
+                write!(out, " ({})", history_timestamp(entry.timestamp))?;
+            }
+        } else {
             write!(
                 out,
                 "\n    ↳ {} ({})",
                 display_or(&entry.new_nickname, NO_CURRENT),
                 history_timestamp(entry.timestamp)
             )?;
+        }
+        if !new.is_empty() {
+            current = new;
+            seen.insert(new);
         }
     }
     Ok(())
@@ -204,90 +219,4 @@ pub fn grouped(value: u64) -> String {
         text.push_str(std::str::from_utf8(chunk).unwrap_or_default());
     }
     text
-}
-
-#[derive(Debug)]
-struct Group<'h> {
-    root: String,
-    timestamp: i64,
-    changes: Vec<&'h HistoryEntry>,
-}
-
-impl Group<'_> {
-    fn rooted(root: &str, timestamp: i64) -> Self {
-        Self {
-            root: root.to_owned(),
-            timestamp,
-            changes: Vec::new(),
-        }
-    }
-}
-
-struct Grouping<'h> {
-    groups: Vec<Group<'h>>,
-    current: Group<'h>,
-    name: String,
-    seen: HashSet<String>,
-}
-
-impl<'h> Grouping<'h> {
-    fn of(history: &'h [HistoryEntry]) -> Vec<Group<'h>> {
-        let mut entries: Vec<&HistoryEntry> = history.iter().collect();
-        entries.sort_by_key(|entry| normalize_event_timestamp(entry.timestamp));
-        let Some(first) = entries.first() else {
-            return Vec::new();
-        };
-        let root = first.old_nickname.trim();
-        let mut grouping = Self {
-            groups: Vec::new(),
-            current: Group::rooted(root, 0),
-            name: root.to_owned(),
-            seen: HashSet::new(),
-        };
-        if !root.is_empty() {
-            grouping.seen.insert(root.to_owned());
-        }
-        for entry in entries {
-            grouping.apply(entry);
-        }
-        grouping.finish()
-    }
-
-    fn apply(&mut self, entry: &'h HistoryEntry) {
-        let (old, new) = (entry.old_nickname.trim(), entry.new_nickname.trim());
-        if !old.is_empty() && !self.name.is_empty() && old != self.name {
-            self.restart(old, 0);
-        }
-        if !new.is_empty() && self.seen.contains(new) && new != self.name {
-            self.restart(new, entry.timestamp);
-            return;
-        }
-        self.current.changes.push(entry);
-        if !new.is_empty() {
-            self.rename(new);
-        }
-    }
-
-    fn restart(&mut self, root: &str, timestamp: i64) {
-        let finished = mem::replace(&mut self.current, Group::rooted(root, timestamp));
-        self.close(finished);
-        self.rename(root);
-    }
-
-    fn rename(&mut self, name: &str) {
-        name.clone_into(&mut self.name);
-        self.seen.insert(name.to_owned());
-    }
-
-    fn close(&mut self, group: Group<'h>) {
-        if !group.root.trim().is_empty() || !group.changes.is_empty() {
-            self.groups.push(group);
-        }
-    }
-
-    fn finish(mut self) -> Vec<Group<'h>> {
-        let last = mem::replace(&mut self.current, Group::rooted("", 0));
-        self.close(last);
-        self.groups
-    }
 }

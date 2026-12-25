@@ -19,7 +19,7 @@ pub enum Node {
 }
 
 impl Node {
-    fn is_zero(&self) -> bool {
+    const fn is_zero(&self) -> bool {
         match self {
             Self::Bool(_) => false,
             Self::Object(fields) => fields.is_empty(),

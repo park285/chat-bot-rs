@@ -80,8 +80,9 @@ fn factor_literal_prefixes(subs: Vec<Node>) -> Vec<Node> {
 }
 
 fn remove_leading_string(mut node: Node, count: usize) -> Node {
-    if node.op == Op::Concat && !node.subs.is_empty() {
-        let first = node.subs.remove(0);
+    if node.op == Op::Concat
+        && let Some(first) = node.subs.try_remove(0)
+    {
         let first = remove_leading_string(first, count);
         if first.op != Op::EmptyMatch {
             node.subs.insert(0, first);
@@ -118,8 +119,7 @@ fn factorable(first: &Node) -> bool {
 }
 
 fn remove_leading_regexp(mut node: Node) -> Node {
-    if node.op == Op::Concat && !node.subs.is_empty() {
-        node.subs.remove(0);
+    if node.op == Op::Concat && node.subs.try_remove(0).is_some() {
         return match node.subs.len() {
             0 => Node::new(Op::EmptyMatch, node.flags),
             1 => node.subs.remove(0),

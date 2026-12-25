@@ -118,14 +118,15 @@ impl<R: Runtime> Controller<R> {
             operation: &operation,
             cell: &cell,
         };
-        let finish = self.produce(&attempt, (prompt, request), deadline).await;
+        let finish = self.produce(&attempt, prompt, request, deadline).await;
         cell.set(Stage::Done(finish));
     }
 
     async fn produce(
         &self,
         attempt: &Attempt<'_>,
-        (prompt, request): (String, Request),
+        prompt: String,
+        request: Request,
         deadline: Instant,
     ) -> Finish {
         let settings = &self.settings;

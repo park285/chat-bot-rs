@@ -157,7 +157,7 @@ fn long_names_are_ellipsized_before_the_badge() {
         .find(|run| run.weight == Weight::SemiBold && run.points == 26)
         .expect("title is drawn");
     assert!(title.text.ends_with('…'), "{}", title.text);
-    let width = renderer.measure(&title.text, (Weight::SemiBold, 26.0));
+    let width = renderer.measure(&title.text, Weight::SemiBold, 26.0);
     assert!(
         title.at.x + width <= badge_left(&ops),
         "{} + {width}",
@@ -174,7 +174,7 @@ fn badges_fit_every_market_state() {
         let card = snapshot(card);
         let ops = renderer.layout(&card);
         let width = 832 - badge_left(&ops);
-        let label = renderer.measure(state.label(), (Weight::Regular, 15.0));
+        let label = renderer.measure(state.label(), Weight::Regular, 15.0);
         assert!(
             width >= (label + 24).max(72),
             "{state:?}: {width} < {label}"
@@ -192,15 +192,13 @@ fn minimum_size_text_is_ellipsized_within_the_span() {
     let renderer = renderer();
     let fitted = renderer.ellipsize(
         &"아주긴가격변동문자열".repeat(20),
-        (Weight::Regular, 12.0),
+        Weight::Regular,
+        12.0,
         160,
     );
     assert!(fitted.ends_with('…'), "{fitted}");
-    assert!(renderer.measure(&fitted, (Weight::Regular, 12.0)) <= 160);
-    assert_eq!(
-        renderer.ellipsize("가나다", (Weight::Regular, 12.0), 0),
-        "…"
-    );
+    assert!(renderer.measure(&fitted, Weight::Regular, 12.0) <= 160);
+    assert_eq!(renderer.ellipsize("가나다", Weight::Regular, 12.0, 0), "…");
 }
 
 #[test]
@@ -318,9 +316,11 @@ fn mini_chart_colors_gains_above_and_losses_below_the_baseline() {
 #[test]
 fn worst_case_card_inputs_render_with_bounded_text_work() {
     let renderer = renderer();
-    let title = (Weight::SemiBold, 26.0);
-    let capped = renderer.measure(&"가".repeat(256), title);
-    assert_eq!(renderer.measure(&"가".repeat(1_000_000), title), capped);
+    let capped = renderer.measure(&"가".repeat(256), Weight::SemiBold, 26.0);
+    assert_eq!(
+        renderer.measure(&"가".repeat(1_000_000), Weight::SemiBold, 26.0),
+        capped
+    );
     let closes: Vec<f64> = (0..253)
         .map(|day| {
             if day % 2 == 0 {
@@ -352,7 +352,7 @@ fn worst_case_card_inputs_render_with_bounded_text_work() {
 
 fn assert_separated(renderer: &Renderer, row: &[&TextRun], right: i32) {
     let edge =
-        |run: &TextRun| run.at.x + renderer.measure(&run.text, (run.weight, f64::from(run.points)));
+        |run: &TextRun| run.at.x + renderer.measure(&run.text, run.weight, f64::from(run.points));
     assert_eq!(row.len(), 2, "{row:?}");
     assert!(edge(row[0]) < row[1].at.x, "{row:?}");
     assert!(edge(row[1]) <= right, "{row:?}");

@@ -395,7 +395,8 @@ impl CompiledRule {
     fn cached_literals_pass(
         &self,
         segment: &TextSegment,
-        (slot, text): (LiteralSlot, &str),
+        slot: LiteralSlot,
+        text: &str,
         cx: MatchContext<'_>,
     ) -> Option<bool> {
         let (filter, cache) = (cx.filter?, segment.literals.as_ref()?);
@@ -418,7 +419,7 @@ impl CompiledRule {
             } else {
                 LiteralSlot::Norm
             };
-            if let Some(passed) = self.cached_literals_pass(segment, (slot, text), cx) {
+            if let Some(passed) = self.cached_literals_pass(segment, slot, text, cx) {
                 return passed;
             }
             if !self.required_literal_branches.is_empty() {
@@ -436,7 +437,7 @@ impl CompiledRule {
         };
         let raw_norm = segment.raw_normalized_view();
         let passed = self
-            .cached_literals_pass(segment, (slot, raw_norm), cx)
+            .cached_literals_pass(segment, slot, raw_norm, cx)
             .unwrap_or_else(|| {
                 contains_all_literal_groups(raw_norm, &self.required_literal_groups)
             });

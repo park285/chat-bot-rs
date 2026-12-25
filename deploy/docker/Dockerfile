@@ -1,5 +1,7 @@
 # syntax=docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
-FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.100.1-slim-trixie@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819 AS toolchain
+FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.100.1-slim-trixie@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819 AS rustup
+
+FROM rustup AS toolchain
 
 ARG TARGETARCH
 ARG CARGO_AUDITABLE_VERSION=0.7.8
@@ -34,7 +36,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     done && \
     check-glibc "$READELF" 2.39 /out/chat-bot /out/healthcheck
 
-FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.100.1-slim-trixie@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819 AS config-assets
+FROM rustup AS config-assets
 
 COPY --link configs/ /out/configs/
 RUN find /out/configs -type d -exec chmod 0755 {} + && \

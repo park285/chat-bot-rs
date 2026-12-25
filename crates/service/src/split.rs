@@ -105,26 +105,6 @@ impl Splitter {
             .map_or(0, |fence| fence.opening_chars + 1)
     }
 
-    fn closing_chars(&self) -> usize {
-        self.fence.as_ref().map_or(0, |fence| fence.marker_len + 1)
-    }
-
-    fn room(&self) -> Option<usize> {
-        self.limit.checked_sub(self.closing_chars() + self.chars)
-    }
-
-    fn opening_closing_chars(&self, line: &str) -> usize {
-        if self.fence.is_some() {
-            return 0;
-        }
-        let marker = fence_marker(line.trim());
-        if marker.is_empty() || marker.len() > self.limit / 4 {
-            0
-        } else {
-            marker.len() + usize::from(!line.ends_with('\n'))
-        }
-    }
-
     fn closes_fence(&self, line: &str) -> bool {
         let trimmed = line.trim();
         !fence_marker(trimmed).is_empty()
@@ -153,7 +133,8 @@ impl Splitter {
         } else {
             segment_chars
         };
-        let room = self.room().unwrap_or_default();
+        let closing_chars = self.fence.as_ref().map_or(0, |fence| fence.marker_len + 1);
+        let room = self.limit.saturating_sub(closing_chars + self.chars);
         if needed > room {
             return Plan::Take(room);
         }
@@ -163,7 +144,12 @@ impl Splitter {
         {
             0
         } else {
-            self.opening_closing_chars(line)
+            let marker = fence_marker(line.trim());
+            if marker.is_empty() || marker.len() > self.limit / 4 {
+                0
+            } else {
+                marker.len() + usize::from(!line.ends_with('\n'))
+            }
         };
         let usable = room.saturating_sub(reserve);
         if needed <= usable {

@@ -62,7 +62,7 @@ pub fn render_who_messages(
         .enumerate()
         .map(|(index, result)| {
             let line = designated_name_line(&result.user_id, &result.nickname, designated);
-            render_who_message(result, line.as_deref(), (index + 1, results.len()))
+            render_who_message(result, line.as_deref(), index + 1, results.len())
         })
         .collect()
 }
@@ -77,7 +77,8 @@ fn visible_history(history: &[HistoryEntry]) -> Vec<&HistoryEntry> {
 fn render_who_message(
     result: &NicknameMatch,
     designated_line: Option<&str>,
-    (position, total): (usize, usize),
+    position: usize,
+    total: usize,
 ) -> String {
     let entries = visible_history(&result.history);
     let mut body = String::from("닉네임 변경 이력");

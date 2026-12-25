@@ -8,7 +8,6 @@ use chatbot_commands::chatstats::{JobLimits, Summarizer, SummaryCursors};
 use chatbot_commands::image::observed;
 use chatbot_commands::question::{self, Policy, Retention, SaturationObserver};
 use chatbot_commands::sessioncmd::{self, Limits};
-use chatbot_draw::Creator;
 use chatbot_emoticon::Emoticons;
 use chatbot_features::abuse::StateTracker;
 use chatbot_features::questionhelp::{DEFAULT_WINDOW, Help, Limiter};
@@ -17,7 +16,7 @@ use chatbot_media::ImageDownloader;
 use chatbot_media::profile::{NicknameProjection, Roster};
 use chatbot_mentioninbox::AccessPolicy;
 use chatbot_platform::ttlwindow::ValkeyStore;
-use chatbot_provider::config::{self, Config};
+use chatbot_provider::config::Config;
 use chatbot_provider::websearch::Grounder;
 use chatbot_quota::Enforcer;
 use chatbot_quota::usage;
@@ -110,23 +109,80 @@ impl<'a> Builder<'a> {
         mut loaded: Loaded,
         memory: &chatbot_session::Store,
     ) -> Result<Service<Bot>, StageError> {
+        let config = self.config();
         let options = self.options(std::mem::take(&mut loaded.schema));
-        let metadata = Arc::new(MetadataRepo::new(self.db()));
-        let quota = self.quota();
-        let wiring = self.wiring(self.stores(memory, &metadata, quota.clone()))?;
-        let parts = self.parts(loaded, memory.clone(), quota.as_ref())?;
+        let quota = config.workers.draw.enabled.then(|| {
+            let limit = i64::try_from(config.image.quota.daily).unwrap_or(i64::MAX);
+            Arc::new(Enforcer::new(self.db(), limit))
+        });
+        let wiring = self.wiring(self.stores(memory, quota.clone()))?;
+        let access = &config.access;
+        let admin = &config.admin;
+        let inbox = &config.mention_inbox;
+        let parts = Parts {
+            answer: answer::Parts {
+                generator: Arc::clone(&self.clients.generator),
+                composer: loaded.composer,
+                guard: self.guard.clone(),
+                memory: memory.clone(),
+                renderer: loaded.renderer,
+                messages: Arc::clone(&self.assets().messages),
+                metrics: Arc::clone(&self.foundation.metrics),
+                grounder: match &self.clients.web_search {
+                    WebSearch::Grounded(client) => Some(Arc::clone(client) as Arc<dyn Grounder>),
+                    WebSearch::Disabled | WebSearch::Native => None,
+                },
+            },
+            draw: loaded
+                .creator
+                .zip(quota)
+                .map(|(creator, quota)| chatbot_draw::Parts {
+                    creator,
+                    states: chatbot_draw::StateStore::new(self.db()),
+                    quota,
+                    prompts: Arc::clone(&self.assets().prompts),
+                    guard: self.guard.clone(),
+                    messages: Arc::clone(&self.assets().messages),
+                    metrics: Arc::clone(&self.foundation.metrics),
+                }),
+            observed: Arc::new(observed::StateStore::new(self.db(), observed::TTL)),
+            summarizer: self.summarizer()?,
+            roster: Arc::new(Roster::from_room_scoped(
+                &access.designated_user_names,
+                &access.nickname_history_display_limits,
+            )),
+            admin_chat: adminchat::Chat::new(
+                &admin.room_ids,
+                admin
+                    .enabled
+                    .then(|| Arc::clone(&self.foundation.authorizer)),
+                super::super::admin::summary(config),
+            ),
+            mentions: inbox.enabled.then(|| MentionInbox {
+                store: (*self.foundation.mentions).clone(),
+                access: AccessPolicy::new(&inbox.disabled_room_ids, &inbox.disabled_user_ids),
+            }),
+            retention: self.retention()?,
+            extras: self.extras(&loaded.help),
+        };
         Service::start(wiring, parts, options).map_err(created)
     }
 
     fn options(&self, schema: Map<String, Value>) -> Options {
         let config = self.config();
         let workers = &config.workers;
+        let session = &config.session;
+        let size = |value: u64| usize::try_from(value).unwrap_or(usize::MAX);
         Options {
             command: workers.command,
             summary: workers.summary,
             draw: workers.draw,
             answer: self.answer_settings(schema),
-            sessions: session_limits(&config.session),
+            sessions: Limits {
+                max_count: size(session.max_count),
+                max_list: size(session.max_list_size),
+                max_pinned: size(session.max_pinned),
+            },
             lookup_timeout: config.ai_usage.question_status_lookup_timeout,
         }
     }
@@ -154,36 +210,14 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn grounder(&self) -> Option<Arc<dyn Grounder>> {
-        match &self.clients.web_search {
-            WebSearch::Grounded(client) => Some(Arc::clone(client) as Arc<dyn Grounder>),
-            WebSearch::Disabled | WebSearch::Native => None,
-        }
-    }
-
-    fn quota(&self) -> Option<Arc<Enforcer>> {
-        let config = self.config();
-        let limit = i64::try_from(config.image.quota.daily).unwrap_or(i64::MAX);
-        config
-            .workers
-            .draw
-            .enabled
-            .then(|| Arc::new(Enforcer::new(self.db(), limit)))
-    }
-
-    fn stores(
-        &self,
-        memory: &chatbot_session::Store,
-        metadata: &Arc<MetadataRepo>,
-        quota: Option<Arc<Enforcer>>,
-    ) -> Stores {
+    fn stores(&self, memory: &chatbot_session::Store, quota: Option<Arc<Enforcer>>) -> Stores {
         let config = self.config();
         let usage = usage::Repository::new(self.db());
         Stores {
             sessions: sessioncmd::Stores {
                 db: self.db(),
                 catalog: Arc::new(SessionCatalog::new(self.db(), config.session.ttl)),
-                metadata: Arc::clone(metadata),
+                metadata: Arc::new(MetadataRepo::new(self.db())),
                 replies: usage.clone(),
             },
             memory: memory.clone(),
@@ -195,18 +229,16 @@ impl<'a> Builder<'a> {
                 .map(|policy| StateTracker::new(self.db(), policy)),
             quota,
             audit: self.foundation.audit.clone(),
-            status: Arc::new(self.probes()),
+            status: Arc::new(Probes::new(
+                Dependencies {
+                    valkey: Arc::new(self.foundation.valkey.clone()),
+                    iris: self.clients.iris.clone(),
+                    state: Arc::new(Origin(self.db())),
+                },
+                config.ready.timeout,
+                config.ready.cache_ttl,
+            )),
         }
-    }
-
-    fn probes(&self) -> Probes {
-        let ready = &self.config().ready;
-        let dependencies = Dependencies {
-            valkey: Arc::new(self.foundation.valkey.clone()),
-            iris: self.clients.iris.clone(),
-            state: Arc::new(Origin(self.db())),
-        };
-        Probes::new(dependencies, ready.timeout, ready.cache_ttl)
     }
 
     fn windows(&self) -> ValkeyStore {
@@ -240,60 +272,6 @@ impl<'a> Builder<'a> {
         })
     }
 
-    fn parts(
-        &self,
-        loaded: Loaded,
-        memory: chatbot_session::Store,
-        quota: Option<&Arc<Enforcer>>,
-    ) -> Result<Parts<Bot>, StageError> {
-        Ok(Parts {
-            answer: self.answer(loaded.composer, loaded.renderer, memory),
-            draw: self.drawing(loaded.creator, quota),
-            observed: Arc::new(observed::StateStore::new(self.db(), observed::TTL)),
-            summarizer: self.summarizer()?,
-            roster: self.roster(),
-            admin_chat: self.admin_chat(),
-            mentions: self.mentions(),
-            retention: self.retention()?,
-            extras: self.extras(&loaded.help),
-        })
-    }
-
-    fn answer(
-        &self,
-        composer: Arc<chatbot_features::promptcomposer::Composer>,
-        renderer: Arc<chatbot_features::response::Renderer>,
-        memory: chatbot_session::Store,
-    ) -> answer::Parts<chatbot_session::Store> {
-        answer::Parts {
-            generator: Arc::clone(&self.clients.generator),
-            composer,
-            guard: self.guard.clone(),
-            memory,
-            renderer,
-            messages: Arc::clone(&self.assets().messages),
-            metrics: Arc::clone(&self.foundation.metrics),
-            grounder: self.grounder(),
-        }
-    }
-
-    fn drawing(
-        &self,
-        creator: Option<Arc<Creator>>,
-        quota: Option<&Arc<Enforcer>>,
-    ) -> Option<chatbot_draw::Parts> {
-        let (creator, quota) = (creator?, quota?);
-        Some(chatbot_draw::Parts {
-            creator,
-            states: chatbot_draw::StateStore::new(self.db()),
-            quota: Arc::clone(quota),
-            prompts: Arc::clone(&self.assets().prompts),
-            guard: self.guard.clone(),
-            messages: Arc::clone(&self.assets().messages),
-            metrics: Arc::clone(&self.foundation.metrics),
-        })
-    }
-
     fn summarizer(&self) -> Result<Summarizer, StageError> {
         let config = self.config();
         let pool = &config.workers.summary;
@@ -313,34 +291,6 @@ impl<'a> Builder<'a> {
         })
     }
 
-    fn roster(&self) -> Arc<Roster> {
-        let access = &self.config().access;
-        Arc::new(Roster::from_room_scoped(
-            &access.designated_user_names,
-            &access.nickname_history_display_limits,
-        ))
-    }
-
-    fn admin_chat(&self) -> Option<adminchat::Chat> {
-        let config = self.config();
-        let admin = &config.admin;
-        adminchat::Chat::new(
-            &admin.room_ids,
-            admin
-                .enabled
-                .then(|| Arc::clone(&self.foundation.authorizer)),
-            super::super::admin::summary(config),
-        )
-    }
-
-    fn mentions(&self) -> Option<MentionInbox> {
-        let inbox = &self.config().mention_inbox;
-        inbox.enabled.then(|| MentionInbox {
-            store: (*self.foundation.mentions).clone(),
-            access: AccessPolicy::new(&inbox.disabled_room_ids, &inbox.disabled_user_ids),
-        })
-    }
-
     fn retention(&self) -> Result<Arc<Retention>, StageError> {
         let usage = &self.config().ai_usage;
         let policy = Policy::new(usage.retention_days, usage.prune_timeout).map_err(|error| {
@@ -357,19 +307,15 @@ impl<'a> Builder<'a> {
         )))
     }
 
-    fn emoticons(&self) -> Emoticons {
+    fn extras(&self, help: &Help) -> Extras<Bot> {
         let settings = chatbot_emoticon::Settings {
             stat_interval: chatbot_emoticon::DEFAULT_STAT_CHECK_INTERVAL,
             ..chatbot_emoticon::Settings::default()
         };
         let observer: Arc<dyn chatbot_emoticon::Observer> = self.foundation.metrics.clone();
-        Emoticons::open(Arc::clone(&self.foundation.db), settings, Some(observer))
-    }
-
-    fn extras(&self, help: &Help) -> Extras<Bot> {
         Extras {
             hangang: Some((*self.clients.hangang).clone()),
-            emoticons: Arc::new(self.emoticons()),
+            emoticons: Arc::new(Emoticons::open(self.db(), settings, Some(observer))),
             stock: self.clients.stock.clone(),
             help: Some(service::Help {
                 cards: help.cards().to_vec(),
@@ -377,14 +323,5 @@ impl<'a> Builder<'a> {
             }),
             help_text: help.plaintext().to_owned(),
         }
-    }
-}
-
-fn session_limits(session: &config::Session) -> Limits {
-    let size = |value: u64| usize::try_from(value).unwrap_or(usize::MAX);
-    Limits {
-        max_count: size(session.max_count),
-        max_list: size(session.max_list_size),
-        max_pinned: size(session.max_pinned),
     }
 }

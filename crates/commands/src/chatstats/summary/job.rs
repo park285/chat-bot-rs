@@ -307,7 +307,7 @@ impl<R: Runtime, A: Analytics, L: Sync> Controller<R, A, L> {
         let room = chat_id(&meta.room_id).ok_or(SummaryError::InvalidRoomId)?;
         let (selected, revision) = self.selection(&job, room, notices).await?;
         if let Some(stopped) = self
-            .stop_before_generation(&job, (&selected, revision), &notices.empty)
+            .stop_before_generation(&job, &selected, revision, &notices.empty)
             .await?
         {
             return Ok(stopped);
@@ -345,7 +345,8 @@ impl<R: Runtime, A: Analytics, L: Sync> Controller<R, A, L> {
     async fn stop_before_generation(
         &self,
         job: &SummaryJob<'_>,
-        (selected, revision): (&SelectedMessages, i64),
+        selected: &SelectedMessages,
+        revision: i64,
         empty: &str,
     ) -> Result<Option<Phase>, SummaryError> {
         let meta = job.meta;

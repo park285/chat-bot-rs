@@ -6,17 +6,34 @@
 
 `chatbot/src/app/serve.rs`는 `iris_h3` 요청 본문을 감싸지 않고 `Ingress::respond`에 넘깁니다. 본문 수신 시간 초과는 `iris-client`의 처리기가 408로 응답하며, 수락 트랜잭션을 시작하기 전이라 이 모델의 동작에 닿지 않습니다.
 
-수신 프로필을 런타임 설정으로 변환하는 코드는 `chatbot/src/app/settings.rs`에 있습니다. `chatbot/src/app/tests/settings.rs`가 15개 필드를 대조합니다. `Repository`의 임대와 보존 기간, 영속 커밋 후 수락 응답, 파티션 순서 및 수락 기한은 동일합니다. `crates/state/src/storage/statedb.rs`의 0013 이관은 별도 테이블에 요약 안내의 해시를 보관하며 수신함 수락과 파티션 선두의 처리권, HTTP 응답 시점을 변경하지 않습니다. `iris-client-rs` 0.3.6과 `iris-shared-h3` 0.3.4 갱신 후에도 본문 검증과 중복 검사 계약은 유지합니다.
+수신 프로필을 런타임 설정으로 변환하는 코드는 `chatbot/src/app/settings.rs`에 있습니다.
+`chatbot/src/app/tests/settings.rs`가 15개 필드를 대조합니다.
+`Repository`의 임대와 보존 기간, 영속 커밋 후 수락 응답, 파티션 순서 및 수락 기한은 동일합니다.
+`crates/state/src/storage/statedb.rs`의 0013 이관은 별도 테이블에 요약 안내의 해시를 보관하며 수신함 수락과 파티션 선두의 처리권, HTTP 응답 시점을 변경하지 않습니다.
+`iris-client-rs` 0.3.6과 `iris-shared-h3` 0.3.4 갱신 후에도 본문 검증과 중복 검사 계약은 유지합니다.
 
-`iris-shared-sqlitedb` 0.3.2는 읽기 풀에서 만료된 연결을 분리해 잠금 밖에서 닫는다. 단일 writer의 트랜잭션, 임시 데이터의 메모리 저장과 커밋 결과 분류는 유지한다. `iris-client-rs` 0.3.5는 본문 수신 전에 서명과 콘텐츠 유형을 확인하고 본문 해시가 일치하면 nonce를 기록한다. 중복 검사와 수락 기한은 각각 `ReplayStore`와 `Shared::admit`에서 설정한다. SDK는 별도 타이머 없이 저장소의 결과를 기다린다. 종료 시 수락 취소와 커밋 결과 불명에 대한 503 응답은 유지한다.
+`iris-shared-sqlitedb` 0.3.2는 읽기 풀에서 만료된 연결을 분리해 잠금 밖에서 닫는다.
+단일 writer의 트랜잭션, 임시 데이터의 메모리 저장과 커밋 결과 분류는 유지한다.
+`iris-client-rs` 0.3.5는 본문 수신 전에 서명과 콘텐츠 유형을 확인하고 본문 해시가 일치하면 nonce를 기록한다.
+중복 검사와 수락 기한은 각각 `ReplayStore`와 `Shared::admit`에서 설정한다.
+SDK는 별도 타이머 없이 저장소의 결과를 기다린다.
+종료 시 수락 취소와 커밋 결과 불명에 대한 503 응답은 유지한다.
 
 `statedb.rs`에 등록한 0007은 팩콘 영수증을 추가한다. inbox 행을 지울 때 해당 영수증도 지우며, 수락·처리권 부여·draw 과금의 SQL과 트랜잭션 경계는 유지된다.
 
 `seal.sha256`이 모델·설정과 아래 대응표의 구현 파일과 고정 의존성 버전을 봉인한다. 봉인한 파일이 바뀌면 `verify-tools.sh formal`이 실패하므로, 대응을 다시 확인한 뒤 `formal --update-seal`로 갱신한다.
 
-검사 대상은 두 가지다. 하나는 `shared-rs`의 `sqlitedb` 단일 writer와 `crates/state/src/storage/webhook_inbox/queries/`의 inbox SQL이고, 다른 하나는 `iris-client-rs` 저장소의 Rust `iris-client` webhook 처리기다. inbox SQL은 `crates/state/src/storage/webhook_inbox/queries/`에 있고, `claim_inbox.sql`에는 `AND status = 'pending'` 방어 조건이 있다. 실행 파티션은 `README.md`의 Durable webhook admission 절과 `docs/current/runbooks/webhook-inbox.md`가 정의한다.
+검사 대상은 두 가지다.
+하나는 `shared-rs`의 `sqlitedb` 단일 writer와 `crates/state/src/storage/webhook_inbox/queries/`의 inbox SQL이고, 다른 하나는 `iris-client-rs` 저장소의 Rust `iris-client` webhook 처리기다.
+inbox SQL은 `crates/state/src/storage/webhook_inbox/queries/`에 있고, `claim_inbox.sql`에는 `AND status = 'pending'` 방어 조건이 있다.
+실행 파티션은 `README.md`의 Durable webhook admission 절과 `docs/current/runbooks/webhook-inbox.md`가 정의한다.
 
-상태 DB는 `crates/state/src/storage/statedb/migrations/0003_rename_scope_chatbotrs.sql`이 한 트랜잭션에서 다시 만든 `iris_webhook_inbox`(`id INTEGER PRIMARY KEY AUTOINCREMENT`, `CHECK (scope = 'chatbotrs')`, `UNIQUE (scope, message_id)`; 기존 `id`와 `sqlite_sequence` 최댓값을 보존한다)와 `0001_baseline.sql`의 `chatbot_webhook_inbox_metadata`를 쓴다. 쓰기는 모두 `crates/state/src/storage/statedb.rs`의 `StateDb::write`를 거쳐 `sqlitedb`의 단일 writer 연결에서 `BEGIN IMMEDIATE` 트랜잭션(`writer.rs`의 `TransactionBehavior::Immediate`)으로 실행된다. writer gate는 한 번에 한 보유자만 들인다. 그래서 수락 트랜잭션이 열려 있는 동안에는 다른 수락, claim, 성공 정산이 실행되지 않는다. 모델은 이를 `HoldingWriter = {}` 가드로 나타낸다. 마이그레이션 러너와 nonce 구현은 이 모델로 검증하지 않았다.
+상태 DB는 `crates/state/src/storage/statedb/migrations/0003_rename_scope_chatbotrs.sql`이 한 트랜잭션에서 다시 만든 `iris_webhook_inbox`(`id INTEGER PRIMARY KEY AUTOINCREMENT`, `CHECK (scope = 'chatbotrs')`, `UNIQUE (scope, message_id)`; 기존 `id`와 `sqlite_sequence` 최댓값을 보존한다)와 `0001_baseline.sql`의 `chatbot_webhook_inbox_metadata`를 쓴다.
+쓰기는 모두 `crates/state/src/storage/statedb.rs`의 `StateDb::write`를 거쳐 `sqlitedb`의 단일 writer 연결에서 `BEGIN IMMEDIATE` 트랜잭션(`writer.rs`의 `TransactionBehavior::Immediate`)으로 실행된다.
+writer gate는 한 번에 한 보유자만 들인다.
+그래서 수락 트랜잭션이 열려 있는 동안에는 다른 수락, claim, 성공 정산이 실행되지 않는다.
+모델은 이를 `HoldingWriter = {}` 가드로 나타낸다.
+마이그레이션 러너와 nonce 구현은 이 모델로 검증하지 않았다.
 
 ## 실행
 
@@ -26,7 +43,10 @@
 TLC_WORKERS=2 bash scripts/ci/verify-tools.sh formal
 ```
 
-고정 `tla2tools` 1.7.4(TLC 2.19)와 작업자 2개로 탐색했다. 생성 상태 29,599개, 고유 상태 12,190개, 깊이 22, 남은 상태 0개, 종료 코드 0이다(2026-12-09, main `d55af9de0` 동기화). PostgreSQL 기준 모델은 claim과 성공 정산이 열린 수락 트랜잭션과 교차할 수 있어 상태 31,087개를 생성했다. 고유 상태 수는 같다.
+고정 `tla2tools` 1.7.4(TLC 2.19)와 작업자 2개로 탐색했다.
+생성 상태 29,599개, 고유 상태 12,190개, 깊이 22, 남은 상태 0개, 종료 코드 0이다(2026-12-09, main `d55af9de0` 동기화).
+PostgreSQL 기준 모델은 claim과 성공 정산이 열린 수락 트랜잭션과 교차할 수 있어 상태 31,087개를 생성했다.
+고유 상태 수는 같다.
 
 ## 규칙과 위반 시 피해
 
@@ -41,9 +61,17 @@ HTTP 상태는 서버의 `WriteHeader` 호출이지, 발신자가 응답을 읽�
 
 ## 코드와 모델의 대응
 
-입구는 `chatbot/src/app/ingress.rs`의 `webhook_handler`가 만든 `iris-client` `webhook::Handler`와 그 `Handler::handle`이다. `Ingress::respond`가 `POST /webhook/iris`를 이 처리기로 보낸다. 모델은 전송 인증(HMAC v3·nonce), 본문 디코드, 헤더와 본문의 메시지 ID 일치 검사를 지난 뒤에서 시작한다. 파티션 키는 `chatbot/src/app/assemble.rs`가 주입한 `crates/emoticon/src/parse.rs:ordering_partition_key`, `crates/features/src/types/execution_partition.rs`의 `ExecutionPartition::resolve`·`ordering_partition_key`, 그리고 `crates/state/src/storage/webhook_inbox.rs`의 `stable_message_id`·`admission_row`에 맞춘다. A와 B는 canonical ID가 서로 다르고 방·스레드·사용자·실행 lane은 같다. **방 전체에 FIFO를 요구하지 않는다.**
+입구는 `chatbot/src/app/ingress.rs`의 `webhook_handler`가 만든 `iris-client` `webhook::Handler`와 그 `Handler::handle`이다.
+`Ingress::respond`가 `POST /webhook/iris`를 이 처리기로 보낸다.
+모델은 전송 인증(HMAC v3·nonce), 본문 디코드, 헤더와 본문의 메시지 ID 일치 검사를 지난 뒤에서 시작한다.
+파티션 키는 `chatbot/src/app/assemble.rs`가 주입한 `crates/emoticon/src/parse.rs:ordering_partition_key`, `crates/features/src/types/execution_partition.rs`의 `ExecutionPartition::resolve`·`ordering_partition_key`, 그리고 `crates/state/src/storage/webhook_inbox.rs`의 `stable_message_id`·`admission_row`에 맞춘다.
+A와 B는 canonical ID가 서로 다르고 방·스레드·사용자·실행 lane은 같다.
+**방 전체에 FIFO를 요구하지 않는다.**
 
-아래 저장소 파일의 기준 경로는 `crates/state/src/storage/webhook_inbox/`이고, SQL은 그 아래 `queries/`다. writer는 `shared-rs` `sqlitedb`의 `writer.rs`·`gate.rs`다. 각 동작은 외부에 효과가 보이는 한 지점이다. 같은 task 안의 로깅이나 함수 반환처럼 그 사이에 일어나는 일은 상태를 바꾸지 않는다.
+아래 저장소 파일의 기준 경로는 `crates/state/src/storage/webhook_inbox/`이고, SQL은 그 아래 `queries/`다.
+writer는 `shared-rs` `sqlitedb`의 `writer.rs`·`gate.rs`다.
+각 동작은 외부에 효과가 보이는 한 지점이다.
+같은 task 안의 로깅이나 함수 반환처럼 그 사이에 일어나는 일은 상태를 바꾸지 않는다.
 
 | 동작 | 한 단계에 해당하는 소스 지점 |
 |---|---|
@@ -62,20 +90,29 @@ HTTP 상태는 서버의 `WriteHeader` 호출이지, 발신자가 응답을 읽�
 
 아래 구현 동작은 모두 모델의 동작 안에 들어가거나 모델 범위 밖이며, 모델을 고치지 않았다.
 
-- 수락 전에 본문이 UTF-8이 아니면 `AdmissionResult::Rejected`로 트랜잭션 없이 503을 돌려준다(`webhook_inbox.rs:admission_row`, 테스트 `store_rejection_is_counted_as_rejected`). 행이 생기지 않는 실패 응답이라 `Rollback` 뒤 503과 같은 결과다.
+- 수락 전에 본문이 UTF-8이 아니면 `AdmissionResult::Rejected`로 트랜잭션 없이 503을 돌려준다(`webhook_inbox.rs:admission_row`, 테스트 `store_rejection_is_counted_as_rejected`).
+  행이 생기지 않는 실패 응답이라 `Rollback` 뒤 503과 같은 결과다.
 - 마감을 넘긴 쓰기는 커밋하지 않고 되돌린다(`WriteError::Expired`, 테스트 `expired_admission_deadline_writes_nothing`). `Rollback`의 실패 분기에 해당한다.
 - 디코드할 수 없는 본문은 claim과 같은 트랜잭션 안에서 `manual_review`로 보낸다(`store.rs:claim`, 테스트 `undecodable_payload_is_dead_lettered_inside_the_claim`). 이 모델은 디코드 실패를 다루지 않는다.
 - claim 결과를 받기 전에 future가 버려지거나 커밋 결과가 불명이면 `release_claim_token.sql`로 토큰을 반납한다(`webhook_inbox.rs`의 `ReleaseGuard`, `ClaimUnknown`). 이 모델 밖이다.
 
 ## 선두 선택 규칙
 
-선두는 수락 시각이 아니라 수락 순번(`id`)이 가장 작은 행이다(`min(id)`). 시각으로 고르면 늦게 커밋한 B의 수락 시각이 A보다 이를 때 A가 처리 중이어도 B가 선두가 된다(아래 `OneProcessingPerPartition` 변이). 모델은 시계 범위와 불변식을 그대로 두고 이 경우를 기본 설정에서 검사한다.
+선두는 수락 시각이 아니라 수락 순번(`id`)이 가장 작은 행이다(`min(id)`).
+시각으로 고르면 늦게 커밋한 B의 수락 시각이 A보다 이를 때 A가 처리 중이어도 B가 선두가 된다(아래 `OneProcessingPerPartition` 변이).
+모델은 시계 범위와 불변식을 그대로 두고 이 경우를 기본 설정에서 검사한다.
 
 ## 검출력 확인
 
-다음 변이는 `CONSTANT Mutation`과 `mutations/*.cfg`로 저장소 안에 두어 `verify-tools.sh formal`이 매번 실행하며, 각각 종료 12와 표시한 불변식 위반을 기대한다: `RollbackAccepts` → `AcknowledgedIsDurable`, `CommitWithoutMetadata` → `VisibleRowsHaveMetadata`, `DuplicateUnavailable` → `AdmissionResponseMatchesResult`, `OrderByInsertedAt` → `OneProcessingPerPartition`. 변이 설정은 대상 불변식만 검사하고, 기본 설정은 `Mutation = "None"`이라 상태 공간이 그대로다.
+다음 변이는 `CONSTANT Mutation`과 `mutations/*.cfg`로 저장소 안에 두어 `verify-tools.sh formal`이 매번 실행하며, 각각 종료 12와 표시한 불변식 위반을 기대한다: `RollbackAccepts` → `AcknowledgedIsDurable`, `CommitWithoutMetadata` → `VisibleRowsHaveMetadata`, `DuplicateUnavailable` → `AdmissionResponseMatchesResult`, `OrderByInsertedAt` → `OneProcessingPerPartition`.
+변이 설정은 대상 불변식만 검사하고, 기본 설정은 `Mutation = "None"`이라 상태 공간이 그대로다.
 
-아래 표의 변이는 모두 저장소 밖 사본에서 SQLite 기준 모델에 하나씩 넣어 확인했다. 그중 위 문단에 적은 변이만 `mutations/*.cfg`로 저장소 안에서 자동 실행된다. 변이를 넣지 않은 사본은 다시 통과했다(29,599개 생성, 종료 0). Rust 코드로 대응을 다시 쓴 뒤(2026-12-04) 네 변이를 다시 넣어 모두 같은 깊이에서 종료 12와 해당 불변식 위반을 확인했다. r1.0.26 동기화(2026-12-05)에서 네 변이를 다시 넣어 모두 표와 같은 깊이에서 종료 12와 해당 불변식 위반을 확인했다. main `d55af9de0` 동기화(2026-12-09)에서도 네 변이를 다시 넣어 모두 표와 같은 깊이에서 종료 12와 해당 불변식 위반을 확인했다.
+아래 표의 변이는 모두 저장소 밖 사본에서 SQLite 기준 모델에 하나씩 넣어 확인했다.
+그중 위 문단에 적은 변이만 `mutations/*.cfg`로 저장소 안에서 자동 실행된다.
+변이를 넣지 않은 사본은 다시 통과했다(29,599개 생성, 종료 0).
+Rust 코드로 대응을 다시 쓴 뒤(2026-12-04) 네 변이를 다시 넣어 모두 같은 깊이에서 종료 12와 해당 불변식 위반을 확인했다.
+r1.0.26 동기화(2026-12-05)에서 네 변이를 다시 넣어 모두 표와 같은 깊이에서 종료 12와 해당 불변식 위반을 확인했다.
+main `d55af9de0` 동기화(2026-12-09)에서도 네 변이를 다시 넣어 모두 표와 같은 깊이에서 종료 12와 해당 불변식 위반을 확인했다.
 
 | 규칙 | 망가뜨린 경계 | 관찰한 결과 |
 |---|---|---|
@@ -87,10 +124,24 @@ HTTP 상태는 서버의 `WriteHeader` 호출이지, 발신자가 응답을 읽�
 ## 한계와 재동기화
 
 - 범위는 단일 DB·scope·실행 파티션, 메시지 2개, ID별 동시 HTTP 시도 1개, 순차 소비 루프 1개다. 반복 재전송과 프로세스 소실 횟수에는 제한이 없다. 메시지 수나 파티션 수를 일반화한 증명이 아니며, 진행성 검사도 아니다.
-- writer가 하나뿐이라 삽입·메타데이터·커밋은 다른 쓰기와 교차하지 않는다. 응답과 재전송은 어느 시점에나 끼어들 수 있다. `rowID`는 writer 안에서 발급된 삽입 순번의 상대값이다. `AUTOINCREMENT`가 번호를 재사용하지 않고 실행 중에 ID를 직접 넣지 않는다는 계약을 전제로 한다. rollback이나 중복으로 생기는 번호 구멍은 비교에 영향이 없다. 두 시각 표본은 증가·동률·역행을 모두 허용한다.
-- claim은 `available_at <= now`가 참이고 빈 슬롯이 있는 시점만 나타낸다. lease가 살아 있는 짧은 구간의 claim과 성공 정산만 포함한다. `processing` 도중 죽은 프로세스의 claim은 이 모델에서 회수하지 않는다. `pending`이 재기동 뒤에도 남는 것은 보지만, 모든 행이 끝내 처리된다는 것까지 보장하지 않는다.
+- writer가 하나뿐이라 삽입·메타데이터·커밋은 다른 쓰기와 교차하지 않는다.
+  응답과 재전송은 어느 시점에나 끼어들 수 있다.
+  `rowID`는 writer 안에서 발급된 삽입 순번의 상대값이다.
+  `AUTOINCREMENT`가 번호를 재사용하지 않고 실행 중에 ID를 직접 넣지 않는다는 계약을 전제로 한다.
+  rollback이나 중복으로 생기는 번호 구멍은 비교에 영향이 없다.
+  두 시각 표본은 증가·동률·역행을 모두 허용한다.
+- claim은 `available_at <= now`가 참이고 빈 슬롯이 있는 시점만 나타낸다.
+  lease가 살아 있는 짧은 구간의 claim과 성공 정산만 포함한다.
+  `processing` 도중 죽은 프로세스의 claim은 이 모델에서 회수하지 않는다.
+  `pending`이 재기동 뒤에도 남는 것은 보지만, 모든 행이 끝내 처리된다는 것까지 보장하지 않는다.
 - reader 연결의 스냅샷 시점, writer 대기 시간 초과, 우선 쓰기에 밀린 일반 쓰기의 대기 시간, 오류별 지연, SQLite 파일·WAL 손상과 백업 범위는 다루지 않는다.
-- HMAC 계산·정규화·nonce·위조 방지, 파티션 키 인코딩과 해시 충돌은 검증하지 않았다. recorder 부수 효과와 after-commit hook, 삭제·dead 해소, 실제 사용자 응답 순서도 마찬가지다. 만료·회수·재시도·수동 검토와 정산 펜싱은 `../WebhookInboxRecovery/COVERAGE.md`가 다룬다. finalizer 개수, 종료 예산, 공유 클라이언트 close, writer guard 역시 범위 밖이다. writer 대기와 취소는 `crates/webhook-inbox/src/tests/admission.rs`의 `admission_deadline_is_reported_with_its_result`와 `shared-rs` `sqlitedb`의 writer 테스트가, rollback은 `crates/state/src/storage/webhook_inbox/tests/admission.rs`의 `recorder_failure_rolls_back_the_webhook_row`가, HTTP 상태 매핑은 `iris-client`의 `durable_admission_outcomes_map_to_statuses_and_metrics`가 따로 검사한다. 커밋 결과 불명(`CommitUnknown`)이 503이 되는 경로와, 열린 수락 트랜잭션의 행이 reader에 보이지 않는다는 점을 직접 검사하는 Rust 테스트는 없다. 이 모델은 그 테스트를 대신하지 않는다.
+- HMAC 계산·정규화·nonce·위조 방지, 파티션 키 인코딩과 해시 충돌은 검증하지 않았다.
+  recorder 부수 효과와 after-commit hook, 삭제·dead 해소, 실제 사용자 응답 순서도 마찬가지다.
+  만료·회수·재시도·수동 검토와 정산 펜싱은 `../WebhookInboxRecovery/COVERAGE.md`가 다룬다.
+  finalizer 개수, 종료 예산, 공유 클라이언트 close, writer guard 역시 범위 밖이다.
+  writer 대기와 취소는 `crates/webhook-inbox/src/tests/admission.rs`의 `admission_deadline_is_reported_with_its_result`와 `shared-rs` `sqlitedb`의 writer 테스트가, rollback은 `crates/state/src/storage/webhook_inbox/tests/admission.rs`의 `recorder_failure_rolls_back_the_webhook_row`가, HTTP 상태 매핑은 `iris-client`의 `durable_admission_outcomes_map_to_statuses_and_metrics`가 따로 검사한다.
+  커밋 결과 불명(`CommitUnknown`)이 503이 되는 경로와, 열린 수락 트랜잭션의 행이 reader에 보이지 않는다는 점을 직접 검사하는 Rust 테스트는 없다.
+  이 모델은 그 테스트를 대신하지 않는다.
 - 위 파일이나 두 의존성 버전이 바뀌면 각 동작이 언제 보이는지 다시 확인한다. 같은 시계 범위에서 기본 설정의 통과와 관련 변이의 불변식 위반을 확인한 뒤에만 동기화 커밋을 옮긴다.
 
 ## r1.0.45 구현 대조
@@ -99,26 +150,58 @@ HTTP 상태는 서버의 `WriteHeader` 호출이지, 발신자가 응답을 읽�
 
 ## r1.0.46 구현 대조
 
-`chatbot/src/app/assemble.rs`의 변경은 `Parts`·`Maintenance`를 통해 `session_locker`와 `settings.session`을 `start_loops`의 `loops::expiry_domains`로 전달하는 경로뿐이며, `start_inbox`·`ordering_partition_key`·`with_admission_recorder`·`webhook_handler` 및 `iris_webhook_inbox` SQL·트랜잭션 경계는 변경되지 않았습니다. `state_expiry`의 `session` 도메인도 기존과 동일하게 `StateDb::write` 단일 writer 경계를 따르며 `iris_webhook_inbox`를 읽거나 쓰지 않습니다.
+`chatbot/src/app/assemble.rs`의 변경은 `Parts`·`Maintenance`를 통해 `session_locker`와 `settings.session`을 `start_loops`의 `loops::expiry_domains`로 전달하는 경로뿐이며, `start_inbox`·`ordering_partition_key`·`with_admission_recorder`·`webhook_handler` 및 `iris_webhook_inbox` SQL·트랜잭션 경계는 변경되지 않았습니다.
+`state_expiry`의 `session` 도메인도 기존과 동일하게 `StateDb::write` 단일 writer 경계를 따르며 `iris_webhook_inbox`를 읽거나 쓰지 않습니다.
 
 ## 1a76e37e 기준 작업 트리의 선두 선택
 
-`711c1587`부터 HTTP 수락, 파티션 키, 선점과 완료 경로를 확인했습니다. 입구의 커밋 순서와 네 불변식의 범위를 유지했습니다. `claim_candidates.sql`은 마감된 대기 후보를 `available_at, created_at, id` 순으로 읽습니다. 같은 키의 더 작은 활성 ID가 있으면 해당 후보를 건너뜁니다. 첫 묶음이 찼는데 막힌 행이 있으면 인덱스에서 각 파티션의 가장 작은 활성 ID를 순회한 뒤 기한과 상태를 적용합니다. 선두가 재시도를 기다리거나 처리 중이면 뒤 행이 선점될 수 없습니다.
+`711c1587`부터 HTTP 수락, 파티션 키, 선점과 완료 경로를 확인했습니다.
+입구의 커밋 순서와 네 불변식의 범위를 유지했습니다.
+`claim_candidates.sql`은 마감된 대기 후보를 `available_at, created_at, id` 순으로 읽습니다.
+같은 키의 더 작은 활성 ID가 있으면 해당 후보를 건너뜁니다.
+첫 묶음이 찼는데 막힌 행이 있으면 인덱스에서 각 파티션의 가장 작은 활성 ID를 순회한 뒤 기한과 상태를 적용합니다.
+선두가 재시도를 기다리거나 처리 중이면 뒤 행이 선점될 수 없습니다.
 
-`crates/webhook-inbox/src/consume.rs`는 처리 공간이 생기거나 다음 대기 기한이 되면 다시 조회합니다. `crates/webhook-inbox/src/item.rs`는 실행 슬롯을 얻고도 대기 기한을 한 번 더 확인합니다. 정산 쓰기는 동일 메시지, 살아 있는 토큰과 임대를 요구합니다. 대기 시간, 폴링 횟수, SQL 실행 비용과 배치 크기는 이 모델의 검증 대상에 포함하지 않습니다. 만료 뒤의 정산과 로컬 복구는 [WebhookInboxRecovery](../WebhookInboxRecovery/COVERAGE.md)에서 다룹니다.
+`crates/webhook-inbox/src/consume.rs`는 처리 공간이 생기거나 다음 대기 기한이 되면 다시 조회합니다.
+`crates/webhook-inbox/src/item.rs`는 실행 슬롯을 얻고도 대기 기한을 한 번 더 확인합니다.
+정산 쓰기는 동일 메시지, 살아 있는 토큰과 임대를 요구합니다.
+대기 시간, 폴링 횟수, SQL 실행 비용과 배치 크기는 이 모델의 검증 대상에 포함하지 않습니다.
+만료 뒤의 정산과 로컬 복구는 [WebhookInboxRecovery](../WebhookInboxRecovery/COVERAGE.md)에서 다룹니다.
 
-강제 종료 시점과 요청 회수 완료는 별개입니다. `chatbot/src/app/serve.rs`가 HTTP/3 서버에 유예 시간을 전달합니다. `chatbot/src/app/close.rs`는 입구와 접수 작업의 결과를 확인한 뒤에만 최종 출력을 닫습니다. 자식 작업에 먼저 보낸 중지 신호만으로는 완료를 확정하지 않습니다. 진단 서버의 대기 제한은 `chatbot/src/app/listener.rs`에 적용하며 DB·클라이언트는 호출자가 정한 전체 종료 기한을 사용합니다. 이 종료 시각과 실제 소켓·태스크 수명은 네 불변식으로 증명하지 않으며 `chatbot/src/app/tests/close.rs`와 `chatbot/src/app/tests/server.rs`에서 따로 검증합니다.
+강제 종료 시점과 요청 회수 완료는 별개입니다.
+`chatbot/src/app/serve.rs`가 HTTP/3 서버에 유예 시간을 전달합니다.
+`chatbot/src/app/close.rs`는 입구와 접수 작업의 결과를 확인한 뒤에만 최종 출력을 닫습니다.
+자식 작업에 먼저 보낸 중지 신호만으로는 완료를 확정하지 않습니다.
+진단 서버의 대기 제한은 `chatbot/src/app/listener.rs`에 적용하며 DB·클라이언트는 호출자가 정한 전체 종료 기한을 사용합니다.
+이 종료 시각과 실제 소켓·태스크 수명은 네 불변식으로 증명하지 않으며 `chatbot/src/app/tests/close.rs`와 `chatbot/src/app/tests/server.rs`에서 따로 검증합니다.
 
 ### 공통 DB 경계와 종결 사유
 
-`crates/platform/src/sqlite.rs`의 쓰기 경계에서 기존 단일 writer와 커밋 결과를 유지합니다. `crates/state/src/storage/statedb.rs`가 스키마를 준비한 뒤에만 서비스를 엽니다. `crates/platform/src/inbox_status.rs`에서 종결 사유와 관측용 이름을 정의하며 실제 소유권 판정은 `crates/state/src/storage/webhook_inbox/settle.rs`에 남습니다. 0011·0012의 세션 선택 값, 인덱스와 미완료 답변 뷰는 수락 키나 파티션 순서를 변경하지 않습니다. 세션 정리의 묶음 크기와 입구 쓰기의 경합은 SQLite 시험에서 별도로 측정합니다.
+`crates/platform/src/sqlite.rs`의 쓰기 경계에서 기존 단일 writer와 커밋 결과를 유지합니다.
+`crates/state/src/storage/statedb.rs`가 스키마를 준비한 뒤에만 서비스를 엽니다.
+`crates/platform/src/inbox_status.rs`에서 종결 사유와 관측용 이름을 정의하며 실제 소유권 판정은 `crates/state/src/storage/webhook_inbox/settle.rs`에 남습니다.
+0011·0012의 세션 선택 값, 인덱스와 미완료 답변 뷰는 수락 키나 파티션 순서를 변경하지 않습니다.
+세션 정리의 묶음 크기와 입구 쓰기의 경합은 SQLite 시험에서 별도로 측정합니다.
 
 ## r1.0.50의 선점과 중복 확인
 
 선점 전 `poll`은 읽기 연결에서 처리할 행을 확인합니다. 비어 있으면 다음 시각을 돌려주며 작성자를 기다리지 않습니다. 이때 읽은 행으로 처리권을 부여하지 않습니다. `claim`은 단일 쓰기 트랜잭션에서 다시 고릅니다.
 
-위 1a76e37e 작업 트리에서 쓰던 첫 묶음 방식은 `store.rs::heads`의 두 인덱스 순회로 교체했습니다. 실행 가능 시각으로 읽다가 가로막힌 후보마다 `partition_heads.sql`에서 순서 키 하나의 최소 ID를 확인합니다. 시각 순으로 필요한 개수를 채우거나 시각 순회가 먼저 끝나면 그 결과가 정확합니다. 키 순회가 먼저 끝나면 모든 순서 키를 이미 검사했으므로 그중 실행 가능한 앞쪽 결과가 정확합니다. 둘 다 같은 `available_at, created_at, id` 순위를 사용하며 결과를 합치지 않습니다. 실제 SQL과 Rust 선택은 `tests/candidates.rs`에서 키별 최소 활성 ID를 직접 조회하는 기준과 비교합니다.
+위 1a76e37e 작업 트리에서 쓰던 첫 묶음 방식은 `store.rs::heads`의 두 인덱스 순회로 교체했습니다.
+실행 가능 시각으로 읽다가 가로막힌 후보마다 `partition_heads.sql`에서 순서 키 하나의 최소 ID를 확인합니다.
+시각 순으로 필요한 개수를 채우거나 시각 순회가 먼저 끝나면 그 결과가 정확합니다.
+키 순회가 먼저 끝나면 모든 순서 키를 이미 검사했으므로 그중 실행 가능한 앞쪽 결과가 정확합니다.
+둘 다 같은 `available_at, created_at, id` 순위를 사용하며 결과를 합치지 않습니다.
+실제 SQL과 Rust 선택은 `tests/candidates.rs`에서 키별 최소 활성 ID를 직접 조회하는 기준과 비교합니다.
 
-`replay.rs`의 중복 확인은 수락 이전 단계입니다. 대기 중인 쓰기가 있으면 최대 32개 확인을 모으되 커밋이 확정되어야 결과를 돌려줍니다. 불확실한 커밋에서는 다시 쓰지 않습니다. 먼저 들어온 요청의 짧은 기한 때문에 미반영이 확정된 후속 요청만 자기 기한 안에서 단독으로 한 번 더 시도합니다. 모든 요청이 취소된 경우, 종료 중 재진입, 부분 취소와 롤백은 `replay/tests.rs` 및 `tests/maintenance.rs`가 검사합니다. 이 비용과 대기열은 수신함의 네 불변식과 별개입니다.
+`replay.rs`의 중복 확인은 수락 이전 단계입니다.
+대기 중인 쓰기가 있으면 최대 32개 확인을 모으되 커밋이 확정되어야 결과를 돌려줍니다.
+불확실한 커밋에서는 다시 쓰지 않습니다.
+먼저 들어온 요청의 짧은 기한 때문에 미반영이 확정된 후속 요청만 자기 기한 안에서 단독으로 한 번 더 시도합니다.
+모든 요청이 취소된 경우, 종료 중 재진입, 부분 취소와 롤백은 `replay/tests.rs` 및 `tests/maintenance.rs`가 검사합니다.
+이 비용과 대기열은 수신함의 네 불변식과 별개입니다.
 
-`crates/webhook-inbox/src/consume.rs`는 강제 종료 신호가 오면 대기 중인 선점 조회를 우선 취소합니다. 읽기 풀에 여유가 생긴 뒤 새 처리권을 얻고 아무도 작업하지 않는 상황을 `crates/webhook-inbox/src/tests/shutdown.rs`에서 재현했습니다. 수정 전에는 시도 횟수 1인 `processing`, 수정 후에는 시도 횟수 0인 `pending`으로 남습니다. 모델은 읽기 풀 포화와 종료 시간 자체를 다루지 않습니다.
+`crates/webhook-inbox/src/consume.rs`는 강제 종료 신호가 오면 대기 중인 선점 조회를 우선 취소합니다.
+읽기 풀에 여유가 생긴 뒤 새 처리권을 얻고 아무도 작업하지 않는 상황을 `crates/webhook-inbox/src/tests/shutdown.rs`에서 재현했습니다.
+수정 전에는 시도 횟수 1인 `processing`, 수정 후에는 시도 횟수 0인 `pending`으로 남습니다.
+모델은 읽기 풀 포화와 종료 시간 자체를 다루지 않습니다.

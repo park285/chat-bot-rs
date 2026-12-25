@@ -481,7 +481,7 @@ impl<'e> DecodedRegions<'_, 'e> {
                     dropped.push(index);
                 }
                 RegionContext::Coupled(context) if !context.is_empty() => {
-                    self.observe_coupled_context(root, (step, &mut occurrence), context);
+                    self.observe_coupled_context(root, step, &mut occurrence, context);
                     dropped.push(index);
                 }
                 RegionContext::Coupled(_) | RegionContext::Independent => {}
@@ -518,7 +518,8 @@ impl<'e> DecodedRegions<'_, 'e> {
     fn observe_coupled_context(
         &mut self,
         root: &str,
-        (step, occurrence): (&RegionStep, &mut Option<Share>),
+        step: &RegionStep,
+        occurrence: &mut Option<Share>,
         context: String,
     ) {
         if occurrence.is_none() {

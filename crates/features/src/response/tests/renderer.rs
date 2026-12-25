@@ -68,6 +68,43 @@ fn matches_golden_files() {
 }
 
 #[test]
+fn reordered_and_repeated_sections_share_the_same_source_numbers() {
+    let custom = renderer_with(
+        "fallback_locale: ko\nsection_order: [sources, search_status, answer_body, unknown, sources]",
+        LABELS,
+    );
+    let response = answer(
+        "본문 https://example.com/article https://example.com/a",
+        Some(SearchStatus::WebSearchUsed),
+        &[
+            ("긴 경로", "https://example.com/article"),
+            ("짧은 경로", "https://example.com/a"),
+        ],
+    );
+    let sources = "출처: 긴 경로 · 짧은 경로";
+    assert_eq!(
+        rendered(&custom, &response, "ko"),
+        format!("{sources}\n\n본문 [1] [2]\n\n{sources}")
+    );
+}
+
+#[test]
+fn nested_source_urls_are_resolved_in_descending_length_order() {
+    let response = answer(
+        "https://x.test/?u=https://long.example/article",
+        Some(SearchStatus::WebSearchUsed),
+        &[
+            ("Article", "https://long.example/article"),
+            ("Link", "https://x.test/?u=[1]"),
+        ],
+    );
+    assert_eq!(
+        rendered(&renderer(), &response, "ko"),
+        "[2]\n\n출처: Article · Link"
+    );
+}
+
+#[test]
 fn protects_literal_source_spoiler_delimiters() {
     let response = answer(
         "답변의 ||스포일러||는 유지합니다.",

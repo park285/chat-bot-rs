@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 
 select_chatbot_checks() {
-  local base="$1" head="$2" path
+  local base="$1" head="$2" path crate
   local -a changed=()
+  local -A rust_dirs=()
   mapfile -d '' -t changed < <(git diff --no-ext-diff --no-renames --name-only -z "$base" "$head" --) || return
   wait "$!" || return
 
@@ -29,7 +30,7 @@ select_chatbot_checks() {
         ;;
     esac
     case "$path" in
-      .github/workflows/ci.yml | scripts/ci/changed-checks.sh)
+      .github/workflows/ci.yml | scripts/ci/changed-checks.sh | scripts/ci/affected-packages.jq)
         checks[formal]=true
         checks[shell]=true
         checks[persona]=true
@@ -45,7 +46,7 @@ select_chatbot_checks() {
         checks[rust_packages]=all
         ;;
       scripts/verify/* | scripts/http3-control-smoke.sh) ;;
-      scripts/ci/rust-gate.sh | scripts/ci/cargo-clippy-gate.py | scripts/ci/lib/*)
+      scripts/ci/rust-gate.sh | scripts/ci/lib/*)
         checks[rust_packages]=all
         ;;
       scripts/ci/*) ;;
@@ -53,10 +54,17 @@ select_chatbot_checks() {
         if [[ "$path" == tools/chatbot-tools/* ]]; then checks[sql]=true; fi
         if [[ "${checks[rust_packages]}" == none ]]; then checks[rust_packages]=chatbot-tools; fi
         ;;
-      chatbot/* | chatbot-*/* | crates/* | Cargo.toml | Cargo.lock)
+      chatbot/* | crates/* | Cargo.toml | Cargo.lock)
         checks[formal]=true
         checks[sql]=true
-        checks[rust_packages]=all
+        case "$path" in
+          chatbot/*) rust_dirs[chatbot]=1 ;;
+          crates/*/*)
+            crate="${path#crates/}"
+            rust_dirs["crates/${crate%%/*}"]=1
+            ;;
+          *) checks[rust_packages]=all ;;
+        esac
         ;;
       .ast-grep/* | sgconfig.yml | deny.toml | .github/workflows/security.yml) ;;
       *) checks[rust_packages]=all ;;
@@ -67,4 +75,15 @@ select_chatbot_checks() {
         ;;
     esac
   done
+
+  if (( ${#rust_dirs[@]} )) && [[ "${checks[rust_packages]}" != all ]]; then
+    if [[ "${3:-}" == --local ]]; then
+      checks[rust_packages]=all
+      return 0
+    fi
+    rust_dirs[chatbot]=1
+    rust_dirs[tools/chatbot-tools]=1
+    checks[rust_packages]="$(cargo metadata --locked --offline --no-deps --format-version 1 |
+      jq -er -L scripts/ci --args 'include "affected-packages"; affected($ARGS.positional; true)' "${!rust_dirs[@]}")" || return 1
+  fi
 }

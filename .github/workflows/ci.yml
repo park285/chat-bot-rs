@@ -183,11 +183,13 @@ jobs:
               *) echo "unexpected $check result: ${!required}/${!result}" >&2; exit 1 ;;
             esac
           done
-          case "$SQL_REQUIRED/$SQL_RESULT/$RUST_PACKAGES" in
-            true/success/all | true/success/chatbot-tools | false/skipped/all | false/skipped/chatbot-tools | false//none) ;;
-            *) echo "unexpected SQL result: $SQL_REQUIRED/$SQL_RESULT/$RUST_PACKAGES" >&2; exit 1 ;;
-          esac
-          case "$RUST_PACKAGES/$RUST_RESULT" in
-            none/skipped | all/success | chatbot-tools/success) ;;
-            *) echo "unexpected Rust result: $RUST_PACKAGES/$RUST_RESULT" >&2; exit 1 ;;
-          esac
+          if [[ "$RUST_PACKAGES" == none ]]; then
+            [[ "$RUST_RESULT/$SQL_REQUIRED/$SQL_RESULT" == skipped/false/ ]]
+          else
+            [[ "$RUST_PACKAGES" == all || "$RUST_PACKAGES" =~ ^(chat-bot|chatbot-[a-z0-9-]+)([[:space:]]chatbot-[a-z0-9-]+)*$ ]]
+            test "$RUST_RESULT" = success
+            case "$SQL_REQUIRED/$SQL_RESULT" in
+              true/success | false/skipped) ;;
+              *) echo "unexpected SQL result: $SQL_REQUIRED/$SQL_RESULT" >&2; exit 1 ;;
+            esac
+          fi

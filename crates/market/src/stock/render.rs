@@ -60,7 +60,7 @@ impl Renderer {
     }
 
     #[cfg(test)]
-    pub(super) fn measure(&self, text: &str, (weight, points): (Weight, f64)) -> i32 {
+    pub(super) fn measure(&self, text: &str, weight: Weight, points: f64) -> i32 {
         text::Line::new(self.fonts.face(weight), text, points).width()
     }
 
@@ -76,7 +76,8 @@ impl Renderer {
     pub(super) fn ellipsize(
         &self,
         text: &str,
-        (weight, points): (Weight, f64),
+        weight: Weight,
+        points: f64,
         available: i32,
     ) -> String {
         text::Line::new(self.fonts.face(weight), text, points).fit(text, available)

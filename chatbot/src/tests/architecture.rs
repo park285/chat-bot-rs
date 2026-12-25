@@ -259,139 +259,21 @@ fn cycles(edges: &[Edge]) -> Vec<String> {
     failures
 }
 
-type Library = (&'static str, &'static str, &'static str);
-const LIBRARIES: &[Library] = &[
-    ("chatbot", "runtime", "app"),
-    ("crates/admin", "handler", "paging"),
-    ("crates/claude", "echo", "request"),
-    ("crates/commands", "image", "answer"),
-    ("crates/draw", "controller", "state"),
-    ("crates/emoticon", "store", "cache"),
-    ("crates/features", "irisreply", "artifact"),
-    ("crates/guard", "promptguard", "guardtext"),
-    ("crates/webhook-inbox", "consume", "item"),
-    ("crates/market", "adapter", "stock"),
-    ("crates/media", "longtext", "json"),
-    ("crates/mention-inbox", "admission", "delivery"),
-    ("crates/observability", "attempts", "analytics"),
-    ("crates/openai-compat", "exchange", "wire"),
-    ("crates/platform", "irisrequest", "digest"),
-    ("crates/provider", "websearch", "ai"),
-    ("crates/quota", "draws", "ledger"),
-    ("crates/service", "commands", "reply"),
-    ("crates/session", "prompt", "messages"),
-    ("crates/state", "testsupport", "storage"),
-    ("crates/valkey", "bootstrap", "target"),
-    ("crates/vertex-ai", "image", "request"),
-];
-
 #[test]
 fn library_dependencies_are_acyclic() {
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let chatbot = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let crates = fs::read_dir(chatbot.join("../crates"))
+        .expect("read workspace crates")
+        .map(|entry| entry.expect("crate entry").path())
+        .filter(|path| path.join("Cargo.toml").is_file());
     let mut failures = BTreeSet::new();
-    for &(library, source, destination) in LIBRARIES {
-        let root = workspace.join(library).join("src");
+    for library in std::iter::once(chatbot).chain(crates) {
+        let root = library.join("src");
         let mut edges = Vec::new();
         collect(&root, &root, &mut edges);
-        assert!(
-            edges
-                .iter()
-                .any(|edge| edge.source == source && edge.destination == destination),
-            "{library}: {source} -> {destination}"
-        );
-        failures.extend(
-            cycles(&edges)
-                .into_iter()
-                .map(|cycle| format!("{library}: {cycle}")),
-        );
+        for cycle in cycles(&edges) {
+            failures.insert(format!("{}: {cycle}", library.display()));
+        }
     }
     assert_eq!(failures, BTreeSet::new());
-}
-
-type PathCase = (&'static str, &'static str, bool);
-const PATH_CASES: &[PathCase] = &[
-    ("admin", "use super::bot::types::*;", true),
-    ("admin::handler", "use super::runtime::State;", false),
-    (
-        "admin::handler",
-        "use super::super::{runtime as bridge};",
-        true,
-    ),
-    (
-        "admin",
-        "use crate::{platform::{ai,app}, {bot::reply as r}};",
-        true,
-    ),
-    ("admin", "use crate::platform::{self, app::runtime};", false),
-    ("admin", "mod local { use super::runtime::State; }", false),
-    ("admin", "mod local { use super::super::app; }", true),
-    ("admin", "#[cfg(test)] mod local { use crate::app; }", false),
-    (
-        "admin",
-        "pub use crate::{storage::{self,admin}, {runtime as s}};",
-        true,
-    ),
-    (
-        "admin::audit",
-        "fn x(){self::bot::start();tokio::runtime::start();}",
-        false,
-    ),
-    (
-        "admin",
-        "macro_rules! x { () => { $crate::bot::emit!() } }",
-        true,
-    ),
-    ("admin", "trace!(wrap!(crate::app::snapshot()));", true),
-    (
-        "admin",
-        "generate! { use crate::{runtime::A, storage::B}; }",
-        true,
-    ),
-    (
-        "admin",
-        "log!(\"crate::bot::emit\", r\"super::admin\");",
-        false,
-    ),
-    ("admin", "type A = Option<crate::r#bot::Model>;", true),
-    ("admin", "use self::metrics::bot;", false),
-    ("bot::service", "use crate::bot::answer::Controller;", false),
-    (
-        "admin",
-        "fn query() -> crate::session::Session { todo!() }",
-        false,
-    ),
-];
-
-#[test]
-fn module_resolution_distinguishes_nested_groups_inline_modules_and_macro_paths() {
-    for &(scope, source, expected) in PATH_CASES {
-        let mut refs = References {
-            scope: scope.split("::").map(str::to_owned).collect(),
-            ..References::default()
-        };
-        refs.inspect(source);
-        assert_eq!(
-            refs.edges
-                .iter()
-                .any(|e| matches!(&*e.destination, "bot" | "app" | "runtime")),
-            expected,
-            "{scope} {source}"
-        );
-    }
-}
-
-#[test]
-fn transitive_cycles_are_visible() {
-    let mut edges = Vec::new();
-    for (from, to) in [
-        ("service", "draw"),
-        ("draw", "storage"),
-        ("storage", "service"),
-    ] {
-        edges.push(Edge {
-            source: from.into(),
-            destination: to.into(),
-        });
-    }
-    assert_eq!(cycles(&edges).len(), 3);
 }

@@ -313,7 +313,7 @@ fn classify_filtered_context_candidate(
     nested: &DecodeResult,
 ) {
     if let Some(embedded) = session.matchers.embedded {
-        classify_embedded_context_candidate(session, input, candidate, (nested, embedded));
+        classify_embedded_context_candidate(session, input, candidate, nested, embedded);
         return;
     }
     if !charge_contextual_admission(session, input, candidate) {
@@ -352,7 +352,8 @@ fn classify_embedded_context_candidate(
     session: &mut Session<'_>,
     input: &str,
     candidate: &mut ContextCandidate,
-    (nested, embedded): (&DecodeResult, EmbeddedMatcher<'_>),
+    nested: &DecodeResult,
+    embedded: EmbeddedMatcher<'_>,
 ) {
     let reading = candidate.reading(input);
     if !embedded_context_contributes(session, reading, nested, embedded) {

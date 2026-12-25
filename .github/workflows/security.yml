@@ -36,4 +36,4 @@ jobs:
           cargo install --locked cargo-deny --version 0.22.3
 
       - name: cargo audit and cargo deny
-        run: bash scripts/ci/pre-push-gate.sh --audit
+        run: bash scripts/ci/rust-gate.sh --audit

@@ -18,9 +18,10 @@ case "$target_arch" in
 esac
 
 channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+rustup toolchain install --no-self-update --profile minimal --target "$triple" "$channel"
 installed=$(rustc --version | cut -d ' ' -f 2)
 if [[ -z $channel || $channel != "$installed" ]]; then
-  echo "cross-toolchain: rust-toolchain.toml selects ${channel:-nothing} but the pinned image provides ${installed}" >&2
+  echo "cross-toolchain: rust-toolchain.toml selects ${channel:-nothing} but rustc is ${installed}" >&2
   exit 1
 fi
 
@@ -42,7 +43,6 @@ if [[ $target_arch != "$build_arch" ]]; then
   apt-get install -y --no-install-recommends "$compiler" "$libc"
   rm -rf /var/lib/apt/lists/*
 fi
-rustup target add "$triple"
 
 variable=${triple//-/_}
 mkdir -p "$(dirname "$env_file")"

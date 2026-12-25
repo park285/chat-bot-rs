@@ -85,7 +85,8 @@ fn write_settled(
     formatter: &mut fmt::Formatter<'_>,
     kind: ReplyKind,
     verdict: &str,
-    (state, detail): (&str, &str),
+    state: &str,
+    detail: &str,
 ) -> fmt::Result {
     write!(
         formatter,
@@ -121,12 +122,12 @@ impl fmt::Display for DeliveryError {
                 kind,
                 state,
                 detail,
-            } => write_settled(formatter, *kind, "failed", (state, detail)),
+            } => write_settled(formatter, *kind, "failed", state, detail),
             Self::OutcomeUnknown {
                 kind,
                 state,
                 detail,
-            } => write_settled(formatter, *kind, "outcome_unknown", (state, detail)),
+            } => write_settled(formatter, *kind, "outcome_unknown", state, detail),
             Self::RoomNotJoined(kind) => write!(
                 formatter,
                 "iris {} delivery failed: bot account is not in the room",

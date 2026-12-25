@@ -298,13 +298,15 @@ mute 중 해당 명령은 다운로드·모델 호출·안내 전송·outbox 변
 
 동시 실행, 정산 기한과 복구 판단은 [실행 계약](docs/current/architecture/execution-partitions.md)과 [웹훅 운영 절차](docs/current/runbooks/webhook-inbox.md)를 참조하십시오. 특히 0009 적용 전에 이전 버전에서 처리 중이던 행을 점검하십시오. 전송 여부를 판별할 영수증이 없는 일부 행은 수동 검토로 전환되며 종단 처리와 함께 본문이 지워집니다.
 
-저장소 루트에서 Bash로 다음 명령을 실행하면 Rust 게이트(`cargo fmt --check`, 스택 clippy 게이트, 일회용 Valkey를 쓰는 `cargo test --workspace --locked`)를 실행합니다.
+저장소 루트에서 다음 명령을 실행하면 `cargo fmt --check`, 패키지별 기본 기능과 전체 기능의 `cargo clippy --all-targets --locked -- -D warnings`, 일회용 Valkey를 쓰는 `cargo test --workspace --locked`를 실행합니다. 패키지 목록은 `jq`로 Cargo metadata에서 읽습니다.
 
 ```bash
 bash scripts/ci/rust-gate.sh
 ```
 
-GitHub Actions의 `ci`는 주석 금지 스캔을 실행하고, PR에서는 변경 경로에 따라 형식 검증, 셸·평가 JavaScript 구문 검사, SQL 계약 검사와 Rust 게이트를 선택합니다. `main` push와 수동 실행에서는 전체 범위를 검사합니다. 비밀 값 없이 실행하며 `fast-gate`가 선택된 작업의 성공을 확인합니다. `security`는 `main` push, 매주, 수동 실행에서 `cargo audit`·`cargo deny`를 실행합니다. 로컬 `scripts/ci/pre-push-gate.sh`는 기본 푸시에서 주석 금지 스캔을 실행하고 Rust 입력이 바뀌거나 범위를 확정할 수 없으면 `cargo fmt --check`도 실행합니다. `configs/skills/`와 시험 데이터의 Markdown도 제품 입력으로 분류합니다. 전체 로컬 검증(형식 검증·SQL 계약·Rust 게이트·`cargo audit`/`cargo deny`)은 `FULL_PRE_PUSH=true bash scripts/ci/pre-push-gate.sh`로 실행합니다. Rust 게이트는 자체 일회용 Valkey를 띄우므로 전체 pre-push는 상속된 `TEST_VALKEY_ADDR`를 거절합니다.
+GitHub Actions의 `ci`는 PR에서 변경된 크레이트와 경로 의존성으로 연결된 소비자를 `cargo metadata`로 찾습니다. `chatbot/`·`crates/` 변경에는 작업공간 전체를 읽는 `chat-bot`과 `chatbot-tools`도 포함하고, SQL 계약과 형식 검증을 실행합니다. 공통 Rust 입력, 소유자가 불확실한 경로, `main` push와 수동 실행은 Rust 전체를 검사합니다. 셸·평가 JavaScript 검사도 변경 경로로 선택하며 `fast-gate`는 선택한 작업의 성공을 요구합니다. `security`는 `main` push, 매주, 수동 실행에서 `cargo audit`·`cargo deny`를 실행합니다.
+
+로컬 `scripts/ci/pre-push-gate.sh`는 기본 푸시에서 주석 금지 스캔을 실행하고 Rust 입력이 바뀌거나 범위를 확정할 수 없으면 `cargo fmt --check`도 실행합니다. `configs/skills/`와 시험 데이터의 Markdown도 제품 입력으로 분류합니다. 전체 로컬 검증(형식 검증·SQL 계약·Rust 게이트·`cargo audit`/`cargo deny`)은 `FULL_PRE_PUSH=true bash scripts/ci/pre-push-gate.sh`로 실행합니다. Rust 게이트는 자체 일회용 Valkey를 띄우므로 전체 pre-push는 상속된 `TEST_VALKEY_ADDR`를 거절합니다.
 
 ```bash
 # 운영 이미지가 담는 두 바이너리 빌드

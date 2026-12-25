@@ -17,13 +17,9 @@ impl BearerToken {
         let (Some(token), Some(value)) = (&self.token, headers.get(AUTHORIZATION)) else {
             return false;
         };
-        let value = value.as_bytes();
-        value
-            .iter()
-            .position(|byte| *byte == b' ')
-            .is_some_and(|space| {
-                value[..space].eq_ignore_ascii_case(b"Bearer")
-                    && httputil::constant_time_eq(&value[space + 1..], token)
-            })
+        let Some((scheme, candidate)) = value.as_bytes().split_once(|&byte| byte == b' ') else {
+            return false;
+        };
+        scheme.eq_ignore_ascii_case(b"Bearer") && httputil::constant_time_eq(candidate, token)
     }
 }
