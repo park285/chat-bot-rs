@@ -5,7 +5,8 @@ Scope: ChatBotRs fixed display-name map (`DESIGNATED_USER_NAMES`)
 
 ## Purpose
 
-`DESIGNATED_USER_NAMES` maps a `(Kakao room id, Kakao user id)` pair to a designated display name. ChatBotRs uses it to render the `고정닉 : [...]` line in nickname-history and member-identity responses, the `!고정닉` list, the `!고정닉 <name>` reverse search, and the designated-name source in `!닉검색`.
+`DESIGNATED_USER_NAMES` maps a `(Kakao room id, Kakao user id)` pair to a designated display name.
+ChatBotRs uses it to render the `고정닉 : [...]` line in nickname-history and member-identity responses, the `!고정닉` list, the `!고정닉 <name>` reverse search, and the designated-name source in `!닉검색`.
 
 Designated names are **room-isolated**: the same user id can carry a different designated name per room, and a name registered in one room is never shown in another.
 
@@ -39,7 +40,8 @@ Do not commit real user ids or the full map value. Treat the map as user identit
 
 ## Migration from the global format
 
-The room-isolation change is a breaking value-format change. The static-secret value must use `roomID/userID:name`; T18 (2026-09-26) confirmed that every production `DESIGNATED_USER_NAMES` and `NICKNAME_HISTORY_DISPLAY_LIMITS` entry already has this form. **A value that still contains a flat `userID:name` entry now fails startup.** Prefix each entry with the intended room id; an entry that should apply to several rooms must be duplicated once per room id.
+The room-isolation change is a breaking value-format change.
+The static-secret value must use `roomID/userID:name`; T18 (2026-09-26) confirmed that every production `DESIGNATED_USER_NAMES` and `NICKNAME_HISTORY_DISPLAY_LIMITS` entry already has this form. **A value that still contains a flat `userID:name` entry now fails startup.** Prefix each entry with the intended room id; an entry that should apply to several rooms must be duplicated once per room id.
 
 ## Update Rules
 
@@ -64,7 +66,8 @@ Verify with counts rather than values:
 - service health: `GET /health` and `GET /ready` return ok/ready
 - container status: `chatbotrs-bot` is healthy
 
-For env-only redeploys, `scripts/chatbotrs-redeploy.sh --no-build` first checks the candidate image's binaries against the checkout's `Cargo.lock` (embedded dependency list and lock digest) and refuses before any host change when they differ; that is a separate binary-sync signal, not proof that the env failed to apply. Env success requires container recreation plus the redacted env counts and health checks above.
+For env-only redeploys, `scripts/chatbotrs-redeploy.sh --no-build` first checks the candidate image's binaries against the checkout's `Cargo.lock` (embedded dependency list and lock digest) and refuses before any host change when they differ; that is a separate binary-sync signal, not proof that the env failed to apply.
+Env success requires container recreation plus the redacted env counts and health checks above.
 
 ## Operational Routing
 

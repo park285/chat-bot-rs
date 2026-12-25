@@ -289,8 +289,9 @@ pub fn decode(token: &[u8]) -> Result<Option<Chunk>, ChunkFailure> {
     if token.is_empty() {
         return Ok(None);
     }
-    let split = token.iter().position(|byte| *byte == b':');
-    let (prefix, data) = split.map_or((token, &[][..]), |at| (&token[..at], &token[at + 1..]));
+    let (prefix, data) = token
+        .split_once(|&byte| byte == b':')
+        .unwrap_or((token, &[]));
     if prefix != b"data" {
         return Err(api_error(token).map_or(ChunkFailure::Line, ChunkFailure::Api));
     }

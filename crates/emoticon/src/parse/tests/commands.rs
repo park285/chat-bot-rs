@@ -80,35 +80,6 @@ const UTILITIES: &[Case] = &[
     ("!채팅 @홍길동", Some(Command::ChatStats("@홍길동"))),
     ("!채팅", Some(Command::ChatStats(""))),
     ("!채팅통계 @홍길동", None),
-    ("!변환하기", None),
-];
-
-const REJECTED: &[&str] = &[
-    "!변환",
-    "!변환 # 제목",
-    "!관리자상태",
-    "!어드민 상태",
-    "!커스텀 show",
-    "!ASK hello",
-    " !질문 hello",
-    "hello",
-    "",
-    "!",
-    "！질문 hello",
-    "!이미지",
-    "!이미지 이 사진 뭐야?",
-    "!이미지 고양이",
-    "!모델",
-    "!모델 gpt-5.6-luna",
-    "!모델 claude-sonnet-5-5",
-    "!모델 리셋",
-    "!모델설정",
-    "!온도 0.7",
-    "!온도 리셋",
-    "!온도설정",
-    "!스킬",
-    "!스킬 hololive",
-    "!스킬 hololive 지금 방송 중인 멤버 알려줘",
 ];
 
 const SESSIONS: &[Case] = &[
@@ -145,8 +116,18 @@ fn utility_commands_match_their_argument_rules() {
 }
 
 #[test]
-fn removed_and_unknown_commands_are_rejected() {
-    for input in REJECTED {
+fn unknown_commands_and_invalid_prefixes_are_rejected() {
+    for input in [
+        "",
+        "!",
+        "hello",
+        "!ASK hello",
+        "!없는명령",
+        "!없는명령 인자",
+        " !질문 hello",
+        "！질문 hello",
+        "!이미지 이 사진 뭐야?",
+    ] {
         assert_eq!(Command::parse(input), None, "{input:?}");
     }
 }

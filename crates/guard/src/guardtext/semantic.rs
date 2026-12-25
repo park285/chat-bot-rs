@@ -276,12 +276,23 @@ fn semantic_contribution_candidates(
         if !status.is_complete() {
             return (candidates, status);
         }
-        let edges = (index == 0, index == last);
+        let prefix = if index == 0 {
+            &input
+                [move_char_start(input, span.start, OVERSIZED_TRANSFORM_CONTEXT_CHARS)..span.start]
+        } else {
+            ""
+        };
+        let suffix = if index == last {
+            &input[span.end..move_char_end(input, span.end, OVERSIZED_TRANSFORM_CONTEXT_CHARS)]
+        } else {
+            ""
+        };
         for candidate in window_candidates {
-            let contextual = semantic_context_candidate(input, span, &candidate, edges);
-            let contextual_contributes = contextual != candidate && matcher(&contextual);
+            let contextual = (!prefix.is_empty() || !suffix.is_empty())
+                .then(|| format!("{prefix}{candidate}{suffix}"))
+                .filter(|text| matcher(text));
             append_unique(&mut candidates, candidate);
-            if contextual_contributes {
+            if let Some(contextual) = contextual {
                 append_unique(&mut candidates, contextual);
             }
             if candidates.len() > MAX_DECODE_CANDIDATES {
@@ -346,29 +357,6 @@ fn semantic_windows(input: &str) -> (Vec<&str>, DecodeStatus) {
         start = if next <= start { end } else { next };
     }
     (windows, DecodeStatus::default())
-}
-
-fn semantic_context_candidate(
-    input: &str,
-    span: Span,
-    replacement: &str,
-    (prefix, suffix): (bool, bool),
-) -> String {
-    let start = if prefix {
-        move_char_start(input, span.start, OVERSIZED_TRANSFORM_CONTEXT_CHARS)
-    } else {
-        span.start
-    };
-    let end = if suffix {
-        move_char_end(input, span.end, OVERSIZED_TRANSFORM_CONTEXT_CHARS)
-    } else {
-        span.end
-    };
-    let mut contextual = String::with_capacity(end - start - span.len() + replacement.len());
-    contextual.push_str(&input[start..span.start]);
-    contextual.push_str(replacement);
-    contextual.push_str(&input[span.end..end]);
-    contextual
 }
 
 fn project_semantic_spans(input: &str, spans: &[Span]) -> String {

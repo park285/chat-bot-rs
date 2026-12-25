@@ -2,7 +2,7 @@
 
 ## Image
 
-- `docker/Dockerfile`: 운영 target `bot`은 Docker build context의 Rust workspace를 `cargo auditable build --locked --release`로 빌드해 `/app/chat-bot`과 `/app/healthcheck`를 담습니다. 공용 crate는 `Cargo.lock`이 고정한 git revision으로만 받습니다. 빌드는 `$BUILDPLATFORM`에서 `linux/arm64`·`linux/amd64`로 교차 컴파일하며, C 부분(bundled SQLite, aws-lc-sys, 공용 crate가 아직 쓰는 ring)용 교차 gcc는 base image가 기록한 Debian snapshot에서 설치합니다(`docker/cross-toolchain.sh`). base image는 모두 digest로 고정하고, `rust-toolchain.toml`의 채널이 빌드 image의 rustc와 다르면 빌드가 실패합니다. 실행 image는 `gcr.io/distroless/cc-debian13`(glibc, libgcc)이며 uid/gid 1000으로 돌고, `TZ=Asia/Seoul`은 봇이 고정 오프셋으로 해석하므로 tzdata를 요구하지 않습니다.
+- `docker/Dockerfile`: 운영 target `bot`은 Docker build context의 Rust workspace를 `cargo auditable build --locked --release`로 빌드해 `/app/chat-bot`과 `/app/healthcheck`를 담습니다. 공용 crate는 `Cargo.lock`이 고정한 git revision으로만 받습니다. 빌드는 `$BUILDPLATFORM`에서 `linux/arm64`·`linux/amd64`로 교차 컴파일하며, C 부분(bundled SQLite, aws-lc-sys, 공용 crate가 아직 쓰는 ring)용 교차 gcc는 base image가 기록한 Debian snapshot에서 설치합니다(`docker/cross-toolchain.sh`). 모든 base image는 digest로 고정합니다. 빌드 이미지의 rustup으로 `rust-toolchain.toml`의 채널과 대상 표준 라이브러리를 설치하고 실제 rustc 버전이 다르면 중단합니다. 실행 image는 `gcr.io/distroless/cc-debian13`(glibc, libgcc)이며 uid/gid 1000으로 돌고, `TZ=Asia/Seoul`은 봇이 고정 오프셋으로 해석하므로 tzdata를 요구하지 않습니다.
 - 각 바이너리에는 cargo-auditable 의존성 목록(`.dep-v0`)과 빌드에 쓴 `Cargo.lock`의 SHA-256(`.chatbotrs.cargo-lock`)이 들어 있습니다. helper는 후보 이미지를 바인딩한 직후, 호스트를 바꾸기 전에 멈춘 probe 컨테이너에서 두 바이너리를 꺼내 `scripts/lib/chatbotrs-binary-provenance.py`로 checkout의 `Cargo.lock`과 대조합니다. 목록에 `Cargo.lock`에 없는 이름·버전·출처 종류가 있거나 digest가 다르면 거절합니다. 빌드 context는 `docker/Dockerfile.dockerignore`가 정합니다.
 
 ## Quadlet

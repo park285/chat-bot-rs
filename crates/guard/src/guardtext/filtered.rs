@@ -315,7 +315,7 @@ pub(super) fn filtered_base64_spans(
             continue;
         }
         let enumerate = looks_like_embedded_base64(candidate.value(input));
-        append_boundaries(session, &mut out, whole, (plan, enumerate));
+        append_boundaries(session, &mut out, whole, plan, enumerate);
     }
     out.list
 }
@@ -328,7 +328,8 @@ fn append_boundaries(
     session: &mut Session<'_>,
     out: &mut Spans<'_>,
     whole: Span,
-    (plan, enumerate): (DecodePlan, bool),
+    plan: DecodePlan,
+    enumerate: bool,
 ) {
     let policy = SpanPolicy {
         charge: Charge::ReadableOnly,
@@ -346,7 +347,7 @@ fn append_boundaries(
     if let Some(segments) = http_url_path_base64_segments(out.input, whole, plan.minimum()) {
         for segment in segments {
             let enumerate = looks_like_embedded_base64(segment.of(out.input));
-            append_boundaries(session, out, segment, (plan, enumerate));
+            append_boundaries(session, out, segment, plan, enumerate);
             if enumeration_done(session, out) {
                 return;
             }

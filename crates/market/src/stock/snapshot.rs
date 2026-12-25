@@ -251,7 +251,7 @@ fn assemble(
 struct History(BTreeMap<i128, CandlePoint>);
 
 impl History {
-    fn len(&self) -> usize {
+    const fn len(&self) -> usize {
         self.0.len()
     }
 

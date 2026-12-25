@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::fmt::Write as _;
 
 use chatbot_features::types::{MessageContext, in_kst};
 use chatbot_platform::plaintext::display_name;
@@ -36,12 +37,13 @@ impl<R: Runtime> Controller<R> {
                 .await;
         }
         let metadata = self.list_metadata(context, &refs).await;
-        let message = format!(
-            "{}{}{}",
-            self.messages
-                .get_in(&context.room_id, "bot.session.list_header", &[]),
-            render(&refs, &metadata),
-            self.messages
+        let mut message = self
+            .messages
+            .get_in(&context.room_id, "bot.session.list_header", &[]);
+        render(&mut message, &refs, &metadata);
+        message.push_str(
+            &self
+                .messages
                 .get_in(&context.room_id, "bot.session.list_footer", &[]),
         );
         self.reply(context, &message, "send_session_list_message_failed")
@@ -67,60 +69,52 @@ impl<R: Runtime> Controller<R> {
     }
 }
 
-pub(super) fn render(refs: &[SessionRef], metadata: &HashMap<String, SessionMetadata>) -> String {
-    refs.iter()
-        .map(|entry| line(entry, metadata.get(&entry.session_id)))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn line(entry: &SessionRef, metadata: Option<&SessionMetadata>) -> String {
-    let seq = metadata.map_or(0, |row| row.seq);
-    let preview = metadata
-        .map(|row| display_name(&row.preview))
-        .filter(|preview| !preview.is_empty())
-        .map_or_else(
-            || fallback_preview(&entry.session_id),
-            |preview| shortened(&preview, PREVIEW_CHARS),
-        );
-    format!("[{seq}] {preview} ({})", kst_stamp(entry.last_activity))
-}
-
-fn fallback_preview(session_id: &str) -> String {
-    let session_id = session_id.trim();
-    if session_id.is_empty() {
-        return "unknown".to_owned();
-    }
-    let mut preview: String = session_id.chars().take(FALLBACK_ID_CHARS).collect();
-    preview.push(ELLIPSIS);
-    preview
-}
-
-fn shortened(text: &str, max_chars: usize) -> String {
-    match text.char_indices().nth(max_chars) {
-        Some((cut, _)) => {
-            let mut short = text[..cut].to_owned();
-            short.push(ELLIPSIS);
-            short
+pub(super) fn render(
+    output: &mut String,
+    refs: &[SessionRef],
+    metadata: &HashMap<String, SessionMetadata>,
+) {
+    for (index, entry) in refs.iter().enumerate() {
+        if index != 0 {
+            output.push('\n');
         }
-        None => text.to_owned(),
+        let row = metadata.get(&entry.session_id);
+        let seq = row.map_or(0, |row| row.seq);
+        write!(output, "[{seq}] ").expect("writing to a String cannot fail");
+        let preview = row.map_or_default(|row| display_name(&row.preview));
+        if preview.is_empty() {
+            let id = entry.session_id.trim();
+            if id.is_empty() {
+                output.push_str("unknown");
+            } else {
+                output.extend(id.chars().take(FALLBACK_ID_CHARS));
+                output.push(ELLIPSIS);
+            }
+        } else if let Some((cut, _)) = preview.char_indices().nth(PREVIEW_CHARS) {
+            output.push_str(&preview[..cut]);
+            output.push(ELLIPSIS);
+        } else {
+            output.push_str(&preview);
+        }
+        write_kst_stamp(output, entry.last_activity);
     }
 }
 
-fn kst_stamp(at: Timestamp) -> String {
-    OffsetDateTime::from_unix_timestamp(at.unix_seconds())
+fn write_kst_stamp(output: &mut String, at: Timestamp) {
+    if let Some(local) = OffsetDateTime::from_unix_timestamp(at.unix_seconds())
         .ok()
         .and_then(in_kst)
-        .map_or_else(
-            || "--".to_owned(),
-            |local| {
-                format!(
-                    "{:02}-{:02} {:02}:{:02}",
-                    u8::from(local.month()),
-                    local.day(),
-                    local.hour(),
-                    local.minute()
-                )
-            },
+    {
+        write!(
+            output,
+            " ({:02}-{:02} {:02}:{:02})",
+            u8::from(local.month()),
+            local.day(),
+            local.hour(),
+            local.minute()
         )
+        .expect("writing to a String cannot fail");
+    } else {
+        output.push_str(" (--)");
+    }
 }

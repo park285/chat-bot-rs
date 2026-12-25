@@ -11,20 +11,13 @@ fn length(part: &str) -> usize {
     part.chars().count()
 }
 
-fn visible(text: &str) -> String {
-    text.chars()
-        .filter(|character| !character.is_whitespace())
-        .collect()
+fn visible(text: &str) -> impl Iterator<Item = char> {
+    text.chars().filter(|character| !character.is_whitespace())
 }
 
 fn keeps_order(original: &str, parts: &[String]) -> bool {
-    let mut produced = visible(&parts.concat())
-        .chars()
-        .collect::<Vec<_>>()
-        .into_iter();
-    visible(original)
-        .chars()
-        .all(|wanted| produced.by_ref().any(|character| character == wanted))
+    let mut produced = parts.iter().flat_map(|part| visible(part));
+    visible(original).all(|wanted| produced.by_ref().any(|character| character == wanted))
 }
 
 fn assert_well_formed(text: &str, limit: usize, parts: &[String]) {

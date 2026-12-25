@@ -22,7 +22,8 @@ Use "expect":null to require silence up to completion of this inbox item.
 No dotenv, production services or published host ports. Fixed OpenAI response;
 Iris serves readiness, epoch, empty history/stats and reply acceptance. Requires local gate
 images, Podman, openssl and jq. The bot and chatbot-tools are built as static musl binaries in a
-pinned Rust Alpine image; its Cargo registry and target caches persist in Podman volumes.
+pinned Rust Alpine image. Podman volumes retain the Cargo registry, target cache and a
+Rust toolchain for each architecture and rust-toolchain.toml revision.
 USAGE
 }
 
@@ -97,10 +98,14 @@ dependency_refusal() (
 )
 
 build_static() {
+  local toolchain
+  toolchain=$(sha256sum rust-toolchain.toml)
   local -a run=(podman run --rm --platform "$platform" --pull=never --security-opt label=disable -v "$PWD:/src:ro" -w /src
+    -v "chatbotrs-verify-rustup-${platform#*/}-${toolchain%% *}:/rustup" -e RUSTUP_HOME=/rustup
     -v chatbotrs-verify-cargo-registry:/usr/local/cargo/registry -v chatbotrs-verify-target:/target
     -v "$work:/out" -e CARGO_TARGET_DIR=/target -e "CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-3}" "$rust_image")
-  "${run[@]}" sh -ec 'cargo build --locked --release -p chat-bot --bin chat-bot -p chatbot-tools --bin chatbot-tools
+  "${run[@]}" sh -ec 'rustup toolchain install --no-self-update --no-update
+    cargo build --locked --release -p chat-bot --bin chat-bot -p chatbot-tools --bin chatbot-tools
     install -m 0755 /target/release/chat-bot /out/bot
     install -m 0755 /target/release/chatbot-tools /out/chatbot-tools
     rustc -vV

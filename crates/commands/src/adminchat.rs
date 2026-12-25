@@ -87,7 +87,7 @@ impl<R: Runtime> Controller<R> {
             return;
         };
         let (message, policy) = match self
-            .execute(chat, (&principal, &context.room_id), command)
+            .execute(chat, &principal, &context.room_id, command)
             .await
         {
             Ok(message) => (
@@ -117,7 +117,8 @@ impl<R: Runtime> Controller<R> {
     async fn execute(
         &self,
         chat: &Chat,
-        (principal, room): (&Principal, &str),
+        principal: &Principal,
+        room: &str,
         command: &AdminCommand<'_>,
     ) -> Result<String, Failure> {
         match command.action {

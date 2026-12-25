@@ -1,3 +1,5 @@
+use std::cell::LazyCell;
+use std::fmt::Write as _;
 use std::path::Path;
 
 use chatbot_platform::plaintext;
@@ -6,9 +8,9 @@ use chatbot_provider::youtube;
 use chatbot_session::messages::fill;
 use serde::Deserialize;
 
-use super::citations::{compact_citation_links, compact_sources};
+use super::citations::compact_sources;
 use super::text;
-use super::{AssistantResponse, Error, LabelCatalog, Labels, SearchStatus, Source};
+use super::{AssistantResponse, Error, LabelCatalog, Labels, SearchStatus};
 
 const DEFAULT_SECTION_ORDER: [&str; 3] = ["answer_body", "sources", "search_status"];
 
@@ -17,7 +19,7 @@ pub struct RenderContext {
     pub locale: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct RawConfig {
     #[serde(default)]
     fallback_locale: Option<String>,
@@ -48,18 +50,14 @@ impl Config {
     fn from_yaml(raw: &str) -> Result<Self, Error> {
         let raw: Option<RawConfig> = first_document(raw)
             .map_err(|error| Error::Yaml("new renderer: unmarshal renderer config", error))?;
-        let raw = raw.unwrap_or(RawConfig {
-            fallback_locale: None,
-            section_order: None,
-            search_status: None,
-        });
+        let raw = raw.unwrap_or_default();
         let fallback_locale = normalize_locale(&text(raw.fallback_locale));
         if fallback_locale.is_empty() {
             return Err(Error::FallbackLocaleRequired);
         }
         let mut section_order = texts(raw.section_order);
         if section_order.is_empty() {
-            section_order = DEFAULT_SECTION_ORDER.map(str::to_owned).to_vec();
+            section_order = Vec::from(DEFAULT_SECTION_ORDER.map(str::to_owned));
         }
         Ok(Self {
             fallback_locale,
@@ -99,65 +97,57 @@ impl Renderer {
         response: &AssistantResponse,
         context: &RenderContext,
     ) -> Result<String, Error> {
-        let mut response = response.clone();
-        response.normalize();
-        response.validate().map_err(Error::RenderValidation)?;
+        response
+            .validate_fields(str::trim)
+            .map_err(Error::RenderValidation)?;
         let labels = self
             .labels
             .resolve(&context.locale, &self.config.fallback_locale)?;
+        let status = LazyCell::new(|| {
+            self.search_status_line(response.search_status, response.sources.len(), labels)
+        });
         if response.search_status == Some(SearchStatus::Unavailable)
-            && (!self.config.has_section("search_status")
-                || self
-                    .search_status_line(response.search_status, response.sources.len(), labels)
-                    .is_empty())
+            && (!self.config.has_section("search_status") || status.is_empty())
         {
             return Err(Error::UnavailableStatusHidden);
         }
-        if !response.input_video_urls.is_empty() {
+        let videos = if response.input_video_urls.is_empty() {
+            Vec::new()
+        } else {
             if !self.config.has_section("sources") || labels.input_videos_title.trim().is_empty() {
                 return Err(Error::InputVideosHidden);
             }
-            response.input_video_urls = canonical_input_videos(&response.input_video_urls)?;
-        }
-        Ok(self.body_sections(&response, labels).join("\n\n"))
-    }
-
-    fn body_sections(&self, response: &AssistantResponse, labels: &Labels) -> Vec<String> {
-        let mut sections: Vec<String> = self
-            .config
-            .section_order
-            .iter()
-            .flat_map(|section| self.section(section, response, labels))
-            .collect();
-        sections.retain(|section| !section.is_empty());
-        sections
-    }
-
-    fn section(&self, name: &str, response: &AssistantResponse, labels: &Labels) -> Vec<String> {
-        let sources = || sources_section(&labels.sources_title, &response.sources);
-        match name {
-            "answer_body" => vec![
-                compact_citation_links(&response.answer_body, &response.sources)
-                    .trim()
-                    .to_owned(),
-            ],
-            "sources" if response.input_video_urls.is_empty() => vec![sources()],
-            "sources" => vec![
-                sources(),
-                input_videos_section(&labels.input_videos_title, &response.input_video_urls),
-            ],
-            "search_status"
-                if response.search_status != Some(SearchStatus::WebSearchUsed)
-                    || sources().is_empty() =>
-            {
-                vec![self.search_status_line(
-                    response.search_status,
-                    response.sources.len(),
-                    labels,
-                )]
+            canonical_input_videos(&response.input_video_urls)?
+        };
+        let sources = LazyCell::new(|| compact_sources(&response.sources));
+        let mut output = String::new();
+        let mut append = |section: &str| {
+            if !section.is_empty() {
+                if !output.is_empty() {
+                    output.push_str("\n\n");
+                }
+                output.push_str(section);
             }
-            _ => Vec::new(),
+        };
+        for section in &self.config.section_order {
+            match section.as_str() {
+                "answer_body" => append(sources.citation_links(response.answer_body.trim()).trim()),
+                "sources" => {
+                    append(&sources_section(&labels.sources_title, &sources.labels));
+                    if !videos.is_empty() {
+                        append(&input_videos_section(&labels.input_videos_title, &videos));
+                    }
+                }
+                "search_status"
+                    if response.search_status != Some(SearchStatus::WebSearchUsed)
+                        || sources.labels.is_empty() =>
+                {
+                    append(&status);
+                }
+                _ => {}
+            }
         }
+        Ok(output)
     }
 
     fn search_status_line(
@@ -200,18 +190,14 @@ fn canonical_input_videos(raw_urls: &[String]) -> Result<Vec<String>, Error> {
 }
 
 fn input_videos_section(title: &str, videos: &[String]) -> String {
-    let mut lines = vec![title.trim().to_owned()];
-    lines.extend(
-        videos
-            .iter()
-            .enumerate()
-            .map(|(index, video)| format!("{}. <{video}>", index + 1)),
-    );
-    lines.join("\n")
+    let mut section = title.trim().to_owned();
+    for (index, video) in videos.iter().enumerate() {
+        write!(section, "\n{}. <{video}>", index + 1).expect("writing to a String cannot fail");
+    }
+    section
 }
 
-fn sources_section(title: &str, sources: &[Source]) -> String {
-    let labels = compact_sources(sources).labels;
+fn sources_section(title: &str, labels: &[String]) -> String {
     if labels.is_empty() {
         return String::new();
     }

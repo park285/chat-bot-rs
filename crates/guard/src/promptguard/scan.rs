@@ -59,7 +59,8 @@ impl RuleHits {
     fn observe(
         &mut self,
         rule: &CompiledRule,
-        (phase, segment): (Phase, &TextSegment),
+        phase: Phase,
+        segment: &TextSegment,
         cx: MatchContext<'_>,
     ) {
         let found = match phase {
@@ -106,7 +107,7 @@ impl<'e> Scan<'e> {
         let cx = self.cx();
         walk_evaluation_parts(parts, &self.engine.aggregate, &mut |phase, segment| {
             for (rule, entry) in rules.iter().zip(hits.iter_mut()) {
-                entry.observe(rule, (phase, segment), cx);
+                entry.observe(rule, phase, segment, cx);
             }
         });
         let mut state = EvaluationState::default();

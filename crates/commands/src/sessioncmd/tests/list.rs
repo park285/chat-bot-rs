@@ -80,5 +80,7 @@ fn list_lines_fall_back_and_shorten_in_kst() {
         "[0] 01ARZ3ND\u{2026} (04-06 21:34)".to_owned(),
         "[0] unknown (04-06 21:34)".to_owned(),
     ];
-    assert_eq!(render(&refs, &metadata), want.join("\n"));
+    let mut output = String::new();
+    render(&mut output, &refs, &metadata);
+    assert_eq!(output, want.join("\n"));
 }

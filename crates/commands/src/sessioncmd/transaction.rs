@@ -160,8 +160,7 @@ impl PrunePolicy {
         skip_owner: impl Fn(&str, &str) -> bool,
     ) -> Result<Vec<PrunePlan>, Error> {
         let at = unix_ms(SystemTime::now());
-        let candidates =
-            PrunePlan::from(self).select((connection, at), limits.total, skip_owner)?;
+        let candidates = PrunePlan::from(self).select(connection, at, limits.total, skip_owner)?;
         let mut overflow = candidates.overflow.as_slice();
         let mut stale = candidates.stale.as_slice();
         let size = limits.per_write.get();
@@ -184,11 +183,11 @@ impl PrunePolicy {
 impl PrunePlan {
     fn select(
         &self,
-        snapshot: (&Connection, i64),
+        connection: &Connection,
+        now_ms: i64,
         limit: usize,
         skip_owner: impl Fn(&str, &str) -> bool,
     ) -> Result<Selection, Error> {
-        let (connection, now_ms) = snapshot;
         let eligible = |target: &PrunableSession| {
             is_canonical_target(target) && !skip_owner(&target.room_id, &target.user_id)
         };
@@ -224,7 +223,7 @@ pub fn prune_sessions(
     limit: usize,
     skip_owner: impl Fn(&str, &str) -> bool,
 ) -> Result<usize, Error> {
-    let targets = plan.into().select((tx, tx.now_ms()), limit, &skip_owner)?;
+    let targets = plan.into().select(tx, tx.now_ms(), limit, &skip_owner)?;
     let overflow = delete_batch(tx, &targets.overflow, &skip_owner)?;
     let stale = delete_batch(tx, &targets.stale, &skip_owner)?;
     Ok(overflow + stale)

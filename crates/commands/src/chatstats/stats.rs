@@ -112,7 +112,7 @@ impl<R: Runtime, A: Analytics, L: Lookup> Controller<R, A, L> {
             .await;
             return;
         };
-        match self.chat_stats_report(meta, (room, user), &target).await {
+        match self.chat_stats_report(meta, room, user, &target).await {
             Ok(report) => {
                 self.reply(
                     meta,
@@ -128,7 +128,8 @@ impl<R: Runtime, A: Analytics, L: Lookup> Controller<R, A, L> {
     async fn chat_stats_report(
         &self,
         meta: &MessageContext,
-        (room, user): (i64, i64),
+        room: i64,
+        user: i64,
         target: &IncomingMentionTarget,
     ) -> Result<ChatStatsReport, StatsError> {
         let (tally, truncated) = self.scan_events(room, user).await?;

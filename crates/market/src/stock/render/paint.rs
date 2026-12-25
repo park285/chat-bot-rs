@@ -55,7 +55,7 @@ fn draw(pixmap: &mut Pixmap, fonts: &Fonts, op: &Op) -> Result<(), RenderError> 
             color,
             width,
             dashed,
-        } => line(pixmap, points, *color, (*width, *dashed)),
+        } => line(pixmap, points, *color, *width, *dashed),
         Op::Area(points, color) => {
             if let Some(path) = polyline(points, true) {
                 pixmap.fill_path(
@@ -85,7 +85,7 @@ fn rect(pixmap: &mut Pixmap, bounds: Bounds, color: Rgba) {
     }
 }
 
-fn line(pixmap: &mut Pixmap, points: &[Point], color: Rgba, (width, dashed): (u8, bool)) {
+fn line(pixmap: &mut Pixmap, points: &[Point], color: Rgba, width: u8, dashed: bool) {
     let Some(path) = polyline(points, false) else {
         return;
     };
