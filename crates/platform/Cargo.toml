@@ -16,6 +16,7 @@ base64ct = { workspace = true, features = ["alloc"] }
 iris-client.workspace = true
 jsonv = { package = "iris-shared-jsonv", version = "0.2.2" }
 kakaoformat.workspace = true
+num-traits = { version = "0.2.19", default-features = false }
 redis = { workspace = true, features = ["connection-manager", "tokio-rustls-comp"] }
 regex.workspace = true
 ryu = "1.0.23"
