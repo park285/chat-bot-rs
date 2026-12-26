@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use chatbot_platform::plaintext;
@@ -61,11 +62,14 @@ pub fn is_casual_prompt(prompt: &str) -> bool {
 
 pub fn normalize_token(raw: &str) -> String {
     let lowered = plaintext::lower(raw.trim());
-    NOT_TOKEN.replace_all(&lowered, "").into_owned()
+    match NOT_TOKEN.replace_all(&lowered, "") {
+        Cow::Borrowed(_) => lowered,
+        Cow::Owned(normalized) => normalized,
+    }
 }
 
 pub fn compact_casual_text(raw: &str) -> String {
-    let mut kept = Vec::new();
+    let mut cleaned = String::new();
     for line in raw.trim().lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with("[KST ") {
@@ -78,22 +82,20 @@ pub fn compact_casual_text(raw: &str) -> String {
         if SECTION_TITLES.contains(&lowered.as_str()) {
             break;
         }
-        kept.push(trimmed);
+        if !cleaned.is_empty() {
+            cleaned.push('\n');
+        }
+        let stripped = HONORIFICS.replace_all(trimmed, "");
+        let mut words = stripped.split_whitespace();
+        if let Some(first) = words.next() {
+            cleaned.push_str(first);
+            for word in words {
+                cleaned.push(' ');
+                cleaned.push_str(word);
+            }
+        }
     }
-    if kept.is_empty() {
-        return COMPACT_CASUAL_REPLY.to_owned();
-    }
-    normalize_body(&kept.join("\n"))
-}
-
-fn normalize_body(body: &str) -> String {
-    let stripped = HONORIFICS.replace_all(body.trim(), "");
-    let cleaned = stripped
-        .split('\n')
-        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let cleaned = cleaned.trim();
+    cleaned.truncate(cleaned.trim_end().len());
     if cleaned.is_empty()
         || SERVICE_PROMPTS
             .iter()
@@ -101,5 +103,5 @@ fn normalize_body(body: &str) -> String {
     {
         return COMPACT_CASUAL_REPLY.to_owned();
     }
-    cleaned.to_owned()
+    cleaned
 }

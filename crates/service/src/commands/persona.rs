@@ -17,10 +17,6 @@ pub fn choice_list() -> String {
     PersonaId::ALL.map(PersonaId::display_name).join(" / ")
 }
 
-const fn policy(failure_log: &'static str) -> ReplyPolicy {
-    ReplyPolicy::new(failure_log)
-}
-
 pub async fn persona_status<T: ReplyTransport + Send + Sync>(
     replies: &Replies<T>,
     preferences: &Preferences,
@@ -44,7 +40,11 @@ pub async fn persona_status<T: ReplyTransport + Send + Sync>(
         &[("Current", &current), ("Choices", &choices)],
     );
     replies
-        .send_reply_with_policy(meta, &message, policy("send_persona_status_failed"))
+        .send_reply_with_policy(
+            meta,
+            &message,
+            ReplyPolicy::new("send_persona_status_failed"),
+        )
         .await
 }
 
@@ -65,7 +65,7 @@ pub async fn persona_set<T: ReplyTransport + Send + Sync>(
             .send_reply_with_policy(
                 meta,
                 &message,
-                policy("send_persona_unknown_message_failed"),
+                ReplyPolicy::new("send_persona_unknown_message_failed"),
             )
             .await;
         return Outcome::Success;
@@ -92,7 +92,7 @@ pub async fn persona_set<T: ReplyTransport + Send + Sync>(
         .send_reply_with_policy(
             meta,
             &message,
-            policy("send_persona_change_confirmation_failed"),
+            ReplyPolicy::new("send_persona_change_confirmation_failed"),
         )
         .await;
     if confirmed {

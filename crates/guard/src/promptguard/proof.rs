@@ -1,6 +1,4 @@
-use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
 
 use crate::guardtext::{is_wordish, normalize_view};
 use chatbot_platform::plaintext;
@@ -117,37 +115,28 @@ impl DecodeLiteralFilter {
     }
 }
 
-type WordCache = HashMap<Rc<str>, Rc<[String]>>;
+pub type ProofWords = HashMap<String, (String, Option<String>)>;
 
-#[derive(Debug, Default)]
-pub struct ProofWords {
-    words: RefCell<WordCache>,
-}
-
-impl ProofWords {
-    pub fn reading_words(&self, text: &str) -> Rc<[String]> {
-        if let Some(words) = self.words.borrow().get(text) {
-            return Rc::clone(words);
-        }
-        let words = reading_words(text);
-        self.words
-            .borrow_mut()
-            .insert(Rc::from(text), Rc::clone(&words));
-        words
-    }
-}
-
-fn reading_words(text: &str) -> Rc<[String]> {
-    let normalized = normalize_view(text);
-    let mut words = vec![proof_word_text(&normalized)];
-    let lower = plaintext::lower(text);
-    if lower != text {
-        let lower_normalized = normalize_view(&lower);
-        if lower_normalized != normalized {
-            words.push(proof_word_text(&lower_normalized));
+fn reading_words(text: &str) -> (String, Option<String>) {
+    let mut normalized = normalize_view(text);
+    let mut alternate = None;
+    if text
+        .bytes()
+        .any(|byte| !byte.is_ascii() || byte.is_ascii_uppercase())
+    {
+        let lower = plaintext::lower(text);
+        if lower != text {
+            let lower_normalized = normalize_view(&lower);
+            if lower_normalized != normalized {
+                alternate = Some(lower_normalized);
+            }
         }
     }
-    words.into()
+    normalized.retain(is_wordish);
+    if let Some(word) = &mut alternate {
+        word.retain(is_wordish);
+    }
+    (normalized, alternate)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -166,27 +155,44 @@ pub struct LiteralProof<'f> {
 }
 
 impl LiteralProof<'_> {
-    pub fn visit(&mut self, readings: &[&str], words: &ProofWords) -> bool {
+    pub fn visit(&mut self, readings: &[&str], mut words: Option<&mut ProofWords>) {
         let Some(inner) = self.filter.inner.as_ref() else {
-            return false;
+            return;
         };
+        if let [only] = readings
+            && only.as_bytes().iter().all(u8::is_ascii_whitespace)
+        {
+            return;
+        }
         let mut next = [0; WORDS];
-        for reading in readings {
-            for word in words.reading_words(reading).iter() {
+        for &reading in readings {
+            let uncached;
+            let (normalized, alternate) = if let Some(cache) = words.as_deref_mut() {
+                match cache.get(reading) {
+                    Some(projected) => projected,
+                    None => cache
+                        .entry(reading.to_owned())
+                        .or_insert_with(|| reading_words(reading)),
+                }
+            } else {
+                uncached = reading_words(reading);
+                &uncached
+            };
+            self.advance(&inner.automaton, normalized, &mut next);
+            if let Some(word) = alternate {
                 self.advance(&inner.automaton, word, &mut next);
             }
         }
         self.states = next;
-        !self.may_contribute()
     }
 
     pub const fn states(&self) -> ProofStates {
         ProofStates(self.states)
     }
 
-    pub fn step(&mut self, readings: &[&str], words: &ProofWords) -> ProofStep {
+    pub fn step(&mut self, readings: &[&str], words: &mut ProofWords) -> ProofStep {
         let before = std::mem::replace(&mut self.matched, [0; WORDS]);
-        self.visit(readings, words);
+        self.visit(readings, Some(words));
         let step = ProofStep {
             states: self.states,
             matched: self.matched,
@@ -213,7 +219,10 @@ impl LiteralProof<'_> {
         groups.iter().all(|group| self.group_matched(group))
     }
 
-    fn may_contribute(&self) -> bool {
+    pub fn may_contribute(&self) -> bool {
+        if self.matched == [0; WORDS] {
+            return false;
+        }
         self.filter.inner.as_ref().is_some_and(|inner| {
             inner
                 .branches

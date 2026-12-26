@@ -1,4 +1,4 @@
-use crate::guardtext::normalize_views;
+use crate::guardtext::normalize_view;
 use chatbot_platform::plaintext;
 
 use super::node::{Node, Op};
@@ -75,7 +75,7 @@ pub fn normalize_literal_groups(groups: &[Vec<String>]) -> LiteralGroups {
         .filter_map(|group| {
             let mut values: Vec<String> = group
                 .iter()
-                .map(|literal| normalize_views(&plaintext::lower(literal)).norm)
+                .map(|literal| normalize_view(&plaintext::lower(literal)))
                 .filter(|value| !value.is_empty())
                 .collect();
             values.sort_unstable();

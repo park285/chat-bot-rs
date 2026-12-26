@@ -80,8 +80,19 @@ pub(super) fn is_readable_str(text: &str) -> bool {
     total > 0 && printable * 100 > total * 90
 }
 
+const ALPHABET: [bool; 256] = {
+    let mut alphabet = [false; 256];
+    let mut byte = 0u8;
+    while byte < 128 {
+        alphabet[byte as usize] =
+            byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'-' | b'_');
+        byte += 1;
+    }
+    alphabet
+};
+
 pub(super) const fn is_base64_char(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'-' | b'_')
+    ALPHABET[byte as usize]
 }
 
 pub(super) const fn is_encoded_value_byte(byte: u8) -> bool {

@@ -8,7 +8,6 @@ use chatbot_platform::weburl::{self, Authority};
 use regex::Regex;
 use url::{Url, form_urlencoded};
 
-use super::preset::selected_message;
 use super::wire::OutputItem;
 use chatbot_provider::ai::Citation;
 use chatbot_provider::websearch::normalize_sources;
@@ -21,8 +20,8 @@ const TRACKING_VALUE: &str = "openai";
 static HTTPS_URL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"https://[^\t\n\f\r <>"\])]+"#).expect("https url pattern"));
 
-pub fn extract(output: &[&OutputItem], selected_text: &str) -> Vec<Citation> {
-    let Some(item) = selected_message(output, selected_text) else {
+pub fn extract(message: Option<&OutputItem>) -> Vec<Citation> {
+    let Some(item) = message else {
         return Vec::new();
     };
     let sources: Vec<Citation> = item

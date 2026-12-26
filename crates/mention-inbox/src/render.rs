@@ -41,8 +41,7 @@ pub fn render_digest<S: BuildHasher>(
         count if count > MAX_CLAIM_ITEMS => return Err(RenderError::TooManyItems(count)),
         _ => {}
     }
-    let mut body = String::new();
-    let _ = write!(body, "**놓친 멘션 {}건**\n\n", items.len());
+    let mut body = format!("**놓친 멘션 {}건**\n\n", items.len());
     for item in items {
         let link = SourceLink::resolve(
             &item.room_id,
@@ -65,11 +64,11 @@ pub fn render_digest<S: BuildHasher>(
             claim.remaining_count
         );
     }
-    let body = body.trim();
-    if body.chars().count() > MAX_MARKDOWN_CHARS {
+    body.truncate(body.trim_end().len());
+    if body.chars().nth(MAX_MARKDOWN_CHARS).is_some() {
         return Err(RenderError::TooLong);
     }
-    Ok(body.to_owned())
+    Ok(body)
 }
 
 fn sender_name<S: BuildHasher>(

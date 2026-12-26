@@ -1,5 +1,4 @@
 use super::super::base64::is_encoded_value_byte;
-use super::super::context::Entry;
 use super::super::decode::{DecodeResult, DecodeStatus, has_explicit_decode_syntax};
 use super::super::normal_form;
 use super::super::normalize::normalize_encoding_syntax;
@@ -17,11 +16,7 @@ fn flat_base64_readings(piece: &str, work: &mut Work) -> DecodeResult {
         Matchers::contributing(EVERY_READING),
     );
     decoder.session.work = std::mem::take(work);
-    decoder.visited.insert(piece.to_owned());
-    decoder.queue.push(Entry {
-        text: piece.to_owned(),
-        depth: 0,
-    });
+    decoder.enqueue_roots();
     decoder.expand_rule_queue(true);
     *work = std::mem::take(&mut decoder.session.work);
     decoder.result()

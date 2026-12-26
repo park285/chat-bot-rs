@@ -36,84 +36,43 @@ pub enum Error {
     Build(#[source] RegistryError),
 }
 
-#[derive(Debug)]
+#[derive(Debug, DeriveError)]
 pub enum FileError {
+    #[error("validate directory name: {0}")]
     DirectoryName(NameError),
-    Stat(io::Error),
+    #[error("stat {FILE_NAME}")]
+    Stat(#[source] io::Error),
+    #[error("{FILE_NAME} must not be a symlink")]
     Symlink,
+    #[error("{FILE_NAME} is not a regular file")]
     NotRegular,
-    Open(io::Error),
+    #[error("open {FILE_NAME}")]
+    Open(#[source] io::Error),
+    #[error("{FILE_NAME} exceeds {MAX_SKILL_FILE_BYTES} bytes")]
     TooLarge,
-    Read(io::Error),
+    #[error("read {FILE_NAME}")]
+    Read(#[source] io::Error),
+    #[error("parse {FILE_NAME}: {FILE_NAME} is not valid UTF-8")]
     InvalidUtf8,
+    #[error("parse {FILE_NAME}: {FILE_NAME} contains a NUL byte")]
     Nul,
+    #[error("parse {FILE_NAME}: {FILE_NAME} must start with YAML frontmatter")]
     MissingFrontmatter,
+    #[error("parse {FILE_NAME}: {FILE_NAME} frontmatter is not closed")]
     UnclosedFrontmatter,
-    Decode(Option<yaml_serde::Error>),
+    #[error(
+        "parse {FILE_NAME}: decode {FILE_NAME} frontmatter{}",
+        .0.as_ref().map_or(": EOF", |_| "")
+    )]
+    Decode(#[source] Option<yaml_serde::Error>),
+    #[error("parse {FILE_NAME}: {FILE_NAME} frontmatter contains multiple YAML documents")]
     MultipleDocuments,
-    Trailing(yaml_serde::Error),
+    #[error("parse {FILE_NAME}: decode trailing {FILE_NAME} frontmatter")]
+    Trailing(#[source] yaml_serde::Error),
+    #[error("parse {FILE_NAME}: validate {FILE_NAME}: {0}")]
     Invalid(Invalid),
+    #[error("skill name {name:?} must match directory {directory:?}")]
     NameMismatch { name: String, directory: String },
-}
-
-impl fmt::Display for FileError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::DirectoryName(error) => write!(formatter, "validate directory name: {error}"),
-            Self::Stat(_) => write!(formatter, "stat {FILE_NAME}"),
-            Self::Symlink => write!(formatter, "{FILE_NAME} must not be a symlink"),
-            Self::NotRegular => write!(formatter, "{FILE_NAME} is not a regular file"),
-            Self::Open(_) => write!(formatter, "open {FILE_NAME}"),
-            Self::TooLarge => write!(
-                formatter,
-                "{FILE_NAME} exceeds {MAX_SKILL_FILE_BYTES} bytes"
-            ),
-            Self::Read(_) => write!(formatter, "read {FILE_NAME}"),
-            Self::NameMismatch { name, directory } => write!(
-                formatter,
-                "skill name {name:?} must match directory {directory:?}"
-            ),
-            parse => write!(formatter, "parse {FILE_NAME}: {}", ParseDisplay(parse)),
-        }
-    }
-}
-
-struct ParseDisplay<'a>(&'a FileError);
-
-impl fmt::Display for ParseDisplay<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.0 {
-            FileError::InvalidUtf8 => write!(formatter, "{FILE_NAME} is not valid UTF-8"),
-            FileError::Nul => write!(formatter, "{FILE_NAME} contains a NUL byte"),
-            FileError::MissingFrontmatter => {
-                write!(formatter, "{FILE_NAME} must start with YAML frontmatter")
-            }
-            FileError::UnclosedFrontmatter => {
-                write!(formatter, "{FILE_NAME} frontmatter is not closed")
-            }
-            FileError::Decode(None) => write!(formatter, "decode {FILE_NAME} frontmatter: EOF"),
-            FileError::Decode(Some(_)) => write!(formatter, "decode {FILE_NAME} frontmatter"),
-            FileError::MultipleDocuments => write!(
-                formatter,
-                "{FILE_NAME} frontmatter contains multiple YAML documents"
-            ),
-            FileError::Trailing(_) => {
-                write!(formatter, "decode trailing {FILE_NAME} frontmatter")
-            }
-            FileError::Invalid(invalid) => write!(formatter, "validate {FILE_NAME}: {invalid}"),
-            _ => Ok(()),
-        }
-    }
-}
-
-impl std::error::Error for FileError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Stat(error) | Self::Open(error) | Self::Read(error) => Some(error),
-            Self::Decode(Some(error)) | Self::Trailing(error) => Some(error),
-            _ => None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, DeriveError)]

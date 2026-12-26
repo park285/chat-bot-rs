@@ -683,7 +683,7 @@ pub struct Action {
 
 impl OutputItem {
     pub fn parts(&self) -> impl Iterator<Item = &ContentPart> {
-        self.content.0.iter().flatten()
+        self.content.0.as_deref().unwrap_or_default().iter()
     }
 
     pub fn is(&self, kind: &str) -> bool {

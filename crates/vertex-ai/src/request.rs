@@ -188,10 +188,29 @@ pub fn build(
     thinking: ThinkingLevel,
     kind: Kind,
 ) -> Result<Built, BuildError> {
-    let Turns {
-        system,
-        mut contents,
-    } = contents(request)?;
+    let conversation = system_conversation(&request.messages).map_err(BuildError::Conversation)?;
+    let system = conversation
+        .system
+        .into_iter()
+        .map(|message| message.content)
+        .reduce(|mut joined, text| {
+            joined.push_str("\n\n");
+            joined.push_str(&text);
+            joined
+        });
+    let mut contents: Vec<Content> = conversation
+        .turns
+        .into_iter()
+        .map(|turn| {
+            let mut part = Map::new();
+            part.insert("text".to_owned(), Value::String(turn.content));
+            Content {
+                user: turn.role == Role::User,
+                parts: vec![Value::Object(part)],
+            }
+        })
+        .collect();
+    append_images(&mut contents, &request.input_images)?;
     let videos = append_videos(&mut contents, request)?;
     let model = request.model.as_deref().unwrap_or_else(|| model.trim());
     if model.is_empty() {
@@ -301,41 +320,6 @@ pub fn video_count_body(url: &str, clip: Option<VideoClip>, kind: Kind) -> Strin
     encoded(&Value::Object(body))
 }
 
-fn text_part(text: &str) -> Value {
-    if text.is_empty() {
-        json!({})
-    } else {
-        json!({"text": text})
-    }
-}
-
-struct Turns {
-    system: Option<String>,
-    contents: Vec<Content>,
-}
-
-fn contents(request: &CompletionRequest) -> Result<Turns, BuildError> {
-    let conversation = system_conversation(&request.messages).map_err(BuildError::Conversation)?;
-    let system = (!conversation.system.is_empty()).then(|| {
-        conversation
-            .system
-            .iter()
-            .map(|message| message.content.as_str())
-            .collect::<Vec<_>>()
-            .join("\n\n")
-    });
-    let mut contents: Vec<Content> = conversation
-        .turns
-        .iter()
-        .map(|turn| Content {
-            user: turn.role == Role::User,
-            parts: vec![text_part(&turn.content)],
-        })
-        .collect();
-    append_images(&mut contents, &request.input_images)?;
-    Ok(Turns { system, contents })
-}
-
 fn append_images(contents: &mut [Content], images: &[InputImage]) -> Result<(), BuildError> {
     if images.is_empty() {
         return Ok(());
@@ -349,10 +333,15 @@ fn append_images(contents: &mut [Content], images: &[InputImage]) -> Result<(), 
         let mime_type = image
             .inline_mime_type()
             .map_err(|source| BuildError::Image { index, source })?;
-        last.parts.push(json!({"inlineData": {
-            "data": Base64::encode_string(&image.data),
-            "mimeType": mime_type,
-        }}));
+        let mut data = Map::new();
+        data.insert(
+            "data".to_owned(),
+            Value::String(Base64::encode_string(&image.data)),
+        );
+        data.insert("mimeType".to_owned(), json!(mime_type));
+        let mut part = Map::new();
+        part.insert("inlineData".to_owned(), Value::Object(data));
+        last.parts.push(Value::Object(part));
     }
     Ok(())
 }

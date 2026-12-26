@@ -63,6 +63,10 @@ fn authority_reads_the_typed_text_after_two_slashes() {
         typed("https://x.example?q"),
         Some((None, "x.example", None))
     );
+    assert_eq!(
+        typed("https://자료.example:443#경로"),
+        Some((None, "자료.example", Some("443")))
+    );
 }
 
 #[test]
@@ -116,10 +120,29 @@ fn repairable_flags_text_the_parser_would_rewrite() {
 }
 
 #[test]
+fn repairable_detects_controls_and_backslashes_across_utf8_blocks() {
+    for offset in 0..32 {
+        let prefix = format!("https://x.example/한글{}", "a".repeat(offset));
+        for byte in 0..=127u8 {
+            let raw = format!("{prefix}{}끝", char::from(byte));
+            assert_eq!(
+                repairable(&raw),
+                byte.is_ascii_control() || byte == b'\\',
+                "{raw:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn escapes_need_two_hex_digits() {
     for (text, want) in [
         ("%41%7e", true),
         ("a%2Fb", true),
+        ("자료%20한글%2F끝", true),
+        ("%41%4한", false),
+        ("%%20", false),
+        ("%40%", false),
         ("", true),
         ("100%", false),
         ("%4", false),

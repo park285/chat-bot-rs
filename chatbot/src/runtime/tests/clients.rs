@@ -12,7 +12,7 @@ use workercontract::{
     SampleTime, Totals, WorkerTotals,
 };
 
-use super::super::clients::{Clients, Inputs, WebSearch};
+use super::super::clients::{Clients, WebSearch};
 use super::super::workers;
 use super::support::Fixture;
 use crate::app::tests::cert;
@@ -41,14 +41,9 @@ pub(in crate::runtime) async fn build(
     config: &Config,
     metrics: &Arc<Metrics>,
 ) -> Result<Clients, String> {
-    Clients::build(Inputs {
-        config,
-        metrics,
-        recorder: Arc::new(Discard),
-        credentials: None,
-    })
-    .await
-    .map_err(|error| chatbot_platform::errorchain::Chain(&error).to_string())
+    Clients::build(config, metrics, Arc::new(Discard), None)
+        .await
+        .map_err(|error| chatbot_platform::errorchain::Chain(&error).to_string())
 }
 
 fn metrics_text(metrics: &Metrics) -> String {
@@ -222,12 +217,12 @@ async fn vertex_requires_valid_credentials_file() {
         "build chat generator: select chat generator: create native vertex ai generator: GOOGLE_APPLICATION_CREDENTIALS is required"
     );
     let incomplete = vertex.file("adc.json", r#"{"type":"authorized_user"}"#);
-    let Err(wrong) = Clients::build(Inputs {
-        config: &config,
-        metrics: &metrics,
-        recorder: Arc::new(Discard),
-        credentials: Some(incomplete.into()),
-    })
+    let Err(wrong) = Clients::build(
+        &config,
+        &metrics,
+        Arc::new(Discard),
+        Some(incomplete.into()),
+    )
     .await
     else {
         panic!("incomplete credentials accepted");

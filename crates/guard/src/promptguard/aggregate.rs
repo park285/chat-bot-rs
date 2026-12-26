@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::guardtext::{Views, normalize, normalize_views};
@@ -68,32 +67,31 @@ pub struct AggregateTail {
     norm: RollingView,
     joined: RollingView,
     chunks: Vec<TailChunk>,
-    window_raw_norm: Option<String>,
+    raw_window: Option<(String, String)>,
+    norm_clear: bool,
+    joined_clear: bool,
 }
 
 impl AggregateTail {
-    fn initialize(&mut self, segment: &TextSegment) {
-        self.raw.initialize(&segment.views.raw);
-        self.norm.initialize(&segment.views.norm);
-        self.joined.initialize(&segment.views.joined);
+    fn initialize(&mut self, kind: SegmentKind, piece: Rc<Piece>) {
+        self.raw.initialize(&piece.views.raw);
+        self.norm.initialize(&piece.views.norm);
+        self.joined.initialize(&piece.views.joined);
         self.chunks.push(TailChunk {
-            kind: segment.kind,
+            kind,
             raw_chars: self.raw.chars,
             norm_chars: self.norm.chars,
             joined_chars: self.joined.chars,
-            piece: segment.piece.clone(),
+            piece: Some(piece),
         });
     }
 
-    fn normalized_raw_window(&mut self, raw: &str) -> String {
-        self.window_raw_norm
-            .get_or_insert_with(|| normalize(raw))
-            .clone()
-    }
-
     fn aggregate_with(&mut self, right: &TextSegment) -> TextSegment {
-        let raw = self.raw.with_suffix("", &right.views.raw);
-        let raw_norm = self.normalized_raw_window(&raw);
+        let (raw, raw_norm) = self.raw_window.take().unwrap_or_else(|| {
+            let raw = self.raw.with_suffix("", &right.views.raw);
+            let normalized = normalize(&raw);
+            (raw, normalized)
+        });
         let norm = self
             .norm
             .with_suffix(GUARD_BOUNDARY_MARKER, &right.views.norm);
@@ -111,23 +109,26 @@ impl AggregateTail {
             raw_norm,
             raw_chunks: self.chunks.clone(),
             piece: right.piece.clone(),
-            literals: Some(Rc::new(RefCell::new(SegmentLiterals::default()))),
+            literals: SegmentLiterals::default(),
         }
     }
 
-    fn advance(&mut self, segment: &TextSegment) {
-        self.window_raw_norm = None;
-        let (raw_added, raw_trimmed) = self.raw.advance("", &segment.views.raw);
-        let (norm_added, norm_trimmed) = self
-            .norm
-            .advance(GUARD_BOUNDARY_MARKER, &segment.views.norm);
-        let (joined_added, joined_trimmed) = self.joined.advance("", &segment.views.joined);
+    fn advance(&mut self, kind: SegmentKind, piece: Rc<Piece>) {
+        if self.chunks.is_empty() {
+            self.initialize(kind, piece);
+            return;
+        }
+        self.raw_window = None;
+        let (raw_added, raw_trimmed) = self.raw.advance("", &piece.views.raw);
+        let (norm_added, norm_trimmed) =
+            self.norm.advance(GUARD_BOUNDARY_MARKER, &piece.views.norm);
+        let (joined_added, joined_trimmed) = self.joined.advance("", &piece.views.joined);
         self.chunks.push(TailChunk {
-            kind: segment.kind,
+            kind,
             raw_chars: raw_added,
             norm_chars: norm_added,
             joined_chars: joined_added,
-            piece: segment.piece.clone(),
+            piece: Some(piece),
         });
         trim_chunks(&mut self.chunks, raw_trimmed, |chunk| &mut chunk.raw_chars);
         trim_chunks(&mut self.chunks, norm_trimmed, |chunk| {
@@ -166,32 +167,55 @@ pub enum Phase {
 
 pub type SegmentVisitor<'v> = &'v mut dyn FnMut(Phase, &TextSegment);
 
+struct RecentWindow {
+    views: Rc<Views>,
+    raw_norm: String,
+    raw_match: bool,
+    literals: SegmentLiterals,
+}
+
 struct EvaluationWalk<'w> {
     prefilter: &'w AggregatePrefilter,
     visit: SegmentVisitor<'w>,
     tail: AggregateTail,
-    first: Option<TextSegment>,
-    initialized: bool,
+    previous: Option<(SegmentKind, Rc<Piece>)>,
+    recent: [Option<RecentWindow>; SegmentKind::ALL.len()],
 }
 
 impl EvaluationWalk<'_> {
     fn segment(&mut self, mut segment: TextSegment) {
         let piece = Rc::new(Piece::new(Rc::clone(&segment.views)));
-        segment.literals = Some(Rc::clone(&piece.literals));
-        segment.piece = Some(piece);
+        segment.piece = Some(Rc::clone(&piece));
         (self.visit)(Phase::Raw, &segment);
-        if !self.initialized {
-            let Some(first) = self.first.take() else {
-                self.first = Some(segment);
-                return;
-            };
-            self.tail.initialize(&first);
-            self.initialized = true;
+        let Some((kind, previous)) = self.previous.replace((segment.kind, piece)) else {
+            return;
+        };
+        self.tail.advance(kind, previous);
+        let recent = &mut self.recent[segment.kind.index()];
+        let mut previous = recent.take();
+        let raw_match =
+            self.prefilter
+                .raw_norm_may_match(&mut self.tail, &segment, previous.as_mut());
+        if !self
+            .prefilter
+            .may_match(&mut self.tail, &segment, raw_match)
+        {
+            return;
         }
-        if self.prefilter.may_match(&mut self.tail, &segment) {
-            (self.visit)(Phase::Aggregate, &self.tail.aggregate_with(&segment));
+        let mut aggregate = self.tail.aggregate_with(&segment);
+        if let Some(mut window) = previous {
+            window
+                .literals
+                .retain_matching(&window.views, &aggregate.views);
+            aggregate.literals = window.literals;
         }
-        self.tail.advance(&segment);
+        (self.visit)(Phase::Aggregate, &aggregate);
+        *recent = Some(RecentWindow {
+            views: aggregate.views,
+            raw_norm: aggregate.raw_norm,
+            raw_match,
+            literals: aggregate.literals,
+        });
     }
 }
 
@@ -204,8 +228,8 @@ pub fn walk_evaluation_parts(
         prefilter,
         visit,
         tail: AggregateTail::default(),
-        first: None,
-        initialized: false,
+        previous: None,
+        recent: Default::default(),
     };
     for part in parts {
         walk_text_segments(part, &mut |segment| walk.segment(segment));
@@ -213,41 +237,42 @@ pub fn walk_evaluation_parts(
 }
 
 #[derive(Debug, Default)]
-struct ViewPrefilter {
-    automaton: Option<LiteralAutomaton>,
-    has_rules: bool,
-    unfiltered: bool,
+enum ViewPrefilter {
+    #[default]
+    Disabled,
+    Unfiltered,
+    Filtered(LiteralAutomaton),
 }
 
 impl ViewPrefilter {
     fn new(mut literals: Vec<String>, unfiltered: bool) -> Self {
+        if unfiltered {
+            return Self::Unfiltered;
+        }
+        if literals.is_empty() {
+            return Self::Disabled;
+        }
         literals.sort();
         literals.dedup();
-        if literals.is_empty() {
-            return Self {
-                automaton: None,
-                has_rules: unfiltered,
-                unfiltered,
-            };
-        }
-        match LiteralAutomaton::new(&literals) {
-            Some(automaton) => Self {
-                automaton: Some(automaton),
-                has_rules: true,
-                unfiltered,
-            },
-            None => Self {
-                automaton: None,
-                has_rules: true,
-                unfiltered: true,
-            },
-        }
+        LiteralAutomaton::new(&literals).map_or(Self::Unfiltered, Self::Filtered)
     }
 
-    fn matches(&self, text: &[u8]) -> bool {
-        self.automaton
-            .as_ref()
-            .is_some_and(|automaton| automaton.matches(text))
+    fn may_match(&self, left: &str, separator: &str, right: &str, clear: &mut bool) -> bool {
+        match self {
+            Self::Disabled => false,
+            Self::Unfiltered => true,
+            Self::Filtered(automaton) => {
+                let start = if *clear {
+                    left.floor_char_boundary(left.len().saturating_sub(automaton.overlap_bytes))
+                } else {
+                    0
+                };
+                let prefix = first_chars(right, BOUNDARY_WINDOW_CHARS);
+                let matched = automaton.matches(&[&left[start..], separator, prefix]);
+                *clear = !matched && prefix.len() == right.len();
+                matched
+            }
+        }
     }
 }
 
@@ -306,38 +331,55 @@ impl AggregatePrefilter {
         }
     }
 
-    fn may_match(&self, tail: &mut AggregateTail, right: &TextSegment) -> bool {
-        if self.raw_norm.has_rules && self.raw_norm_may_match(tail, right) {
+    fn may_match(&self, tail: &mut AggregateTail, right: &TextSegment, raw_match: bool) -> bool {
+        if raw_match {
+            tail.norm_clear = false;
+            tail.joined_clear = false;
             return true;
         }
-        if self.norm.has_rules {
-            let mut buffer = tail.norm.data.clone();
-            buffer.push_str(GUARD_BOUNDARY_MARKER);
-            buffer.push_str(first_chars(&right.views.norm, BOUNDARY_WINDOW_CHARS));
-            if self.norm.unfiltered || self.norm.matches(buffer.as_bytes()) {
-                return true;
-            }
+        if self.norm.may_match(
+            &tail.norm.data,
+            GUARD_BOUNDARY_MARKER,
+            &right.views.norm,
+            &mut tail.norm_clear,
+        ) {
+            tail.joined_clear = false;
+            return true;
         }
-        if self.joined.has_rules {
-            let mut buffer = tail.joined.data.clone();
-            buffer.push_str(first_chars(&right.views.joined, BOUNDARY_WINDOW_CHARS));
-            return self.joined.unfiltered || self.joined.matches(buffer.as_bytes());
-        }
-        false
+        self.joined.may_match(
+            &tail.joined.data,
+            "",
+            &right.views.joined,
+            &mut tail.joined_clear,
+        )
     }
 
-    fn raw_norm_may_match(&self, tail: &mut AggregateTail, right: &TextSegment) -> bool {
-        if self.raw_norm.unfiltered {
-            return true;
-        }
-        let mut raw = tail.raw.data.clone();
-        raw.push_str(first_chars(&right.views.raw, BOUNDARY_WINDOW_CHARS));
-        let Some(automaton) = self.raw_norm.automaton.as_ref() else {
-            return false;
+    fn raw_norm_may_match(
+        &self,
+        tail: &mut AggregateTail,
+        right: &TextSegment,
+        previous: Option<&mut RecentWindow>,
+    ) -> bool {
+        let automaton = match &self.raw_norm {
+            ViewPrefilter::Disabled => return false,
+            ViewPrefilter::Unfiltered => return true,
+            ViewPrefilter::Filtered(automaton) => automaton,
         };
-        if let Some(matched) = automaton.matches_normalized_ascii(raw.as_bytes()) {
+        let suffix = first_chars(&right.views.raw, BOUNDARY_WINDOW_CHARS);
+        let bytes = tail.raw.data.bytes().chain(suffix.bytes());
+        if let Some(matched) = automaton.matches_normalized_ascii(bytes) {
             return matched;
         }
-        automaton.matches(tail.normalized_raw_window(&raw).as_bytes())
+        let raw = [tail.raw.data.as_str(), suffix].concat();
+        if let Some(window) = previous
+            && raw == window.views.raw
+        {
+            tail.raw_window = Some((raw, std::mem::take(&mut window.raw_norm)));
+            return window.raw_match;
+        }
+        let normalized = normalize(&raw);
+        let matched = automaton.matches(&[&normalized]);
+        tail.raw_window = Some((raw, normalized));
+        matched
     }
 }

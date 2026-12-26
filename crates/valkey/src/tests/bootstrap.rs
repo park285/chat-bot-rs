@@ -141,6 +141,25 @@ async fn cancellation_interrupts_the_retry_wait_and_blocked_attempts() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn cancellation_during_backoff_stops_before_the_next_connection() {
+    let cancel = CancellationToken::new();
+    let calls = AtomicU32::new(0);
+    let started = Instant::now();
+    let retry = Retry::default();
+    let delay = retry.interval / 2;
+    let (result, ()) = tokio::join!(retry.run(&cancel, || failing(&calls, 1)), async {
+        tokio::time::sleep(delay).await;
+        cancel.cancel();
+    });
+    assert!(matches!(
+        result,
+        Err(BootstrapError::Canceled { attempts: 1 })
+    ));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(started.elapsed(), delay);
+}
+
+#[tokio::test(start_paused = true)]
 async fn canceled_context_makes_no_attempt() {
     let cancel = CancellationToken::new();
     cancel.cancel();

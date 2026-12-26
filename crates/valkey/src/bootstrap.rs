@@ -91,73 +91,6 @@ impl<E: std::error::Error + 'static> std::error::Error for BootstrapError<E> {
     }
 }
 
-enum Attempt<T, E> {
-    Succeeded(T),
-    Failed(Failure<E>),
-    Canceled,
-}
-
-struct Budget {
-    retry: Retry,
-    deadline: Instant,
-    attempts: u32,
-}
-
-impl Budget {
-    async fn attempt<T, E, F, Fut>(
-        &mut self,
-        cancel: &CancellationToken,
-        start: &mut F,
-    ) -> Attempt<T, E>
-    where
-        F: FnMut() -> Fut,
-        Fut: Future<Output = Result<T, E>>,
-    {
-        if cancel.is_cancelled() {
-            return Attempt::Canceled;
-        }
-        self.attempts += 1;
-        tokio::select! {
-            biased;
-            () = cancel.cancelled() => Attempt::Canceled,
-            outcome = timeout_at(self.deadline, start()) => match outcome {
-                Ok(Ok(value)) => Attempt::Succeeded(value),
-                Ok(Err(error)) => Attempt::Failed(Failure::Error(error)),
-                Err(_) => Attempt::Failed(Failure::TimedOut),
-            },
-        }
-    }
-
-    fn retry_at<E: std::error::Error + 'static>(
-        &self,
-        failure: Failure<E>,
-    ) -> Result<Instant, BootstrapError<E>> {
-        let next = Instant::now() + self.retry.interval;
-        let spent = self.attempts >= self.retry.max_attempts.get() || next >= self.deadline;
-        if spent || matches!(failure, Failure::TimedOut) {
-            return Err(BootstrapError::Exhausted {
-                attempts: self.attempts,
-                last: failure,
-            });
-        }
-        tracing::warn!(
-            attempt = self.attempts,
-            retry_in_ms = self.retry.interval.as_millis(),
-            error = &failure as &(dyn std::error::Error + 'static),
-            "valkey_bootstrap_retrying"
-        );
-        Ok(next)
-    }
-}
-
-async fn pause(cancel: &CancellationToken, until: Instant) -> bool {
-    tokio::select! {
-        biased;
-        () = cancel.cancelled() => false,
-        () = sleep_until(until) => true,
-    }
-}
-
 impl Retry {
     pub async fn run<T, E, F, Fut>(
         self,
@@ -169,24 +102,43 @@ impl Retry {
         Fut: Future<Output = Result<T, E>>,
         E: std::error::Error + 'static,
     {
-        let mut budget = Budget {
-            retry: self,
-            deadline: Instant::now() + self.budget,
-            attempts: 0,
-        };
-        loop {
-            let failure = match budget.attempt(cancel, &mut start).await {
-                Attempt::Succeeded(value) => return Ok(value),
-                Attempt::Failed(failure) => failure,
-                Attempt::Canceled => break,
+        let deadline = Instant::now() + self.budget;
+        let mut attempts = 0;
+        while !cancel.is_cancelled() {
+            attempts += 1;
+            let failure = tokio::select! {
+                biased;
+                () = cancel.cancelled() => break,
+                outcome = timeout_at(deadline, start()) => match outcome {
+                    Ok(Ok(value)) => return Ok(value),
+                    Ok(Err(error)) => Failure::Error(error),
+                    Err(_) => Failure::TimedOut,
+                },
             };
-            if !pause(cancel, budget.retry_at(failure)?).await {
-                break;
+            let next = Instant::now() + self.interval;
+            if attempts >= self.max_attempts.get()
+                || next >= deadline
+                || matches!(failure, Failure::TimedOut)
+            {
+                return Err(BootstrapError::Exhausted {
+                    attempts,
+                    last: failure,
+                });
+            }
+            tracing::warn!(
+                attempt = attempts,
+                retry_in_ms = self.interval.as_millis(),
+                error = &failure as &(dyn std::error::Error + 'static),
+                "valkey_bootstrap_retrying"
+            );
+            drop(failure);
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => break,
+                () = sleep_until(next) => {}
             }
         }
-        Err(BootstrapError::Canceled {
-            attempts: budget.attempts,
-        })
+        Err(BootstrapError::Canceled { attempts })
     }
 }
 

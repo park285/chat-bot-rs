@@ -52,10 +52,9 @@ pub(super) fn decode_rule_context(
     } else {
         None
     };
-    if let Some(single) = single.as_ref().filter(|single| single.is_complete()) {
-        return single.clone();
-    }
-    if proof.excludes(roots.input, roots.normalized) {
+    if !single.as_ref().is_some_and(DecodeResult::is_complete)
+        && proof.excludes(roots.input, roots.normalized)
+    {
         return DecodeResult::default();
     }
     if let Some(single) = single {
@@ -104,19 +103,15 @@ impl ContextDecoder<'_> {
     }
 
     pub(super) fn expand_rule_queue(&mut self, stop_on_status: bool) {
-        while self.pending() && (!stop_on_status || self.session.complete()) {
-            self.expand_rule_next();
+        while (!stop_on_status || self.session.complete())
+            && let Some(entry) = self.queue.pop_front()
+        {
+            let standard = self.decode_context_surfaces(&entry, DecodePlan::Rule);
+            if self.session.complete() && !standard {
+                let readings = self.decode_short_rule_surfaces(&entry.text);
+                self.admit_short_rule_readings(&entry, readings);
+            }
         }
-    }
-
-    fn expand_rule_next(&mut self) {
-        let entry = self.next_entry();
-        let standard = self.decode_context_surfaces(&entry, DecodePlan::Rule);
-        if !self.session.complete() || standard {
-            return;
-        }
-        let readings = self.decode_short_rule_surfaces(&entry.text);
-        self.admit_short_rule_readings(&entry, readings);
     }
 
     fn decode_short_rule_surfaces(&mut self, input: &str) -> Vec<ShortReading> {

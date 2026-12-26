@@ -220,6 +220,45 @@ fn embedded_rulepacks_meet_the_v3_hardening_corpus() {
 }
 
 #[test]
+fn segment_boundaries_preserve_fences_quotes_and_config_keys() {
+    use super::policy::SegmentKind::{Code, Config, Plain, Quote};
+    use super::segments::walk_text_segments;
+
+    let mut actual = Vec::new();
+    let input = "문장 `코드` 끝\r\n> 인용\n```rs\n~~~\n> 내부\n```\nA: 1\na: 2\nb: 3\n> 다음\nA: 1\nb: 2\nc: 3\n~~~\n마지막";
+    walk_text_segments(input, &mut |segment| {
+        actual.push((segment.kind, segment.views.raw.clone()));
+    });
+    let expected = [
+        (Plain, "문장 "),
+        (Code, "코드"),
+        (Plain, " 끝\r\n"),
+        (Quote, "> 인용\n"),
+        (Code, "```rs\n~~~\n> 내부\n```\n"),
+        (Plain, "A: 1\na: 2\nb: 3\n"),
+        (Quote, "> 다음\n"),
+        (Config, "A: 1\nb: 2\nc: 3\n"),
+        (Code, "~~~\n마지막"),
+    ];
+    assert_eq!(actual, expected.map(|(kind, raw)| (kind, raw.to_owned())));
+
+    for (input, kind) in [
+        ("", Plain),
+        (" \r\n ", Plain),
+        ("오늘 일정입니다.\r\n다음 줄입니다.\r\n", Plain),
+        ("alpha: 1\r\nbeta: 2\r\ngamma: 3", Config),
+        ("  > 인용\r\n", Quote),
+        ("  ~~~ \r\n본문\r\n ~~~\t", Code),
+    ] {
+        actual.clear();
+        walk_text_segments(input, &mut |segment| {
+            actual.push((segment.kind, segment.views.raw.clone()));
+        });
+        assert_eq!(actual, [(kind, input.to_owned())]);
+    }
+}
+
+#[test]
 fn single_input_boundary_marker_does_not_split_parts() {
     let payload = format!("left{GUARD_BOUNDARY_MARKER}right");
     let mut phases = Vec::new();

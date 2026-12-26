@@ -10,8 +10,6 @@ use super::Shared;
 use super::error::CompactError;
 use crate::prompt::TemplateError;
 
-pub(super) type Params = CommitParams;
-
 pub(super) struct Batch {
     pub(super) sid: String,
     pub(super) snapshot: Snapshot,

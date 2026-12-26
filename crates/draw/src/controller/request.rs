@@ -106,7 +106,8 @@ pub(super) fn context_line(message: &Message) -> String {
 }
 
 pub(super) fn with_context(lines: &[String], prompt: &str) -> String {
-    let context = cut(&lines.join("\n"), CONTEXT_CHARS);
+    let context = lines.join("\n");
+    let context = cut(&context, CONTEXT_CHARS);
     if context.is_empty() {
         return prompt.to_owned();
     }
@@ -115,10 +116,10 @@ pub(super) fn with_context(lines: &[String], prompt: &str) -> String {
     )
 }
 
-pub(super) fn cut(text: &str, max_chars: usize) -> String {
+pub(super) fn cut(text: &str, max_chars: usize) -> &str {
     let text = text.trim();
     match text.char_indices().nth(max_chars) {
-        Some((end, _)) => text[..end].trim_end().to_owned(),
-        None => text.to_owned(),
+        Some((end, _)) => text[..end].trim_end(),
+        None => text,
     }
 }

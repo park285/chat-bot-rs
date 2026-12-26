@@ -1,4 +1,5 @@
 use super::{extract, strip_tracking_param, strip_tracking_params};
+use crate::preset::select_completion;
 use crate::wire::OutputItem;
 use chatbot_provider::websearch::{MAX_SOURCE_TITLE_BYTES, MAX_SOURCE_URL_BYTES, MAX_SOURCES};
 
@@ -43,7 +44,7 @@ fn url_citations_become_sources() {
     ]}]}]"#)
     .expect("output");
     let refs: Vec<&OutputItem> = output.iter().collect();
-    let citations = extract(&refs, "answer");
+    let citations = extract(select_completion(&refs).message);
     assert_eq!(citations.len(), 1);
     assert_eq!(citations[0].url, "https://example.com/a");
 }
@@ -63,7 +64,9 @@ fn sources(items: &[String], selected: &str) -> Vec<(String, String)> {
     let output: Vec<OutputItem> =
         serde_json::from_str(&format!("[{}]", items.join(","))).expect("output");
     let refs: Vec<&OutputItem> = output.iter().collect();
-    extract(&refs, selected)
+    let selection = select_completion(&refs);
+    assert_eq!(selection.text, selected);
+    extract(selection.message)
         .into_iter()
         .map(|citation| (citation.title, citation.url))
         .collect()
@@ -135,6 +138,31 @@ fn citations_come_only_from_selected_final_message() {
             "Official documentation".to_owned(),
             "https://example.com/doc?topic=go".to_owned()
         )]
+    );
+}
+
+#[test]
+fn identical_text_keeps_only_the_winning_messages_citations() {
+    let items = [
+        message(
+            "commentary",
+            "same",
+            &[citation("Draft", "https://example.com/draft")],
+        ),
+        message(
+            "final_answer",
+            " same ",
+            &[citation("First", "https://example.com/first")],
+        ),
+        message(
+            "final_answer",
+            "same",
+            &[citation("Later", "https://example.com/later")],
+        ),
+    ];
+    assert_eq!(
+        sources(&items, "same"),
+        [("First".to_owned(), "https://example.com/first".to_owned())]
     );
 }
 

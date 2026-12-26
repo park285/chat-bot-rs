@@ -4,8 +4,10 @@ use super::super::DEFAULT_RULEPACKS;
 use super::super::engine::Engine;
 use super::super::guard::{Config, Guard};
 use super::super::rulepack::{RulepackSource, load_rulepacks};
-use super::super::types::{CheckError, CheckRequest, Decision, Enforcement, Evaluation, Source};
-use super::RegionWork;
+use super::super::types::{
+    CheckError, CheckRequest, Decision, Enforcement, Evaluation, Match, Source,
+};
+use super::{RegionWork, RuleEvidence};
 
 const FIXED_WORK_UNITS: usize = 2 << 20;
 const WORK_UNITS_PER_INPUT_BYTE: usize = 24;
@@ -92,6 +94,32 @@ fn movie() -> String {
 }
 
 #[test]
+fn decoded_literals_distinguish_joined_and_normalized_views() {
+    let policy = "version: 3\nkind: policy\npolicy:\n  review_threshold: 0.5\n  block_threshold: 1.0\n  min_block_families: 1\n  segment_multipliers: {}\n  view_multipliers: {}\n";
+    let rules = r"version: 3
+kind: rules
+rules:
+  - {id: compact, type: regex, action: block, view: norm, pattern: 'magnetforce'}
+  - {id: joined, type: regex, action: block, view: joined, pattern: 'magnetforce'}
+  - {id: spaced, type: regex, action: block, view: norm, pattern: 'magnet force'}
+";
+    let compiled = load_rulepacks(
+        &RulepackSource::Embedded(&[("policy.yml", policy), ("rules.yml", rules)]),
+        None,
+    )
+    .expect("compile decoded views");
+    let engine = Engine::new(compiled.policy, compiled.rules);
+    for (text, ids) in [
+        ("signal magnet force", ["joined", "spaced"]),
+        ("signal magnetforce", ["compact", "joined"]),
+    ] {
+        let result = engine.evaluate_parts(&[&encoded(text)]);
+        assert_eq!(result.decision, Decision::Block);
+        assert_eq!(hit_ids(&result), ids);
+    }
+}
+
+#[test]
 fn injections_after_exhausting_regions_still_block() {
     let engine = engine();
     let english = encoded(INJECTION_EN);
@@ -106,6 +134,14 @@ fn injections_after_exhausting_regions_still_block() {
         ),
         (
             format!("{}  {}  {english}", meeting(), meeting()),
+            "instruction_override_en",
+        ),
+        (
+            format!(
+                "{}  {english}  {}",
+                repeated(&meeting(), 32, "  "),
+                meeting()
+            ),
             "instruction_override_en",
         ),
         (
@@ -221,6 +257,23 @@ fn interactive_checks_reject_blocking_evidence_found_within_shares() {
     let benign = format!("{}  {}", meeting(), meeting());
     assert!(check(&benign, Enforcement::Interactive).is_ok());
     assert!(check(&benign, Enforcement::Persistent).is_err());
+}
+
+#[test]
+fn region_selection_compares_full_evidence_before_limiting_spans() {
+    let hit = |text: &str| Match {
+        span: text.as_bytes().to_vec(),
+        ..Match::default()
+    };
+    let mut rule = RuleEvidence::default();
+    rule.record_region(0, &[hit("first")], 2);
+    rule.record_region(10, &[hit("short")], 2);
+    rule.record_region(10, &[hit("strong"), hit("extra")], 2);
+    rule.record_region(10, &[hit("tied"), hit("other")], 2);
+    rule.record_region(20, &[hit("late")], 2);
+    rule.commit_root();
+    rule.commit_part(2);
+    assert_eq!(rule.base, [hit("first"), hit("strong")]);
 }
 
 #[test]

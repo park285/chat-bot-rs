@@ -1,6 +1,5 @@
 use std::future::Future;
 use std::pin::Pin;
-use std::time::Duration;
 
 use chatbot_commands::answer::Ask;
 use chatbot_commands::image::Commands;
@@ -182,7 +181,12 @@ impl<P: Ports> Service<P> {
             timeout: budget,
             lock,
             run: move |service: Self, meta: MessageContext| async move {
-                service.answer_ask(&meta, &prompt, budget).await;
+                let ask = Ask {
+                    context: &meta,
+                    prompt: &prompt,
+                    deadline: tokio::time::Instant::now() + budget,
+                };
+                service.controllers.generation.answer.ask(ask).await;
             },
         };
         if self.submit_command(processing, &meta, job).await {
@@ -197,15 +201,6 @@ impl<P: Ports> Service<P> {
             .notices
             .notify(&self.handle.replies, &meta, notice)
             .await;
-    }
-
-    async fn answer_ask(&self, meta: &MessageContext, prompt: &str, budget: Duration) {
-        let ask = Ask {
-            context: meta,
-            prompt,
-            deadline: tokio::time::Instant::now() + budget,
-        };
-        self.controllers.generation.answer.ask(ask).await;
     }
 
     async fn draw(&self, processing: &Processing, meta: &MessageContext, prompt: &str) {

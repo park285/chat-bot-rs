@@ -1,18 +1,34 @@
-use std::cell::LazyCell;
-use std::fmt::Write as _;
+use std::borrow::Cow;
+use std::fmt::{NumBuffer, Write as _};
 use std::path::Path;
 
 use chatbot_platform::plaintext;
 use chatbot_platform::yamldoc::first_document;
 use chatbot_provider::youtube;
-use chatbot_session::messages::fill;
 use serde::Deserialize;
 
 use super::citations::compact_sources;
 use super::text;
 use super::{AssistantResponse, Error, LabelCatalog, Labels, SearchStatus};
 
-const DEFAULT_SECTION_ORDER: [&str; 3] = ["answer_body", "sources", "search_status"];
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Section {
+    Answer,
+    Sources,
+    SearchStatus,
+    Unknown(String),
+}
+
+impl From<String> for Section {
+    fn from(name: String) -> Self {
+        match name.as_str() {
+            "answer_body" => Self::Answer,
+            "sources" => Self::Sources,
+            "search_status" => Self::SearchStatus,
+            _ => Self::Unknown(name),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct RenderContext {
@@ -38,12 +54,10 @@ struct RawSearchStatus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Config {
     fallback_locale: String,
-    section_order: Vec<String>,
-    omit_search_status: Vec<String>,
-}
-
-fn texts(values: Option<Vec<Option<String>>>) -> Vec<String> {
-    values.unwrap_or_default().into_iter().flatten().collect()
+    section_order: Vec<Section>,
+    has_answer: bool,
+    has_sources: bool,
+    show_status: [bool; SearchStatus::ALL.len()],
 }
 
 impl Config {
@@ -51,23 +65,40 @@ impl Config {
         let raw: Option<RawConfig> = first_document(raw)
             .map_err(|error| Error::Yaml("new renderer: unmarshal renderer config", error))?;
         let raw = raw.unwrap_or_default();
-        let fallback_locale = normalize_locale(&text(raw.fallback_locale));
+        let fallback_locale = normalize_locale(text(raw.fallback_locale).trim()).into_owned();
         if fallback_locale.is_empty() {
             return Err(Error::FallbackLocaleRequired);
         }
-        let mut section_order = texts(raw.section_order);
+        let mut section_order: Vec<_> = raw
+            .section_order
+            .unwrap_or_default()
+            .into_iter()
+            .flatten()
+            .map(Section::from)
+            .collect();
         if section_order.is_empty() {
-            section_order = Vec::from(DEFAULT_SECTION_ORDER.map(str::to_owned));
+            section_order = vec![Section::Answer, Section::Sources, Section::SearchStatus];
+        }
+        let mut show_status = [false; SearchStatus::ALL.len()];
+        if section_order.contains(&Section::SearchStatus) {
+            let omitted = raw
+                .search_status
+                .and_then(|status| status.omit_when)
+                .unwrap_or_default();
+            for status in SearchStatus::ALL {
+                show_status[status as usize] = !omitted
+                    .iter()
+                    .flatten()
+                    .any(|key| key.trim() == status.as_str());
+            }
         }
         Ok(Self {
             fallback_locale,
+            has_answer: section_order.contains(&Section::Answer),
+            has_sources: section_order.contains(&Section::Sources),
             section_order,
-            omit_search_status: texts(raw.search_status.and_then(|status| status.omit_when)),
+            show_status,
         })
-    }
-
-    fn has_section(&self, section: &str) -> bool {
-        self.section_order.iter().any(|name| name == section)
     }
 }
 
@@ -97,80 +128,84 @@ impl Renderer {
         response: &AssistantResponse,
         context: &RenderContext,
     ) -> Result<String, Error> {
-        response
+        let body = response
             .validate_fields(str::trim)
             .map_err(Error::RenderValidation)?;
-        let labels = self
+        let config = &self.config;
+        let entry = self
             .labels
-            .resolve(&context.locale, &self.config.fallback_locale)?;
-        let status = LazyCell::new(|| {
-            self.search_status_line(response.search_status, response.sources.len(), labels)
-        });
-        if response.search_status == Some(SearchStatus::Unavailable)
-            && (!self.config.has_section("search_status") || status.is_empty())
-        {
+            .resolve_entry(&context.locale, &config.fallback_locale)?;
+        let labels = &entry.labels;
+        let status = response
+            .search_status
+            .filter(|status| config.show_status[*status as usize]);
+        let sources = (!response.sources.is_empty()
+            && (config.has_answer
+                || config.has_sources
+                || status == Some(SearchStatus::WebSearchUsed)))
+        .then(|| compact_sources(&response.sources, body));
+        let status = match status {
+            None => "",
+            Some(status) if response.sources.is_empty() => &entry.without_sources[status as usize],
+            Some(SearchStatus::WebSearchUsed)
+                if sources
+                    .as_ref()
+                    .is_some_and(|sources| !sources.labels.is_empty()) =>
+            {
+                ""
+            }
+            Some(status) => labels
+                .search_status
+                .get(status.as_str())
+                .map_or("", |label| label.trim()),
+        };
+        if response.search_status == Some(SearchStatus::Unavailable) && status.is_empty() {
             return Err(Error::UnavailableStatusHidden);
         }
         let videos = if response.input_video_urls.is_empty() {
             Vec::new()
         } else {
-            if !self.config.has_section("sources") || labels.input_videos_title.trim().is_empty() {
+            if !config.has_sources || labels.input_videos_title.trim().is_empty() {
                 return Err(Error::InputVideosHidden);
             }
             canonical_input_videos(&response.input_video_urls)?
         };
-        let sources = LazyCell::new(|| compact_sources(&response.sources));
-        let mut output = String::new();
-        let mut append = |section: &str| {
-            if !section.is_empty() {
-                if !output.is_empty() {
-                    output.push_str("\n\n");
-                }
-                output.push_str(section);
-            }
+        let answer = match &sources {
+            Some(sources) if config.has_answer => sources.citation_links(body),
+            _ => Cow::Borrowed(body),
         };
-        for section in &self.config.section_order {
-            match section.as_str() {
-                "answer_body" => append(sources.citation_links(response.answer_body.trim()).trim()),
-                "sources" => {
-                    append(&sources_section(&labels.sources_title, &sources.labels));
-                    if !videos.is_empty() {
-                        append(&input_videos_section(&labels.input_videos_title, &videos));
-                    }
+        let entries = sources
+            .as_ref()
+            .map_or(&[][..], |sources| sources.labels.as_slice());
+        let extra = if !entries.is_empty() && config.has_sources {
+            labels.sources_title.len() + entries.iter().map(|label| label.len() + 4).sum::<usize>()
+        } else {
+            0
+        };
+        let answer_bytes = if config.has_answer { answer.len() } else { 0 };
+        let status_bytes = if status.is_empty() {
+            0
+        } else {
+            status.len() + 2
+        };
+        let mut output = String::with_capacity(answer_bytes + extra + status_bytes);
+        for section in &config.section_order {
+            match section {
+                Section::Answer => append_section(&mut output, &answer),
+                Section::Sources if !entries.is_empty() || !videos.is_empty() => {
+                    append_sources(&mut output, labels, entries, &videos);
                 }
-                "search_status"
-                    if response.search_status != Some(SearchStatus::WebSearchUsed)
-                        || sources.labels.is_empty() =>
-                {
-                    append(&status);
+                Section::SearchStatus if !status.is_empty() => {
+                    if response.sources.is_empty() {
+                        append_section(&mut output, status);
+                    } else {
+                        append_search_status(&mut output, status, response.sources.len());
+                    }
                 }
                 _ => {}
             }
         }
         Ok(output)
-    }
-
-    fn search_status_line(
-        &self,
-        status: Option<SearchStatus>,
-        source_count: usize,
-        labels: &Labels,
-    ) -> String {
-        let Some(status) = status else {
-            return String::new();
-        };
-        if self
-            .config
-            .omit_search_status
-            .iter()
-            .any(|omitted| omitted.trim() == status.as_str())
-        {
-            return String::new();
-        }
-        labels
-            .search_status
-            .get(status.as_str())
-            .map_or_default(|label| fill(label.trim(), &[("sourceCount", &source_count)]))
     }
 }
 
@@ -189,39 +224,66 @@ fn canonical_input_videos(raw_urls: &[String]) -> Result<Vec<String>, Error> {
     Ok(videos)
 }
 
-fn input_videos_section(title: &str, videos: &[String]) -> String {
-    let mut section = title.trim().to_owned();
-    for (index, video) in videos.iter().enumerate() {
-        write!(section, "\n{}. <{video}>", index + 1).expect("writing to a String cannot fail");
+fn append_section(output: &mut String, section: &str) {
+    if !output.is_empty() {
+        output.push_str("\n\n");
     }
-    section
+    output.push_str(section);
 }
 
-fn sources_section(title: &str, labels: &[String]) -> String {
-    if labels.is_empty() {
-        return String::new();
-    }
-    let header = title.trim();
-    if header.is_empty() {
-        labels.join(" \u{b7} ")
-    } else {
-        format!("{header}: {}", labels.join(" \u{b7} "))
-    }
-}
-
-pub(super) fn normalize_locale(locale: &str) -> String {
-    plaintext::lower(locale.trim()).replace('_', "-")
-}
-
-pub(super) fn locale_candidates(locale: &str, fallback: &str) -> Vec<String> {
-    let locale = normalize_locale(locale);
-    let fallback = normalize_locale(fallback);
-    let base = locale.split('-').next().unwrap_or_default().to_owned();
-    let mut candidates: Vec<String> = Vec::with_capacity(3);
-    for candidate in [locale, base, fallback] {
-        if !candidate.is_empty() && !candidates.contains(&candidate) {
-            candidates.push(candidate);
+fn append_search_status(output: &mut String, status: &str, source_count: usize) {
+    let mut parts = status.split('{');
+    append_section(output, parts.next().unwrap_or_default());
+    for part in parts {
+        if let Some(suffix) = part.strip_prefix("sourceCount}") {
+            output.push_str(source_count.format_into(&mut NumBuffer::new()));
+            output.push_str(suffix);
+        } else {
+            output.push('{');
+            output.push_str(part);
         }
     }
-    candidates
+}
+
+fn append_sources(
+    output: &mut String,
+    labels: &Labels,
+    sources: &[Cow<'_, str>],
+    videos: &[String],
+) {
+    if let Some((first, rest)) = sources.split_first() {
+        let header = labels.sources_title.trim();
+        if header.is_empty() {
+            append_section(output, first);
+        } else {
+            append_section(output, header);
+            output.push_str(": ");
+            output.push_str(first);
+        }
+        for source in rest {
+            output.push_str(" \u{b7} ");
+            output.push_str(source);
+        }
+    }
+    if !videos.is_empty() {
+        append_section(output, labels.input_videos_title.trim());
+        for (index, video) in videos.iter().enumerate() {
+            write!(output, "\n{}. <{video}>", index + 1).expect("writing to a String cannot fail");
+        }
+    }
+}
+
+pub(super) fn normalize_locale(locale: &str) -> Cow<'_, str> {
+    if !locale
+        .bytes()
+        .any(|byte| !byte.is_ascii() || byte.is_ascii_uppercase() || byte == b'_')
+    {
+        return Cow::Borrowed(locale);
+    }
+    let lower = plaintext::lower(locale);
+    if lower.contains('_') {
+        Cow::Owned(lower.replace('_', "-"))
+    } else {
+        Cow::Owned(lower)
+    }
 }

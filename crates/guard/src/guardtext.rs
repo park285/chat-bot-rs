@@ -43,9 +43,7 @@ pub fn is_number(value: char) -> bool {
 }
 
 pub fn is_space_separator_punct_or_symbol(value: char) -> bool {
-    unicode17::is_space(value)
-        || unicode17::is_separator(value)
-        || unicode17::is_punct_or_symbol(value)
+    normalize::is_join_separator(value)
 }
 
 pub use rules::{

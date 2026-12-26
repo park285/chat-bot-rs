@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 
 use super::error::{Error, Malformed};
 use super::meter::Receipt;
-use super::payload::input_image;
+use super::payload::{Mode, input_image, input_message};
 use super::preset::{self, select_completion};
 use super::stream::{
     Bounded, EnvelopeView, Handler, OUTPUT_TEXT_DELTA, RESPONSE_COMPLETED, delta_text,
@@ -46,11 +46,9 @@ pub fn body(request: &ImageGenerationRequest, model: &str) -> Value {
     body.insert("store".into(), json!(false));
     body.insert("stream".into(), json!(true));
     body.insert("parallel_tool_calls".into(), json!(false));
-    body.insert(
-        "input".into(),
-        json!([{ "role": "user", "content": content }]),
-    );
-    body.insert("tools".into(), json!([tool]));
+    let message = input_message(Mode::Stream, "user", Value::Array(content));
+    body.insert("input".into(), Value::Array(vec![message]));
+    body.insert("tools".into(), Value::Array(vec![Value::Object(tool)]));
     body.insert("tool_choice".into(), json!({ "type": "image_generation" }));
     if let Some(instructions) = &request.instructions {
         body.insert("instructions".into(), json!(instructions));
@@ -144,7 +142,7 @@ impl<'r> ImageStream<'r> {
         if item.is(MESSAGE) {
             let selection = select_completion(&[&item]);
             if selection.provided {
-                self.suppressed = selection.text.trim().is_empty();
+                self.suppressed = selection.text.is_empty();
             }
             if self.suppressed {
                 self.text.clear();
@@ -170,7 +168,7 @@ impl<'r> ImageStream<'r> {
         let items: Vec<&OutputItem> = response.output.0.iter().flatten().collect();
         let selection = select_completion(&items);
         if selection.provided {
-            self.suppressed = selection.text.trim().is_empty();
+            self.suppressed = selection.text.is_empty();
         }
         if selection.provided || self.suppressed {
             self.text.clear();

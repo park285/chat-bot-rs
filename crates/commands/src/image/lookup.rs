@@ -55,11 +55,11 @@ impl<R: Runtime, F: ChunkFetcher + Send + Sync + 'static> Controller<R, F> {
         };
         match intent {
             Intent::Question(_) => Action::Ask(sources),
-            Intent::Draw(_) => self.observed_draw(context, &sources).await,
+            Intent::Draw(_) => self.observed_draw(context, sources).await,
         }
     }
 
-    async fn observed_draw(&self, context: &MessageContext, sources: &Sources) -> Action<'static> {
+    async fn observed_draw(&self, context: &MessageContext, sources: Sources) -> Action<'static> {
         let previous = timeout(DEPENDENCY_TIMEOUT, self.commands.has_previous_draw(context)).await;
         match previous {
             Ok(Ok(true)) => Action::Draw(Base::Previous),
@@ -76,7 +76,9 @@ impl<R: Runtime, F: ChunkFetcher + Send + Sync + 'static> Controller<R, F> {
             .unwrap_or_else(|_| Err(expired()));
         match loaded {
             Ok(None) | Err(ObservedError::AnchorKey) => Observed::Missing,
-            Ok(Some(sources)) => Sources::new(&sources).map_or(Observed::Failed, Observed::Found),
+            Ok(Some(sources)) => {
+                Sources::from_vec(sources).map_or(Observed::Failed, Observed::Found)
+            }
             Err(error) => {
                 observed_failure(LOOKUP_FAILED, context, &error);
                 Observed::Failed

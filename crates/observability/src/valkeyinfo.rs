@@ -310,7 +310,7 @@ impl ValkeyState {
                 now.monotonic.saturating_duration_since(last.monotonic) <= OBSERVATION_MAX_AGE
             })
         });
-        text::gauge(out, &SUCCESS, if fresh.is_some() { "1" } else { "0" });
+        text::gauge(out, &SUCCESS, flag(fresh.is_some()));
         let timestamp = last_success.map_or(0, |last| unix_seconds(last.wall));
         text::gauge(out, &LAST_SUCCESS, &timestamp.to_string());
         if let Some(current) = fresh {
@@ -340,12 +340,12 @@ fn write_node(out: &mut String, current: &Current) {
         text::sample(out, family.name, &labels, &value.to_string());
     }
     for (family, value) in [
-        (&MEMORY_USED, node.used_bytes.to_string()),
-        (&MEMORY_RSS, node.rss_bytes.to_string()),
-        (&MEMORY_LIMIT, node.limit_bytes.to_string()),
-        (&NOEVICTION, flag(node.noeviction).to_owned()),
-        (&AOF_ENABLED, flag(node.aof_enabled).to_owned()),
+        (&MEMORY_USED, node.used_bytes),
+        (&MEMORY_RSS, node.rss_bytes),
+        (&MEMORY_LIMIT, node.limit_bytes),
     ] {
-        text::gauge(out, family, &value);
+        text::gauge(out, family, &value.to_string());
     }
+    text::gauge(out, &NOEVICTION, flag(node.noeviction));
+    text::gauge(out, &AOF_ENABLED, flag(node.aof_enabled));
 }

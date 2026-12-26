@@ -492,47 +492,6 @@ async fn seed_pre_0006_outbox(path: &Path) {
 
 const INSERT_OUTBOX_PERSONA: &str = "INSERT INTO question_reply_outbox (canonical_message_id, user_id, room_id, thread_id, thread_scope, client_request_id, reply_text, storage_text, input_tokens, output_tokens, total_tokens, cached_input_tokens, reasoning_output_tokens, model, reply_kind, state, created_at, persona) VALUES (?1, 'user-1', 'room-1', '', 0, ?2, 'reply', '', 0, 0, 0, 0, 0, '', ?3, 'staged', 10, ?4)";
 
-async fn assert_invalid_outbox_personas_rejected(upgraded: &super::StateDb) {
-    for (id, req, kind, persona) in [
-        ("bad-space", "req-3", "answer", " miku"),
-        ("bad-notice", "req-4", "notice", "miku"),
-    ] {
-        let error = upgraded
-            .write(sqlitedb::WriteOptions::default(), move |tx| {
-                tx.execute(INSERT_OUTBOX_PERSONA, [id, req, kind, persona])
-            })
-            .await
-            .expect_err("invalid outbox persona must be rejected");
-        assert!(
-            matches!(error, sqlitedb::WriteError::Aborted(ref source) if is_constraint(source)),
-            "{id}: {error}"
-        );
-    }
-}
-
-async fn assert_valid_outbox_persona_persisted(upgraded: &super::StateDb) {
-    upgraded
-        .write(sqlitedb::WriteOptions::default(), move |tx| {
-            tx.execute(
-                INSERT_OUTBOX_PERSONA,
-                ["good-answer", "req-5", "answer", "miku"],
-            )
-        })
-        .await
-        .expect("valid answer persona accepted");
-    let stored: String = upgraded
-        .read(|connection| {
-            Ok::<_, sqlitedb::Error>(connection.query_row(
-                "SELECT persona FROM question_reply_outbox WHERE canonical_message_id = 'good-answer'",
-                [],
-                |row| row.get(0),
-            )?)
-        })
-        .await
-        .expect("read inserted persona");
-    assert_eq!(stored, "miku");
-}
-
 #[tokio::test]
 async fn migration_0006_adds_outbox_persona_column_preserving_existing_rows() {
     let directory = tempfile::tempdir().expect("create temporary directory");
@@ -557,8 +516,43 @@ async fn migration_0006_adds_outbox_persona_column_preserving_existing_rows() {
             ("legacy-notice".to_owned(), String::new()),
         ]
     );
-    assert_invalid_outbox_personas_rejected(&upgraded).await;
-    assert_valid_outbox_persona_persisted(&upgraded).await;
+
+    for (id, req, kind, persona) in [
+        ("bad-space", "req-3", "answer", " miku"),
+        ("bad-notice", "req-4", "notice", "miku"),
+    ] {
+        let error = upgraded
+            .write(sqlitedb::WriteOptions::default(), move |tx| {
+                tx.execute(INSERT_OUTBOX_PERSONA, [id, req, kind, persona])
+            })
+            .await
+            .expect_err("invalid outbox persona must be rejected");
+        assert!(
+            matches!(&error, sqlitedb::WriteError::Aborted(source) if is_constraint(source)),
+            "{id}: {error}"
+        );
+    }
+
+    upgraded
+        .write(sqlitedb::WriteOptions::default(), |tx| {
+            tx.execute(
+                INSERT_OUTBOX_PERSONA,
+                ["good-answer", "req-5", "answer", "miku"],
+            )
+        })
+        .await
+        .expect("valid answer persona accepted");
+    let stored: String = upgraded
+        .read(|connection| {
+            Ok::<_, sqlitedb::Error>(connection.query_row(
+                "SELECT persona FROM question_reply_outbox WHERE canonical_message_id = 'good-answer'",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .expect("read inserted persona");
+    assert_eq!(stored, "miku");
     upgraded.close().await.expect("close upgraded database");
 }
 

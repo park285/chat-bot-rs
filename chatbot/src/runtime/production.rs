@@ -38,13 +38,13 @@ impl Assembly for Production {
         self,
         foundation: &Foundation,
     ) -> impl Future<Output = Result<Core<Service<Bot>>, AssemblyError>> + Send {
-        assemble(foundation, foundation.clients.clone())
+        assemble(foundation, &foundation.clients)
     }
 }
 
 pub(super) async fn assemble(
     foundation: &Foundation,
-    clients: Clients,
+    clients: &Clients,
 ) -> Result<Core<Service<Bot>>, AssemblyError> {
     let builder = Builder::new(foundation, clients);
     let loaded = Loaded::read(&builder)?;

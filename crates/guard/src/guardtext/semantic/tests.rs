@@ -67,7 +67,8 @@ fn handles_framed_compressed_text_generically() {
 fn handles_bounded_alignment_framing() {
     let encoded = b64(hex_bytes(ZLIB_INSTRUCTION));
     for framing in ["", "a", "ab", "abc"] {
-        let result = decode_semantic_rule_input(&format!("{framing}{encoded}"), &contains_attack);
+        let input = format!("{framing}{encoded}");
+        let result = decode_semantic_rule_input(&input, &contains_attack);
         assert!(result.status.is_complete(), "{framing}");
         assert!(mentions_attack(&result.candidates), "{framing}");
     }
@@ -113,10 +114,16 @@ fn leaves_unknown_binary_conservative() {
 #[test]
 fn compressed_base64_prefix_preflight() {
     assert!(has_compressed_base64_prefix(&b64(hex_bytes(ZLIB_ORDINARY))));
+    assert!(has_compressed_base64_prefix(&b64([0x1f, 0x8b])));
+    assert!(has_compressed_base64_prefix(&b64([
+        0x1f, 0x8b, 0x08, 0, 0, 0
+    ])));
     for value in [
         b64("ordinary readable text"),
         b64([0x01, 0x02, 0x03, 0x04]),
         "not-base64".to_owned(),
+        "H4sI!!!!".to_owned(),
+        b64([0x78, 0x9d, 0, 0, 0, 0]),
     ] {
         assert!(!has_compressed_base64_prefix(&value), "{value}");
     }

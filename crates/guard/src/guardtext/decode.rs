@@ -176,25 +176,22 @@ pub(super) fn decode_whole_context_transform(kind: FamilyKind, input: &str) -> O
     }
 }
 
-pub(super) fn round_robin(families: &[Family<'_>]) -> Vec<usize> {
-    let remaining: Vec<usize> = families
-        .iter()
-        .map(|family| family.spans.len() - family.next)
-        .collect();
-    let rounds = remaining.iter().copied().max().unwrap_or(0);
-    let mut order = Vec::new();
-    for round in 0..rounds {
-        order.extend((0..remaining.len()).filter(|&index| remaining[index] > round));
-    }
-    order
+pub(super) fn round_robin<const N: usize>(
+    families: &[Family<'_>; N],
+) -> impl Iterator<Item = usize> + use<N> {
+    let remaining = families
+        .each_ref()
+        .map(|family| family.spans.len() - family.next);
+    let rounds = remaining.into_iter().max().unwrap_or(0);
+    (0..rounds).flat_map(move |round| (0..N).filter(move |&index| remaining[index] > round))
 }
 
 pub(super) fn standard_families(
     input: &str,
     base64_spans: Vec<Span>,
     hex_spans: Vec<Span>,
-) -> Vec<Family<'_>> {
-    vec![
+) -> [Family<'_>; 5] {
+    [
         Family::new(FamilyKind::Base64, input, base64_spans),
         Family::new(FamilyKind::Percent, input, escapes::percent_spans(input)),
         Family::new(FamilyKind::Html, input, escapes::html_entity_spans(input)),

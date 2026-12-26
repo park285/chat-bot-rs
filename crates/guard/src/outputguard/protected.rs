@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ops::Range;
 
 use crate::guardtext;
@@ -31,11 +31,6 @@ struct Anchor {
     range: Range<usize>,
 }
 
-struct Prepared {
-    normalized: String,
-    exact: String,
-}
-
 pub(super) struct ProtectedIndex {
     entries: Vec<Vec<char>>,
     fragments: Fragments,
@@ -47,35 +42,42 @@ pub(super) struct ProtectedIndex {
 impl ProtectedIndex {
     pub(super) fn new<S: AsRef<str>>(protected_texts: &[S]) -> Result<Self, InvalidProtectedTexts> {
         let accepted = accept(protected_texts)?;
-        let prepared = prepare(&accepted);
-        let exact = distinct(prepared.iter().map(|text| text.exact.clone()));
+        let mut patterns = Vec::with_capacity(accepted.len());
+        let mut exact = Vec::with_capacity(accepted.len());
+        for text in accepted {
+            let normalized = guardtext::normalize_view(text);
+            if normalized.is_empty() || patterns.contains(&normalized) {
+                continue;
+            }
+            patterns.push(normalized);
+            let projection = surfaces::exact_projection(text);
+            if !projection.is_empty() && !exact.contains(&projection) {
+                exact.push(projection);
+            }
+        }
         validate_exact_patterns(&exact)?;
-        Ok(Self::build(&prepared, exact))
-    }
-
-    fn build(prepared: &[Prepared], exact: Vec<String>) -> Self {
-        let fragments = Fragments::new(distinct(
-            prepared
-                .iter()
-                .map(|text| text.normalized.clone())
-                .chain(exact.iter().cloned()),
-        ));
+        let entries: Vec<Vec<char>> = patterns.iter().map(|text| text.chars().collect()).collect();
+        for pattern in &exact {
+            if !patterns.contains(pattern) {
+                patterns.push(pattern.clone());
+            }
+        }
         let mut index = Self {
-            entries: Vec::with_capacity(prepared.len()),
-            fragments,
+            entries,
+            fragments: Fragments::new(patterns),
             token_anchors: HashMap::new(),
             char_anchors: HashMap::new(),
             exact,
         };
-        for text in prepared {
-            index.add_anchors(text.normalized.chars().collect());
+        for entry in 0..index.entries.len() {
+            index.add_anchors(entry);
         }
-        index
+        Ok(index)
     }
 
-    fn add_anchors(&mut self, chars: Vec<char>) {
-        let entry = self.entries.len();
-        let tokens = tokenize(&chars);
+    fn add_anchors(&mut self, entry: usize) {
+        let chars = &self.entries[entry];
+        let tokens = tokenize(chars);
         for window in tokens.as_chunks::<TOKEN_ANCHOR_WINDOW>().0 {
             let range = window[0].start..window[TOKEN_ANCHOR_WINDOW - 1].end;
             let hash = hash_chars(&chars[range.clone()]);
@@ -96,7 +98,6 @@ impl ProtectedIndex {
                     });
             }
         }
-        self.entries.push(chars);
     }
 
     pub(super) fn overlaps_any<'s>(
@@ -256,22 +257,6 @@ fn accept<S: AsRef<str>>(input: &[S]) -> Result<Vec<&str>, InvalidProtectedTexts
     Ok(accepted)
 }
 
-fn prepare(texts: &[&str]) -> Vec<Prepared> {
-    let mut seen = HashSet::with_capacity(texts.len());
-    let mut prepared = Vec::with_capacity(texts.len());
-    for text in texts {
-        let normalized = guardtext::normalize_views(text).norm;
-        if normalized.is_empty() || !seen.insert(normalized.clone()) {
-            continue;
-        }
-        prepared.push(Prepared {
-            normalized,
-            exact: surfaces::exact_projection(text),
-        });
-    }
-    prepared
-}
-
 fn validate_exact_patterns(patterns: &[String]) -> Result<(), InvalidProtectedTexts> {
     let mut total = 0;
     for pattern in patterns {
@@ -284,14 +269,6 @@ fn validate_exact_patterns(patterns: &[String]) -> Result<(), InvalidProtectedTe
         }
     }
     Ok(())
-}
-
-fn distinct(values: impl IntoIterator<Item = String>) -> Vec<String> {
-    let mut seen = HashSet::new();
-    values
-        .into_iter()
-        .filter(|value| !value.is_empty() && seen.insert(value.clone()))
-        .collect()
 }
 
 fn tokenize(text: &[char]) -> Vec<Range<usize>> {

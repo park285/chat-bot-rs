@@ -1,8 +1,8 @@
 use std::ops::Range;
 
+use regex_automata::Input;
 use regex_automata::meta::Regex;
 use regex_automata::util::captures::Captures;
-use regex_automata::{Input, Match};
 use regex_syntax::hir::Hir;
 use thiserror::Error;
 
@@ -45,11 +45,6 @@ pub struct Pattern {
     root: Node,
 }
 
-pub struct FoundMatch {
-    pub whole: Range<usize>,
-    pub group: Option<Range<usize>>,
-}
-
 impl Pattern {
     pub fn new(pattern: &str) -> Result<Self, PatternError> {
         let parsed = translate::parse(pattern)?;
@@ -84,10 +79,6 @@ impl Pattern {
         &self.root
     }
 
-    pub fn has_groups(&self) -> bool {
-        self.regex.captures_len() > 1
-    }
-
     pub fn is_match(&self, text: &str) -> bool {
         self.regex.is_match(text)
     }
@@ -96,71 +87,50 @@ impl Pattern {
         self.regex.find(text).map(|found| found.range())
     }
 
-    pub fn find_all(&self, text: &str, limit: usize) -> Vec<Range<usize>> {
-        let mut found = Vec::new();
-        leftmost_matches(
-            text,
-            limit,
-            |position| {
+    pub fn find_all(&self, text: &str) -> impl Iterator<Item = Range<usize>> {
+        self.ranges(text, None)
+    }
+
+    pub fn exclusion_ranges(&self, text: &str) -> impl Iterator<Item = Range<usize>> {
+        let captures = (self.regex.captures_len() > 1).then(|| self.regex.create_captures());
+        self.ranges(text, captures)
+    }
+
+    fn ranges(
+        &self,
+        text: &str,
+        mut captures: Option<Captures>,
+    ) -> impl Iterator<Item = Range<usize>> {
+        let mut position = 0;
+        let mut previous_end = None;
+        std::iter::from_fn(move || {
+            while position <= text.len() {
                 let input = Input::new(text).range(position..);
-                self.regex
-                    .search(&input)
-                    .map(|matched| found_at(&matched, None))
-            },
-            &mut found,
-        );
-        found.into_iter().map(|matched| matched.whole).collect()
-    }
-
-    pub fn find_all_groups(&self, text: &str) -> Vec<FoundMatch> {
-        let mut captures: Captures = self.regex.create_captures();
-        let mut found = Vec::new();
-        leftmost_matches(
-            text,
-            usize::MAX,
-            |position| {
-                let input = Input::new(text).range(position..);
-                self.regex.search_captures(&input, &mut captures);
-                let group = captures.get_group(1).map(|span| span.range());
-                captures
-                    .get_match()
-                    .map(|matched| found_at(&matched, group))
-            },
-            &mut found,
-        );
-        found
-    }
-}
-
-fn found_at(matched: &Match, group: Option<Range<usize>>) -> FoundMatch {
-    FoundMatch {
-        whole: matched.range(),
-        group,
-    }
-}
-
-fn leftmost_matches(
-    text: &str,
-    limit: usize,
-    mut search: impl FnMut(usize) -> Option<FoundMatch>,
-    found: &mut Vec<FoundMatch>,
-) {
-    let mut position = 0;
-    let mut previous_end = None;
-    while found.len() < limit && position <= text.len() {
-        let Some(matched) = search(position) else {
-            break;
-        };
-        let (start, end) = (matched.whole.start, matched.whole.end);
-        let accept = !(end == position && previous_end == Some(start));
-        position = if end == position {
-            position + text[position..].chars().next().map_or(1, char::len_utf8)
-        } else {
-            end
-        };
-        previous_end = Some(end);
-        if accept {
-            found.push(matched);
-        }
+                let matched = if let Some(groups) = &mut captures {
+                    self.regex.search_captures(&input, groups);
+                    groups.get_match()?
+                } else {
+                    self.regex.search(&input)?
+                };
+                let end = matched.end();
+                let adjacent_empty = end == position && previous_end == Some(matched.start());
+                position = if end == position {
+                    position + text[position..].chars().next().map_or(1, char::len_utf8)
+                } else {
+                    end
+                };
+                previous_end = Some(end);
+                if adjacent_empty {
+                    continue;
+                }
+                let Some(groups) = &captures else {
+                    return Some(matched.range());
+                };
+                if let Some(group) = groups.get_group(1) {
+                    return Some(group.range());
+                }
+            }
+            None
+        })
     }
 }

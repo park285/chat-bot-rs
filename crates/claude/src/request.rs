@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 use super::schema::{self, SchemaError};
 use chatbot_provider::ai::{
     CompletionRequest, ConversationError, Failure, InlineImageError, Message,
-    REASONING_EFFORT_LOWEST, Role, system_conversation,
+    REASONING_EFFORT_LOWEST, system_conversation,
 };
 
 const MAX_OUTPUT_TOKENS: u32 = 64_000;
@@ -147,11 +147,6 @@ fn request_effort(requested: Option<&str>, configured: Effort) -> Result<Effort,
 
 type Rendered = (Vec<String>, Vec<String>);
 
-struct Turn {
-    role: Role,
-    blocks: Vec<String>,
-}
-
 fn messages(request: &CompletionRequest) -> Result<Rendered, BuildError> {
     let conversation = system_conversation(&request.messages).map_err(BuildError::Conversation)?;
     let breakpoints = conversation
@@ -160,35 +155,26 @@ fn messages(request: &CompletionRequest) -> Result<Rendered, BuildError> {
         .chain(&conversation.turns)
         .filter(|message| message.cache_breakpoint)
         .count();
-    let mut turns: Vec<Turn> = conversation
-        .turns
-        .iter()
-        .map(|turn| Turn {
-            role: turn.role,
-            blocks: vec![text_block(turn)],
-        })
-        .collect();
     if breakpoints > MAX_CACHE_BREAKPOINTS {
         return Err(BuildError::CacheBreakpoints(breakpoints));
     }
-    if let Some(turn) = turns.last_mut() {
-        append_images(&mut turn.blocks, request)?;
+    let mut rendered = Vec::with_capacity(conversation.turns.len());
+    for (index, turn) in conversation.turns.iter().enumerate() {
+        let text = text_block(turn);
+        let role = turn.role.as_str();
+        if index + 1 == conversation.turns.len() && !request.input_images.is_empty() {
+            let mut blocks = Vec::with_capacity(1 + request.input_images.len());
+            blocks.push(text);
+            append_images(&mut blocks, request)?;
+            rendered.push(message(&blocks, role));
+        } else {
+            rendered.push(message(&[text], role));
+        }
     }
-    let rendered = turns
-        .iter()
-        .map(|turn| message(&turn.blocks, role_name(turn.role)))
-        .collect();
     Ok((
         conversation.system.iter().map(text_block).collect(),
         rendered,
     ))
-}
-
-const fn role_name(role: Role) -> &'static str {
-    match role {
-        Role::User => "user",
-        Role::System | Role::Developer | Role::Assistant => "assistant",
-    }
 }
 
 fn text_block(message: &Message) -> String {

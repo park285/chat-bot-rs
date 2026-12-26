@@ -68,7 +68,7 @@ impl<B: Backend> Handler<B> {
             Err(denied) => return denied,
         };
         match path {
-            "/admin/status" => self.status(&request, &principal).await,
+            "/admin/status" => self.status(&request, principal).await,
             "/admin/audit" => self.audit(&request, &principal).await,
             "/admin/sessions" => self.sessions(&request).await,
             "/admin/sessions/reset" => self.reset(&request, &principal).await,
@@ -119,7 +119,7 @@ impl<B: Backend> Handler<B> {
         })
     }
 
-    async fn status(&self, request: &Request<Bytes>, principal: &Principal) -> Response<Bytes> {
+    async fn status(&self, request: &Request<Bytes>, principal: Principal) -> Response<Bytes> {
         if request.method() != Method::GET {
             return status_only(StatusCode::METHOD_NOT_ALLOWED);
         }
@@ -135,7 +135,7 @@ impl<B: Backend> Handler<B> {
         let body = StatusResponse {
             started_at: utc_seconds(system_seconds(self.started_at)),
             uptime_seconds: uptime.as_secs(),
-            admin_user_id: principal.user_id.clone(),
+            admin_user_id: principal.user_id,
             admin_role: principal.role.as_str(),
             ..StatusResponse::new(&snapshot, runtime)
         };
@@ -186,16 +186,14 @@ impl<B: Backend> Handler<B> {
             Err(audit::Error::InvalidCursor(_)) => {
                 error(StatusCode::BAD_REQUEST, "cursor is invalid")
             }
-            Err(failure) => Self::audit_failed(&failure),
+            Err(failure) => {
+                tracing::warn!(
+                    error = &failure as &(dyn std::error::Error + 'static),
+                    "admin_audit_list_failed"
+                );
+                error(StatusCode::INTERNAL_SERVER_ERROR, "admin audit list failed")
+            }
         }
-    }
-
-    fn audit_failed(failure: &audit::Error) -> Response<Bytes> {
-        tracing::warn!(
-            error = failure as &(dyn std::error::Error + 'static),
-            "admin_audit_list_failed"
-        );
-        error(StatusCode::INTERNAL_SERVER_ERROR, "admin audit list failed")
     }
 
     async fn sessions(&self, request: &Request<Bytes>) -> Response<Bytes> {
@@ -244,10 +242,11 @@ impl<B: Backend> Handler<B> {
             Ok(body) => body,
             Err(rejected) => return body_rejected(rejected),
         };
-        let field = |value: &Option<String>| value.clone().unwrap_or_default();
-        let Some(target) =
-            valid_target(&field(&body.room), &field(&body.thread), &field(&body.user))
-        else {
+        let Some(target) = valid_target(
+            body.room.as_deref().unwrap_or_default(),
+            body.thread.as_deref().unwrap_or_default(),
+            body.user.as_deref().unwrap_or_default(),
+        ) else {
             return error(StatusCode::BAD_REQUEST, INVALID_TARGET);
         };
         let event = audit::Event {

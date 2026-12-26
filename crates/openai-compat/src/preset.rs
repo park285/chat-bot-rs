@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::HashSet;
 use std::fmt;
@@ -8,7 +9,7 @@ use std::fmt;
 use chatbot_observability::analytics::Billing;
 use serde::de::{Deserializer, Error as _, IgnoredAny, MapAccess, Visitor};
 
-use super::wire::{ContentPart, OutputItem};
+use super::wire::OutputItem;
 use chatbot_provider::ai::TokenUsage;
 
 const TOOL_CALL_KEYS: [&str; 3] = ["tool_calls", "function_call", "tool_call"];
@@ -18,113 +19,117 @@ const COMPLETED: &str = "completed";
 const FINAL_ANSWER: &str = "final_answer";
 const WEB_SEARCH_CALL: &str = "web_search_call";
 
-pub fn message_text<'a>(parts: impl Iterator<Item = &'a ContentPart>) -> String {
-    let mut text = String::new();
-    for part in parts.filter(|part| part.kind.as_str() == OUTPUT_TEXT) {
-        text.push_str(part.text.as_str());
-    }
-    text.trim().to_owned()
+fn output_texts(item: &OutputItem) -> impl Iterator<Item = &str> {
+    item.parts()
+        .filter(|part| part.kind.as_str() == OUTPUT_TEXT)
+        .map(|part| part.text.as_str())
 }
 
-pub struct Selection {
+fn message_text<'a>(first: &str, second: &str, rest: impl Iterator<Item = &'a str>) -> String {
+    let mut joined = String::with_capacity(first.len() + second.len());
+    joined.push_str(first);
+    joined.push_str(second);
+    joined.extend(rest);
+    joined
+}
+
+fn completed_text(item: &OutputItem) -> Option<String> {
+    let mut parts = output_texts(item);
+    let first = parts.next()?;
+    let Some(second) = parts.next() else {
+        return visible_text(first).map(str::to_owned);
+    };
+    visible_owned(message_text(first, second, parts))
+}
+
+fn visible_text(text: &str) -> Option<&str> {
+    let trimmed = text.trim_matches(|c: char| c <= '\u{3000}' && c.is_whitespace());
+    (!trimmed.is_empty() && !is_tool_call_envelope(trimmed)).then_some(trimmed)
+}
+
+fn visible_owned(text: String) -> Option<String> {
+    let trimmed = visible_text(&text)?;
+    Some(if trimmed.len() == text.len() {
+        text
+    } else {
+        trimmed.to_owned()
+    })
+}
+
+pub struct Selection<'a> {
     pub text: String,
     pub provided: bool,
+    pub message: Option<&'a OutputItem>,
 }
 
-pub fn select_completion(output: &[&OutputItem]) -> Selection {
-    let mut provided = false;
-    let mut eligible = Vec::new();
-    for item in output.iter().filter(|item| item.is(MESSAGE)) {
-        let mut text = String::new();
-        for part in item
-            .parts()
-            .filter(|part| part.kind.as_str() == OUTPUT_TEXT)
-        {
-            provided = true;
-            text.push_str(part.text.as_str());
-        }
-        let candidate = text.trim();
-        let status = item.status.as_str();
-        let settled = status.is_empty() || status == COMPLETED;
-        if !candidate.is_empty() && settled && !looks_like_tool_call_envelope(candidate) {
-            eligible.push(*item);
-        }
-    }
-    Selection {
-        text: completion_text(&eligible),
-        provided,
-    }
-}
-
-fn completion_text(items: &[&OutputItem]) -> String {
-    let mut fallback = None;
-    for item in items {
-        if !item.is(MESSAGE) || item.status.as_str() != COMPLETED {
-            continue;
-        }
-        let text = message_text(item.parts());
-        if text.is_empty() || looks_like_tool_call_envelope(&text) {
-            continue;
-        }
-        if item.phase.as_str() == FINAL_ANSWER {
-            return text;
-        }
-        fallback = Some(text);
-    }
-    fallback.unwrap_or_else(|| joined_unsettled(items))
-}
-
-fn joined_unsettled(items: &[&OutputItem]) -> String {
-    let mut joined = String::new();
-    for item in items
+pub fn select_completion<'a>(output: &[&'a OutputItem]) -> Selection<'a> {
+    let completed = output
         .iter()
-        .filter(|item| item.is(MESSAGE) && item.status.as_str().is_empty())
-    {
-        let text = message_text(item.parts());
-        if text.is_empty() || looks_like_tool_call_envelope(&text) {
-            continue;
-        }
-        for part in item
-            .parts()
-            .filter(|part| part.kind.as_str() == OUTPUT_TEXT)
-        {
-            joined.push_str(part.text.as_str());
+        .copied()
+        .filter(|item| item.status.as_str() == COMPLETED && item.is(MESSAGE));
+    let finals = completed
+        .clone()
+        .filter(|item| item.phase.as_str() == FINAL_ANSWER);
+    let fallback = completed
+        .rev()
+        .filter(|item| item.phase.as_str() != FINAL_ANSWER);
+    for item in finals.chain(fallback) {
+        if let Some(text) = completed_text(item) {
+            return Selection {
+                text,
+                provided: true,
+                message: Some(item),
+            };
         }
     }
-    let joined = joined.trim();
-    if looks_like_tool_call_envelope(joined) {
-        String::new()
-    } else {
-        joined.to_owned()
-    }
+    select_drafts(output)
 }
 
-pub fn selected_message<'a>(output: &[&'a OutputItem], selected: &str) -> Option<&'a OutputItem> {
-    let selected = selected.trim();
-    if selected.is_empty() {
-        return None;
-    }
-    let mut fallback = None;
-    for item in output {
-        if !item.is(MESSAGE)
-            || item.status.as_str() != COMPLETED
-            || message_text(item.parts()) != selected
-        {
+fn select_drafts<'a>(output: &[&'a OutputItem]) -> Selection<'a> {
+    let mut provided = false;
+    let mut joined = Cow::Borrowed("");
+    for item in output.iter().filter(|item| item.is(MESSAGE)) {
+        let mut parts = output_texts(item);
+        let Some(first) = parts.next() else {
+            continue;
+        };
+        provided = true;
+        if !item.status.as_str().is_empty() {
             continue;
         }
-        if item.phase.as_str() == FINAL_ANSWER {
-            return Some(item);
+        let text = match parts.next() {
+            None => Cow::Borrowed(first),
+            Some(second) => Cow::Owned(message_text(first, second, parts)),
+        };
+        if visible_text(&text).is_none() {
+            continue;
         }
-        fallback = Some(*item);
+        if joined.is_empty() {
+            joined = text;
+        } else {
+            joined.to_mut().push_str(&text);
+        }
     }
-    fallback
+    let text = match joined {
+        Cow::Borrowed(raw) => raw.trim().to_owned(),
+        Cow::Owned(raw) => visible_owned(raw).unwrap_or_default(),
+    };
+    Selection {
+        text,
+        provided,
+        message: None,
+    }
 }
 
 pub fn looks_like_tool_call_envelope(text: &str) -> bool {
-    let trimmed = text.trim();
-    if !trimmed.starts_with('{') {
-        return false;
-    }
+    is_tool_call_envelope(text.trim())
+}
+
+fn is_tool_call_envelope(trimmed: &str) -> bool {
+    trimmed.starts_with('{') && has_tool_call_key(trimmed)
+}
+
+fn has_tool_call_key(trimmed: &str) -> bool {
     let found = Cell::new(false);
     let mut deserializer = serde_json::Deserializer::from_str(trimmed);
     deserializer.deserialize_map(KeyScan(&found)).is_err() && found.get()

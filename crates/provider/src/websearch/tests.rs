@@ -70,6 +70,25 @@ fn empty_title_is_filled_from_a_later_duplicate() {
 }
 
 #[test]
+fn ascii_and_unicode_source_keys_share_lowercase_identity_but_keep_the_first_url() {
+    let sources = normalize_sources(&[
+        citation("", "https://WWW.Example.com/K"),
+        citation("Kelvin", "https://www.example.com/\u{212a}"),
+        citation("", "https://example.com/\u{130}"),
+        citation("Dotted", "HTTPS://EXAMPLE.COM/I"),
+        citation("Different", "https://example.com/\u{131}"),
+    ]);
+    assert_eq!(
+        sources,
+        [
+            citation("Kelvin", "https://WWW.Example.com/K"),
+            citation("Dotted", "https://example.com/\u{130}"),
+            citation("Different", "https://example.com/\u{131}"),
+        ]
+    );
+}
+
+#[test]
 fn titles_drop_controls_and_fall_back_to_the_host() {
     let long = "가".repeat(MAX_SOURCE_TITLE_BYTES / 3 + 1);
     let sources = normalize_sources(&[
@@ -79,6 +98,62 @@ fn titles_drop_controls_and_fall_back_to_the_host() {
     ]);
     let titles: Vec<&str> = sources.iter().map(|source| source.title.as_str()).collect();
     assert_eq!(titles, ["bidi evil x", "two.example", "Source"]);
+}
+
+#[test]
+fn title_limit_counts_collapsed_utf8_bytes_without_replacing_oversized_titles() {
+    let prefix = "한".repeat(84);
+    let at_limit = format!("{prefix}\u{202e}\t 글 ");
+    let over_limit = format!("{at_limit}a");
+    let sources = normalize_sources(&[
+        citation(&at_limit, "https://one.example/"),
+        citation(&over_limit, "https://two.example/"),
+        citation("replacement", "https://two.example/"),
+        citation("  ", "https://three.example/"),
+        citation(&over_limit, "https://three.example/"),
+        citation("valid", "https://three.example/"),
+    ]);
+    assert_eq!(sources[0].title, format!("{prefix} 글"));
+    assert_eq!(sources[1].title, "two.example");
+    assert_eq!(sources[2].title, "valid");
+}
+
+#[test]
+fn title_separator_bound_covers_unicode_whitespace_controls_and_bidi_marks() {
+    let highest = ('\0'..=char::MAX).rfind(|&value| {
+        value.is_whitespace()
+            || value.is_control()
+            || chatbot_platform::plaintext::is_bidi_control(value)
+    });
+    assert_eq!(highest, Some(super::LAST_TITLE_SEPARATOR));
+    let sources = normalize_sources(&[citation("가\u{3000}나\u{3001}다", "https://a.example/")]);
+    assert_eq!(sources[0].title, "가 나、다");
+}
+
+#[test]
+fn title_separators_crossing_byte_blocks_keep_neighboring_characters() {
+    for prefix in ["a".repeat(15), "한".repeat(11), "字".repeat(21)] {
+        for separator in [' ', '\u{7f}', '\u{85}', '\u{61c}', '\u{202e}', '\u{3000}'] {
+            let title = format!("{prefix}{separator}\t글");
+            let sources = normalize_sources(&[citation(&title, "https://a.example/")]);
+            assert_eq!(sources[0].title, format!("{prefix} 글"));
+        }
+    }
+}
+
+#[test]
+fn title_boundary_allows_trailing_separators_but_not_an_extra_scalar() {
+    let full = "a".repeat(MAX_SOURCE_TITLE_BYTES);
+    let padded = format!("\u{2066}{full}\u{200e} \t");
+    let sources = normalize_sources(&[
+        citation(&padded, "https://a.example/"),
+        citation(&format!("{padded}x"), "https://WWW.B.Example/"),
+        citation(&format!("{}한", &full[2..]), "https://c.example/"),
+        citation("later", "https://c.example/"),
+    ]);
+    assert_eq!(sources[0].title, full);
+    assert_eq!(sources[1].title, "b.example");
+    assert_eq!(sources[2].title, "c.example");
 }
 
 #[test]

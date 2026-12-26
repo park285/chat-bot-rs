@@ -1,4 +1,4 @@
-use crate::guardtext::normalize_views;
+use crate::guardtext::{compose_jamo_sequences, normalize_view, normalize_views};
 use chatbot_platform::errorchain::Chain;
 use chatbot_platform::plaintext;
 
@@ -166,13 +166,10 @@ fn phrase_literals(raw: &RawRule, view: View) -> Vec<String> {
         .iter()
         .map(|phrase| phrase.trim())
         .filter(|phrase| !phrase.is_empty())
-        .map(|phrase| {
-            let views = normalize_views(phrase);
-            match view {
-                View::Raw => plaintext::lower(&views.raw),
-                View::Joined | View::AggregateJoined => views.joined,
-                View::Norm | View::AggregateNorm => views.norm,
-            }
+        .map(|phrase| match view {
+            View::Raw => plaintext::lower(&compose_jamo_sequences(phrase)),
+            View::Joined | View::AggregateJoined => normalize_views(phrase).joined,
+            View::Norm | View::AggregateNorm => normalize_view(phrase),
         })
         .collect()
 }
@@ -228,9 +225,9 @@ fn raw_case_prefilters(groups: &LiteralGroups) -> (LiteralGroups, LiteralGroups)
     let mut stable = Vec::new();
     let mut varies = false;
     for group in groups {
-        let group_varies = group.iter().any(|literal| {
-            normalize_views(literal).norm != normalize_views(&simple_upper(literal)).norm
-        });
+        let group_varies = group
+            .iter()
+            .any(|literal| normalize_view(literal) != normalize_view(&simple_upper(literal)));
         varies |= group_varies;
         if !group_varies {
             stable.push(group.clone());

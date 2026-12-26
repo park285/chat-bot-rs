@@ -36,15 +36,6 @@ impl<R: Runtime, F: ChunkFetcher + Send + Sync + 'static> Controller<R, F> {
             ),
             Origin::Observed => self.observed(incoming.context, intent).await,
         };
-        self.perform(incoming, intent, action).await
-    }
-
-    async fn perform(
-        self: &Arc<Self>,
-        incoming: Incoming<'_>,
-        intent: Intent<'_>,
-        action: Action<'_>,
-    ) -> bool {
         let context = incoming.context;
         match action {
             Action::Decline => return false,

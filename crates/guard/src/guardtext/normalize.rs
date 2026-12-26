@@ -3,11 +3,17 @@ use std::sync::LazyLock;
 
 use super::base64::is_base64_char;
 use super::escapes::{is_bare_hex_line, mark_readable_bare_hex};
-use super::{confusables, jamo, normal_form, unicode17};
+use super::unicode17::{self, Category, is_hangul_syllable, is_hangul_triplet};
+use super::{confusables, jamo, normal_form};
 
 const JOIN_MAX_RUN: usize = 4;
 const COMPAT_JAMO_FIRST: char = '\u{3130}';
 const COMPAT_JAMO_LAST: char = '\u{318f}';
+const COMPAT_JAMO_PREFIX: u8 = {
+    let first = COMPAT_JAMO_FIRST.encode_utf8(&mut [0; 4]).as_bytes()[0];
+    assert!(first == COMPAT_JAMO_LAST.encode_utf8(&mut [0; 4]).as_bytes()[0]);
+    first
+};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Views {
@@ -21,8 +27,8 @@ static ASCII_REPLACEMENT: LazyLock<[String; 128]> = LazyLock::new(|| {
         |index| match char::from_u32(u32::try_from(index).unwrap_or(0)) {
             Some(' ') | None => " ".to_owned(),
             Some(value) => {
-                let nfkc = normal_form::nfkc(value.encode_utf8(&mut [0; 4]));
-                post_process(&preserve_korean(&nfkc), true)
+                let mut bytes = [0; 4];
+                normalize_unicode(value.encode_utf8(&mut bytes), true)
             }
         },
     )
@@ -53,8 +59,16 @@ pub fn normalize_ascii_byte_replacement(value: u8) -> Option<&'static str> {
 }
 
 pub fn normalize_views(text: &str) -> Views {
+    if text.is_ascii() {
+        let (norm, joined) = normalize_ascii::<true>(text, true);
+        return Views {
+            raw: text.to_owned(),
+            norm,
+            joined,
+        };
+    }
     let raw = compose_jamo_sequences(text).into_owned();
-    let norm = normalize(&raw);
+    let norm = normalize_with_hangul(&raw, true);
     let joined = join_short_separators(&norm, JOIN_MAX_RUN);
     Views { raw, norm, joined }
 }
@@ -73,130 +87,142 @@ pub fn normalize_fragment(text: &str) -> String {
 
 fn normalize_with_edges(text: &str, trim_edges: bool) -> String {
     if text.is_ascii() {
-        return normalize_fast_ascii(&fold_disguised_capital_i(text), trim_edges);
+        normalize_ascii::<false>(text, trim_edges).0
+    } else {
+        normalize_with_hangul(text, trim_edges)
     }
-    if let Some(normalized) = normalize_fast_hangul_ascii(text, trim_edges) {
-        return normalized;
+}
+
+fn normalize_ascii<const JOIN: bool>(text: &str, trim_edges: bool) -> (String, String) {
+    let replacements = &*ASCII_REPLACEMENT;
+    let mut normalized = Vec::with_capacity(text.len());
+    let mut joined = Vec::with_capacity(if JOIN { text.len() } else { 0 });
+    let mut space = trim_edges;
+    let mut separators = 0;
+    let mut push = |byte: u8| {
+        if JOIN && ASCII_JOIN[usize::from(byte)] == JoinClass::Word {
+            normalized.push(byte);
+            if separators > JOIN_MAX_RUN && !joined.is_empty() {
+                joined.push(b' ');
+            }
+            joined.push(byte);
+            separators = 0;
+            space = false;
+        } else if byte != b' ' || !space {
+            space = byte == b' ';
+            normalized.push(byte);
+            separators += 1;
+        }
+    };
+    let mut previous = 0;
+    for index in 0..text.len() {
+        previous = folded_byte(text.as_bytes(), index, previous);
+        match replacements[usize::from(previous)].as_bytes() {
+            &[byte] => push(byte),
+            other => other.iter().copied().for_each(&mut push),
+        }
     }
-    let nfkc = normal_form::nfkc(text);
-    post_process(&preserve_korean(&nfkc), trim_edges)
+    if trim_edges && space {
+        normalized.pop();
+    }
+    (
+        String::from_utf8(normalized).expect("ASCII replacements are complete UTF-8 strings"),
+        String::from_utf8(joined).expect("joined ASCII is valid UTF-8"),
+    )
+}
+
+fn hangul_prefix(bytes: &[u8]) -> usize {
+    let triples = bytes.as_chunks::<3>().0;
+    let mut blocks = triples.as_chunks::<8>().0.iter().peekable();
+    let mut end = 0;
+    while let Some(block) = blocks.next()
+        && block.iter().copied().all(is_hangul_triplet)
+    {
+        end += block.as_flattened().len();
+        while blocks.next_if_eq(&block).is_some() {
+            end += block.as_flattened().len();
+        }
+    }
+    end
+}
+
+fn normalize_with_hangul(text: &str, trim_edges: bool) -> String {
+    let bytes = text.as_bytes();
+    let mut index = hangul_prefix(bytes);
+    let replacements = &*ASCII_REPLACEMENT;
+    let mut normalized = String::new();
+    let mut copied = 0;
+    let mut space = trim_edges && index == 0;
+    let mut previous = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if !byte.is_ascii() {
+            if !bytes[index..]
+                .first_chunk()
+                .is_some_and(|&part| is_hangul_triplet(part))
+            {
+                drop(normalized);
+                return normalize_unicode(text, trim_edges);
+            }
+            previous = 0;
+            space = false;
+            index += 3;
+            continue;
+        }
+        previous = folded_byte(bytes, index, previous);
+        let replacement = &replacements[usize::from(previous)];
+        index += 1;
+        let replacement = match replacement.as_bytes() {
+            [] => "",
+            b" " if space => "",
+            &[same] if same == byte => {
+                space = same == b' ';
+                continue;
+            }
+            _ => {
+                space = replacement == " ";
+                replacement.as_str()
+            }
+        };
+        if copied == 0 {
+            normalized.reserve(text.len());
+        }
+        normalized.push_str(&text[copied..index - 1]);
+        normalized.push_str(replacement);
+        copied = index;
+    }
+    normalized.push_str(&text[copied..]);
+    if trim_edges && space {
+        normalized.pop();
+    }
+    normalized
+}
+
+fn folded_byte(bytes: &[u8], index: usize, previous: u8) -> u8 {
+    let value = bytes[index];
+    if value == b'I'
+        && previous.is_ascii_lowercase()
+        && !matches!(bytes.get(index + 1), Some(b'n' | b'g'))
+    {
+        b'l'
+    } else {
+        value
+    }
 }
 
 fn fold_disguised_capital_i(text: &str) -> Cow<'_, str> {
     if !text.contains('I') {
         return Cow::Borrowed(text);
     }
-    let bytes = text.as_bytes();
-    let mut folded = String::with_capacity(text.len());
-    let mut changed = false;
-    let mut after_lower = false;
-    for (index, value) in text.char_indices() {
-        let next = bytes.get(index + 1).copied();
-        if value == 'I' && after_lower && next != Some(b'n') && next != Some(b'g') {
-            folded.push('l');
-            changed = true;
-            continue;
+    let mut folded = Cow::Borrowed(text);
+    let mut previous = 0;
+    for index in 0..text.len() {
+        previous = folded_byte(text.as_bytes(), index, previous);
+        if previous == b'l' && text.as_bytes()[index] == b'I' {
+            folded.to_mut().replace_range(index..=index, "l");
         }
-        folded.push(value);
-        after_lower = value.is_ascii_lowercase();
     }
-    if changed {
-        Cow::Owned(folded)
-    } else {
-        Cow::Borrowed(text)
-    }
-}
-
-fn ascii_needs_rewrite(text: &str, trim_edges: bool) -> bool {
-    let mut last_space = false;
-    for (index, &value) in text.as_bytes().iter().enumerate() {
-        let replacement = ascii_replacement(value);
-        if replacement.is_empty() || replacement.as_bytes() != [value] {
-            return true;
-        }
-        if replacement == " " {
-            if (trim_edges && index == 0) || last_space {
-                return true;
-            }
-            last_space = true;
-            continue;
-        }
-        last_space = false;
-    }
-    trim_edges && last_space
-}
-
-fn normalize_fast_ascii(text: &str, trim_edges: bool) -> String {
-    if !ascii_needs_rewrite(text, trim_edges) {
-        return text.to_owned();
-    }
-    let mut normalized = String::with_capacity(text.len());
-    if write_normalized_ascii(&mut normalized, text, trim_edges, false) && !trim_edges {
-        normalized.push(' ');
-    }
-    normalized
-}
-
-fn write_normalized_ascii(
-    normalized: &mut String,
-    text: &str,
-    trim_edges: bool,
-    mut pending_space: bool,
-) -> bool {
-    for &value in text.as_bytes() {
-        let replacement = ascii_replacement(value);
-        if replacement.is_empty() {
-            continue;
-        }
-        if replacement == " " {
-            pending_space = !normalized.is_empty() || !trim_edges;
-            continue;
-        }
-        if pending_space {
-            normalized.push(' ');
-            pending_space = false;
-        }
-        normalized.push_str(replacement);
-    }
-    pending_space
-}
-
-fn normalize_fast_hangul_ascii(text: &str, trim_edges: bool) -> Option<String> {
-    if text
-        .chars()
-        .any(|value| !value.is_ascii() && !is_hangul_syllable(value))
-    {
-        return None;
-    }
-    let mut normalized = String::with_capacity(text.len());
-    let mut pending_space = false;
-    let mut rest = text;
-    while !rest.is_empty() {
-        let ascii_len = rest
-            .find(|value: char| !value.is_ascii())
-            .unwrap_or(rest.len());
-        let (ascii, tail) = rest.split_at(ascii_len);
-        let folded = fold_disguised_capital_i(ascii);
-        pending_space = write_normalized_ascii(&mut normalized, &folded, trim_edges, pending_space);
-        let hangul_len = tail
-            .find(|value: char| value.is_ascii())
-            .unwrap_or(tail.len());
-        let (hangul, remaining) = tail.split_at(hangul_len);
-        if !hangul.is_empty() && pending_space {
-            normalized.push(' ');
-            pending_space = false;
-        }
-        normalized.push_str(hangul);
-        rest = remaining;
-    }
-    if pending_space && !trim_edges {
-        normalized.push(' ');
-    }
-    Some(normalized)
-}
-
-const fn is_hangul_syllable(value: char) -> bool {
-    matches!(value, '\u{ac00}'..='\u{d7a3}')
+    folded
 }
 
 const fn is_compat_jamo(value: char) -> bool {
@@ -204,15 +230,12 @@ const fn is_compat_jamo(value: char) -> bool {
 }
 
 fn can_skip_non_korean(run: &str) -> bool {
-    run.bytes().all(|value| {
-        ASCII_FAST_PATH
-            .get(usize::from(value))
-            .copied()
-            .unwrap_or(false)
-    })
+    let fast = &*ASCII_FAST_PATH;
+    run.bytes()
+        .all(|value| fast.get(usize::from(value)).copied().unwrap_or(false))
 }
 
-fn push_confusable_slice(result: &mut String, slice: &str) {
+fn push_confusable_slice(push: &mut impl FnMut(char), slice: &str) {
     if slice.is_empty() {
         return;
     }
@@ -223,77 +246,83 @@ fn push_confusable_slice(result: &mut String, slice: &str) {
     };
     let skeleton = confusables::skeleton(&guarded);
     for value in normal_form::nfkc(&skeleton).chars() {
-        result.push(if value == '\u{28d}' { 'm' } else { value });
+        push(if value == '\u{28d}' { 'm' } else { value });
     }
 }
 
-fn push_non_korean(result: &mut String, buffer: &str) {
+fn push_non_korean(push: &mut impl FnMut(char), buffer: &str) {
     if buffer.is_empty() {
         return;
     }
     let run = fold_disguised_capital_i(buffer);
     if can_skip_non_korean(&run) {
-        result.push_str(&run);
+        run.chars().for_each(push);
         return;
     }
     let mut start = 0;
-    for (index, matched) in run.match_indices(['m', 'M']) {
-        push_confusable_slice(result, &run[start..index]);
-        result.push_str(matched);
-        start = index + matched.len();
-    }
-    push_confusable_slice(result, &run[start..]);
-}
-
-pub(super) fn preserve_korean(text: &str) -> String {
-    let mut result = String::with_capacity(text.len());
-    let mut buffer = String::new();
-    for value in text.chars() {
-        if is_hangul_syllable(value) || is_compat_jamo(value) {
-            push_non_korean(&mut result, &buffer);
-            buffer.clear();
-            result.push(value);
-            continue;
+    for (index, byte) in run.bytes().enumerate() {
+        if matches!(byte, b'm' | b'M') {
+            push_confusable_slice(push, &run[start..index]);
+            push(char::from(byte));
+            start = index + 1;
         }
-        buffer.push(value);
     }
-    push_non_korean(&mut result, &buffer);
-    result
+    push_confusable_slice(push, &run[start..]);
 }
 
-pub(super) fn post_process(text: &str, trim_edges: bool) -> String {
+pub(super) fn normalize_unicode(text: &str, trim_edges: bool) -> String {
+    let text = normal_form::nfkc(text);
     let mut builder = String::with_capacity(text.len());
-    let mut last_space = false;
-    for value in text.chars() {
-        if unicode17::is_control_or_format(value) {
-            continue;
-        }
-        let lower = unicode17::to_lower(value);
-        if unicode17::is_space(lower) || unicode17::is_separator(lower) {
+    let mut last_space = trim_edges;
+    let mut push = |value| match unicode17::category(value) {
+        Category::Control | Category::Format => {}
+        Category::Separator => {
             if !last_space {
                 builder.push(' ');
                 last_space = true;
             }
-            continue;
         }
-        builder.push(lower);
-        last_space = false;
+        _ => {
+            builder.push(unicode17::to_lower(value));
+            last_space = false;
+        }
+    };
+    let mut start = 0;
+    for (index, value) in text.char_indices() {
+        if is_hangul_syllable(value) || is_compat_jamo(value) {
+            push_non_korean(&mut push, &text[start..index]);
+            push(value);
+            start = index + value.len_utf8();
+        }
     }
-    if trim_edges {
-        trim_space(&builder).to_owned()
-    } else {
-        builder
+    push_non_korean(&mut push, &text[start..]);
+    if trim_edges && last_space {
+        builder.pop();
     }
+    builder
 }
 
 pub(super) fn trim_space(text: &str) -> &str {
     text.trim_matches(unicode17::is_space)
 }
 
-pub(super) fn strip_control_chars(text: &str) -> String {
-    text.chars()
-        .filter(|&value| !unicode17::is_control_or_format(value))
-        .collect()
+pub(super) fn strip_control_chars(text: &str) -> Cow<'_, str> {
+    let first = if text.is_ascii() {
+        text.as_bytes().iter().position(u8::is_ascii_control)
+    } else {
+        text.find(unicode17::is_control_or_format)
+    };
+    let Some(start) = first else {
+        return Cow::Borrowed(text);
+    };
+    let mut stripped = String::with_capacity(text.len());
+    stripped.push_str(&text[..start]);
+    stripped.extend(
+        text[start..]
+            .chars()
+            .filter(|&value| !unicode17::is_control_or_format(value)),
+    );
+    Cow::Owned(stripped)
 }
 
 fn is_format_or_nonspacing(value: char) -> bool {
@@ -333,48 +362,132 @@ pub fn sanitize_utf8(bytes: &[u8]) -> Cow<'_, str> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum JoinClass {
+    Word,
+    Separator,
+    Other,
+}
+
+const ASCII_JOIN: [JoinClass; 128] = {
+    let mut classes = [JoinClass::Other; 128];
+    let mut byte = 0u8;
+    while byte < 128 {
+        if byte.is_ascii_alphanumeric() {
+            classes[byte as usize] = JoinClass::Word;
+        } else if byte.is_ascii_punctuation() || unicode17::is_space(byte as char) {
+            classes[byte as usize] = JoinClass::Separator;
+        }
+        byte += 1;
+    }
+    classes
+};
+
+fn join_class(value: char) -> JoinClass {
+    if value.is_ascii() {
+        return ASCII_JOIN[value as usize];
+    }
+    match unicode17::category(value) {
+        Category::Letter | Category::Number | Category::NonspacingMark | Category::OtherMark => {
+            JoinClass::Word
+        }
+        Category::Separator | Category::Punctuation | Category::Symbol => JoinClass::Separator,
+        _ if unicode17::is_space(value) => JoinClass::Separator,
+        _ => JoinClass::Other,
+    }
+}
+
 pub(super) fn is_join_separator(value: char) -> bool {
-    unicode17::is_space(value)
-        || unicode17::is_separator(value)
-        || unicode17::is_punct_or_symbol(value)
+    join_class(value) == JoinClass::Separator
 }
 
 pub fn is_wordish(value: char) -> bool {
-    unicode17::is_letter(value) || unicode17::is_number(value) || unicode17::is_mark(value)
+    join_class(value) == JoinClass::Word
 }
 
 pub fn join_short_separators(text: &str, max_run: usize) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    let mut joined = String::with_capacity(text.len());
-    let mut index = 0;
-    while index < chars.len() {
-        if !is_join_separator(chars[index]) {
-            joined.push(chars[index]);
-            index += 1;
+    if !text.is_ascii() {
+        return join_chars(text, max_run);
+    }
+    let mut joined = Vec::with_capacity(text.len());
+    let mut previous_word = false;
+    let mut separators = 0;
+    for byte in text.bytes() {
+        let class = ASCII_JOIN[usize::from(byte)];
+        if class == JoinClass::Separator {
+            separators += 1;
             continue;
         }
-        let start = index;
-        while index < chars.len() && is_join_separator(chars[index]) {
-            index += 1;
+        let word = class == JoinClass::Word;
+        if separators > 0 && !joined.is_empty() && (separators > max_run || !previous_word || !word)
+        {
+            joined.push(b' ');
         }
-        let joinable = start > 0
-            && is_wordish(chars[start - 1])
-            && chars.get(index).is_some_and(|&next| is_wordish(next))
-            && index - start <= max_run;
-        if !joinable && !joined.ends_with(' ') {
-            joined.push(' ');
-        }
+        joined.push(byte);
+        previous_word = word;
+        separators = 0;
     }
-    trim_space(&joined).to_owned()
+    String::from_utf8(joined).expect("joined ASCII is valid UTF-8")
+}
+
+fn join_chars(text: &str, max_run: usize) -> String {
+    let mut joined = String::with_capacity(text.len());
+    let mut start = 0;
+    let mut index = 0;
+    let mut previous_word = false;
+    let mut separators = 0;
+    let bytes = text.as_bytes();
+    while index < bytes.len() {
+        let byte = bytes[index];
+        let (class, width) = if byte.is_ascii() {
+            (ASCII_JOIN[usize::from(byte)], 1)
+        } else if bytes[index..]
+            .first_chunk()
+            .is_some_and(|&part| is_hangul_triplet(part))
+        {
+            (JoinClass::Word, 3)
+        } else {
+            let value = text[index..]
+                .chars()
+                .next()
+                .expect("nonempty character suffix");
+            (join_class(value), value.len_utf8())
+        };
+        if class == JoinClass::Separator {
+            if separators == 0 {
+                joined.push_str(&text[start..index]);
+            }
+            separators += 1;
+        } else {
+            let word = class == JoinClass::Word;
+            if separators > 0 {
+                if !joined.is_empty() && (separators > max_run || !previous_word || !word) {
+                    joined.push(' ');
+                }
+                start = index;
+                separators = 0;
+            }
+            previous_word = word;
+        }
+        index += width;
+    }
+    if separators == 0 {
+        joined.push_str(&text[start..]);
+    }
+    joined
 }
 
 pub fn compose_jamo_sequences(text: &str) -> Cow<'_, str> {
-    if text.is_ascii() || !text.chars().any(is_compat_jamo) {
+    if text.is_ascii() || !text.as_bytes().contains(&COMPAT_JAMO_PREFIX) {
         return Cow::Borrowed(text);
     }
+    let Some(first) = text.find(is_compat_jamo) else {
+        return Cow::Borrowed(text);
+    };
     let mut result = String::with_capacity(text.len());
+    result.push_str(&text[..first]);
     let mut jamos: Vec<char> = Vec::new();
-    for value in text.chars() {
+    for value in text[first..].chars() {
         if is_compat_jamo(value) {
             jamos.push(value);
             continue;
@@ -452,12 +565,13 @@ fn wraps_base64_line(previous: &str, line: &str) -> bool {
 }
 
 pub(super) fn normalize_encoding_syntax(text: &str) -> String {
-    let normalized = normal_form::nfkc(&decode_json_whitespace_escapes(text));
+    let decoded = decode_json_whitespace_escapes(text);
+    let normalized = normal_form::nfkc(&decoded);
     if !normalized.contains('\n') {
         return mark_readable_bare_hex(&strip_control_chars(&normalized));
     }
     let mut builder = String::with_capacity(normalized.len());
-    let mut previous = String::new();
+    let mut previous = Cow::Borrowed("");
     for (index, line) in normalized.split('\n').enumerate() {
         let line = strip_control_chars(line);
         if index > 0 && !wraps_base64_line(&previous, &line) {

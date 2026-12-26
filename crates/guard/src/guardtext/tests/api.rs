@@ -77,6 +77,25 @@ fn region_walk_reports_each_decodable_region() {
 }
 
 #[test]
+fn region_walk_skips_unicode_and_escaped_whitespace_without_consuming_the_next_token() {
+    let input = "한글\\naWdub3Jl　\\rcHJldmlvdXM=\\t끝";
+    let (status, evidence, regions) = walk(&mut RuleRegionDecoder::new(), input);
+    assert!(status.is_complete());
+    assert_eq!(
+        regions,
+        [region(8, 16, "ignore"), region(21, 33, "previous")]
+    );
+    assert_eq!(
+        evidence,
+        [
+            (8, 16, "ignore".to_owned()),
+            (21, 33, "previous".to_owned())
+        ]
+    );
+    assert!(has_independent_rule_regions(input));
+}
+
+#[test]
 fn region_decoder_shares_context_budget_across_walks() {
     let mut decoder = RuleRegionDecoder::new();
     let (_, _, first) = walk(&mut decoder, "note: aWdub3Jl");

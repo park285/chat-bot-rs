@@ -194,9 +194,11 @@ impl Message {
             self.usage.output = output;
             self.usage.output_reported = true;
         }
-        self.usage.input_reported |= integer(usage, "input_tokens").is_some();
+        if let Some(input) = integer(usage, "input_tokens") {
+            self.usage.input = input;
+            self.usage.input_reported = true;
+        }
         for (name, slot) in [
-            ("input_tokens", &mut self.usage.input),
             (
                 "cache_creation_input_tokens",
                 &mut self.usage.cache_creation,

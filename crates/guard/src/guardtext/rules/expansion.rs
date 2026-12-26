@@ -59,12 +59,12 @@ impl ContextDecoder<'_> {
             self.session.merge(DecodeStatus::DEPTH_LIMIT);
             return false;
         }
-        if self.queue.len() - self.cursor >= MAX_DECODE_SCANS {
+        if self.queue.len() >= MAX_DECODE_SCANS {
             self.session.merge(DecodeStatus::SCAN_LIMIT);
             return false;
         }
         self.visited.insert(candidate.clone());
-        self.queue.push(Entry {
+        self.queue.push_back(Entry {
             text: candidate,
             depth: current.depth + 1,
         });

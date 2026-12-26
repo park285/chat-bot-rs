@@ -53,10 +53,6 @@ pub struct CompletedResponse {
 }
 
 impl CompletedResponse {
-    pub fn items(&self) -> Vec<&OutputItem> {
-        output_items(self.output.as_ref().map(Vec::as_slice)).collect()
-    }
-
     pub fn has_invalid_shape(&self) -> bool {
         self.model.is_invalid()
             || self.service_tier.is_invalid()
@@ -68,8 +64,8 @@ impl CompletedResponse {
                 .is_some_and(|items| items.iter().any(Checked::is_invalid))
     }
 
-    pub fn capture(&self, receipt: &mut Receipt) {
-        let items = self.items();
+    fn capture(&self, receipt: &mut Receipt) -> Vec<&OutputItem> {
+        let items: Vec<_> = output_items(self.output.as_ref().map(Vec::as_slice)).collect();
         let usage = self.usage.as_ref();
         receipt.usage = preset::token_usage(usage);
         receipt.usage_reported = preset::usage_reported(usage);
@@ -80,6 +76,7 @@ impl CompletedResponse {
         receipt.billing = billing;
         receipt.additional_cost_unknown = unknown;
         receipt.adopt_model(self.model.as_str().unwrap_or_default());
+        items
     }
 
     pub fn completed(&self) -> bool {
@@ -111,33 +108,26 @@ impl<'r> TextStream<'r> {
     }
 
     fn completed(&mut self, event: CompletedEvent) -> Result<bool, Error> {
-        let Checked::Valid(response) = event
-            .response
-            .into_option()
-            .filter(|_| event.kind.as_str() == Some(RESPONSE_COMPLETED))
-            .map_or(Checked::Absent, Checked::Valid)
-        else {
+        let Checked::Valid(response) = event.response else {
             return Err(Error::Malformed(Malformed::Completed));
         };
-        if response.has_invalid_shape() {
+        if event.kind.as_str() != Some(RESPONSE_COMPLETED) || response.has_invalid_shape() {
             return Err(Error::Malformed(Malformed::Completed));
         }
-        response.capture(self.receipt);
+        let items = response.capture(self.receipt);
         if !response.completed() {
             return Err(Error::Malformed(Malformed::Completed));
         }
-        let items = response.items();
         self.refused = items
             .iter()
             .any(|item| item.parts().any(|part| part.kind.as_str() == REFUSAL));
         let selection = select_completion(&items);
-        let terminal_text = selection.text.trim();
-        self.suppressed = selection.provided && terminal_text.is_empty();
-        self.citations = extract(&items, terminal_text);
-        if terminal_text.len() > MAX_TEXT_BYTES {
+        self.suppressed = selection.provided && selection.text.is_empty();
+        self.citations = extract(selection.message);
+        if selection.text.len() > MAX_TEXT_BYTES {
             return Err(Error::OutputTooLarge);
         }
-        terminal_text.clone_into(&mut self.terminal_text);
+        self.terminal_text = selection.text;
         Ok(true)
     }
 
@@ -149,36 +139,28 @@ impl<'r> TextStream<'r> {
             return Err(Error::Output(OutputError::Refusal));
         }
         let searched = self.receipt.search_requests > 0;
-        let mut text = self.terminal_text.trim();
-        if text.is_empty() && searched {
-            return Err(Error::Malformed(Malformed::MissingSearchOutput));
-        }
-        if text.is_empty() && self.suppressed {
+        let text = if self.terminal_text.is_empty() {
+            if searched {
+                return Err(Error::Malformed(Malformed::MissingSearchOutput));
+            }
+            if self.suppressed {
+                return Err(Error::Output(OutputError::Empty));
+            }
+            self.text.as_str().trim().to_owned()
+        } else if searched {
+            strip_tracking_params(&self.terminal_text)
+        } else {
+            self.terminal_text
+        };
+        if text.is_empty() || looks_like_tool_call_envelope(&text) {
             return Err(Error::Output(OutputError::Empty));
         }
-        if text.is_empty() {
-            text = self.text.as_str().trim();
-        }
-        let text = validated(text, searched)?;
         Ok(CompletionResult {
             text,
             citations: self.citations,
             ..self.receipt.completion()
         })
     }
-}
-
-pub fn validated(text: &str, searched: bool) -> Result<String, Error> {
-    let text = text.trim();
-    let text = if searched {
-        strip_tracking_params(text)
-    } else {
-        text.to_owned()
-    };
-    if text.is_empty() || looks_like_tool_call_envelope(&text) {
-        return Err(Error::Output(OutputError::Empty));
-    }
-    Ok(text)
 }
 
 impl Handler for TextStream<'_> {

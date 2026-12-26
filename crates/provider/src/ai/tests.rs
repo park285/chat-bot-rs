@@ -137,9 +137,9 @@ fn system_conversation_splits_layers_and_trims_turns() {
     let conversation = system_conversation(&[
         Message::new(Role::System, "invariant").cached(),
         Message::new(Role::Developer, "developer"),
-        Message::new(Role::User, "  first  ").cached(),
-        Message::new(Role::Assistant, "prior"),
-        Message::new(Role::Assistant, "   "),
+        Message::new(Role::User, " \t\u{3000} first \u{85}  ").cached(),
+        Message::new(Role::Assistant, "\u{b}prior\r\n"),
+        Message::new(Role::Assistant, "  \u{a0} "),
         Message::new(Role::User, "question"),
     ])
     .unwrap();
@@ -156,6 +156,43 @@ fn system_conversation_splits_layers_and_trims_turns() {
         Message::new(Role::User, "question"),
     ];
     assert_eq!(conversation.turns, want);
+}
+
+#[test]
+fn system_conversation_keeps_unicode_and_inner_spaces_at_padding_boundaries() {
+    for count in [
+        15, 16, 17, 31, 32, 33, 63, 64, 65, 255, 256, 257, 511, 512, 513,
+    ] {
+        let padding = " \t".repeat(count);
+        let messages = [
+            Message::new(Role::Assistant, &padding),
+            Message::new(
+                Role::User,
+                format!("{padding}\u{3000}가  나\u{85}{padding}"),
+            )
+            .cached(),
+            Message::new(Role::Assistant, format!("{padding}\u{b}")),
+        ];
+        let conversation = system_conversation(&messages).unwrap();
+        assert_eq!(
+            conversation.turns,
+            [Message::new(Role::User, "가  나").cached()]
+        );
+    }
+}
+
+#[test]
+fn differing_padding_blocks_preserve_the_first_non_whitespace_character() {
+    let tabs = "\t".repeat(1024);
+    let mixed = " \r\n\u{c}".repeat(256);
+    let message = Message::new(
+        Role::User,
+        format!("{tabs}{mixed}\u{85}가\u{1f} 나\u{b}{tabs}{mixed}"),
+    );
+    assert_eq!(
+        system_conversation(&[message]).unwrap().turns,
+        [Message::new(Role::User, "가\u{1f} 나")]
+    );
 }
 
 #[test]
