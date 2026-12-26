@@ -10,7 +10,7 @@
 `chatbot/src/app/tests/settings.rs`가 15개 필드를 대조합니다.
 `Repository`의 임대와 보존 기간, 영속 커밋 후 수락 응답, 파티션 순서 및 수락 기한은 동일합니다.
 `crates/state/src/storage/statedb.rs`의 0013 이관은 별도 테이블에 요약 안내의 해시를 보관하며 수신함 수락과 파티션 선두의 처리권, HTTP 응답 시점을 변경하지 않습니다.
-`iris-client-rs` 0.3.6(`5b535b698ab8d51add8a9506f5365919a59766ef`)과 `iris-shared-h3` 0.3.5에서도 본문과 헤더의 ID를 대조한 뒤에만 수신함에 요청을 넘깁니다.
+`iris-client-rs` 0.3.6(`c2edc833baba87dc41b702885a9bac5879980946`)과 `iris-shared-h3` 0.3.5에서도 서명과 본문 해시를 검증한 뒤 nonce를 기록합니다. 본문을 해석하고 헤더와 메시지 ID가 일치하는지 확인한 뒤에만 수신함에 요청을 넘깁니다.
 본문 처리 중 다른 작업으로 전환해도 저장 성공·중복은 200, 저장 실패·커밋 결과 불명은 503입니다.
 
 `iris-shared-sqlitedb` 0.3.3은 읽기·쓰기 연결의 SQL 문 캐시를 256개로 맞춘다.
