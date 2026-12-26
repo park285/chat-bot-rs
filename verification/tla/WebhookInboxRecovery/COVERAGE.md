@@ -378,3 +378,13 @@ draw의 `failed`는 기존대로 `done`입니다.
 불변식은 `unattempted` 정산이 증거에 맞는 상태로 끝났는지는 검사하지 못합니다.
 사본에서 `done`을 `manual_review`로, `live`, `started`, `permanent`를 `completed`로 바꿔도 여섯 불변식이 모두 통과했습니다.
 `RecoveryRespectsEvidence`는 만료 복구, 오래된 대기 행 정리와 `stale` 정산만 비교하기 때문입니다.
+
+## 스레드 원문 확인과 본인 세션 조회
+
+`crates/service/src/pipeline.rs`는 스레드의 원문을 확인하지 못하면 거절하기 전에 질문한 사용자의 세션이 그 스레드에 연결되어 있는지 읽습니다.
+이 조회는 배차보다 앞서며 수신함, 발송함, 세션을 쓰지 않으므로 증거는 `none`에 머뭅니다.
+연결된 세션이 있으면 원문이 있는 질문과 같은 배차 경로로 들어가고, 없으면 전처럼 안내를 발송함에 저장해 보냅니다.
+조회가 실패하면 기존 세션 조회 실패와 같은 안내를 보내며, 그 결과는 `HandlerDone`이 `none`에서 허용하는 보고에 포함됩니다.
+선점, 정산, 복구의 트랜잭션 경계와 증거 분류는 바뀌지 않아 모델과 설정을 고치지 않았습니다.
+`crates/service/src/tests/recovery.rs`는 다른 시험이 실행 함수와 조회 함수를 함께 쓰도록 공개 범위만 넓혔습니다.
+세 결과는 `crates/service/src/tests/threads.rs`에서 확인합니다.

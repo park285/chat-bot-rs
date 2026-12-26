@@ -25,10 +25,12 @@ pub enum Event {
     KakaoFeedEvent,
     CommandQueueFull,
     QuestionUsagePruneSaturated,
+    ThreadReferenceRefused,
+    ThreadReferenceSessionFallback,
 }
 
 impl Event {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 19] = [
         Self::BotAskAccepted,
         Self::BotIgnored,
         Self::BotUsageReply,
@@ -46,6 +48,8 @@ impl Event {
         Self::KakaoFeedEvent,
         Self::CommandQueueFull,
         Self::QuestionUsagePruneSaturated,
+        Self::ThreadReferenceRefused,
+        Self::ThreadReferenceSessionFallback,
     ];
 
     const fn family(self) -> Family {
@@ -121,6 +125,14 @@ const EVENT_FAMILIES: [Family; Event::ALL.len()] = [
     Family::counter(
         "chat_bot_question_usage_prune_saturated_total",
         "Total number of question usage prune passes that exhausted the bounded batch allowance.",
+    ),
+    Family::counter(
+        "chat_bot_thread_reference_refused_total",
+        "Total number of thread questions refused because the thread source was unavailable and the asker had no session in the thread.",
+    ),
+    Family::counter(
+        "chat_bot_thread_reference_session_fallback_total",
+        "Total number of thread questions answered from the asker's own thread session because the thread source was unavailable.",
     ),
 ];
 

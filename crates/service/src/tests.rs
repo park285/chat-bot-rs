@@ -10,6 +10,7 @@ mod recovery;
 mod referenced;
 mod replies;
 mod split;
+mod threads;
 mod wiring;
 
 use std::collections::VecDeque;

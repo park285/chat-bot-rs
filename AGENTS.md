@@ -32,6 +32,7 @@ Normal dependencies point to lower layers only. A dev-dependency may target a cr
 ## Code Review Rules
 
 - Require HMAC v3 and canonical `X-Iris-Message-Id`. Commit inbox admission before HTTP 200. Return 503 on persistence failure. Preserve restart durability and [execution partition order](docs/current/architecture/execution-partitions.md). Within a room/thread, serialize identified requests by user and lane. Requests without an identity share a separate partition across lanes.
+- When a change adds a condition that refuses input, show by test which previously answered inputs it now blocks. Start those tests from the received webhook, with thread and reply cases taken from `thread_reference_vectors.json`.
 - [SQLite](README.md#sqlite-정본과-valkey-캐시) owns durable state and [session context](docs/current/LONG_TERM_MEMORY_RETIREMENT.md). Valkey suppresses duplicate notices. Enforce one writer via `<STATE_DB_PATH>.lock`. HA requires session redesign. Keep long-term memory retired and limit `user_preferences` to thread replies and personas.
 - Preserve admission → context → guards → generation → durable staging → Iris. Use Iris grafts for thread images. Drain workers and one finalizer per async command, draw or summary before closing clients. Preserve `/ready/runtime` and `chat_bot_worker_*`.
 

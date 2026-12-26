@@ -1,0 +1,146 @@
+[
+  {
+    "name": "multi_chat_text_root_thread_text",
+    "reference": "text",
+    "rootPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-41-default\",\"sourceLogId\":41,\"sourceCreatedAtMs\":1041000,\"rawSourceLogId\":41,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 타임라인 정리\",\"room\":\"10\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9041\",\"roomType\":\"MultiChat\",\"threadScope\":1,\"type\":\"1\"}",
+    "followUpPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-42-default\",\"sourceLogId\":42,\"sourceCreatedAtMs\":1042000,\"rawSourceLogId\":42,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 전체곡 타임라인\",\"room\":\"10\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9042\",\"roomType\":\"MultiChat\",\"threadId\":\"9041\",\"threadScope\":2,\"type\":\"1\",\"attachment\":\"{\\\"src_type\\\":\\\"1\\\",\\\"srcLogId\\\":\\\"9041\\\",\\\"src_message\\\":\\\"!질문 타임라인 정리\\\"}\"}"
+  },
+  {
+    "name": "multi_chat_text_root_thread_reply",
+    "reference": "text",
+    "rootPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-41-default\",\"sourceLogId\":41,\"sourceCreatedAtMs\":1041000,\"rawSourceLogId\":41,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 타임라인 정리\",\"room\":\"10\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9041\",\"roomType\":\"MultiChat\",\"threadScope\":1,\"type\":\"1\"}",
+    "followUpPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-42-default\",\"sourceLogId\":42,\"sourceCreatedAtMs\":1042000,\"rawSourceLogId\":42,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 전체곡 타임라인\",\"room\":\"10\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9042\",\"roomType\":\"MultiChat\",\"threadId\":\"9041\",\"threadScope\":2,\"type\":\"26\",\"attachment\":\"{\\\"src_type\\\":\\\"1\\\",\\\"srcLogId\\\":\\\"9041\\\",\\\"src_message\\\":\\\"!질문 타임라인 정리\\\"}\"}"
+  },
+  {
+    "name": "multi_chat_text_root_room_reply",
+    "reference": "text",
+    "rootPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-41-default\",\"sourceLogId\":41,\"sourceCreatedAtMs\":1041000,\"rawSourceLogId\":41,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 타임라인 정리\",\"room\":\"10\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9041\",\"roomType\":\"MultiChat\",\"threadScope\":1,\"type\":\"1\"}",
+    "followUpPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-42-default\",\"sourceLogId\":42,\"sourceCreatedAtMs\":1042000,\"rawSourceLogId\":42,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 전체곡 타임라인\",\"room\":\"10\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9042\",\"roomType\":\"MultiChat\",\"threadScope\":1,\"type\":\"26\",\"attachment\":\"{\\\"src_type\\\":\\\"1\\\",\\\"srcLogId\\\":\\\"9041\\\",\\\"src_message\\\":\\\"!질문 타임라인 정리\\\"}\"}"
+  },
+  {
+    "name": "multi_chat_reply_root_thread_text",
+    "reference": "text",
+    "rootPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-41-default\",\"sourceLogId\":41,\"sourceCreatedAtMs\":1041000,\"rawSourceLogId\":41,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 타임라인 정리\",\"room\":\"10\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9041\",\"roomType\":\"MultiChat\",\"threadScope\":1,\"type\":\"26\",\"attachment\":\"{\\\"src_type\\\":\\\"1\\\",\\\"srcLogId\\\":\\\"9039\\\",\\\"src_message\\\":\\\"원본 영상 주소\\\"}\"}",
+    "followUpPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-42-default\",\"sourceLogId\":42,\"sourceCreatedAtMs\":1042000,\"rawSourceLogId\":42,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 전체곡 타임라인\",\"room\":\"10\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9042\",\"roomType\":\"MultiChat\",\"threadId\":\"9041\",\"threadScope\":2,\"type\":\"1\",\"attachment\":\"{\\\"src_type\\\":\\\"1\\\",\\\"srcLogId\\\":\\\"9041\\\",\\\"src_message\\\":\\\"!질문 타임라인 정리\\\"}\"}"
+  },
+  {
+    "name": "multi_chat_reply_root_thread_reply",
+    "reference": "text",
+    "rootPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-41-default\",\"sourceLogId\":41,\"sourceCreatedAtMs\":1041000,\"rawSourceLogId\":41,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 타임라인 정리\",\"room\":\"10\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9041\",\"roomType\":\"MultiChat\",\"threadScope\":1,\"type\":\"26\",\"attachment\":\"{\\\"src_type\\\":\\\"1\\\",\\\"srcLogId\\\":\\\"9039\\\",\\\"src_message\\\":\\\"원본 영상 주소\\\"}\"}",
+    "followUpPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-42-default\",\"sourceLogId\":42,\"sourceCreatedAtMs\":1042000,\"rawSourceLogId\":42,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 전체곡 타임라인\",\"room\":\"10\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9042\",\"roomType\":\"MultiChat\",\"threadId\":\"9041\",\"threadScope\":2,\"type\":\"26\",\"attachment\":\"{\\\"src_type\\\":\\\"1\\\",\\\"srcLogId\\\":\\\"9041\\\",\\\"src_message\\\":\\\"!질문 타임라인 정리\\\"}\"}"
+  },
+  {
+    "name": "multi_chat_reply_root_room_reply",
+    "reference": "text",
+    "rootPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-41-default\",\"sourceLogId\":41,\"sourceCreatedAtMs\":1041000,\"rawSourceLogId\":41,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 타임라인 정리\",\"room\":\"10\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9041\",\"roomType\":\"MultiChat\",\"threadScope\":1,\"type\":\"26\",\"attachment\":\"{\\\"src_type\\\":\\\"1\\\",\\\"srcLogId\\\":\\\"9039\\\",\\\"src_message\\\":\\\"원본 영상 주소\\\"}\"}",
+    "followUpPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-42-default\",\"sourceLogId\":42,\"sourceCreatedAtMs\":1042000,\"rawSourceLogId\":42,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 전체곡 타임라인\",\"room\":\"10\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9042\",\"roomType\":\"MultiChat\",\"threadScope\":1,\"type\":\"26\",\"attachment\":\"{\\\"src_type\\\":\\\"1\\\",\\\"srcLogId\\\":\\\"9041\\\",\\\"src_message\\\":\\\"!질문 타임라인 정리\\\"}\"}"
+  },
+  {
+    "name": "multi_chat_photo_root_thread_text",
+    "reference": "image",
+    "rootPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-41-default\",\"sourceLogId\":41,\"sourceCreatedAtMs\":1041000,\"rawSourceLogId\":41,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"\",\"room\":\"10\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9041\",\"roomType\":\"MultiChat\",\"threadScope\":1,\"type\":\"2\"}",
+    "followUpPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-42-default\",\"sourceLogId\":42,\"sourceCreatedAtMs\":1042000,\"rawSourceLogId\":42,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 전체곡 타임라인\",\"room\":\"10\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9042\",\"roomType\":\"MultiChat\",\"threadId\":\"9041\",\"threadScope\":2,\"type\":\"1\",\"attachment\":\"{\\\"src_type\\\":\\\"2\\\",\\\"srcLogId\\\":\\\"9041\\\",\\\"src_media\\\":{\\\"version\\\":1,\\\"type\\\":\\\"2\\\",\\\"count\\\":1,\\\"items\\\":[{\\\"index\\\":0}]}}\"}"
+  },
+  {
+    "name": "multi_chat_photo_root_thread_reply",
+    "reference": "image",
+    "rootPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-41-default\",\"sourceLogId\":41,\"sourceCreatedAtMs\":1041000,\"rawSourceLogId\":41,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"\",\"room\":\"10\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9041\",\"roomType\":\"MultiChat\",\"threadScope\":1,\"type\":\"2\"}",
+    "followUpPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-42-default\",\"sourceLogId\":42,\"sourceCreatedAtMs\":1042000,\"rawSourceLogId\":42,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 전체곡 타임라인\",\"room\":\"10\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9042\",\"roomType\":\"MultiChat\",\"threadId\":\"9041\",\"threadScope\":2,\"type\":\"26\",\"attachment\":\"{\\\"src_type\\\":\\\"2\\\",\\\"srcLogId\\\":\\\"9041\\\",\\\"src_media\\\":{\\\"version\\\":1,\\\"type\\\":\\\"2\\\",\\\"count\\\":1,\\\"items\\\":[{\\\"index\\\":0}]}}\"}"
+  },
+  {
+    "name": "multi_chat_photo_root_room_reply",
+    "reference": "image",
+    "rootPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-41-default\",\"sourceLogId\":41,\"sourceCreatedAtMs\":1041000,\"rawSourceLogId\":41,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"\",\"room\":\"10\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9041\",\"roomType\":\"MultiChat\",\"threadScope\":1,\"type\":\"2\"}",
+    "followUpPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-42-default\",\"sourceLogId\":42,\"sourceCreatedAtMs\":1042000,\"rawSourceLogId\":42,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 전체곡 타임라인\",\"room\":\"10\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9042\",\"roomType\":\"MultiChat\",\"threadScope\":1,\"type\":\"26\",\"attachment\":\"{\\\"src_type\\\":\\\"2\\\",\\\"srcLogId\\\":\\\"9041\\\",\\\"src_media\\\":{\\\"version\\\":1,\\\"type\\\":\\\"2\\\",\\\"count\\\":1,\\\"items\\\":[{\\\"index\\\":0}]}}\"}"
+  },
+  {
+    "name": "multi_chat_video_root_thread_text",
+    "reference": "none",
+    "rootPayloadJson": null,
+    "followUpPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-42-default\",\"sourceLogId\":42,\"sourceCreatedAtMs\":1042000,\"rawSourceLogId\":42,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 전체곡 타임라인\",\"room\":\"10\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9042\",\"roomType\":\"MultiChat\",\"threadId\":\"9041\",\"threadScope\":2,\"type\":\"1\"}"
+  },
+  {
+    "name": "multi_chat_video_root_thread_reply",
+    "reference": "none",
+    "rootPayloadJson": null,
+    "followUpPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-42-default\",\"sourceLogId\":42,\"sourceCreatedAtMs\":1042000,\"rawSourceLogId\":42,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 전체곡 타임라인\",\"room\":\"10\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9042\",\"roomType\":\"MultiChat\",\"threadId\":\"9041\",\"threadScope\":2,\"type\":\"26\"}"
+  },
+  {
+    "name": "multi_chat_video_root_room_reply",
+    "reference": "none",
+    "rootPayloadJson": null,
+    "followUpPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-42-default\",\"sourceLogId\":42,\"sourceCreatedAtMs\":1042000,\"rawSourceLogId\":42,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 전체곡 타임라인\",\"room\":\"10\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9042\",\"roomType\":\"MultiChat\",\"threadScope\":1,\"type\":\"26\"}"
+  },
+  {
+    "name": "open_chat_text_root_thread_text",
+    "reference": "text",
+    "rootPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-41-default\",\"sourceLogId\":41,\"sourceCreatedAtMs\":1041000,\"rawSourceLogId\":41,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 타임라인 정리\",\"room\":\"20\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9041\",\"roomType\":\"OM\",\"roomLinkId\":\"100\",\"threadScope\":1,\"type\":\"1\"}",
+    "followUpPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-42-default\",\"sourceLogId\":42,\"sourceCreatedAtMs\":1042000,\"rawSourceLogId\":42,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 전체곡 타임라인\",\"room\":\"20\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9042\",\"roomType\":\"OM\",\"roomLinkId\":\"100\",\"threadId\":\"9041\",\"threadScope\":2,\"type\":\"1\",\"attachment\":\"{\\\"src_type\\\":\\\"1\\\",\\\"srcLogId\\\":\\\"9041\\\",\\\"src_message\\\":\\\"!질문 타임라인 정리\\\"}\"}"
+  },
+  {
+    "name": "open_chat_text_root_thread_reply",
+    "reference": "text",
+    "rootPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-41-default\",\"sourceLogId\":41,\"sourceCreatedAtMs\":1041000,\"rawSourceLogId\":41,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 타임라인 정리\",\"room\":\"20\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9041\",\"roomType\":\"OM\",\"roomLinkId\":\"100\",\"threadScope\":1,\"type\":\"1\"}",
+    "followUpPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-42-default\",\"sourceLogId\":42,\"sourceCreatedAtMs\":1042000,\"rawSourceLogId\":42,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 전체곡 타임라인\",\"room\":\"20\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9042\",\"roomType\":\"OM\",\"roomLinkId\":\"100\",\"threadId\":\"9041\",\"threadScope\":2,\"type\":\"26\",\"attachment\":\"{\\\"src_type\\\":\\\"1\\\",\\\"srcLogId\\\":\\\"9041\\\",\\\"src_message\\\":\\\"!질문 타임라인 정리\\\"}\"}"
+  },
+  {
+    "name": "open_chat_text_root_room_reply",
+    "reference": "text",
+    "rootPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-41-default\",\"sourceLogId\":41,\"sourceCreatedAtMs\":1041000,\"rawSourceLogId\":41,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 타임라인 정리\",\"room\":\"20\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9041\",\"roomType\":\"OM\",\"roomLinkId\":\"100\",\"threadScope\":1,\"type\":\"1\"}",
+    "followUpPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-42-default\",\"sourceLogId\":42,\"sourceCreatedAtMs\":1042000,\"rawSourceLogId\":42,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 전체곡 타임라인\",\"room\":\"20\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9042\",\"roomType\":\"OM\",\"roomLinkId\":\"100\",\"threadScope\":1,\"type\":\"26\",\"attachment\":\"{\\\"src_type\\\":\\\"1\\\",\\\"srcLogId\\\":\\\"9041\\\",\\\"src_message\\\":\\\"!질문 타임라인 정리\\\"}\"}"
+  },
+  {
+    "name": "open_chat_reply_root_thread_text",
+    "reference": "text",
+    "rootPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-41-default\",\"sourceLogId\":41,\"sourceCreatedAtMs\":1041000,\"rawSourceLogId\":41,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 타임라인 정리\",\"room\":\"20\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9041\",\"roomType\":\"OM\",\"roomLinkId\":\"100\",\"threadScope\":1,\"type\":\"26\",\"attachment\":\"{\\\"src_type\\\":\\\"1\\\",\\\"srcLogId\\\":\\\"9039\\\",\\\"src_message\\\":\\\"원본 영상 주소\\\"}\"}",
+    "followUpPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-42-default\",\"sourceLogId\":42,\"sourceCreatedAtMs\":1042000,\"rawSourceLogId\":42,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 전체곡 타임라인\",\"room\":\"20\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9042\",\"roomType\":\"OM\",\"roomLinkId\":\"100\",\"threadId\":\"9041\",\"threadScope\":2,\"type\":\"1\",\"attachment\":\"{\\\"src_type\\\":\\\"1\\\",\\\"srcLogId\\\":\\\"9041\\\",\\\"src_message\\\":\\\"!질문 타임라인 정리\\\"}\"}"
+  },
+  {
+    "name": "open_chat_reply_root_thread_reply",
+    "reference": "text",
+    "rootPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-41-default\",\"sourceLogId\":41,\"sourceCreatedAtMs\":1041000,\"rawSourceLogId\":41,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 타임라인 정리\",\"room\":\"20\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9041\",\"roomType\":\"OM\",\"roomLinkId\":\"100\",\"threadScope\":1,\"type\":\"26\",\"attachment\":\"{\\\"src_type\\\":\\\"1\\\",\\\"srcLogId\\\":\\\"9039\\\",\\\"src_message\\\":\\\"원본 영상 주소\\\"}\"}",
+    "followUpPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-42-default\",\"sourceLogId\":42,\"sourceCreatedAtMs\":1042000,\"rawSourceLogId\":42,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 전체곡 타임라인\",\"room\":\"20\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9042\",\"roomType\":\"OM\",\"roomLinkId\":\"100\",\"threadId\":\"9041\",\"threadScope\":2,\"type\":\"26\",\"attachment\":\"{\\\"src_type\\\":\\\"1\\\",\\\"srcLogId\\\":\\\"9041\\\",\\\"src_message\\\":\\\"!질문 타임라인 정리\\\"}\"}"
+  },
+  {
+    "name": "open_chat_reply_root_room_reply",
+    "reference": "text",
+    "rootPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-41-default\",\"sourceLogId\":41,\"sourceCreatedAtMs\":1041000,\"rawSourceLogId\":41,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 타임라인 정리\",\"room\":\"20\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9041\",\"roomType\":\"OM\",\"roomLinkId\":\"100\",\"threadScope\":1,\"type\":\"26\",\"attachment\":\"{\\\"src_type\\\":\\\"1\\\",\\\"srcLogId\\\":\\\"9039\\\",\\\"src_message\\\":\\\"원본 영상 주소\\\"}\"}",
+    "followUpPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-42-default\",\"sourceLogId\":42,\"sourceCreatedAtMs\":1042000,\"rawSourceLogId\":42,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 전체곡 타임라인\",\"room\":\"20\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9042\",\"roomType\":\"OM\",\"roomLinkId\":\"100\",\"threadScope\":1,\"type\":\"26\",\"attachment\":\"{\\\"src_type\\\":\\\"1\\\",\\\"srcLogId\\\":\\\"9041\\\",\\\"src_message\\\":\\\"!질문 타임라인 정리\\\"}\"}"
+  },
+  {
+    "name": "open_chat_photo_root_thread_text",
+    "reference": "image",
+    "rootPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-41-default\",\"sourceLogId\":41,\"sourceCreatedAtMs\":1041000,\"rawSourceLogId\":41,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"\",\"room\":\"20\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9041\",\"roomType\":\"OM\",\"roomLinkId\":\"100\",\"threadScope\":1,\"type\":\"2\"}",
+    "followUpPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-42-default\",\"sourceLogId\":42,\"sourceCreatedAtMs\":1042000,\"rawSourceLogId\":42,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 전체곡 타임라인\",\"room\":\"20\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9042\",\"roomType\":\"OM\",\"roomLinkId\":\"100\",\"threadId\":\"9041\",\"threadScope\":2,\"type\":\"1\",\"attachment\":\"{\\\"src_type\\\":\\\"2\\\",\\\"srcLogId\\\":\\\"9041\\\",\\\"src_media\\\":{\\\"version\\\":1,\\\"type\\\":\\\"2\\\",\\\"count\\\":1,\\\"items\\\":[{\\\"index\\\":0}]}}\"}"
+  },
+  {
+    "name": "open_chat_photo_root_thread_reply",
+    "reference": "image",
+    "rootPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-41-default\",\"sourceLogId\":41,\"sourceCreatedAtMs\":1041000,\"rawSourceLogId\":41,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"\",\"room\":\"20\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9041\",\"roomType\":\"OM\",\"roomLinkId\":\"100\",\"threadScope\":1,\"type\":\"2\"}",
+    "followUpPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-42-default\",\"sourceLogId\":42,\"sourceCreatedAtMs\":1042000,\"rawSourceLogId\":42,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 전체곡 타임라인\",\"room\":\"20\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9042\",\"roomType\":\"OM\",\"roomLinkId\":\"100\",\"threadId\":\"9041\",\"threadScope\":2,\"type\":\"26\",\"attachment\":\"{\\\"src_type\\\":\\\"2\\\",\\\"srcLogId\\\":\\\"9041\\\",\\\"src_media\\\":{\\\"version\\\":1,\\\"type\\\":\\\"2\\\",\\\"count\\\":1,\\\"items\\\":[{\\\"index\\\":0}]}}\"}"
+  },
+  {
+    "name": "open_chat_photo_root_room_reply",
+    "reference": "image",
+    "rootPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-41-default\",\"sourceLogId\":41,\"sourceCreatedAtMs\":1041000,\"rawSourceLogId\":41,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"\",\"room\":\"20\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9041\",\"roomType\":\"OM\",\"roomLinkId\":\"100\",\"threadScope\":1,\"type\":\"2\"}",
+    "followUpPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-42-default\",\"sourceLogId\":42,\"sourceCreatedAtMs\":1042000,\"rawSourceLogId\":42,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 전체곡 타임라인\",\"room\":\"20\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9042\",\"roomType\":\"OM\",\"roomLinkId\":\"100\",\"threadScope\":1,\"type\":\"26\",\"attachment\":\"{\\\"src_type\\\":\\\"2\\\",\\\"srcLogId\\\":\\\"9041\\\",\\\"src_media\\\":{\\\"version\\\":1,\\\"type\\\":\\\"2\\\",\\\"count\\\":1,\\\"items\\\":[{\\\"index\\\":0}]}}\"}"
+  },
+  {
+    "name": "open_chat_video_root_thread_text",
+    "reference": "none",
+    "rootPayloadJson": null,
+    "followUpPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-42-default\",\"sourceLogId\":42,\"sourceCreatedAtMs\":1042000,\"rawSourceLogId\":42,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 전체곡 타임라인\",\"room\":\"20\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9042\",\"roomType\":\"OM\",\"roomLinkId\":\"100\",\"threadId\":\"9041\",\"threadScope\":2,\"type\":\"1\"}"
+  },
+  {
+    "name": "open_chat_video_root_thread_reply",
+    "reference": "none",
+    "rootPayloadJson": null,
+    "followUpPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-42-default\",\"sourceLogId\":42,\"sourceCreatedAtMs\":1042000,\"rawSourceLogId\":42,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 전체곡 타임라인\",\"room\":\"20\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9042\",\"roomType\":\"OM\",\"roomLinkId\":\"100\",\"threadId\":\"9041\",\"threadScope\":2,\"type\":\"26\"}"
+  },
+  {
+    "name": "open_chat_video_root_room_reply",
+    "reference": "none",
+    "rootPayloadJson": null,
+    "followUpPayloadJson": "{\"route\":\"default\",\"messageId\":\"kakao-log-g0-42-default\",\"sourceLogId\":42,\"sourceCreatedAtMs\":1042000,\"rawSourceLogId\":42,\"sourceGenerationId\":0,\"sourceAccountId\":\"880001\",\"text\":\"!질문 전체곡 타임라인\",\"room\":\"20\",\"sender\":\"7777\",\"userId\":\"7777\",\"chatLogId\":\"9042\",\"roomType\":\"OM\",\"roomLinkId\":\"100\",\"threadScope\":1,\"type\":\"26\"}"
+  }
+]
