@@ -5,7 +5,7 @@ use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use chatbot_features::irisreply::ReplyTransport;
 use chatbot_features::types::{MessageContext, ReplyPolicy};
 use chatbot_platform::digest::hex;
-use chatbot_platform::ttlwindow::{self, ValkeyStore};
+use chatbot_valkey::ttlwindow::{self, ValkeyStore};
 
 use super::reply::Replies;
 

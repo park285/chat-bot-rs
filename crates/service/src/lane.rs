@@ -12,6 +12,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until, timeout_at};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
+use tokio_util::task::task_tracker::TaskTrackerToken;
 use workercontract::{
     AdmissionResult, AttemptOutcome, Counters, DiscardReason, ExecutorSnapshot, ExecutorTracker,
     QueueSnapshot, QueueValues, SampleTime, WorkerTotals,
@@ -145,7 +146,12 @@ impl Lane {
     ) -> bool {
         let (settled, child) = oneshot::channel();
         processing.defer(child);
-        let admitted = self.0.board().admit(Instant::now());
+        let (admitted, token) = {
+            let mut board = self.0.board();
+            let admitted = board.admit(Instant::now());
+            let token = self.0.tasks.token();
+            (admitted, token)
+        };
         let ChildJob {
             kind,
             timeout,
@@ -172,18 +178,21 @@ impl Lane {
                     run,
                 };
                 let shared = Arc::clone(&self.0);
-                self.0.tasks.spawn(shared.execute(attempt, child));
+                tokio::spawn(async move {
+                    let _token = token;
+                    shared.execute(attempt, child).await;
+                });
                 true
             }
             Err(refusal) => {
                 drop(run);
-                self.reject(refusal, child).await;
+                self.reject(refusal, child, token).await;
                 false
             }
         }
     }
 
-    async fn reject(&self, refusal: Refusal, child: Child) {
+    async fn reject(&self, refusal: Refusal, child: Child, token: TaskTrackerToken) {
         tracing::warn!(
             kind = child.kind,
             lane = self.0.name,
@@ -193,10 +202,14 @@ impl Lane {
         self.0.totals.record_admission(AdmissionResult::Rejected);
         let shared = Arc::clone(&self.0);
         if refusal.holds_reservation() {
-            self.0.tasks.spawn(shared.finish_refused(child));
+            tokio::spawn(async move {
+                let _token = token;
+                shared.finish_refused(child).await;
+            });
             return;
         }
-        let refused = self.0.tasks.spawn(async move {
+        let refused = tokio::spawn(async move {
+            let _token = token;
             shared
                 .finalize(child, JobOutcome::Rejected, Finalizer::Caller)
                 .await;
@@ -222,9 +235,12 @@ impl Lane {
     }
 
     pub fn shut(&self) {
-        self.0.board().close();
+        {
+            let mut board = self.0.board();
+            board.close();
+            self.0.tasks.close();
+        }
         self.0.stop.cancel();
-        self.0.tasks.close();
         drop(
             self.0
                 .running

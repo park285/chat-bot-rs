@@ -28,6 +28,7 @@ chatbot-provider.workspace = true
 chatbot-quota.workspace = true
 chatbot-session.workspace = true
 chatbot-state.workspace = true
+chatbot-valkey.workspace = true
 iris-client.workspace = true
 serde = { workspace = true, features = ["derive"] }
 sqlitedb.workspace = true

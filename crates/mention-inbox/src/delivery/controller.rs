@@ -6,12 +6,12 @@ use chatbot_media::profile::Lookup;
 use tokio::sync::Semaphore;
 
 use super::DeliveryMetrics;
-use super::lock::ClaimLocks;
 use super::ports::{DigestSender, Store};
 use super::retry::{prepare_expired, retry_expired};
 use super::validation::{
     ReturnTarget, deliverable, return_candidate, validate_envelope, validate_items, validate_ready,
 };
+use crate::lock::ClaimLocks;
 use crate::{
     AccessPolicy, Claim, ClaimState, Digest, Error, Item, PolicyPhase, SendResult,
     client_request_id, render_digest, short_claim_id,

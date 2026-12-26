@@ -19,6 +19,53 @@ fn layer(parts: &[String]) -> String {
     parts.first().cloned().unwrap_or_default()
 }
 
+fn collect_lib_reexports(root: &Path) -> BTreeMap<String, Vec<String>> {
+    let lib_path = root.join("lib.rs");
+    let Ok(source) = fs::read_to_string(&lib_path) else {
+        return BTreeMap::new();
+    };
+    let syntax =
+        syn::parse_file(&source).unwrap_or_else(|error| panic!("{}: {error}", lib_path.display()));
+    let mut exports = BTreeMap::new();
+    for item in &syntax.items {
+        if let syn::Item::Use(use_item) = item
+            && !is_test(&use_item.attrs)
+            && !matches!(use_item.vis, syn::Visibility::Inherited)
+        {
+            record_reexport(&use_item.tree, Vec::new(), &mut exports);
+        }
+    }
+    exports
+}
+
+fn record_reexport(
+    tree: &UseTree,
+    mut prefix: Vec<String>,
+    exports: &mut BTreeMap<String, Vec<String>>,
+) {
+    match tree {
+        UseTree::Path(path) => {
+            let ident = path.ident.unraw().to_string();
+            if ident != "self" && ident != "crate" {
+                prefix.push(ident);
+            }
+            record_reexport(&path.tree, prefix, exports);
+        }
+        UseTree::Group(group) => {
+            for item in &group.items {
+                record_reexport(item, prefix.clone(), exports);
+            }
+        }
+        UseTree::Name(name) if !prefix.is_empty() => {
+            exports.insert(name.ident.unraw().to_string(), prefix);
+        }
+        UseTree::Rename(rename) if !prefix.is_empty() => {
+            exports.insert(rename.rename.unraw().to_string(), prefix);
+        }
+        UseTree::Name(_) | UseTree::Rename(_) | UseTree::Glob(_) => {}
+    }
+}
+
 fn is_test(attrs: &[Attribute]) -> bool {
     attrs.iter().any(|attr| {
         attr.path().is_ident("test")
@@ -28,13 +75,14 @@ fn is_test(attrs: &[Attribute]) -> bool {
 }
 
 #[derive(Default)]
-struct References {
+struct References<'a> {
     file: PathBuf,
     scope: Vec<String>,
+    exports: Option<&'a BTreeMap<String, Vec<String>>>,
     edges: Vec<Edge>,
 }
 
-impl References {
+impl References<'_> {
     fn inspect(&mut self, source: &str) {
         let syntax = syn::parse_file(source)
             .unwrap_or_else(|error| panic!("{}: {error}", self.file.display()));
@@ -59,6 +107,14 @@ impl References {
                 }
                 _ => path.push(name.clone()),
             }
+        }
+        if first == "crate"
+            && let Some(first_seg) = path.first()
+            && let Some(target_prefix) = self.exports.and_then(|map| map.get(first_seg))
+        {
+            let mut resolved = target_prefix.clone();
+            resolved.extend(path);
+            path = resolved;
         }
         let source = layer(&self.scope);
         let destination = layer(&path);
@@ -143,7 +199,7 @@ impl References {
     }
 }
 
-impl<'ast> Visit<'ast> for References {
+impl<'ast> Visit<'ast> for References<'_> {
     fn visit_item_use(&mut self, item: &'ast ItemUse) {
         if !is_test(&item.attrs) {
             self.imports(Vec::new(), &item.tree);
@@ -187,7 +243,12 @@ impl<'ast> Visit<'ast> for References {
     }
 }
 
-fn collect(root: &Path, dir: &Path, edges: &mut Vec<Edge>) {
+fn collect(
+    root: &Path,
+    dir: &Path,
+    exports: &BTreeMap<String, Vec<String>>,
+    edges: &mut Vec<Edge>,
+) {
     for entry in fs::read_dir(dir).expect("read Rust sources") {
         let entry = entry.expect("source entry");
         let path = entry.path();
@@ -200,7 +261,7 @@ fn collect(root: &Path, dir: &Path, edges: &mut Vec<Edge>) {
         }
         let kind = entry.file_type().expect("file type");
         if kind.is_dir() {
-            collect(root, &path, edges);
+            collect(root, &path, exports, edges);
         }
         if !kind.is_file() || path.extension().is_none_or(|ext| ext != "rs") {
             continue;
@@ -217,7 +278,8 @@ fn collect(root: &Path, dir: &Path, edges: &mut Vec<Edge>) {
         let mut refs = References {
             file,
             scope,
-            ..References::default()
+            exports: Some(exports),
+            edges: Vec::new(),
         };
         refs.inspect(&fs::read_to_string(&path).expect("read source"));
         edges.extend(refs.edges);
@@ -241,7 +303,7 @@ fn reaches<'a>(graph: &'a Graph, source: &'a str, destination: &str) -> bool {
 }
 
 fn cycles(edges: &[Edge]) -> Vec<String> {
-    let mut graph = Graph::new();
+    let mut graph: Graph = BTreeMap::new();
     for edge in edges {
         graph
             .entry(edge.source.clone())
@@ -269,8 +331,9 @@ fn library_dependencies_are_acyclic() {
     let mut failures = BTreeSet::new();
     for library in std::iter::once(chatbot).chain(crates) {
         let root = library.join("src");
+        let exports = collect_lib_reexports(&root);
         let mut edges = Vec::new();
-        collect(&root, &root, &mut edges);
+        collect(&root, &root, &exports, &mut edges);
         for cycle in cycles(&edges) {
             failures.insert(format!("{}: {cycle}", library.display()));
         }

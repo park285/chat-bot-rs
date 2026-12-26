@@ -183,11 +183,15 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
         request: &mut CompletionRequest,
         pinned: Vec<Message>,
         mut steps: Steps,
+        reusable_protection: Option<Arc<GenerationProtection>>,
     ) -> Result<Generated, GenerationFailure> {
-        let (pinned, input_tokens) = self
+        let (pinned, input_tokens, messages_changed) = self
             .prepare_request(request, pinned, &mut steps.revision)
             .await?;
-        let prepared = self.authorize(&request.messages, input_tokens).await?;
+        let reusable = (!messages_changed).then_some(reusable_protection).flatten();
+        let prepared = self
+            .authorize(&request.messages, input_tokens, reusable)
+            .await?;
         match self.complete(request, steps, prepared).await {
             Err(GenerationFailure::Provider(error)) if agentic_rejected(request, &error) => {
                 self.retry_static(request, &pinned, steps).await
@@ -200,8 +204,12 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
         &self,
         messages: &[Message],
         input_tokens: Option<i64>,
+        reusable: Option<Arc<GenerationProtection>>,
     ) -> Result<Prepared, GenerationFailure> {
-        let protection = self.protect(messages).await?;
+        let protection = match reusable {
+            Some(protection) => protection,
+            None => self.protect(messages).await?,
+        };
         if self.question.kind == chatbot_emoticon::parse::CommandKind::AskImage
             || self.controller.parts.grounder.is_none()
         {
@@ -229,10 +237,11 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
             videos = request.videos.len(),
             video_fps = request.video_fps.unwrap_or_default()
         );
+        let (input_tokens, _) = self
+            .prepare_messages(request, pinned, &mut steps.revision)
+            .await?;
         let prepared = Prepared {
-            input_tokens: self
-                .prepare_messages(request, pinned, &mut steps.revision)
-                .await?,
+            input_tokens,
             protection: self.protect(&request.messages).await?,
         };
         self.complete(request, steps, prepared).await
@@ -243,13 +252,13 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
         request: &mut CompletionRequest,
         mut pinned: Vec<Message>,
         revision: &mut SessionRevision,
-    ) -> Result<(Vec<Message>, Option<i64>), GenerationFailure> {
+    ) -> Result<(Vec<Message>, Option<i64>, bool), GenerationFailure> {
         let inputs = self.video_inputs()?;
         if inputs.is_none() && self.question.kind == chatbot_emoticon::parse::CommandKind::AskImage
         {
-            return Ok((pinned, None));
+            return Ok((pinned, None, false));
         }
-        if let Some(inputs) = inputs {
+        let changed = if let Some(inputs) = inputs {
             request.videos = inputs.videos;
             request.video_clip = inputs.clip;
             request.disable_retries = true;
@@ -259,9 +268,12 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
             );
             pinned.push(inputs.instruction);
             self.select_video_processing(request).await?;
-        }
-        let tokens = self.prepare_messages(request, &pinned, revision).await?;
-        Ok((pinned, tokens))
+            true
+        } else {
+            false
+        };
+        let (tokens, recomposed) = self.prepare_messages(request, &pinned, revision).await?;
+        Ok((pinned, tokens, changed || recomposed))
     }
 
     pub async fn protect(

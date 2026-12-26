@@ -3,13 +3,12 @@ use std::time::Instant;
 
 use chatbot_emoticon::parse::EmoticonCommand;
 use chatbot_emoticon::{DeliverySettlement, Emoticons, Request, Response, StoredDelivery};
-use chatbot_features::irisreply::ReplyTransport;
+use chatbot_features::irisreply::{ReplyTransport, TextReply, client_request_id};
 use chatbot_features::types::{ImageReplyCommand, MessageContext, PolicyReplier, ReplyPolicy};
 use chatbot_inbox::Outcome;
 use chatbot_platform::digest::log_ref;
 
-use crate::reply::Replies;
-use crate::reply::delivery_outcome;
+use crate::reply::{Replies, confirmed, delivery_outcome, reply_command};
 use crate::scope::{Attribution, ReplyGuard};
 
 const SEND_UNKNOWN: &str =
@@ -154,20 +153,27 @@ where
         error = &error as &(dyn std::error::Error + 'static),
         "send_emoticon_image_failed"
     );
-    replies
-        .send_reply_with_policy(
-            meta,
-            failure_notice(outcome),
-            policy("send_emoticon_send_error_failed"),
-        )
-        .await
+    let (notice_text, notice_phase) = failure_notice(outcome);
+    let mut notice = reply_command(meta, notice_text);
+    notice.client_request_id = client_request_id(meta, notice_phase, 0).unwrap_or_default();
+    let notice_result = confirmed(
+        replies
+            .sender()
+            .send_text(meta.handoff(&TextReply::plain(&notice)), None)
+            .await,
+    );
+    replies.settle(
+        notice_result,
+        meta,
+        policy("send_emoticon_send_error_failed"),
+    )
 }
 
-fn failure_notice(outcome: Outcome) -> &'static str {
+fn failure_notice(outcome: Outcome) -> (&'static str, &'static str) {
     if outcome == Outcome::Unknown {
-        SEND_UNKNOWN
+        (SEND_UNKNOWN, "emoticon_send_unknown")
     } else {
-        SEND_FAILED
+        (SEND_FAILED, "emoticon_send_failed")
     }
 }
 

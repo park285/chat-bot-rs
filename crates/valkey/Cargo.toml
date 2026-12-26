@@ -15,6 +15,7 @@ chatbot-observability.workspace = true
 chatbot-platform.workspace = true
 redis = { workspace = true, features = ["connection-manager", "tokio-rustls-comp"] }
 rustls = { workspace = true, features = ["aws_lc_rs", "std"] }
+thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
 tokio-util = { workspace = true, features = ["rt"] }
 tracing.workspace = true

@@ -334,10 +334,16 @@ impl Client {
                 streamed: Streamed::new(&call.built.model),
             },
             |progress: Progress| {
-                *call
+                let mut guard = call
                     .abandoned
                     .lock()
-                    .unwrap_or_else(PoisonError::into_inner) = Some(progress.streamed);
+                    .unwrap_or_else(PoisonError::into_inner);
+                let replace = guard.as_ref().is_none_or(|existing| {
+                    progress.streamed.progress_score() > existing.progress_score()
+                });
+                if replace {
+                    *guard = Some(progress.streamed);
+                }
             },
         );
         let read = self.stream(call, &probe, &mut progress).await;

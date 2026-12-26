@@ -8,9 +8,9 @@ use chatbot_features::userlock::InMemoryLocker;
 use chatbot_inbox::{Dispatcher, Inbox};
 use chatbot_observability::Metrics;
 use chatbot_observability::analytics::{self, PRUNE_INTERVAL, Recorder};
+use chatbot_observability::health::{Dependencies, Dependency};
 use chatbot_state::storage::statedb::StateDb;
 use chatbot_state::storage::webhook_inbox::{InboxPolicy, Repository};
-use chatbot_valkey::health::{Dependencies, Dependency};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use workercontract::{

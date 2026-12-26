@@ -1,9 +1,9 @@
 use std::error::Error;
 use std::{fmt, io};
 
+use chatbot_observability::health::ProbeError;
 use chatbot_platform::errorchain::Chain;
 use chatbot_state::storage::webhook_inbox;
-use chatbot_valkey::health::ProbeError;
 use thiserror::Error as DeriveError;
 
 use super::close::CloseError;

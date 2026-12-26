@@ -356,3 +356,29 @@ async fn generator_returns_the_completion_under_the_operation_label() {
         .collect();
     assert_eq!(operations, ["context_memory"]);
 }
+
+#[tokio::test]
+async fn hedged_deadline_preserves_partial_usage_over_empty_hedge() {
+    let partial =
+        "data: {\"usageMetadata\":{\"promptTokenCount\":21,\"candidatesTokenCount\":4}}\n\n";
+    let token = Stub::start(vec![token_reply(3599)]).await;
+    let stub = Stub::start(vec![Reply::stall_after(partial), Reply::Hang]).await;
+    let setup = Setup {
+        base: &stub.url,
+        token_url: &token.url,
+        attempts: 2,
+        hedge: Some(Duration::from_millis(50)),
+    };
+    let (client, _) = vertex(&setup, "");
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(300);
+    let error = client
+        .complete(&ask("q"), deadline, None)
+        .await
+        .expect_err("deadline");
+    assert!(matches!(
+        error.failure,
+        CompleteFailure::Stream(ProviderError::Deadline(_))
+    ));
+    assert_eq!(error.result.usage.input, 21);
+    assert_eq!(error.result.usage.output, 4);
+}
