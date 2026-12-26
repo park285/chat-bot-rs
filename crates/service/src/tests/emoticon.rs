@@ -471,3 +471,37 @@ async fn assert_stored_receipt(
     assert_eq!(stored, Some(expected));
     assert_eq!(stored_receipt(&state.db).await, receipt);
 }
+
+#[tokio::test]
+async fn retryable_image_failure_keeps_retry_outcome_even_when_notice_fails_permanently() {
+    use chatbot_features::irisreply::{FailureClass, TransportError};
+    let (state, emoticons) = seeded().await;
+    let transport = Transport::default();
+    let mut failed_image = iris_client::ReplyAcceptedResponse::default();
+    failed_image.success = true;
+    failed_image.delivery = "failed".to_owned();
+    failed_image.request_id = "req-img".to_owned();
+    failed_image.room = "505".to_owned();
+    failed_image.kind = "image".to_owned();
+    transport.script().responses.push_back(Ok(failed_image));
+    transport
+        .script()
+        .responses
+        .push_back(Err(TransportError::new(
+            FailureClass {
+                permanent: true,
+                ..FailureClass::default()
+            },
+            "permanent notice failure",
+        )));
+    let replies = replies(transport);
+    let outcome = settled_outcome(&replies, &emoticons).await;
+    assert_eq!(outcome, Outcome::Failed);
+    let sent_items = sent(&replies);
+    assert_eq!(sent_items.len(), 2);
+    assert_eq!(sent_items[0].kind, "image");
+    assert_eq!(sent_items[1].kind, "message");
+    assert_ne!(sent_items[0].request_id, sent_items[1].request_id);
+    assert!(sent_items[1].request_id.contains("emoticon_send_failed"));
+    state.close().await;
+}

@@ -66,7 +66,7 @@ async fn offline_verification_upgrades_and_reopens_only_the_private_copy() {
     assert_eq!(result.code, 0, "{}", result.stderr);
     assert_eq!(
         result.stdout,
-        "{\"before\":7,\"after\":13,\"integrity\":\"ok\",\"reopened\":true}\n"
+        "{\"before\":7,\"after\":14,\"integrity\":\"ok\",\"reopened\":true}\n"
     );
     let restored = work.join("chatbotrs-state.db");
     for (path, mode) in [(&work, 0o700), (&restored, 0o600)] {

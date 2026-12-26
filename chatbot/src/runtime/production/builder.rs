@@ -15,7 +15,7 @@ use chatbot_guard::promptguard::BlockingGuard;
 use chatbot_media::ImageDownloader;
 use chatbot_media::profile::{NicknameProjection, Roster};
 use chatbot_mentioninbox::AccessPolicy;
-use chatbot_platform::ttlwindow::ValkeyStore;
+use chatbot_observability::health::{Dependencies, Probes};
 use chatbot_provider::config::Config;
 use chatbot_provider::websearch::Grounder;
 use chatbot_quota::Enforcer;
@@ -27,7 +27,7 @@ use chatbot_service::options::Options;
 use chatbot_session::{Catalog as SessionCatalog, CompactionSettings, MemoryOptions, MetadataRepo};
 use chatbot_state::storage::statedb::StateDb;
 use chatbot_state::storage::userprefs;
-use chatbot_valkey::health::{Dependencies, Probes};
+use chatbot_valkey::ttlwindow::ValkeyStore;
 use serde_json::{Map, Value};
 
 use super::Bot;

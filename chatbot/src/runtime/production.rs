@@ -5,10 +5,10 @@ use std::sync::Arc;
 
 use chatbot_features::questionhelp::Limiter;
 use chatbot_market::integrations::hangang::Reporter;
-use chatbot_platform::ttlwindow::ValkeyStore;
 use chatbot_quota::InboxDrawReconciler;
 use chatbot_service::assembly::Service;
 use chatbot_service::ports::Ports;
+use chatbot_valkey::ttlwindow::ValkeyStore;
 use tokio::time::Instant;
 
 use super::assembly::{Assembly, AssemblyError, Core, Foundation};

@@ -292,3 +292,22 @@ async fn generator_keeps_the_provider_status_and_the_operation_label() {
         .collect();
     assert_eq!(operations, ["context_memory"]);
 }
+
+#[tokio::test]
+async fn hedged_deadline_preserves_partial_usage_over_empty_hedge() {
+    let started = event(
+        &json!({"type": "message_start", "message": {"id": "msg_1", "type": "message",
+        "role": "assistant", "model": MODEL, "content": [],
+        "usage": {"input_tokens": 17, "output_tokens": 2, "cache_read_input_tokens": 5}}}),
+    );
+    let stub = Stub::start(vec![Reply::stall_after(started), Reply::Hang]).await;
+    let (client, _) = recorded(&stub.url, 2, Some(Duration::from_millis(50)));
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(300);
+    let error = client
+        .complete(&ask("q"), deadline, None)
+        .await
+        .expect_err("deadline");
+    assert!(is_deadline_exceeded(&error));
+    assert_eq!(error.result.usage.input, 22);
+    assert_eq!(error.result.usage.output, 2);
+}

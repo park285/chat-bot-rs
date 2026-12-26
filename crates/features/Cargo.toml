@@ -19,6 +19,7 @@ chatbot-platform.workspace = true
 chatbot-provider.workspace = true
 chatbot-session.workspace = true
 chatbot-state.workspace = true
+chatbot-valkey.workspace = true
 html5ever.workspace = true
 http.workspace = true
 iris-client.workspace = true

@@ -198,10 +198,10 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
         plan: Plan,
         composed: Composed,
     ) -> Result<Generated, GenerationFailure> {
-        self.protect(&composed.messages).await?;
+        let protection = self.protect(&composed.messages).await?;
         match plan {
-            Plan::Text => self.ask(composed).await,
-            Plan::Image(images) => self.image(composed, images).await,
+            Plan::Text => self.ask(composed, protection).await,
+            Plan::Image(images) => self.image(composed, images, protection).await,
         }
     }
 
@@ -215,7 +215,11 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
         }
     }
 
-    async fn ask(&self, composed: Composed) -> Result<Generated, GenerationFailure> {
+    async fn ask(
+        &self,
+        composed: Composed,
+        protection: std::sync::Arc<chatbot_session::prompt::GenerationProtection>,
+    ) -> Result<Generated, GenerationFailure> {
         let settings = &self.controller.settings;
         let mut request = self.request(composed.messages, &settings.chat_model);
         if settings.native_web_search {
@@ -226,6 +230,7 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
             self.begin_generation().await?;
         }
         let grounded = self.ground().await;
+        let reusable = grounded.context_messages.is_empty().then_some(protection);
         grounded.apply_to(&mut request);
         let steps = Steps {
             revision: composed.revision,
@@ -233,7 +238,12 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
             fill_input_tokens: true,
         };
         let mut generated = self
-            .complete_question(&mut request, grounded.context_messages.clone(), steps)
+            .complete_question(
+                &mut request,
+                grounded.context_messages.clone(),
+                steps,
+                reusable,
+            )
             .await
             .map_err(|mut failure| {
                 if let GenerationFailure::Provider(error) = &mut failure
@@ -252,6 +262,7 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
         &self,
         composed: Composed,
         images: Vec<InputImage>,
+        protection: std::sync::Arc<chatbot_session::prompt::GenerationProtection>,
     ) -> Result<Generated, GenerationFailure> {
         let settings = &self.controller.settings;
         let model = settings
@@ -269,6 +280,7 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
                 revision: composed.revision,
                 ..Steps::default()
             },
+            Some(protection),
         )
         .await
     }

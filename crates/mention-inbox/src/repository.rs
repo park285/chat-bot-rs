@@ -11,9 +11,9 @@ use chatbot_state::storage::statedb::{StateDb, Tx, unix_ms};
 use sqlitedb::WriteOptions;
 use sqlitedb::rusqlite::{OptionalExtension, params};
 
-use super::delivery::ClaimLocks;
 use super::error::{Error, Invalid, Permanent};
 use super::identity::markdown_sha256;
+use super::lock::ClaimLocks;
 use super::queries::{
     LOAD_ACTIVE_CLAIM, LOAD_CLAIM, LOAD_CLAIM_ITEMS, PREPARE_CLAIM, RECORD_DELIVERY_START,
 };
