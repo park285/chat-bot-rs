@@ -1,5 +1,5 @@
 d4795d34c3c8f9f96f31559c3d8578e5d02d4df26392b18cc207f7e75479d656  cargo-lock:iris-client-rs
-6e7fac4bc2b7afe7f59857ab07b5531a28f4bef55baccc69ec07ad444df2d23e  cargo-lock:iris-shared-sqlitedb
+36df37d2bea3fcc1bbb0c05ea19df9ec768a03514214f5e9db0fac2246cea118  cargo-lock:iris-shared-sqlitedb
 728775ad244ad7c2aabeb6a147637ac577c890f3eaafb582ec7fe6b76933bac9  chatbot/src/app/assemble.rs
 0244774ef5715d2644bb09b08dbfa21f86331771d873372471afcc5b87a8c739  chatbot/src/app/ingress.rs
 d424ac510ebfb4dc11b82b720301971ccc51a6003d0fac217422d301175c0e01  crates/emoticon/src/parse.rs
