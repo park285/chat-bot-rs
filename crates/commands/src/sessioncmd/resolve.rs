@@ -30,6 +30,22 @@ impl<R: Runtime> Controller<R> {
         Ok(())
     }
 
+    pub async fn thread_session_linked(&self, context: &MessageContext) -> Result<bool, Error> {
+        let Some(thread_id) = context.session_thread_key() else {
+            return Ok(false);
+        };
+        let resolved = self
+            .stores
+            .metadata
+            .resolve_thread(owner(context), thread_id)
+            .await;
+        match resolved {
+            Ok(_) => Ok(true),
+            Err(SessionError::MetadataNotFound) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     pub(super) async fn resolve(&self, context: &mut MessageContext) -> Result<(), Error> {
         let Some(thread_id) = context.session_thread_key().map(str::to_owned) else {
             return self.resolve_root(context).await;

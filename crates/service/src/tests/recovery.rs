@@ -23,7 +23,7 @@ use super::fixture::{Fixture, ROOM, Setup, USER, message};
 use crate::scope::Attribution;
 use iris_client::ReplyAcceptedResponse;
 
-async fn run(f: &Fixture, message: IncomingMessage) -> Outcome {
+pub(super) async fn run(f: &Fixture, message: IncomingMessage) -> Outcome {
     let processing = Processing::default();
     Box::pin(
         Attribution::Message(processing.clone())
@@ -46,7 +46,7 @@ async fn scalar(f: &Fixture, sql: &'static str) -> i64 {
         .expect("read scalar")
 }
 
-async fn assert_value(f: &Fixture, sql: &'static str, expected: i64) {
+pub(super) async fn assert_value(f: &Fixture, sql: &'static str, expected: i64) {
     assert_eq!(scalar(f, sql).await, expected, "{sql}");
 }
 

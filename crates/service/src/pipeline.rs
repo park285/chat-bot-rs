@@ -453,11 +453,27 @@ impl<P: Ports> Service<P> {
         if meta.user_id.trim().is_empty() || self.handle.escalation.reject_if_muted(meta).await {
             return true;
         }
+        let session_linked = match self.handle.sessions.thread_session_linked(meta).await {
+            Ok(linked) => linked,
+            Err(error) => {
+                self.handle.session_resolved(meta, Err(error)).await;
+                return true;
+            }
+        };
+        self.handle.replies.metrics().count(if session_linked {
+            Event::ThreadReferenceSessionFallback
+        } else {
+            Event::ThreadReferenceRefused
+        });
         tracing::warn!(
             source_matches_thread = matches,
             text_present,
+            session_linked,
             "thread_reference_unavailable"
         );
+        if session_linked {
+            return false;
+        }
         self.thread_reference_notice(
             meta,
             Question {
