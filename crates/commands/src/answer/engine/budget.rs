@@ -44,17 +44,21 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
         request: &mut CompletionRequest,
         pinned: &[Message],
         revision: &mut SessionRevision,
-    ) -> Result<Option<i64>, GenerationFailure> {
+    ) -> Result<(Option<i64>, bool), GenerationFailure> {
+        let mut recomposed_any = false;
         for _ in 0..MAX_PRE_GENERATION_COMPACTION_PASSES {
             if let Preflight::Ready(tokens) = self.compact_if_needed(request, *revision).await? {
-                return Ok(tokens);
+                return Ok((tokens, recomposed_any));
             }
             let mut recomposed = self.compose().await?;
             insert_context(&mut recomposed.messages, pinned);
             *revision = recomposed.revision;
             request.messages = recomposed.messages;
+            recomposed_any = true;
         }
-        self.admit_unconverged(request).await.map(Some)
+        self.admit_unconverged(request)
+            .await
+            .map(|tokens| (Some(tokens), recomposed_any))
     }
 
     async fn admit_unconverged(

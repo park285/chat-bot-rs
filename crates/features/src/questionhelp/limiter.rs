@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use chatbot_platform::ttlwindow::{self, ValkeyStore};
+use chatbot_valkey::ttlwindow::{self, ValkeyStore};
 use thiserror::Error;
 
 pub const DEFAULT_WINDOW: Duration = Duration::from_mins(1);

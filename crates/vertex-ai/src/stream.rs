@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use chatbot_platform::jsonstrict::JsonObject;
 use chatbot_platform::numeric::truncate_i64;
 use reqwest::Response;
@@ -11,9 +13,6 @@ use chatbot_provider::ai::exchange::nullable;
 const EVENT_BYTES: usize = 8 << 20;
 const TOTAL_BYTES: usize = 64 << 20;
 type Details = Vec<Option<Map<String, Value>>>;
-
-const LF_LF: &[u8] = b"\n\n";
-const CRLF_CRLF: &[u8] = b"\r\n\r\n";
 
 #[derive(Deserialize, Default, Debug)]
 #[serde(default, rename_all = "camelCase")]
@@ -256,7 +255,12 @@ fn reported_error<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<ApiError>, D::Error> {
     let value = Value::deserialize(deserializer)?;
-    Ok(serde_json::from_value(value).ok().flatten())
+    if value.is_null() {
+        return Ok(None);
+    }
+    serde_json::from_value::<ApiError>(value)
+        .map(Some)
+        .map_err(D::Error::custom)
 }
 
 pub fn api_error(raw: &[u8]) -> Option<ApiError> {
@@ -285,18 +289,49 @@ impl ChunkFailure {
     }
 }
 
+fn extract_sse_data(token: &[u8]) -> Result<Option<Cow<'_, [u8]>>, ChunkFailure> {
+    let mut single: Option<&[u8]> = None;
+    let mut joined: Option<Vec<u8>> = None;
+    for raw_line in token.split(|&byte| byte == b'\n') {
+        let line = drop_cr(raw_line);
+        if line.is_empty() || line.starts_with(b":") {
+            continue;
+        }
+        let (field, rest) = line.split_once(|&byte| byte == b':').unwrap_or((line, &[]));
+        match field {
+            b"data" => {
+                let value = rest.trim_prefix(b" ");
+                if let Some(buffer) = &mut joined {
+                    buffer.push(b'\n');
+                    buffer.extend_from_slice(value);
+                } else if let Some(first) = single.take() {
+                    let mut buffer = Vec::with_capacity(first.len() + 1 + value.len());
+                    buffer.extend_from_slice(first);
+                    buffer.push(b'\n');
+                    buffer.extend_from_slice(value);
+                    joined = Some(buffer);
+                } else {
+                    single = Some(value);
+                }
+            }
+            b"event" | b"id" | b"retry" => {}
+            _ => {
+                return Err(api_error(token).map_or(ChunkFailure::Line, ChunkFailure::Api));
+            }
+        }
+    }
+    Ok(joined.map(Cow::Owned).or_else(|| single.map(Cow::Borrowed)))
+}
+
 pub fn decode(token: &[u8]) -> Result<Option<Chunk>, ChunkFailure> {
     if token.is_empty() {
         return Ok(None);
     }
-    let (prefix, data) = token
-        .split_once(|&byte| byte == b':')
-        .unwrap_or((token, &[]));
-    if prefix != b"data" {
-        return Err(api_error(token).map_or(ChunkFailure::Line, ChunkFailure::Api));
-    }
+    let Some(data) = extract_sse_data(token)? else {
+        return Ok(None);
+    };
     let chunk: Option<JsonObject<Chunk>> =
-        serde_json::from_slice(data).map_err(|error| ChunkFailure::decoding(&error))?;
+        serde_json::from_slice(&data).map_err(|error| ChunkFailure::decoding(&error))?;
     let Some(JsonObject(mut chunk)) = chunk else {
         return Ok(Some(Chunk::default()));
     };
@@ -316,8 +351,7 @@ pub struct Scanner {
     response: Response,
     buffer: Vec<u8>,
     start: usize,
-    lf_from: usize,
-    crlf_from: usize,
+    scan_from: usize,
     total: usize,
     done: bool,
 }
@@ -328,8 +362,7 @@ impl Scanner {
             response,
             buffer: Vec::new(),
             start: 0,
-            lf_from: 0,
-            crlf_from: 0,
+            scan_from: 0,
             total: 0,
             done: false,
         }
@@ -337,8 +370,8 @@ impl Scanner {
 
     pub async fn next(&mut self) -> Result<Option<&[u8]>, ScanError> {
         loop {
-            if let Some((at, width)) = self.separator() {
-                return self.consume(at, width).map(Some);
+            if let Some((end, next_start)) = self.separator() {
+                return self.consume(end, next_start).map(Some);
             }
             if self.buffer.len() - self.start > EVENT_BYTES {
                 return Err(ScanError::TooLarge);
@@ -346,7 +379,7 @@ impl Scanner {
             if self.done {
                 let end = self.buffer.len();
                 return (self.start != end)
-                    .then(|| self.consume(end, 0))
+                    .then(|| self.consume(end, end))
                     .transpose();
             }
             self.fill().await?;
@@ -370,49 +403,53 @@ impl Scanner {
 
     fn compact(&mut self) {
         self.buffer.drain(..self.start);
-        self.lf_from -= self.start;
-        self.crlf_from -= self.start;
+        self.scan_from = self.scan_from.saturating_sub(self.start);
         self.start = 0;
     }
 
-    fn find(&self, separator: &[u8], from: usize) -> Option<usize> {
-        self.buffer[from..]
-            .windows(separator.len())
-            .position(|window| window == separator)
-            .map(|at| from + at)
-    }
-
-    fn searched_until(&self, separator: &[u8]) -> usize {
-        self.buffer
-            .len()
-            .saturating_sub(separator.len() - 1)
-            .max(self.start)
-    }
-
     fn separator(&mut self) -> Option<(usize, usize)> {
-        let lf = self.find(LF_LF, self.lf_from);
-        self.lf_from = lf.unwrap_or_else(|| self.searched_until(LF_LF));
-        let crlf = self.find(CRLF_CRLF, self.crlf_from);
-        self.crlf_from = crlf.unwrap_or_else(|| self.searched_until(CRLF_CRLF));
-        match (lf, crlf) {
-            (Some(lf), Some(crlf)) if crlf < lf => Some((crlf, CRLF_CRLF.len())),
-            (Some(lf), _) => Some((lf, LF_LF.len())),
-            (None, crlf) => crlf.map(|at| (at, CRLF_CRLF.len())),
+        let len = self.buffer.len();
+        let mut cursor = self.scan_from.max(self.start);
+        while let Some(offset) = self.buffer[cursor..].iter().position(|&byte| byte == b'\n') {
+            let nl = cursor + offset;
+            let event_end = if nl > self.start && self.buffer[nl - 1] == b'\r' {
+                nl - 1
+            } else {
+                nl
+            };
+            if nl + 1 >= len {
+                self.scan_from = nl;
+                return None;
+            }
+            if self.buffer[nl + 1] == b'\n' {
+                return Some((event_end, nl + 2));
+            }
+            if self.buffer[nl + 1] == b'\r' {
+                if nl + 2 >= len {
+                    self.scan_from = nl;
+                    return None;
+                }
+                if self.buffer[nl + 2] == b'\n' {
+                    return Some((event_end, nl + 3));
+                }
+            }
+            cursor = nl + 1;
         }
+        self.scan_from = len;
+        None
     }
 
-    fn consume(&mut self, at: usize, width: usize) -> Result<&[u8], ScanError> {
+    fn consume(&mut self, end: usize, next_start: usize) -> Result<&[u8], ScanError> {
         let start = self.start;
-        if at - start > EVENT_BYTES {
+        if end - start > EVENT_BYTES {
             return Err(ScanError::TooLarge);
         }
-        self.start = at + width;
-        self.lf_from = self.lf_from.max(self.start);
-        self.crlf_from = self.crlf_from.max(self.start);
-        Ok(drop_cr(&self.buffer[start..at]))
+        self.start = next_start;
+        self.scan_from = self.scan_from.max(self.start);
+        Ok(drop_cr(&self.buffer[start..end]))
     }
 }
 
 fn drop_cr(token: &[u8]) -> &[u8] {
-    token.strip_suffix(b"\r").unwrap_or(token)
+    token.trim_suffix(b"\r")
 }

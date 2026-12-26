@@ -3,6 +3,7 @@ pub mod delivery;
 mod error;
 mod identity;
 mod link;
+mod lock;
 mod policy;
 mod queries;
 mod render;

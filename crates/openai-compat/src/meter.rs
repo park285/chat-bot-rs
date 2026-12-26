@@ -51,6 +51,21 @@ impl Receipt {
         }
     }
 
+    pub fn progress_score(&self) -> (bool, bool, i64, i64) {
+        let usage = &self.usage;
+        let tokens = usage
+            .input
+            .saturating_add(usage.output)
+            .saturating_add(usage.reasoning_output)
+            .max(usage.total);
+        (
+            self.usage_reported,
+            self.input_reported,
+            tokens,
+            self.search_requests,
+        )
+    }
+
     const fn usage(&self) -> Usage {
         let usage = self.usage;
         Usage {

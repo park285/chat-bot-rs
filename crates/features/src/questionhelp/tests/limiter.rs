@@ -1,8 +1,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use chatbot_platform::ttlwindow::ValkeyStore;
 use chatbot_state::testsupport::valkey;
+use chatbot_valkey::ttlwindow::ValkeyStore;
 use redis::aio::ConnectionManager;
 
 use crate::questionhelp::Limiter;

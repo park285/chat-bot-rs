@@ -184,10 +184,19 @@ impl Client {
         probe: &Probe,
         spent: &Mutex<Option<Receipt>>,
     ) -> Result<CompletionResult, Error> {
-        *spent.lock().unwrap_or_else(PoisonError::into_inner) = None;
         self.metered(exchange, probe, async |receipt: &mut Receipt| {
             let mut receipt = DropGuard::new(receipt, |receipt| {
-                *spent.lock().unwrap_or_else(PoisonError::into_inner) = Some(receipt.clone());
+                let score = receipt.progress_score();
+                if score == (false, false, 0, 0) {
+                    return;
+                }
+                let mut guard = spent.lock().unwrap_or_else(PoisonError::into_inner);
+                let replace = guard
+                    .as_ref()
+                    .is_none_or(|existing| score > existing.progress_score());
+                if replace {
+                    *guard = Some(receipt.clone());
+                }
             });
             self.stream_completion(exchange, probe, &mut receipt).await
         })
