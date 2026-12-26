@@ -32,7 +32,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use workercontract::{ProfileFileChecker, RegistryBuilder};
 
-pub use chatbot_valkey::health::{Dependency, DependencyFuture, ProbeError};
+pub use chatbot_observability::health::{Dependency, DependencyFuture, ProbeError};
 pub use close::{CloseError, CloseFailure};
 pub use console::Admin;
 pub use error::{BindError, CleanupFailure, RunError, RunFailure, StartError, StartFailure};

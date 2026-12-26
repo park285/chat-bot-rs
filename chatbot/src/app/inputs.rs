@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use chatbot_mentioninbox::{PruneSettings, StateRepository};
 use chatbot_observability::Metrics;
-use chatbot_valkey::health::ProbeError;
+use chatbot_observability::health::ProbeError;
 use chatbot_valkey::{InfoSource, run_sampler};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;

@@ -177,6 +177,22 @@ impl Streamed {
         self.search.calls()
     }
 
+    pub fn progress_score(&self) -> (bool, i64, i64, usize) {
+        let usage = &self.result.usage;
+        let tokens = usage
+            .input
+            .saturating_add(usage.output)
+            .saturating_add(usage.reasoning_output)
+            .saturating_add(usage.tool_use_input)
+            .max(usage.total);
+        (
+            self.result.usage_reported,
+            tokens,
+            self.search.calls(),
+            self.text.len(),
+        )
+    }
+
     pub fn absorb(&mut self, chunk: &Chunk) -> Result<(), Invalid> {
         if let Some(usage) = &chunk.usage_metadata {
             self.counts.merge_counts(usage);

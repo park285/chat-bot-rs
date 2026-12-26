@@ -1,7 +1,7 @@
 use std::time::Duration;
 
-use chatbot_platform::ttlwindow::ValkeyStore;
 use chatbot_state::testsupport::valkey;
+use chatbot_valkey::ttlwindow::ValkeyStore;
 
 const MINUTE: Duration = Duration::from_mins(1);
 

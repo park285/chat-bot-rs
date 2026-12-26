@@ -277,3 +277,34 @@ async fn generator_threads_the_operation_and_keeps_the_provider_status() {
         .collect();
     assert_eq!(operations, ["context_memory"]);
 }
+
+#[tokio::test]
+async fn hedged_deadline_preserves_partial_usage_over_empty_hedge() {
+    let completed = r#"{"type":"response.completed","response":{"id":"resp_1","model":"gpt-5.4-mini","status":"completed","usage":{"input_tokens":19,"output_tokens":6,"total_tokens":25},"output":[{"type":"message","status":"completed","content":[{"type":"output_text","text":"partial"}]}]}}"#;
+    let partial_stream = [
+        stream_headers(),
+        events(&[
+            ("response.created", r#"{"type":"response.created"}"#),
+            ("response.completed", completed),
+        ])
+        .into_bytes(),
+    ]
+    .concat();
+    let fixture = Fixture::new(
+        policy(2, Some(Duration::from_millis(50))),
+        vec![Reply::Stall(partial_stream), Reply::Stall(Vec::new())],
+    )
+    .await;
+    let generator: &dyn Generator = &fixture.client;
+    let error = generator
+        .generate(
+            &request(),
+            Instant::now() + Duration::from_millis(300),
+            None,
+        )
+        .await
+        .expect_err("deadline");
+    assert!(is_deadline_exceeded(&error));
+    assert_eq!(error.result.usage.input, 19);
+    assert_eq!(error.result.usage.output, 6);
+}

@@ -4,7 +4,6 @@ use chatbot_state::storage::statedb::{Tx, unix_ms};
 use iris_client::REPLY_AUTOMATIC_REPLAY_HORIZON;
 use sqlitedb::rusqlite::{OptionalExtension, params};
 
-use super::super::delivery::ClaimLocks;
 use super::super::error::{Error, Permanent};
 use super::super::queries::{
     COMPLETE_CLAIM, COMPLETE_ITEMS, FAIL_CLAIM, FAIL_ITEMS, READ_CLAIM_ITEMS, READ_CLAIM_STATE,
@@ -12,6 +11,7 @@ use super::super::queries::{
 };
 use super::super::{ClaimState, ItemState, MAX_DELIVERY_ATTEMPTS, Resolution, SendFailure};
 use super::{StateRepository, claim_key};
+use crate::lock::ClaimLocks;
 
 pub fn replay_cutoff_ms(now: SystemTime) -> i64 {
     now.checked_sub(REPLY_AUTOMATIC_REPLAY_HORIZON)

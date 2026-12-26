@@ -708,3 +708,40 @@ async fn an_intermediate_total_must_cover_later_components_without_counting_cach
         assert!(result.usage_reported);
     }
 }
+
+#[tokio::test]
+async fn sse_comments_metadata_multiline_data_and_mixed_delimiters_are_parsed() {
+    let body = concat!(
+        ": keep-alive\r\n\n",
+        "event: message\nid: 1\nretry: 1000\n",
+        "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"he\"}]}}]}\n\r\n",
+        "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"llo\"}]},\r\n",
+        "data: \"finishReason\":\"STOP\"}]}\r\n\n",
+    );
+    let stub = Stub::start(vec![Reply::events(body)]).await;
+    let (client, _) = gemini(&stub.url);
+    let result = client
+        .complete(&ask("q"), deadline(), None)
+        .await
+        .expect("standard sse stream");
+    assert_eq!(result.text, "hello");
+}
+
+#[tokio::test]
+async fn malformed_non_null_error_field_fails_with_shape_error() {
+    let stub = Stub::start(vec![events(&[r#"{"error":"unexpected"}"#])]).await;
+    let (client, _) = gemini(&stub.url);
+    let error = client
+        .complete(&ask("q"), deadline(), None)
+        .await
+        .expect_err("malformed error shape");
+    assert!(
+        matches!(
+            error.failure,
+            CompleteFailure::Stream(ProviderError::Request(RequestFailure::Chunk(
+                ChunkFailure::Shape
+            )))
+        ),
+        "{error:?}"
+    );
+}

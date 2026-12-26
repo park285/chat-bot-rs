@@ -446,8 +446,26 @@ fn timed_out() -> ProviderError {
     ProviderError::Transport(TransportError::new(OPERATION, true))
 }
 
+fn message_score(message: &Message) -> (u8, i64, i64, usize, bool) {
+    let usage = &message.usage;
+    let reported = u8::from(usage.input_reported) + u8::from(usage.output_reported);
+    let tokens = response::total_input(usage)
+        .saturating_add(usage.output)
+        .saturating_add(usage.thinking);
+    (
+        reported,
+        tokens,
+        usage.web_search_requests,
+        message.content.len(),
+        !message.model.is_empty(),
+    )
+}
+
 fn keep(slot: &Mutex<Message>, message: Message) {
-    *slot.lock().unwrap_or_else(PoisonError::into_inner) = message;
+    let mut guard = slot.lock().unwrap_or_else(PoisonError::into_inner);
+    if message_score(&message) > message_score(&guard) {
+        *guard = message;
+    }
 }
 
 fn take(slot: &Mutex<Message>) -> Message {

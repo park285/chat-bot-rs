@@ -3,13 +3,13 @@ use std::time::{Duration, SystemTime};
 use chatbot_state::storage::statedb::{Tx, unix_ms};
 use sqlitedb::rusqlite::params;
 
-use super::super::delivery::ClaimLocks;
 use super::super::error::{Error, Invalid};
 use super::super::queries::{
     COUNT_PENDING, DELETE_DELIVERED_CLAIMS, DELETE_TERMINAL_ITEMS, EXPIRE_PENDING, EXPIRED_CLAIMS,
 };
 use super::super::{PruneResult, Resolution};
 use super::{StateRepository, expire_claim, replay_cutoff_ms};
+use crate::lock::ClaimLocks;
 
 const BATCH_PAUSE: Duration = Duration::from_millis(50);
 pub const MAX_BATCHES_PER_PASS: usize = 256;
