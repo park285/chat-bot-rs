@@ -14,7 +14,7 @@ path = "src/lib.rs"
 aws-lc-rs = { workspace = true, features = ["aws-lc-sys"] }
 base64ct = { workspace = true, features = ["alloc"] }
 iris-client.workspace = true
-jsonv = { package = "iris-shared-jsonv", version = "0.2.1" }
+jsonv = { package = "iris-shared-jsonv", version = "0.2.2" }
 kakaoformat.workspace = true
 redis = { workspace = true, features = ["connection-manager", "tokio-rustls-comp"] }
 regex.workspace = true

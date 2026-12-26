@@ -62,28 +62,28 @@ chatbot-valkey = { path = "crates/valkey" }
 chatbot-vertexai = { path = "crates/vertex-ai" }
 aws-lc-rs = { version = "1.20.0", default-features = false }
 base64ct = "1.8.3"
-cache = { package = "iris-shared-cache", version = "0.1.2" }
-envutil = { package = "iris-shared-envutil", version = "0.2.1" }
+cache = { package = "iris-shared-cache", version = "0.1.3" }
+envutil = { package = "iris-shared-envutil", version = "0.2.2" }
 flate2 = "1.1.11"
 html5ever = "0.40.1"
 http = "1.6.0"
 http-body-util = "0.1.5"
-httputil = { package = "iris-shared-httputil", version = "0.2.2" }
+httputil = { package = "iris-shared-httputil", version = "0.2.3" }
 hyper = { version = "1.13.1", default-features = false }
 hyper-util = { version = "0.1.22", default-features = false }
-iris-client = { package = "iris-client-rs", git = "https://github.com/park285/iris-client-rs.git", rev = "4f90005e602354666a89849c82cf1f4fea38f81a" }
-iris-h3 = { package = "iris-shared-h3", version = "0.3.4" }
-kakaoformat = { package = "iris-shared-kakaoformat", version = "0.2.2" }
-logging = { package = "iris-shared-logging", version = "0.2.3" }
+iris-client = { package = "iris-client-rs", git = "https://github.com/park285/iris-client-rs.git", rev = "5b535b698ab8d51add8a9506f5365919a59766ef" }
+iris-h3 = { package = "iris-shared-h3", version = "0.3.5" }
+kakaoformat = { package = "iris-shared-kakaoformat", version = "0.2.3" }
+logging = { package = "iris-shared-logging", version = "0.2.4" }
 redis = { version = "1.8.5", default-features = false }
 regex = "1.13.2"
 reqwest = { version = "0.13.5", default-features = false }
 rustls = { version = "0.23.49", default-features = false }
 serde = "1.0.230"
 serde_json = "1.0.157"
-sqlitedb = { package = "iris-shared-sqlitedb", version = "0.3.2" }
-templates = { package = "iris-shared-templates", version = "0.1.0" }
-templates-sqlite = { package = "iris-shared-templates-sqlite", version = "0.1.0" }
+sqlitedb = { package = "iris-shared-sqlitedb", version = "0.3.3" }
+templates = { package = "iris-shared-templates", version = "0.1.1" }
+templates-sqlite = { package = "iris-shared-templates-sqlite", version = "0.1.1" }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 time = "0.3.55"
@@ -92,7 +92,7 @@ tokio = "1.54.2"
 tokio-util = "0.7.20"
 tracing = "0.1.45"
 url = { version = "2.5.9", default-features = false }
-workercontract = { package = "iris-shared-workercontract", version = "0.2.2" }
+workercontract = { package = "iris-shared-workercontract", version = "0.2.3" }
 yaml_serde = "0.10.7"
 zeroize = { version = "1.9.2", default-features = false }
 
