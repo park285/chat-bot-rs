@@ -8,14 +8,11 @@ use chatbot_commands::question::{Pruner, Retention, StopError};
 use chatbot_emoticon::{Emoticons, Warmup};
 use chatbot_features::irisreply::Sender;
 use chatbot_features::questionhelp::Card;
-use chatbot_guard::promptguard::BlockingGuard;
 use chatbot_media::longtext::Resolver;
 use chatbot_media::memberidentity;
 use chatbot_media::profile::{self, IrisLookup, NicknameProjection, Roster};
 use chatbot_mentioninbox::delivery;
 use chatbot_mentioninbox::{AccessPolicy, StateRepository};
-use chatbot_observability::Metrics;
-use chatbot_session::messages::Catalog;
 use tokio::time::Instant;
 
 use super::core::{AnswerController, Handle, StartError, Wiring};
@@ -113,36 +110,16 @@ impl<P: Ports> std::ops::Deref for Service<P> {
     }
 }
 
-struct Shared<P: Ports> {
-    iris: P::Iris,
-    projection: NicknameProjection,
-    messages: Arc<Catalog>,
-    metrics: Arc<Metrics>,
-    guard: BlockingGuard,
-}
-
-impl<P: Ports> Shared<P> {
-    fn from_wiring(wiring: &Wiring<P>) -> Self {
-        Self {
-            iris: wiring.iris.clone(),
-            projection: wiring.projection.clone(),
-            messages: Arc::clone(&wiring.messages),
-            metrics: Arc::clone(&wiring.metrics),
-            guard: wiring.guard.clone(),
-        }
-    }
-
-    fn lookup(&self) -> Lookup<P> {
-        IrisLookup::with_projection(self.iris.clone(), self.projection.clone())
-    }
-}
-
 impl<P: Ports> Service<P> {
     pub fn start(wiring: Wiring<P>, parts: Parts<P>, options: Options) -> Result<Self, StartError> {
         let lanes = options
             .validate(parts.attached())
             .map_err(StartError::Options)?;
-        let shared = Shared::from_wiring(&wiring);
+        let iris = wiring.iris.clone();
+        let projection = wiring.projection.clone();
+        let messages = Arc::clone(&wiring.messages);
+        let metrics = Arc::clone(&wiring.metrics);
+        let guard = wiring.guard.clone();
         let handle = Handle::start(wiring, options, lanes)?;
         let Parts {
             answer,
@@ -161,19 +138,52 @@ impl<P: Ports> Service<P> {
             draw: draw_controller(&handle, draw)?,
             replies: Arc::clone(&handle.replies),
         });
+        let image = image::Parts {
+            observed,
+            assembler: Arc::clone(&handle.assembler),
+            guard,
+            messages: Arc::clone(&messages),
+            metrics: Arc::clone(&metrics),
+        };
+        let lookup = || IrisLookup::with_projection(iris.clone(), projection.clone());
         let controllers = Controllers {
-            image: image_controller(&handle, &shared, observed, Arc::clone(&generation))?,
+            image: image_controller(&handle, image, Arc::clone(&generation))?,
             generation,
-            chats: Arc::new(chats(&handle, &shared, summarizer)),
-            profiles: profiles(&handle, &shared, Arc::clone(&roster)),
-            admin: adminchat::Controller::new(
-                admin_chat,
-                Arc::clone(&shared.messages),
+            chats: Arc::new(chatstats::Controller::new(
                 handle.clone(),
+                chatstats::Sources {
+                    analytics: iris.clone(),
+                    history: Some(lookup()),
+                },
+                Arc::clone(&messages),
+                summarizer,
+            )),
+            profiles: profile::Controller::new(
+                handle.clone(),
+                Some(lookup()),
+                Arc::clone(&roster),
+                Arc::clone(&messages),
             ),
-            identities: identities(&handle, &shared, roster),
-            mentions: mentions.map(|inbox| mention_delivery(&handle, &shared, inbox)),
-            long_text: Resolver::new(shared.iris.clone()).map_err(StartError::LongText)?,
+            admin: adminchat::Controller::new(admin_chat, Arc::clone(&messages), handle.clone()),
+            identities: memberidentity::Controller::new(memberidentity::Deps {
+                replier: handle.clone(),
+                catalog: messages,
+                roster,
+                projection: Some(projection.clone()),
+                banned_user_ids: handle.access.banned_users().clone(),
+            }),
+            mentions: mentions.map(|inbox| {
+                delivery::Controller::new(delivery::Deps {
+                    store: inbox.store,
+                    sender: Sender::new(iris.clone()),
+                    lookup: Some(lookup()),
+                    metrics,
+                    access: inbox.access,
+                    banned_user_ids: handle.access.banned_users().clone(),
+                    banned_room_ids: handle.access.banned_rooms().clone(),
+                })
+            }),
+            long_text: Resolver::new(iris).map_err(StartError::LongText)?,
         };
         let warmup = extras.emoticons.start_warmup();
         Ok(Self(Arc::new(Wired {
@@ -226,17 +236,9 @@ fn draw_controller<P: Ports>(handle: &Handle<P>, parts: Option<chatbot_draw::Par
 
 fn image_controller<P: Ports>(
     handle: &Handle<P>,
-    shared: &Shared<P>,
-    observed: Arc<observed::StateStore>,
+    parts: image::Parts<P::Iris>,
     generation: Arc<Generation<P>>,
 ) -> Result<Arc<Images<P>>, StartError> {
-    let parts = image::Parts {
-        observed,
-        assembler: Arc::clone(&handle.assembler),
-        guard: shared.guard.clone(),
-        messages: Arc::clone(&shared.messages),
-        metrics: Arc::clone(&shared.metrics),
-    };
     let settings = image::Settings {
         job_timeout: handle.options.command.image_timeout,
         max_queue_age: handle.options.command.max_queue_age,
@@ -245,56 +247,4 @@ fn image_controller<P: Ports>(
     image::Controller::new(parts, settings, handle.clone(), generation)
         .map(Arc::new)
         .map_err(StartError::Image)
-}
-
-fn profiles<P: Ports>(handle: &Handle<P>, shared: &Shared<P>, roster: Arc<Roster>) -> Profiles<P> {
-    profile::Controller::new(
-        handle.clone(),
-        Some(shared.lookup()),
-        roster,
-        Arc::clone(&shared.messages),
-    )
-}
-
-fn chats<P: Ports>(handle: &Handle<P>, shared: &Shared<P>, summarizer: Summarizer) -> Chats<P> {
-    let sources = chatstats::Sources {
-        analytics: shared.iris.clone(),
-        history: Some(shared.lookup()),
-    };
-    chatstats::Controller::new(
-        handle.clone(),
-        sources,
-        Arc::clone(&shared.messages),
-        summarizer,
-    )
-}
-
-fn identities<P: Ports>(
-    handle: &Handle<P>,
-    shared: &Shared<P>,
-    roster: Arc<Roster>,
-) -> Identities<P> {
-    memberidentity::Controller::new(memberidentity::Deps {
-        replier: handle.clone(),
-        catalog: Arc::clone(&shared.messages),
-        roster,
-        projection: Some(shared.projection.clone()),
-        banned_user_ids: handle.access.banned_users().clone(),
-    })
-}
-
-fn mention_delivery<P: Ports>(
-    handle: &Handle<P>,
-    shared: &Shared<P>,
-    inbox: MentionInbox,
-) -> Mentions<P> {
-    delivery::Controller::new(delivery::Deps {
-        store: inbox.store,
-        sender: Sender::new(shared.iris.clone()),
-        lookup: Some(shared.lookup()),
-        metrics: shared.metrics.clone(),
-        access: inbox.access,
-        banned_user_ids: handle.access.banned_users().clone(),
-        banned_room_ids: handle.access.banned_rooms().clone(),
-    })
 }

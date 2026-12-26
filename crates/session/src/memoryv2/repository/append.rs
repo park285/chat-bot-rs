@@ -144,11 +144,6 @@ pub(super) fn append(
     ];
     tx.execute(INSERT_RECENT_ITEMS, items)
         .map_err(|source| ContextError::sql(&source))?;
-    finish(tx, params, now)?;
-    Ok(true)
-}
-
-fn finish(tx: &Tx<'_>, params: &AppendParams, now: Timestamp) -> Result<(), ContextError> {
     refresh_expiry(tx, &params.sid, params.ttl_seconds)?;
     let touch = CatalogTouch {
         room_id: &params.room_id,
@@ -158,9 +153,8 @@ fn finish(tx: &Tx<'_>, params: &AppendParams, now: Timestamp) -> Result<(), Cont
         ttl_ms: params.ttl_seconds.saturating_mul(1000),
         activate: false,
     };
-    if touch_session_catalog(tx, &touch)? {
-        Ok(())
-    } else {
-        Err(ContextError::Owner)
+    if !touch_session_catalog(tx, &touch)? {
+        return Err(ContextError::Owner);
     }
+    Ok(true)
 }

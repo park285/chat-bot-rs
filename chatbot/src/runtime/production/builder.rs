@@ -40,7 +40,7 @@ const GUARD_PERMIT_WAIT: Duration = Duration::from_secs(10);
 
 pub(super) struct Builder<'a> {
     foundation: &'a super::Foundation,
-    clients: Clients,
+    clients: &'a Clients,
     guard: BlockingGuard,
 }
 
@@ -52,7 +52,7 @@ fn created<E: std::error::Error + Send + Sync + 'static>(error: E) -> StageError
 }
 
 impl<'a> Builder<'a> {
-    pub(super) fn new(foundation: &'a super::Foundation, clients: Clients) -> Self {
+    pub(super) fn new(foundation: &'a super::Foundation, clients: &'a Clients) -> Self {
         let concurrency = std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
         let guard = BlockingGuard::new(Arc::clone(&clients.guard), concurrency, GUARD_PERMIT_WAIT);
         Self {
@@ -67,7 +67,7 @@ impl<'a> Builder<'a> {
     }
 
     pub(super) const fn clients(&self) -> &Clients {
-        &self.clients
+        self.clients
     }
 
     pub(super) const fn assets(&self) -> &Assets {

@@ -4,8 +4,6 @@ mod tests;
 use thiserror::Error;
 use url::{Host, ParseError, Url};
 
-const AUTHORITY_END: [char; 4] = ['/', '\\', '?', '#'];
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum Rejection {
     #[error(
@@ -48,7 +46,11 @@ impl<'a> Authority<'a> {
         let rest = raw[scheme(raw)?.len() + 1..]
             .strip_prefix("//")
             .filter(|rest| !rest.starts_with(['/', '\\']))?;
-        let authority = rest.split(AUTHORITY_END).next().unwrap_or_default();
+        let end = rest
+            .bytes()
+            .position(|byte| matches!(byte, b'/' | b'\\' | b'?' | b'#'))
+            .unwrap_or(rest.len());
+        let authority = &rest[..end];
         let (userinfo, host_port) = match authority.rsplit_once('@') {
             Some((userinfo, host_port)) => (Some(userinfo), host_port),
             None => (None, authority),
@@ -101,18 +103,27 @@ fn split_port(host_port: &str) -> (&str, Option<&str>) {
 }
 
 pub fn repairable(raw: &str) -> bool {
+    let rewritten = |byte: u8| byte.is_ascii_control() || byte == b'\\';
+    let (blocks, tail) = raw.as_bytes().as_chunks::<16>();
     raw.starts_with(' ')
         || raw.ends_with(' ')
-        || raw.contains(|character: char| character.is_ascii_control() || character == '\\')
+        || blocks
+            .iter()
+            .any(|block| block.map(rewritten) != [false; 16])
+        || tail.iter().copied().any(rewritten)
 }
 
-pub fn escapes_valid(text: &str) -> bool {
-    text.split('%').skip(1).all(|escaped| {
-        escaped
-            .as_bytes()
-            .get(..2)
-            .is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit))
-    })
+pub fn escapes_valid(mut text: &str) -> bool {
+    while let Some((_, escaped)) = text.split_once('%') {
+        let Some([high, low]) = escaped.as_bytes().first_chunk() else {
+            return false;
+        };
+        if !high.is_ascii_hexdigit() || !low.is_ascii_hexdigit() {
+            return false;
+        }
+        text = &escaped[2..];
+    }
+    true
 }
 
 fn host_as_typed(url: &Url, typed: &str) -> bool {

@@ -17,7 +17,7 @@ pub struct InvalidMediaType;
 
 pub fn parse_media_type(value: &str) -> Result<String, InvalidMediaType> {
     let base = value.split_once(';').map_or(value, |(base, _)| base);
-    let media_type = plaintext::lower(base).trim().to_owned();
+    let media_type = plaintext::lower(base.trim());
     if !valid_media_type(&media_type) {
         return Err(InvalidMediaType);
     }

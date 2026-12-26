@@ -127,6 +127,20 @@ fn blank_layers_are_omitted() {
 }
 
 #[test]
+fn adapting_history_preserves_whitespace_and_empty_turns() {
+    let messages = [
+        plain(Role::User, "  질문  "),
+        message(Role::Assistant, " \n ", true),
+    ];
+    for (profile, _) in PROFILES {
+        assert_eq!(
+            adapt_instruction_messages(&messages, profile).unwrap(),
+            messages
+        );
+    }
+}
+
+#[test]
 fn out_of_order_instructions_are_rejected() {
     let cases = [
         (

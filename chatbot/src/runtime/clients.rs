@@ -51,13 +51,6 @@ pub struct Clients {
     pub stock: Option<Arc<StockCards>>,
 }
 
-pub(super) struct Inputs<'a> {
-    pub config: &'a Config,
-    pub metrics: &'a Arc<Metrics>,
-    pub recorder: Arc<dyn Recorder>,
-    pub credentials: Option<PathBuf>,
-}
-
 struct Ai<'a> {
     config: &'a Config,
     http: reqwest::Client,
@@ -66,13 +59,17 @@ struct Ai<'a> {
 }
 
 impl Clients {
-    pub(super) async fn build(inputs: Inputs<'_>) -> Result<Self, StageError> {
-        let config = inputs.config;
-        let guard = guard(config, inputs.metrics)
+    pub(super) async fn build(
+        config: &Config,
+        metrics: &Arc<Metrics>,
+        recorder: Arc<dyn Recorder>,
+        credentials: Option<PathBuf>,
+    ) -> Result<Self, StageError> {
+        let guard = guard(config, metrics)
             .map_err(|error| StageError::wrap("build prompt guard", error))?;
-        let ai = Ai::new(config, inputs.metrics, Arc::clone(&inputs.recorder))?;
+        let ai = Ai::new(config, metrics, recorder)?;
         let openai = ai.openai()?;
-        let tokens = ai.vertex_tokens(inputs.credentials)?;
+        let tokens = ai.vertex_tokens(credentials)?;
         let generator = ai
             .generator(openai.as_ref(), tokens.as_ref())
             .map_err(|error| {
@@ -193,7 +190,6 @@ impl<'a> Ai<'a> {
         if !self.config.workers.draw.enabled {
             return Ok(None);
         }
-        let recorder = Arc::clone(&self.recorder);
         let model = self.config.image.generation_model.as_str();
         let client = match self.config.image.provider {
             ImageProvider::OpenAi => return Ok(None),
@@ -216,7 +212,9 @@ impl<'a> Ai<'a> {
                 .map_err(|error| StageError::wrap("create vertex image client", error))?
             }
         };
-        Ok(Some(Arc::new(client.with_recorder(recorder))))
+        Ok(Some(Arc::new(
+            client.with_recorder(Arc::clone(&self.recorder)),
+        )))
     }
 
     fn vertex_tokens(
@@ -245,14 +243,16 @@ impl<'a> Ai<'a> {
     ) -> Result<Arc<dyn Generator>, StageError> {
         let chat = &self.config.chat;
         let model = self.config.ai.chat_model.as_str();
-        let recorder = Arc::clone(&self.recorder);
         Ok(match chat.provider {
             ChatProvider::OpenAi => {
                 let client =
                     openai.ok_or_else(|| StageError::leaf("OpenAI chat client is required"))?;
                 Arc::clone(client) as Arc<dyn Generator>
             }
-            ChatProvider::Vertex => Arc::new(self.vertex(tokens)?.with_recorder(recorder)),
+            ChatProvider::Vertex => Arc::new(
+                self.vertex(tokens)?
+                    .with_recorder(Arc::clone(&self.recorder)),
+            ),
             ChatProvider::Anthropic => Arc::new(
                 chatbot_claude::Client::new(
                     chatbot_claude::Settings::new(&chat.anthropic, model),
@@ -260,7 +260,7 @@ impl<'a> Ai<'a> {
                     self.policy,
                 )
                 .map_err(|error| StageError::wrap("create claude generator", error))?
-                .with_recorder(recorder),
+                .with_recorder(Arc::clone(&self.recorder)),
             ),
             ChatProvider::Gemini => Arc::new(
                 chatbot_vertexai::Client::gemini(
@@ -269,7 +269,7 @@ impl<'a> Ai<'a> {
                     self.policy,
                 )
                 .map_err(|error| StageError::wrap("create gemini api generator", error))?
-                .with_recorder(recorder),
+                .with_recorder(Arc::clone(&self.recorder)),
             ),
         })
     }

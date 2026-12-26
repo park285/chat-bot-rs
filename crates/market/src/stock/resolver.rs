@@ -202,7 +202,7 @@ impl<C: CatalogSource> Resolver<C> {
         }
         let aliased = self.aliases.by_name(&search_key(query));
         if !aliased.is_empty() && !is_direct_symbol_query(query) {
-            return choose(query, &aliased.iter().collect::<Vec<_>>());
+            return choose(query, aliased.iter());
         }
         let catalog = self.catalog().await?;
         self.search(catalog, query).await
@@ -216,7 +216,7 @@ impl<C: CatalogSource> Resolver<C> {
         let aliases = Arc::clone(&self.aliases);
         let query = query.to_owned();
         tokio::task::spawn_blocking(move || {
-            let found = choose(&query, &catalog.search(&query, &aliases));
+            let found = choose(&query, catalog.search(&query, &aliases).into_iter());
             drop(permit);
             found
         })
@@ -306,18 +306,17 @@ fn extend(mut catalog: Catalog, listed: &[Listing], market: Market, aliases: &Al
     catalog
 }
 
-fn choose(query: &str, candidates: &[&Resolution]) -> Result<Resolution, ResolveError> {
-    match candidates {
-        [] => Err(ResolveError::NotFound),
-        [only] => Ok((*only).clone()),
-        _ => Err(ResolveError::Ambiguous(AmbiguousError {
-            query: query.to_owned(),
-            candidates: candidates
-                .iter()
-                .take(MAX_AMBIGUOUS_CANDIDATES)
-                .map(|candidate| (*candidate).clone())
-                .collect(),
-            total: candidates.len(),
-        })),
+fn choose<'a>(
+    query: &str,
+    mut candidates: impl ExactSizeIterator<Item = &'a Resolution>,
+) -> Result<Resolution, ResolveError> {
+    let total = candidates.len();
+    if total <= 1 {
+        return candidates.next().cloned().ok_or(ResolveError::NotFound);
     }
+    Err(ResolveError::Ambiguous(AmbiguousError {
+        query: query.to_owned(),
+        candidates: candidates.take(MAX_AMBIGUOUS_CANDIDATES).cloned().collect(),
+        total,
+    }))
 }

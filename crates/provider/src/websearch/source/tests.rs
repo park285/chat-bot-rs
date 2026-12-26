@@ -34,11 +34,17 @@ fn rewritten_hosts_and_repaired_text_are_rejected() {
         " https://good.example/",
         "https://viewer@good.example/",
         "https://@good.example/",
+        "https://good.example:443@other.example/",
+        "https://good.example@other.example?x",
+        "https://good.example:443@localhost/",
         "https:/good.example/",
         "https:good.example/",
         "https://good.example/a%zz",
         "https://xn--zz.example/",
         "https://example.123/",
+        "https://LOCALHOST./",
+        "https://nested.Example.LocalHost/",
+        "https://nested.Example.Local./",
         "https://1.2.3.4.5/",
         "https://[fe80::1%25eth0]/",
         "https://good.example:65536/",
@@ -51,13 +57,18 @@ fn rewritten_hosts_and_repaired_text_are_rejected() {
 fn public_hosts_keep_their_typed_spelling() {
     for (raw, want) in [
         ("https://Example.COM./a", "Example.COM."),
+        ("https://Example.COM?x=@other.example", "Example.COM"),
+        ("https://Example.COM", "Example.COM"),
+        ("HTTPS://Example.COM:443/", "Example.COM"),
         ("https://8.8.8.8/dns", "8.8.8.8"),
         ("https://[2606:4700:4700::1111]/dns", "2606:4700:4700::1111"),
         ("https://[::ffff:8.8.8.8]/", "::ffff:8.8.8.8"),
         ("https://iris.example#fragment", "iris.example"),
+        ("https://LOCAL./", "LOCAL."),
+        ("https://local.example/", "local.example"),
         ("https://iris.example:8443/a?b=%zz", "iris.example"),
     ] {
-        assert_eq!(public_hostname(raw).as_deref(), Some(want), "{raw}");
+        assert_eq!(public_hostname(raw), Some(want), "{raw}");
     }
 }
 

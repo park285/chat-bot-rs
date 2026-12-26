@@ -6,26 +6,13 @@ pub const MAX_AUTOMATON_NODES: usize = 2048;
 const OUTPUT: u16 = 1 << 15;
 const STATE_MASK: u16 = OUTPUT - 1;
 
-#[derive(Clone, Debug)]
-struct AutomatonNode {
-    next: [u16; 256],
-    fail: u16,
-    output: bool,
-}
-
-impl Default for AutomatonNode {
-    fn default() -> Self {
-        Self {
-            next: [0; 256],
-            fail: 0,
-            output: false,
-        }
-    }
-}
+type Transitions = [u16; 256];
 
 #[derive(Clone, Debug, Default)]
 pub struct LiteralAutomaton {
-    nodes: Vec<AutomatonNode>,
+    next: Vec<Transitions>,
+    fail: Vec<u16>,
+    pub(super) overlap_bytes: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,41 +21,58 @@ pub struct Step {
     pub output: bool,
 }
 
-fn child(nodes: &mut Vec<AutomatonNode>, state: usize, byte: u8) -> Option<usize> {
-    let next = usize::from(nodes[state].next[usize::from(byte)]);
+fn child(rows: &mut Vec<Transitions>, state: usize, byte: u8) -> Option<usize> {
+    let next = usize::from(rows[state][usize::from(byte)]);
     if next != 0 {
         return Some(next);
     }
-    if nodes.len() >= MAX_AUTOMATON_NODES {
+    let created = rows.len();
+    if created >= MAX_AUTOMATON_NODES {
         return None;
     }
-    nodes.push(AutomatonNode::default());
-    let created = nodes.len() - 1;
-    nodes[state].next[usize::from(byte)] = u16::try_from(created).ok()?;
+    rows.push([0; 256]);
+    rows[state][usize::from(byte)] = u16::try_from(created).ok()?;
     Some(created)
 }
 
 impl LiteralAutomaton {
     pub fn new(literals: &[String]) -> Option<Self> {
-        let mut nodes = vec![AutomatonNode::default()];
+        let mut next = vec![[0; 256]];
+        let mut outputs = vec![false];
         for literal in literals {
             let mut state = 0;
             for &byte in literal.as_bytes() {
-                state = child(&mut nodes, state, byte)?;
+                state = child(&mut next, state, byte)?;
             }
-            nodes[state].output = true;
+            outputs.resize(next.len(), false);
+            outputs[state] = true;
         }
-        build_failure_transitions(&mut nodes);
-        encode_output_transitions(&mut nodes);
-        Some(Self { nodes })
+        let mut fail = vec![0; next.len()];
+        build_failure_transitions(&mut next, &mut fail, &mut outputs);
+        for transition in next.as_flattened_mut() {
+            if outputs[usize::from(*transition)] {
+                *transition |= OUTPUT;
+            }
+        }
+        let overlap_bytes = literals
+            .iter()
+            .map(String::len)
+            .max()
+            .unwrap_or(0)
+            .saturating_sub(1);
+        Some(Self {
+            next,
+            fail,
+            overlap_bytes,
+        })
     }
 
     pub const fn len(&self) -> usize {
-        self.nodes.len()
+        self.next.len()
     }
 
     pub fn step(&self, state: usize, byte: u8) -> Step {
-        let transition = self.nodes[state].next[usize::from(byte)];
+        let transition = self.next[state][usize::from(byte)];
         Step {
             state: usize::from(transition & STATE_MASK),
             output: transition & OUTPUT != 0,
@@ -76,7 +80,7 @@ impl LiteralAutomaton {
     }
 
     pub fn fail(&self, state: usize) -> usize {
-        usize::from(self.nodes[state].fail)
+        usize::from(self.fail[state])
     }
 
     pub fn terminal(&self, literal: &str) -> usize {
@@ -85,8 +89,41 @@ impl LiteralAutomaton {
             .fold(0, |state, byte| self.step(state, byte).state)
     }
 
-    pub fn matches(&self, text: &[u8]) -> bool {
-        self.feed(&mut 0, text)
+    pub fn matches(&self, parts: &[&str]) -> bool {
+        if let [text] = parts {
+            return self.any_output(text, |_| true);
+        }
+        let mut state = 0;
+        parts
+            .iter()
+            .any(|part| self.feed(&mut state, part.as_bytes()))
+    }
+
+    pub fn any_output(&self, text: &str, accept: impl FnMut(usize) -> bool) -> bool {
+        if text.len() <= self.overlap_bytes * 2 {
+            self.scan_lanes::<1>(text.as_bytes(), accept)
+        } else {
+            self.scan_lanes::<4>(text.as_bytes(), accept)
+        }
+    }
+
+    fn scan_lanes<const LANES: usize>(
+        &self,
+        bytes: &[u8],
+        mut accept: impl FnMut(usize) -> bool,
+    ) -> bool {
+        let stride = bytes.len().saturating_sub(self.overlap_bytes) / LANES;
+        let mut states = [0; LANES];
+        for offset in 0..bytes.len() - (LANES - 1) * stride {
+            for (lane, state) in states.iter_mut().enumerate() {
+                let step = self.step(*state, bytes[offset + lane * stride]);
+                *state = step.state;
+                if step.output && accept(*state) {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     fn feed<'b>(&self, state: &mut usize, bytes: impl IntoIterator<Item = &'b u8>) -> bool {
@@ -100,11 +137,11 @@ impl LiteralAutomaton {
         false
     }
 
-    pub fn matches_normalized_ascii(&self, text: &[u8]) -> Option<bool> {
+    pub fn matches_normalized_ascii(&self, text: impl Iterator<Item = u8>) -> Option<bool> {
         let mut state = 0;
         let mut pending_space = false;
         let mut wrote = false;
-        for &byte in text {
+        for byte in text {
             let replacement = normalize_ascii_byte_replacement(byte)?;
             if replacement.is_empty() {
                 continue;
@@ -127,38 +164,24 @@ impl LiteralAutomaton {
     }
 }
 
-fn build_failure_transitions(nodes: &mut [AutomatonNode]) {
-    let mut queue: VecDeque<usize> = nodes[0]
-        .next
+fn build_failure_transitions(next: &mut [Transitions], fail: &mut [u16], outputs: &mut [bool]) {
+    let mut queue: VecDeque<usize> = next[0]
         .iter()
         .filter(|&&child| child != 0)
         .map(|&child| usize::from(child))
         .collect();
     while let Some(state) = queue.pop_front() {
-        let failure = usize::from(nodes[state].fail);
+        let failure = usize::from(fail[state]);
         for byte in 0..256 {
-            let child = usize::from(nodes[state].next[byte]);
-            let target = nodes[failure].next[byte];
+            let child = usize::from(next[state][byte]);
+            let target = next[failure][byte];
             if child == 0 {
-                nodes[state].next[byte] = target;
+                next[state][byte] = target;
                 continue;
             }
-            nodes[child].fail = target;
-            if nodes[usize::from(target)].output {
-                nodes[child].output = true;
-            }
+            fail[child] = target;
+            outputs[child] |= outputs[usize::from(target)];
             queue.push_back(child);
-        }
-    }
-}
-
-fn encode_output_transitions(nodes: &mut [AutomatonNode]) {
-    let outputs: Vec<bool> = nodes.iter().map(|node| node.output).collect();
-    for node in nodes {
-        for transition in &mut node.next {
-            if outputs[usize::from(*transition)] {
-                *transition |= OUTPUT;
-            }
         }
     }
 }

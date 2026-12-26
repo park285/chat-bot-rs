@@ -76,31 +76,33 @@ fn category_heading(category: &CategorySummary) -> String {
 }
 
 pub fn category_inline_list(categories: &[CategorySummary]) -> String {
-    categories
-        .iter()
-        .map(|category| {
-            let mut label = category.name.clone();
-            for alias in &category.aliases {
-                label.push('/');
-                label.push_str(alias);
-            }
-            format!("{label}({})", category.image_count)
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
+    let mut list = String::new();
+    for (index, category) in categories.iter().enumerate() {
+        if index > 0 {
+            list.push_str(", ");
+        }
+        list.push_str(&category.name);
+        for alias in &category.aliases {
+            list.push('/');
+            list.push_str(alias);
+        }
+        let _ = write!(list, "({})", category.image_count);
+    }
+    list
 }
 
 fn key_inline_list(keys: &[KeySummary]) -> String {
-    keys.iter()
-        .map(|key| {
-            if key.count > 1 {
-                format!("{}({})", key.key, key.count)
-            } else {
-                key.key.clone()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
+    let mut list = String::new();
+    for (index, key) in keys.iter().enumerate() {
+        if index > 0 {
+            list.push_str(", ");
+        }
+        list.push_str(&key.key);
+        if key.count > 1 {
+            let _ = write!(list, "({})", key.count);
+        }
+    }
+    list
 }
 
 pub fn fold_for_see_more(text: &str) -> String {

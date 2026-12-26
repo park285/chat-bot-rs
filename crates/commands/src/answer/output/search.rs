@@ -22,12 +22,11 @@ pub fn apply_search_metadata(response: &mut AssistantResponse, completion: &Comp
     } else if has_videos {
         Vec::new()
     } else {
-        let candidates: Vec<Citation> = response
-            .sources
-            .iter()
+        let candidates: Vec<Citation> = std::mem::take(&mut response.sources)
+            .into_iter()
             .map(|source| Citation {
-                title: source.title.clone(),
-                url: source.url.clone(),
+                title: source.title,
+                url: source.url,
             })
             .collect();
         sources(&candidates)

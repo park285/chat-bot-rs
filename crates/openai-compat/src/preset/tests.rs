@@ -27,6 +27,22 @@ fn final_answer_phase_wins_over_commentary() {
 }
 
 #[test]
+fn first_usable_final_keeps_its_message_and_skips_non_text_parts() {
+    let output = items(
+        r#"[
+        {"type":"message","status":"completed","content":[{"type":"output_text","text":"commentary"}]},
+        {"type":"message","status":"completed","phase":"final_answer","content":[{"type":"output_text","text":"{\"tool_call\":1}"}]},
+        {"type":"message","status":"completed","phase":"final_answer","content":[{"type":"output_text","text":" 첫 "},{"type":"other","text":"skip"},{"type":"output_text","text":"답변 "}]},
+        {"type":"message","status":"completed","phase":"final_answer","content":[{"type":"output_text","text":"다음 답변"}]}
+        ]"#,
+    );
+    let refs: Vec<_> = output.iter().collect();
+    let selection = select_completion(&refs);
+    assert_eq!(selection.text, "첫 답변");
+    assert!(std::ptr::eq(selection.message.unwrap(), refs[2]));
+}
+
+#[test]
 fn last_completed_message_is_fallback() {
     let (text, _) = select(
         r#"[
@@ -52,6 +68,24 @@ fn unsettled_messages_are_joined_and_envelopes_dropped() {
     );
     assert_eq!((empty.as_str(), provided), ("", true));
     assert_eq!(select(r#"[{"type":"reasoning"}]"#), (String::new(), false));
+}
+
+#[test]
+fn completion_trims_only_the_selected_message_or_joined_drafts() {
+    let (selected, provided) = select(
+        r#"[
+        {"type":"message","status":"completed","content":[{"type":"output_text","text":" 첫 "},{"type":"output_text","text":"답변　"}]},
+        {"type":"message","status":"completed","phase":"final_answer","content":[{"type":"output_text","text":" {\"tool_"},{"type":"output_text","text":"calls\":[]} "}]}
+        ]"#,
+    );
+    assert_eq!((selected.as_str(), provided), ("첫 답변", true));
+    let (joined, provided) = select(
+        r#"[
+        {"type":"message","content":[{"type":"output_text","text":" 첫 "}]},
+        {"type":"message","content":[{"type":"output_text","text":" 답변　"}]}
+        ]"#,
+    );
+    assert_eq!((joined.as_str(), provided), ("첫  답변", true));
 }
 
 #[test]

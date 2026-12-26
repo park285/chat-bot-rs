@@ -4,20 +4,16 @@ use super::{error_text, prepared, try_prepare};
 type Expected = (Format, &'static str, &'static str);
 type Case = (Format, &'static str, &'static str, Expected);
 
-fn metadata(format: Format, file_name: &str, language: &str) -> (Format, String, &'static str) {
-    let prepared = prepared(format, file_name, language, "source");
-    (
-        prepared.format(),
-        prepared.file_name().to_owned(),
-        prepared.content_type(),
-    )
-}
-
 fn assert_metadata(cases: &[Case]) {
-    for (format, file_name, language, (want_format, want_name, want_type)) in cases {
+    for &(format, file_name, language, expected) in cases {
+        let artifact = prepared(format, file_name, language, "source");
         assert_eq!(
-            metadata(*format, file_name, language),
-            (*want_format, (*want_name).to_owned(), *want_type),
+            (
+                artifact.format(),
+                artifact.file_name(),
+                artifact.content_type()
+            ),
+            expected,
             "{format} {file_name:?} {language:?}"
         );
     }
@@ -159,8 +155,9 @@ fn every_code_language_gets_its_extension() {
         ("yaml", ".yaml"),
     ];
     for (language, extension) in languages {
-        let (format, name, _) = metadata(Format::Code, "source.wrong", language);
-        assert_eq!((format, name), (Format::Code, format!("source{extension}")));
+        let artifact = prepared(Format::Code, "source.wrong", language, "source");
+        assert_eq!(artifact.format(), Format::Code);
+        assert_eq!(artifact.file_name(), format!("source{extension}"));
     }
 }
 
@@ -180,13 +177,16 @@ fn unsafe_generated_file_names_fall_back() {
     ];
     for name in names {
         assert_eq!(
-            metadata(Format::Txt, name, "").1,
+            prepared(Format::Txt, name, "", "source").file_name(),
             "artifact.txt",
             "{name:?}"
         );
     }
     let multibyte = format!("{}.txt", "\u{d55c}".repeat(59));
-    assert_eq!(metadata(Format::Csv, &multibyte, "").1, "artifact.csv");
+    assert_eq!(
+        prepared(Format::Csv, &multibyte, "", "source").file_name(),
+        "artifact.csv"
+    );
 }
 
 #[test]
@@ -216,11 +216,9 @@ fn unsafe_content_and_formats_are_rejected() {
 #[test]
 fn restore_validates_persisted_contract() {
     let source = b"package main\n";
-    let restored = restore(Format::Code, " main.go ", "text/x-go", source);
-    assert_eq!(
-        restored.map(|prepared| (prepared.file_name().to_owned(), prepared.content().to_vec())),
-        Ok(("main.go".to_owned(), source.to_vec()))
-    );
+    let restored = restore(Format::Code, " main.go ", "text/x-go", source).expect("restore");
+    assert_eq!(restored.file_name(), "main.go");
+    assert_eq!(restored.content(), source);
     let oversized = vec![b'x'; MAX_STORED_BYTES + 1];
     assert_eq!(
         [

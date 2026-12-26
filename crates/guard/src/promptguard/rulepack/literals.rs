@@ -20,7 +20,7 @@ impl LiteralSet {
         }
     }
 
-    fn intersects(&self, mask: &Self) -> bool {
+    pub fn intersects(&self, mask: &Self) -> bool {
         self.0
             .iter()
             .zip(mask.0)
@@ -32,19 +32,16 @@ impl LiteralSet {
 pub struct RequiredLiteralFilter {
     automaton: LiteralAutomaton,
     outputs: Vec<LiteralSet>,
+    pub segment_masks: Option<(LiteralSet, LiteralSet)>,
 }
 
 impl RequiredLiteralFilter {
     pub fn scan(&self, text: &str) -> LiteralSet {
         let mut found = LiteralSet::default();
-        let mut state = 0;
-        for byte in text.bytes() {
-            let step = self.automaton.step(state, byte);
-            state = step.state;
-            if step.output {
-                found.union(&self.outputs[state]);
-            }
-        }
+        self.automaton.any_output(text, |state| {
+            found.union(&self.outputs[state]);
+            false
+        });
         found
     }
 }
@@ -82,8 +79,28 @@ fn group_mask(group: &[String], numbers: &LiteralNumbers) -> LiteralSet {
     mask
 }
 
-fn new_filter(literals: &[String]) -> Option<(RequiredLiteralFilter, LiteralNumbers)> {
-    let automaton = LiteralAutomaton::new(literals)?;
+fn segment_masks(rules: &[CompiledRule]) -> Option<(LiteralSet, LiteralSet)> {
+    let mut norm = LiteralSet::default();
+    let mut joined = LiteralSet::default();
+    for rule in rules {
+        if !rule.raw_case_prefilter.is_empty() {
+            return None;
+        }
+        let view = if rule.view.is_joined() {
+            &mut joined
+        } else {
+            &mut norm
+        };
+        for branch in &rule.required_literal_masks {
+            view.union(branch.last()?);
+        }
+    }
+    Some((norm, joined))
+}
+
+pub fn attach_required_literal_filter(rules: &mut [CompiledRule]) -> Option<RequiredLiteralFilter> {
+    let literals = required_literal_list(rules)?;
+    let automaton = LiteralAutomaton::new(&literals)?;
     let mut terminals = vec![LiteralSet::default(); automaton.len()];
     let mut numbers = HashMap::with_capacity(literals.len());
     for (number, literal) in literals.iter().enumerate() {
@@ -101,14 +118,8 @@ fn new_filter(literals: &[String]) -> Option<(RequiredLiteralFilter, LiteralNumb
             current = automaton.fail(current);
         }
     }
-    Some((RequiredLiteralFilter { automaton, outputs }, numbers))
-}
-
-pub fn attach_required_literal_filter(rules: &mut [CompiledRule]) -> Option<RequiredLiteralFilter> {
-    let literals = required_literal_list(rules)?;
-    let (filter, numbers) = new_filter(&literals)?;
     for rule in rules.iter_mut() {
-        let masks = rule
+        rule.required_literal_masks = rule
             .literal_branches()
             .into_iter()
             .map(|branch| {
@@ -118,7 +129,10 @@ pub fn attach_required_literal_filter(rules: &mut [CompiledRule]) -> Option<Requ
                     .collect()
             })
             .collect();
-        rule.required_literal_masks = masks;
     }
-    Some(filter)
+    Some(RequiredLiteralFilter {
+        automaton,
+        outputs,
+        segment_masks: segment_masks(rules),
+    })
 }

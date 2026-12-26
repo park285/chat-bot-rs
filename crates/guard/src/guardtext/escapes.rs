@@ -8,7 +8,7 @@ use super::{html, unicode17};
 
 const MAX_HTML_ENTITY_NAME_BYTES: usize = 31;
 const MAX_LEGACY_HTML_ENTITY_BYTES: usize = 6;
-const MIN_BARE_HEX_DIGITS: usize = 16;
+pub(super) const MIN_BARE_HEX_DIGITS: usize = 16;
 const HEX_MARKER: &str = "hex:";
 
 pub(super) static HEX_PAYLOAD: LazyLock<Regex> = LazyLock::new(|| {

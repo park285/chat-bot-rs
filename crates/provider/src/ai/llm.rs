@@ -60,54 +60,31 @@ enum Phase {
     History,
 }
 
-struct Part<'a> {
-    content: &'a str,
-    cache_breakpoint: bool,
-}
-
-#[derive(Default)]
-struct Layers<'a> {
-    invariants: Vec<Part<'a>>,
-    developers: Vec<Part<'a>>,
-    history: Vec<Message>,
-}
-
 pub fn adapt_instruction_messages(
     messages: &[Message],
     profile: InstructionProfile,
 ) -> Result<Vec<Message>, SequenceError> {
-    let layers = split_layers(messages)?;
+    adapt_with_history(messages, profile, Message::clone)
+}
+
+pub(super) fn adapt_with_history(
+    messages: &[Message],
+    profile: InstructionProfile,
+    history: fn(&Message) -> Message,
+) -> Result<Vec<Message>, SequenceError> {
     let role = match profile {
         InstructionProfile::OpenAi => Role::Developer,
         InstructionProfile::System => Role::System,
     };
-    let mut adapted = Vec::with_capacity(layers.history.len() + 2);
-    push_segments(
-        &mut adapted,
-        role,
-        APPLICATION_INVARIANTS_LABEL,
-        &layers.invariants,
-    );
-    push_segments(
-        &mut adapted,
-        role,
-        DEVELOPER_INSTRUCTIONS_LABEL,
-        &layers.developers,
-    );
-    adapted.extend(layers.history);
-    Ok(adapted)
-}
-
-fn split_layers(messages: &[Message]) -> Result<Layers<'_>, SequenceError> {
-    let mut layers = Layers::default();
+    let mut adapted = Vec::with_capacity(messages.len());
     let mut phase = Phase::Invariant;
     for (index, message) in messages.iter().enumerate() {
-        let target = match message.role {
-            Role::System => Phase::Invariant,
-            Role::Developer => Phase::Developer,
+        let (target, label) = match message.role {
+            Role::System => (Phase::Invariant, APPLICATION_INVARIANTS_LABEL),
+            Role::Developer => (Phase::Developer, DEVELOPER_INSTRUCTIONS_LABEL),
             Role::User | Role::Assistant => {
                 phase = Phase::History;
-                layers.history.push(message.clone());
+                adapted.push(history(message));
                 continue;
             }
         };
@@ -120,18 +97,29 @@ fn split_layers(messages: &[Message]) -> Result<Layers<'_>, SequenceError> {
                 violation: violation(target, phase),
             });
         }
+        let first = phase != target || adapted.is_empty();
         phase = target;
-        let part = Part {
-            content: &message.content,
-            cache_breakpoint: message.cache_breakpoint,
-        };
-        if target == Phase::Invariant {
-            layers.invariants.push(part);
-        } else {
-            layers.developers.push(part);
+        if !first
+            && let Some(previous) = adapted.last_mut()
+            && !previous.cache_breakpoint
+        {
+            previous.content.push_str(SECTION_SEPARATOR);
+            previous.content.push_str(&message.content);
+            previous.cache_breakpoint = message.cache_breakpoint;
+            continue;
         }
+        let content = if first {
+            format!("{label}\n{}", message.content)
+        } else {
+            message.content.clone()
+        };
+        adapted.push(Message {
+            role,
+            content,
+            cache_breakpoint: message.cache_breakpoint,
+        });
     }
-    Ok(layers)
+    Ok(adapted)
 }
 
 const fn violation(target: Phase, phase: Phase) -> SequenceViolation {
@@ -140,35 +128,4 @@ const fn violation(target: Phase, phase: Phase) -> SequenceViolation {
         (Phase::Invariant, _) => SequenceViolation::InvariantAfterHistory,
         _ => SequenceViolation::DeveloperAfterHistory,
     }
-}
-
-fn push_segments(adapted: &mut Vec<Message>, role: Role, label: &str, parts: &[Part<'_>]) {
-    let mut labeled = false;
-    for segment in parts.split_inclusive(|part| part.cache_breakpoint) {
-        let cache_breakpoint = segment.last().is_some_and(|part| part.cache_breakpoint);
-        let joined = join_parts(segment);
-        let content = if labeled {
-            joined
-        } else {
-            labeled = true;
-            labeled_instruction(label, &joined)
-        };
-        adapted.push(Message {
-            role,
-            content,
-            cache_breakpoint,
-        });
-    }
-}
-
-fn join_parts(parts: &[Part<'_>]) -> String {
-    parts
-        .iter()
-        .map(|part| part.content)
-        .collect::<Vec<_>>()
-        .join(SECTION_SEPARATOR)
-}
-
-fn labeled_instruction(label: &str, prompt: &str) -> String {
-    format!("{label}\n{prompt}")
 }

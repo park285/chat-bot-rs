@@ -1,12 +1,12 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use chatbot_platform::yamldoc::{UniqueMap, first_document};
 use serde::Deserialize;
 
-use super::Error;
-use super::renderer::locale_candidates;
+use super::renderer::normalize_locale;
 use super::text;
+use super::{Error, SearchStatus};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Labels {
@@ -44,8 +44,32 @@ impl From<Option<RawLabels>> for Labels {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct LocaleLabels {
+    pub labels: Labels,
+    pub without_sources: [Box<str>; SearchStatus::ALL.len()],
+}
+
+impl LocaleLabels {
+    fn new(labels: Labels) -> Self {
+        let without_sources = SearchStatus::ALL.map(|status| {
+            labels
+                .search_status
+                .get(status.as_str())
+                .map_or_else(Box::default, |line| {
+                    line.trim().replace("{sourceCount}", "0").into_boxed_str()
+                })
+        });
+        Self {
+            labels,
+            without_sources,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LabelCatalog {
-    locales: HashMap<String, Labels>,
+    locales: BTreeMap<String, LocaleLabels>,
+    has_variants: bool,
 }
 
 impl LabelCatalog {
@@ -58,27 +82,55 @@ impl LabelCatalog {
     pub fn from_yaml(raw: &str) -> Result<Self, Error> {
         let locales: Option<UniqueMap<Option<RawLabels>>> =
             first_document(raw).map_err(|error| Error::Yaml("unmarshal label catalog", error))?;
-        let locales: HashMap<String, Labels> = locales.map_or_default(|map| {
+        let locales: BTreeMap<String, LocaleLabels> = locales.map_or_default(|map| {
             map.0
                 .into_iter()
-                .map(|(locale, labels)| (locale, labels.into()))
+                .map(|(locale, labels)| (locale, LocaleLabels::new(labels.into())))
                 .collect()
         });
         if locales.is_empty() {
             return Err(Error::EmptyCatalog);
         }
-        Ok(Self { locales })
+        let has_variants = locales.keys().any(|key| key.contains('-'));
+        Ok(Self {
+            locales,
+            has_variants,
+        })
     }
 
     pub(super) fn has(&self, locale: &str) -> bool {
-        self.locales
-            .contains_key(&super::renderer::normalize_locale(locale))
+        self.locales.contains_key(locale)
     }
 
     pub fn resolve(&self, locale: &str, fallback: &str) -> Result<&Labels, Error> {
-        locale_candidates(locale, fallback)
-            .iter()
-            .find_map(|candidate| self.locales.get(candidate))
+        self.resolve_entry(locale, fallback)
+            .map(|entry| &entry.labels)
+    }
+
+    pub(super) fn resolve_entry(
+        &self,
+        locale: &str,
+        fallback: &str,
+    ) -> Result<&LocaleLabels, Error> {
+        let requested = locale.trim();
+        let tag = if self.has_variants {
+            requested
+        } else {
+            let end = requested
+                .bytes()
+                .position(|b| matches!(b, b'-' | b'_'))
+                .unwrap_or(requested.len());
+            &requested[..end]
+        };
+        let normalized = normalize_locale(tag);
+        let lookup = |key: &str| self.locales.get(key).filter(|_| !key.is_empty());
+        lookup(&normalized)
+            .or_else(|| {
+                normalized
+                    .split_once('-')
+                    .and_then(|(base, _)| lookup(base))
+            })
+            .or_else(|| lookup(&normalize_locale(fallback.trim())))
             .ok_or_else(|| Error::LabelsNotFound(locale.to_owned()))
     }
 }

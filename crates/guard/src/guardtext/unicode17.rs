@@ -1,4 +1,3 @@
-use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -17,30 +16,106 @@ pub(super) enum Category {
     Unassigned,
 }
 
-type CategoryRange = (u32, u32, Category);
+const PAGE_SIZE: usize = 256;
+const PAGE_COUNT: usize = char::MAX as usize / PAGE_SIZE + 1;
+type CategoryRange = (usize, usize, Category);
+
+struct CharTable<T> {
+    indices: Box<[u16]>,
+    pages: Box<[[T; PAGE_SIZE]]>,
+}
+
+impl<T: Copy> CharTable<T> {
+    fn get(&self, value: char) -> T {
+        let code = value as usize;
+        let page = self.indices[code / PAGE_SIZE];
+        self.pages[usize::from(page)][code % PAGE_SIZE]
+    }
+}
+
+impl<T: Copy + Default> FromIterator<(char, T)> for CharTable<T> {
+    fn from_iter<I: IntoIterator<Item = (char, T)>>(iter: I) -> Self {
+        let mut indices = vec![0; PAGE_COUNT];
+        let mut pages = vec![[T::default(); PAGE_SIZE]];
+        for (value, entry) in iter {
+            let code = value as usize;
+            let page = &mut indices[code / PAGE_SIZE];
+            if *page == 0 {
+                *page = u16::try_from(pages.len()).expect("Unicode page index fits in u16");
+                pages.push([T::default(); PAGE_SIZE]);
+            }
+            pages[usize::from(*page)][code % PAGE_SIZE] = entry;
+        }
+        Self {
+            indices: indices.into_boxed_slice(),
+            pages: pages.into_boxed_slice(),
+        }
+    }
+}
 
 struct Tables {
-    categories: Vec<CategoryRange>,
-    latin1: [Category; 256],
-    lowercase: HashMap<char, char>,
-    confusables: HashMap<char, String>,
-    nfd_delta: HashSet<char>,
+    categories: CharTable<Category>,
+    lowercase: CharTable<Option<char>>,
+    confusables: CharTable<u16>,
+    offsets: Box<[usize]>,
+    targets: Box<str>,
+    nfd_delta: CharTable<bool>,
 }
 
 static TABLES: LazyLock<Tables> = LazyLock::new(load_tables);
 
 fn load_tables() -> Tables {
-    let categories = parse_categories(include_str!("unicode17/general_category.txt"));
-    let mut latin1 = [Category::Unassigned; 256];
-    for (code, slot) in (0_u32..).zip(latin1.iter_mut()) {
-        *slot = lookup_category(&categories, code);
-    }
+    let mut targets = String::new();
+    let mut offsets = vec![0];
+    let confusables = parse_lines(include_str!("unicode17/confusables.txt"), |line| {
+        let (from, to) = line.split_once(';')?;
+        let index = u16::try_from(offsets.len()).ok()?;
+        for field in to.split_whitespace() {
+            targets.push(hex_char(field)?);
+        }
+        offsets.push(targets.len());
+        Some((hex_char(from)?, index))
+    })
+    .collect();
     Tables {
-        categories,
-        latin1,
+        categories: parse_categories(include_str!("unicode17/general_category.txt")),
         lowercase: parse_lowercase(include_str!("unicode17/lowercase.txt")),
-        confusables: parse_confusables(include_str!("unicode17/confusables.txt")),
+        confusables,
+        offsets: offsets.into_boxed_slice(),
+        targets: targets.into_boxed_str(),
         nfd_delta: parse_nfd_delta(include_str!("unicode17/nfd_delta.txt")),
+    }
+}
+
+fn parse_categories(source: &str) -> CharTable<Category> {
+    let mut ranges = parse_lines(source, category_line).peekable();
+    let mut pages = vec![[Category::Unassigned; PAGE_SIZE]];
+    let mut indices = vec![0; PAGE_COUNT];
+    for (page, slot) in indices.iter_mut().enumerate() {
+        let first = page * PAGE_SIZE;
+        let last = first + PAGE_SIZE - 1;
+        let mut entries = [Category::Unassigned; PAGE_SIZE];
+        while let Some(&(start, end, category)) = ranges.peek()
+            && start <= last
+        {
+            entries[start.saturating_sub(first)..=end.min(last) - first].fill(category);
+            if end > last {
+                break;
+            }
+            ranges.next();
+        }
+        let index = pages
+            .iter()
+            .position(|block| *block == entries)
+            .unwrap_or_else(|| {
+                pages.push(entries);
+                pages.len() - 1
+            });
+        *slot = u16::try_from(index).expect("Unicode page index fits in u16");
+    }
+    CharTable {
+        indices: indices.into_boxed_slice(),
+        pages: pages.into_boxed_slice(),
     }
 }
 
@@ -50,8 +125,8 @@ fn hex_char(field: &str) -> Option<char> {
         .and_then(char::from_u32)
 }
 
-fn hex_code(field: &str) -> Option<u32> {
-    u32::from_str_radix(field.trim(), 16).ok()
+fn hex_code(field: &str) -> Option<usize> {
+    usize::from_str_radix(field.trim(), 16).ok()
 }
 
 fn category_code(code: &str) -> Option<Category> {
@@ -74,15 +149,13 @@ fn category_code(code: &str) -> Option<Category> {
     Some(category)
 }
 
-type LineParser<T> = fn(&str) -> Option<T>;
-
-fn parse_lines<T, C: FromIterator<T>>(source: &str, parse: LineParser<T>) -> C {
-    source
-        .lines()
-        .map(|line| {
-            parse(line).unwrap_or_else(|| panic!("malformed Unicode 17 table line {line:?}"))
-        })
-        .collect()
+fn parse_lines<T>(
+    source: &str,
+    mut parse: impl FnMut(&str) -> Option<T>,
+) -> impl Iterator<Item = T> {
+    source.lines().map(move |line| {
+        parse(line).unwrap_or_else(|| panic!("malformed Unicode 17 table line {line:?}"))
+    })
 }
 
 fn category_line(line: &str) -> Option<CategoryRange> {
@@ -92,47 +165,43 @@ fn category_line(line: &str) -> Option<CategoryRange> {
     Some((start, end, category_code(fields.next()?)?))
 }
 
-fn parse_categories(source: &str) -> Vec<CategoryRange> {
-    parse_lines(source, category_line)
-}
-
-fn parse_lowercase(source: &str) -> HashMap<char, char> {
+fn parse_lowercase(source: &str) -> CharTable<Option<char>> {
     parse_lines(source, |line| {
         let (from, to) = line.split_once(';')?;
-        Some((hex_char(from)?, hex_char(to)?))
+        Some((hex_char(from)?, Some(hex_char(to)?)))
     })
+    .collect()
 }
 
-fn parse_confusables(source: &str) -> HashMap<char, String> {
+fn parse_nfd_delta(source: &str) -> CharTable<bool> {
     parse_lines(source, |line| {
-        let (from, to) = line.split_once(';')?;
-        let target = to
-            .split_whitespace()
-            .map(hex_char)
-            .collect::<Option<String>>()?;
-        Some((hex_char(from)?, target))
+        Some((hex_char(line.split_once(';')?.1)?, true))
     })
+    .collect()
 }
 
-fn parse_nfd_delta(source: &str) -> HashSet<char> {
-    parse_lines(source, |line| hex_char(line.split_once(';')?.1))
+const HANGUL_FIRST: char = '\u{ac00}';
+const HANGUL_LAST: char = '\u{d7a3}';
+
+pub(super) const fn is_hangul_syllable(value: char) -> bool {
+    matches!(value, HANGUL_FIRST..=HANGUL_LAST)
 }
 
-fn lookup_category(categories: &[CategoryRange], code: u32) -> Category {
-    let index = categories.partition_point(|&(_, end, _)| end < code);
-    match categories.get(index) {
-        Some(&(start, _, category)) if start <= code => category,
-        _ => Category::Unassigned,
+pub(super) const fn is_hangul_triplet([a, b, c]: [u8; 3]) -> bool {
+    const fn encoded(value: char) -> u32 {
+        let mut bytes = [0; 4];
+        value.encode_utf8(&mut bytes);
+        u32::from_be_bytes(bytes)
     }
+    let scalar = u32::from_be_bytes([a, b, c, 0]);
+    scalar >= encoded(HANGUL_FIRST) && scalar <= encoded(HANGUL_LAST)
 }
 
 pub(super) fn category(value: char) -> Category {
-    let tables = &*TABLES;
-    let code = u32::from(value);
-    usize::try_from(code)
-        .ok()
-        .and_then(|index| tables.latin1.get(index).copied())
-        .unwrap_or_else(|| lookup_category(&tables.categories, code))
+    if is_hangul_syllable(value) {
+        return Category::Letter;
+    }
+    TABLES.categories.get(value)
 }
 
 pub(super) fn is_assigned(value: char) -> bool {
@@ -166,25 +235,19 @@ pub(super) fn is_format(value: char) -> bool {
     category(value) == Category::Format
 }
 
-pub(super) fn is_separator(value: char) -> bool {
-    category(value) == Category::Separator
-}
-
-pub(super) fn is_punct_or_symbol(value: char) -> bool {
-    matches!(category(value), Category::Punctuation | Category::Symbol)
-}
-
 pub(super) fn is_print(value: char) -> bool {
-    value == ' '
-        || matches!(
-            category(value),
-            Category::Letter
-                | Category::NonspacingMark
-                | Category::OtherMark
-                | Category::Number
-                | Category::Punctuation
-                | Category::Symbol
-        )
+    if value.is_ascii() {
+        return !value.is_ascii_control();
+    }
+    matches!(
+        category(value),
+        Category::Letter
+            | Category::NonspacingMark
+            | Category::OtherMark
+            | Category::Number
+            | Category::Punctuation
+            | Category::Symbol
+    )
 }
 
 pub(super) const fn is_space(value: char) -> bool {
@@ -199,13 +262,16 @@ pub(super) fn to_lower(value: char) -> char {
     if value.is_ascii() {
         return value.to_ascii_lowercase();
     }
-    TABLES.lowercase.get(&value).copied().unwrap_or(value)
+    TABLES.lowercase.get(value).unwrap_or(value)
 }
 
 pub(super) fn confusable(value: char) -> Option<&'static str> {
-    TABLES.confusables.get(&value).map(String::as_str)
+    let tables = &*TABLES;
+    let index = usize::from(tables.confusables.get(value));
+    let start = tables.offsets[index.checked_sub(1)?];
+    Some(&tables.targets[start..tables.offsets[index]])
 }
 
 pub(super) fn in_nfd_delta(value: char) -> bool {
-    TABLES.nfd_delta.contains(&value)
+    TABLES.nfd_delta.get(value)
 }

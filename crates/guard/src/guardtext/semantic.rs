@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use super::base64;
 use super::decode::{
     self, DecodeResult, DecodeStatus, MAX_DECODE_CANDIDATES, MAX_DECODE_SCANS,
@@ -14,8 +16,8 @@ const DATA_METADATA_WINDOW: usize = 256;
 const COMPRESSED_PREFIX_OFFSETS: usize = 4;
 const COMPRESSED_PREFIX_BYTES: usize = 8;
 
-pub(super) struct SemanticInput {
-    pub projected: String,
+pub(super) struct SemanticInput<'a> {
+    pub projected: Cow<'a, str>,
     pub candidates: Vec<String>,
     pub status: DecodeStatus,
 }
@@ -64,9 +66,12 @@ enum SpanOutcome {
     Halt,
 }
 
-pub(super) fn decode_semantic_rule_input(input: &str, matcher: Contribute<'_>) -> SemanticInput {
+pub(super) fn decode_semantic_rule_input<'a>(
+    input: &'a str,
+    matcher: Contribute<'_>,
+) -> SemanticInput<'a> {
     let mut result = SemanticInput {
-        projected: input.to_owned(),
+        projected: Cow::Borrowed(input),
         candidates: Vec::new(),
         status: DecodeStatus::default(),
     };
@@ -90,13 +95,13 @@ pub(super) fn decode_semantic_rule_input(input: &str, matcher: Contribute<'_>) -
         return result;
     }
     if !spans.is_empty() {
-        result.projected = project_semantic_spans(input, &spans);
+        result.projected = Cow::Owned(project_semantic_spans(input, &spans));
     }
     result
 }
 
 fn admit_semantic_span(
-    result: &mut SemanticInput,
+    result: &mut SemanticInput<'_>,
     input: &str,
     span: Span,
     matcher: Contribute<'_>,
@@ -121,7 +126,7 @@ fn admit_semantic_span(
     SpanOutcome::Keep
 }
 
-fn append_semantic_candidate(result: &mut SemanticInput, candidate: String) -> bool {
+fn append_semantic_candidate(result: &mut SemanticInput<'_>, candidate: String) -> bool {
     if candidate.is_empty() || result.candidates.contains(&candidate) {
         return true;
     }
@@ -186,13 +191,19 @@ fn has_compressed_base64_prefix(value: &str) -> bool {
     if prefix_len < 4 {
         return false;
     }
-    let Some(decoded) = value
+    if let Some(group) = base64::group(&value.as_bytes()[..4])
+        && !has_compressed_header(&group)
+    {
+        return false;
+    }
+    value
         .get(..prefix_len)
         .and_then(base64::decode_base64_candidate)
-    else {
-        return false;
-    };
-    match decoded.as_slice() {
+        .is_some_and(|decoded| has_compressed_header(&decoded))
+}
+
+fn has_compressed_header(decoded: &[u8]) -> bool {
+    match decoded {
         [0x1f, 0x8b, ..] => true,
         &[method, flags, ..] => {
             method & 0x0f == 8

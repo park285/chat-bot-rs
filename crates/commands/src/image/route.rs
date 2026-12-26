@@ -69,6 +69,11 @@ impl Sources {
         Ok(Self(sources.to_vec()))
     }
 
+    pub(super) fn from_vec(sources: Vec<ImageSource>) -> Result<Self, InvalidImageSource> {
+        validate_image_source_set(&sources)?;
+        Ok(Self(sources))
+    }
+
     pub fn as_slice(&self) -> &[ImageSource] {
         &self.0
     }
@@ -111,12 +116,13 @@ pub(super) enum Action<'a> {
 }
 
 pub(super) fn attached<'a>(intent: Intent<'_>, sources: &[ImageSource]) -> Action<'a> {
-    let Ok(sources) = Sources::new(sources) else {
+    if validate_image_source_set(sources).is_err() {
         return Action::Notify(DOWNLOAD_FAILED);
-    };
-    match intent {
-        Intent::Question(_) => Action::Ask(sources),
-        Intent::Draw(_) => uploaded(&sources),
+    }
+    match (intent, sources) {
+        (Intent::Question(_), _) => Action::Ask(Sources(sources.to_vec())),
+        (Intent::Draw(_), [source]) => Action::Draw(Base::Upload(source.clone())),
+        (Intent::Draw(_), _) => Action::Notify(DOWNLOAD_FAILED),
     }
 }
 
@@ -125,14 +131,14 @@ pub(super) fn referenced<'a>(
     sources: &[ImageSource],
     thread: bool,
 ) -> Action<'a> {
-    let Ok(sources) = Sources::new(sources) else {
+    if validate_image_source_set(sources).is_err() {
         return Action::Unavailable(intent.reference_unavailable(), INVALID_REFERENCE);
-    };
-    match (intent, sources.single()) {
-        (Intent::Question(_), _) => Action::Ask(sources),
-        (Intent::Draw(_), None) => Action::Notify(MULTIPLE_REFERENCES),
-        (Intent::Draw(_), Some(source)) if thread => Action::Draw(Base::Reference(source.clone())),
-        (Intent::Draw(_), Some(source)) => Action::Draw(Base::Upload(source.clone())),
+    }
+    match (intent, sources) {
+        (Intent::Question(_), _) => Action::Ask(Sources(sources.to_vec())),
+        (Intent::Draw(_), [source]) if thread => Action::Draw(Base::Reference(source.clone())),
+        (Intent::Draw(_), [source]) => Action::Draw(Base::Upload(source.clone())),
+        (Intent::Draw(_), _) => Action::Notify(MULTIPLE_REFERENCES),
     }
 }
 
@@ -140,10 +146,9 @@ pub(super) const fn unavailable<'a>(intent: Intent<'_>, missing: Missing<'a>) ->
     Action::Unavailable(intent.reference_unavailable(), missing)
 }
 
-pub(super) fn uploaded<'a>(sources: &Sources) -> Action<'a> {
-    sources
-        .single()
-        .map_or(Action::Notify(DOWNLOAD_FAILED), |source| {
-            Action::Draw(Base::Upload(source.clone()))
-        })
+pub(super) fn uploaded(sources: Sources) -> Action<'static> {
+    match <[ImageSource; 1]>::try_from(sources.0) {
+        Ok([source]) => Action::Draw(Base::Upload(source)),
+        Err(_) => Action::Notify(DOWNLOAD_FAILED),
+    }
 }

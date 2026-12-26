@@ -1,7 +1,7 @@
 use std::rc::Rc;
 use std::sync::LazyLock;
 
-use crate::guardtext::{Views, is_letter, is_number, normalize_view, normalize_views};
+use crate::guardtext::{Views, is_letter, is_number, normalize_views};
 
 use super::pattern::Pattern;
 use super::policy::{CompiledPolicy, SegmentKind, View};
@@ -24,36 +24,10 @@ pub struct MatchContext<'g> {
     pub filter: Option<&'g RequiredLiteralFilter>,
 }
 
-#[derive(Clone, Copy)]
-struct Input<'t> {
-    text: &'t str,
-    weight: f64,
-}
-
 struct MaskSpan {
     start: usize,
     end: usize,
     chars: Option<usize>,
-}
-
-fn exclusion_spans(exclusion: &Pattern, raw: &str) -> Vec<MaskSpan> {
-    let has_groups = exclusion.has_groups();
-    exclusion
-        .find_all_groups(raw)
-        .into_iter()
-        .filter_map(|found| {
-            if has_groups {
-                found.group
-            } else {
-                Some(found.whole)
-            }
-        })
-        .map(|range| MaskSpan {
-            start: range.start,
-            end: range.end,
-            chars: None,
-        })
-        .collect()
 }
 
 pub fn segment_view(views: &Views, view: View) -> &str {
@@ -90,28 +64,18 @@ impl CompiledRule {
         if matches.is_empty() {
             return matches;
         }
-        let (views, changed) = match &segment.piece {
-            Some(piece) => self.masked_piece_views(piece),
-            None => self.mask_views(&segment.views),
-        };
-        if !changed {
+        let views = if let Some(piece) = &segment.piece {
+            let (views, changed) = self.masked_piece_views(piece);
+            if !changed {
+                return matches;
+            }
+            views
+        } else if let Some(masked) = self.mask_exclusions(&segment.views.raw) {
+            Rc::new(normalize_views(&masked))
+        } else {
             return matches;
-        }
-        self.match_segment_text(
-            &TextSegment {
-                views,
-                ..TextSegment::new(segment.kind, Views::default())
-            },
-            cx,
-            limit,
-        )
-    }
-
-    fn mask_views(&self, views: &Rc<Views>) -> (Rc<Views>, bool) {
-        match self.mask_exclusions(&views.raw) {
-            Some(masked) => (Rc::new(normalize_views(&masked)), true),
-            None => (Rc::clone(views), false),
-        }
+        };
+        self.match_segment_text(&TextSegment::new(segment.kind, views), cx, limit)
     }
 
     pub fn masked_piece_views(&self, piece: &Piece) -> (Rc<Views>, bool) {
@@ -121,29 +85,27 @@ impl CompiledRule {
             .iter()
             .find(|cached| cached.key == self.mask_key)
         {
-            return (Rc::clone(&cached.views), cached.changed);
+            return (Rc::clone(&cached.views), cached.masked.is_some());
         }
         let masked = self.mask_exclusions(&piece.views.raw);
-        let changed = masked.is_some();
-        let masked = masked.unwrap_or_else(|| piece.views.raw.clone());
-        let views = if changed {
+        let views = if let Some(text) = &masked {
             piece
                 .masked
                 .borrow()
                 .iter()
-                .find(|cached| cached.changed && cached.masked == masked)
+                .find(|cached| cached.masked == masked)
                 .map_or_else(
-                    || Rc::new(normalize_views(&masked)),
+                    || Rc::new(normalize_views(text)),
                     |cached| Rc::clone(&cached.views),
                 )
         } else {
             Rc::clone(&piece.views)
         };
+        let changed = masked.is_some();
         piece.masked.borrow_mut().push(MaskedViews {
             key: self.mask_key.clone(),
             masked,
             views: Rc::clone(&views),
-            changed,
         });
         (views, changed)
     }
@@ -152,24 +114,21 @@ impl CompiledRule {
         let mut spans = Vec::new();
         for (exclusion, groups) in self.exclude.iter().zip(&self.exclude_literal_groups) {
             if contains_all_literal_groups_ascii_fold(raw, groups) {
-                spans.extend(exclusion_spans(exclusion, raw));
+                spans.extend(exclusion.exclusion_ranges(raw).map(|range| MaskSpan {
+                    start: range.start,
+                    end: range.end,
+                    chars: None,
+                }));
             }
         }
         if self.sentence_break > 0
             && let Some(pattern) = SENTENCE_BOUNDARY.as_ref()
         {
-            let chars = Some(self.sentence_break);
-            spans.extend(
-                pattern
-                    .find_all_groups(raw)
-                    .into_iter()
-                    .filter_map(|found| found.group)
-                    .map(|group| MaskSpan {
-                        start: group.start,
-                        end: group.end,
-                        chars,
-                    }),
-            );
+            spans.extend(pattern.exclusion_ranges(raw).map(|range| MaskSpan {
+                start: range.start,
+                end: range.end,
+                chars: Some(self.sentence_break),
+            }));
         }
         spans
     }
@@ -321,28 +280,22 @@ impl CompiledRule {
             return Vec::new();
         };
         let limit = limit.max(1);
-        let matches = self.match_text(segment, Input { text, weight }, limit);
+        let matches = self.match_text(segment, text, weight, limit);
         if !matches.is_empty() || self.view != View::Raw {
             return matches;
         }
-        let normalized = normalized_raw_fallback(segment, text);
+        let normalized = segment.raw_normalized_view();
         if normalized == text {
-            return Vec::new();
+            return matches;
         }
-        self.match_text(
-            segment,
-            Input {
-                text: &normalized,
-                weight,
-            },
-            limit,
-        )
+        self.match_text(segment, normalized, weight, limit)
     }
 
     fn match_text(
         &self,
         segment: &TextSegment,
-        Input { text, weight }: Input<'_>,
+        text: &str,
+        weight: f64,
         limit: usize,
     ) -> Vec<Match> {
         match (self.rule_type, self.pattern.as_ref()) {
@@ -352,8 +305,8 @@ impl CompiledRule {
                 })
             }
             (RuleType::Regex, Some(pattern)) => pattern
-                .find_all(text, limit)
-                .into_iter()
+                .find_all(text)
+                .take(limit)
                 .map(|found| self.new_match(segment, &text[found], weight))
                 .collect(),
             (RuleType::Regex, None) => Vec::new(),
@@ -383,7 +336,10 @@ impl CompiledRule {
             return None;
         }
         let text = segment_view(&segment.views, self.view);
-        if text.trim().is_empty() || !self.literal_prefilter_passes(segment, text, cx) {
+        if text.is_empty()
+            || !self.literal_prefilter_passes(segment, text, cx)
+            || text.trim().is_empty()
+        {
             return None;
         }
         let weight = self.weight
@@ -399,12 +355,11 @@ impl CompiledRule {
         text: &str,
         cx: MatchContext<'_>,
     ) -> Option<bool> {
-        let (filter, cache) = (cx.filter?, segment.literals.as_ref()?);
         if self.required_literal_masks.is_empty() {
             return None;
         }
-        let found = cache.borrow_mut().find(filter, slot, text);
-        Some(branches_pass(&found, &self.required_literal_masks))
+        let found = segment.literals.find(cx.filter?, slot, text);
+        Some(branches_pass(found, &self.required_literal_masks))
     }
 
     pub fn literal_prefilter_passes(
@@ -459,16 +414,6 @@ impl CompiledRule {
             span: trimmed[..trimmed.len().min(MAX_SPAN_BYTES)].to_vec(),
             weight,
         }
-    }
-}
-
-fn normalized_raw_fallback(segment: &TextSegment, text: &str) -> String {
-    if segment.aggregate {
-        return segment.raw_norm.clone();
-    }
-    match &segment.piece {
-        Some(piece) if text == piece.views.raw => piece.normalized_raw().to_owned(),
-        _ => normalize_view(text),
     }
 }
 

@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -82,22 +83,12 @@ impl RuleRegionDecoder {
 
     pub fn next_region(&mut self, input: &str, position: &mut usize) -> Option<RegionStep> {
         self.work.region_interiors = true;
-        while *position < input.len() {
-            let start = *position;
-            let end = rule_region_end(input, start);
-            if end == start {
-                *position += rule_region_gap(input, start);
-                continue;
-            }
-            *position = end;
-            let expansion = self.expand_region(&input[start..end]);
-            return Some(RegionStep {
-                start,
-                end,
-                expansion,
-            });
-        }
-        None
+        let span = next_rule_region(input, position)?;
+        Some(RegionStep {
+            start: span.start,
+            end: span.end,
+            expansion: self.expand_region(span.of(input)),
+        })
     }
 
     fn expand_region(&mut self, text: &str) -> Rc<RegionExpansion> {
@@ -150,7 +141,7 @@ impl RegionDecoder<'_> {
     fn expand(&mut self) {
         let mut cursor = 0;
         while cursor < self.queue.len() {
-            let current = self.queue[cursor].clone();
+            let current = std::mem::take(&mut self.queue[cursor]);
             cursor += 1;
             self.standard(&current);
             self.base64(&current);
@@ -251,37 +242,34 @@ impl RegionDecoder<'_> {
     }
 }
 
-fn without_hex_payloads(text: &str) -> String {
+fn without_hex_payloads(text: &str) -> Cow<'_, str> {
     if !escapes::contains_hex_fold(text) {
-        return text.to_owned();
+        return Cow::Borrowed(text);
     }
     let bytes = text.as_bytes();
-    let mut masked = bytes.to_vec();
+    let mut masked = Cow::Borrowed(bytes);
     for span in escapes::standard_hex_spans(text, &SHORT_HEX_PAYLOAD) {
         if span.end < bytes.len() && is_base64_char(bytes[span.end]) {
             continue;
         }
-        masked[span.start..span.end].fill(b' ');
+        masked.to_mut()[span.start..span.end].fill(b' ');
     }
-    String::from_utf8(masked).unwrap_or_else(|_| text.to_owned())
+    match masked {
+        Cow::Borrowed(_) => Cow::Borrowed(text),
+        Cow::Owned(bytes) => String::from_utf8(bytes).map_or(Cow::Borrowed(text), Cow::Owned),
+    }
 }
 
 pub fn has_independent_rule_regions(input: &str) -> bool {
     let mut count = 0;
     let mut position = 0;
-    while position < input.len() {
-        let end = rule_region_end(input, position);
-        if end == position {
-            position += rule_region_gap(input, position);
-            continue;
-        }
-        if has_potential_rule_decode_surface(&input[position..end]) {
+    while let Some(span) = next_rule_region(input, &mut position) {
+        if has_potential_rule_decode_surface(span.of(input)) {
             count += 1;
             if count == 2 {
                 return true;
             }
         }
-        position = end;
     }
     false
 }
@@ -292,8 +280,8 @@ pub fn rule_decode_inputs(input: &str) -> Vec<String> {
     if normalized != input {
         inputs.push(normalized);
     }
-    for value in inputs.clone() {
-        if let std::borrow::Cow::Owned(joined) = normalize_single_space_base64(&value)
+    for index in 0..inputs.len() {
+        if let Cow::Owned(joined) = normalize_single_space_base64(&inputs[index])
             && !inputs.contains(&joined)
         {
             inputs.push(joined);
@@ -340,11 +328,13 @@ pub fn rule_region_context(input: &str, start: usize, end: usize, reading: &str)
 
 fn rule_region_step(input: &str, end: usize) -> Option<usize> {
     let bytes = input.as_bytes();
-    let next = hex_region_end(input, end);
-    if next > end {
-        return Some(next);
-    }
     if is_encoded_value_byte(bytes[end]) {
+        if matches!(bytes[end], b'h' | b'H') {
+            let next = hex_region_end(input, end);
+            if next > end {
+                return Some(next);
+            }
+        }
         return Some(end + 1);
     }
     if bytes[end] == b'%'
@@ -363,15 +353,38 @@ fn rule_region_step(input: &str, end: usize) -> Option<usize> {
     None
 }
 
-fn rule_region_end(input: &str, start: usize) -> usize {
-    let mut end = start;
-    while end < input.len() {
-        match rule_region_step(input, end) {
-            Some(next) => end = next,
-            None => break,
+fn next_rule_region(input: &str, position: &mut usize) -> Option<Span> {
+    let bytes = input.as_bytes();
+    while *position < bytes.len() {
+        let start = *position;
+        let byte = bytes[start];
+        if !byte.is_ascii() {
+            *position += byte.leading_ones() as usize;
+            continue;
         }
+        if !is_encoded_value_byte(byte) && !matches!(byte, b'%' | b'&' | b'\\') {
+            *position += 1;
+            continue;
+        }
+        let Some(mut end) = rule_region_step(input, start) else {
+            *position +=
+                if byte == b'\\' && matches!(bytes.get(start + 1), Some(b'n' | b'r' | b't')) {
+                    2
+                } else {
+                    1
+                };
+            continue;
+        };
+        while end < bytes.len() {
+            let Some(next) = rule_region_step(input, end) else {
+                break;
+            };
+            end = next;
+        }
+        *position = end;
+        return Some(Span::new(start, end));
     }
-    end
+    None
 }
 
 fn hex_region_end(input: &str, start: usize) -> usize {
@@ -416,16 +429,4 @@ fn rule_json_escape_end(bytes: &[u8], start: usize) -> Option<usize> {
         }
         _ => None,
     }
-}
-
-fn rule_region_gap(input: &str, position: usize) -> usize {
-    let bytes = input.as_bytes();
-    if bytes[position] == b'\\'
-        && bytes
-            .get(position + 1)
-            .is_some_and(|next| b"nrt".contains(next))
-    {
-        return 2;
-    }
-    input[position..].chars().next().map_or(1, char::len_utf8)
 }

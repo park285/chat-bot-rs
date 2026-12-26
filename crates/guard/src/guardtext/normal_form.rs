@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::iter;
 use std::sync::LazyLock;
@@ -8,12 +9,15 @@ use icu_normalizer::properties::{
 };
 use icu_normalizer::{ComposingNormalizerBorrowed, DecomposingNormalizerBorrowed};
 
-use super::unicode17;
+use super::unicode17::{self, is_hangul_syllable};
+
+#[cfg(test)]
+mod tests;
 
 const MAX_NON_STARTERS: usize = 30;
+const MAX_NON_STARTERS_PER_SCALAR: usize = 3;
 const GRAPHEME_JOINER: char = '\u{34f}';
 const HANGUL_FIRST: u32 = 0xAC00;
-const HANGUL_LAST: u32 = 0xD7A3;
 const HANGUL_TRAILING_COUNT: u32 = 28;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -27,7 +31,7 @@ struct NormProps {
     lead_ccc: u8,
     leading_non_starters: usize,
     trailing_non_starters: usize,
-    quick_check_yes: bool,
+    unchanged: bool,
     combines_backward: bool,
 }
 
@@ -35,16 +39,11 @@ const INERT: NormProps = NormProps {
     lead_ccc: 0,
     leading_non_starters: 0,
     trailing_non_starters: 0,
-    quick_check_yes: true,
+    unchanged: true,
     combines_backward: false,
 };
 
 static COMBINES_BACKWARD: LazyLock<HashSet<char>> = LazyLock::new(combines_backward_set);
-
-const fn is_hangul_syllable(value: char) -> bool {
-    let code = value as u32;
-    HANGUL_FIRST <= code && code <= HANGUL_LAST
-}
 
 fn primary_pair(value: char) -> Option<(char, char)> {
     if is_hangul_syllable(value) {
@@ -92,6 +91,10 @@ fn props(value: char) -> NormProps {
     if value.is_ascii() || !unicode17::is_assigned(value) {
         return INERT;
     }
+    assigned_props(value)
+}
+
+fn assigned_props(value: char) -> NormProps {
     if is_hangul_syllable(value) {
         let trailing = if (u32::from(value) - HANGUL_FIRST).is_multiple_of(HANGUL_TRAILING_COUNT) {
             1
@@ -109,104 +112,124 @@ fn props(value: char) -> NormProps {
 fn decomposed_props(value: char) -> NormProps {
     let ccc = CanonicalCombiningClassMapBorrowed::new();
     let backward = &*COMBINES_BACKWARD;
-    let expansion: Vec<char> = DecomposingNormalizerBorrowed::new_nfkd()
-        .normalize_iter(iter::once(value))
-        .collect();
-    let non_starter =
-        |candidate: &&char| ccc.get_u8(**candidate) != 0 || backward.contains(*candidate);
-    let combines_backward = backward.contains(&value);
-    let compatibility_stable = expansion == [value]
-        || ComposingNormalizerBorrowed::new_nfkc()
-            .normalize_iter(iter::once(value))
-            .eq(iter::once(value));
-    NormProps {
-        lead_ccc: expansion.first().map_or(0, |&first| ccc.get_u8(first)),
-        leading_non_starters: expansion.iter().take_while(non_starter).count(),
-        trailing_non_starters: expansion.iter().rev().take_while(non_starter).count(),
-        quick_check_yes: compatibility_stable && !combines_backward,
-        combines_backward,
+    let expansion = DecomposingNormalizerBorrowed::new_nfkd().normalize_iter(iter::once(value));
+    let mut props = INERT;
+    for (index, part) in expansion.enumerate() {
+        let class = ccc.get_u8(part);
+        if index == 0 {
+            props.lead_ccc = class;
+        }
+        props.unchanged = index == 0 && part == value;
+        if class == 0 && !backward.contains(&part) {
+            props.trailing_non_starters = 0;
+        } else {
+            if props.leading_non_starters == index {
+                props.leading_non_starters += 1;
+            }
+            props.trailing_non_starters += 1;
+        }
     }
+    props.combines_backward = backward.contains(&value);
+    props
 }
 
+#[derive(Default)]
 struct StreamSafe {
     non_starters: usize,
+    pending: usize,
 }
 
 impl StreamSafe {
-    fn admit(&mut self, value: char) -> bool {
-        let props = props(value);
-        let total = self.non_starters + props.leading_non_starters;
+    fn admit(&mut self, prefix: &str, value: char) -> bool {
+        if self.non_starters + (self.pending + 1) * MAX_NON_STARTERS_PER_SCALAR <= MAX_NON_STARTERS
+        {
+            self.pending += 1;
+            return false;
+        }
+        let pending = std::mem::take(&mut self.pending);
+        let props = assigned_props(value);
+        if props.leading_non_starters == 0 {
+            self.non_starters = props.trailing_non_starters;
+            return false;
+        }
+        let mut total = props.leading_non_starters;
+        for previous in prefix.chars().rev().take(pending) {
+            let prior = assigned_props(previous);
+            if prior.leading_non_starters == 0 {
+                self.non_starters = prior.trailing_non_starters;
+                break;
+            }
+            total += prior.leading_non_starters;
+        }
+        total += self.non_starters;
         if total > MAX_NON_STARTERS {
             self.non_starters = props.leading_non_starters;
             return true;
         }
-        self.non_starters = if props.leading_non_starters == 0 {
-            props.trailing_non_starters
-        } else {
-            total
-        };
+        self.non_starters = total;
         false
     }
 }
 
-struct ChunkWriter {
-    form: Form,
-    output: String,
-    chunk: String,
-}
-
-impl ChunkWriter {
-    fn flush(&mut self) {
-        if self.chunk.is_empty() {
-            return;
+impl Form {
+    fn normalize(self, text: &str) -> Cow<'_, str> {
+        match self {
+            Self::Compatibility => ComposingNormalizerBorrowed::new_nfkc().normalize(text),
+            Self::Canonical => DecomposingNormalizerBorrowed::new_nfd().normalize(text),
         }
-        match self.form {
-            Form::Compatibility => self
-                .output
-                .push_str(&ComposingNormalizerBorrowed::new_nfkc().normalize(&self.chunk)),
-            Form::Canonical => self
-                .output
-                .push_str(&DecomposingNormalizerBorrowed::new_nfd().normalize(&self.chunk)),
-        }
-        self.chunk.clear();
     }
 }
 
-fn normalize(text: &str, form: Form, stream_safe: bool) -> String {
+fn normalize(text: &str, form: Form, stream_safe: bool) -> Cow<'_, str> {
     if text.is_ascii() {
-        return text.to_owned();
+        return Cow::Borrowed(text);
     }
-    let mut writer = ChunkWriter {
-        form,
-        output: String::with_capacity(text.len()),
-        chunk: String::with_capacity(text.len()),
-    };
-    let mut stream = StreamSafe { non_starters: 0 };
-    for value in text.chars() {
-        if !unicode17::is_assigned(value) {
-            writer.flush();
-            writer.output.push(value);
-            stream.non_starters = 0;
+    let mut output = String::new();
+    let mut start = 0;
+    let mut stream = StreamSafe::default();
+    for (index, value) in text.char_indices() {
+        if value.is_ascii() {
+            stream = StreamSafe::default();
             continue;
         }
-        if stream_safe && stream.admit(value) {
-            writer.chunk.push(GRAPHEME_JOINER);
+        let assigned = unicode17::is_assigned(value);
+        if assigned && (!stream_safe || !stream.admit(&text[..index], value)) {
+            continue;
         }
-        writer.chunk.push(value);
+        if start == 0 {
+            output.reserve(text.len());
+        }
+        output.push_str(&form.normalize(&text[start..index]));
+        if assigned {
+            output.push(GRAPHEME_JOINER);
+            start = index;
+        } else {
+            output.push(value);
+            start = index + value.len_utf8();
+            stream = StreamSafe::default();
+        }
     }
-    writer.flush();
-    writer.output
+    let tail = form.normalize(&text[start..]);
+    if start == 0 {
+        return tail;
+    }
+    output.push_str(&tail);
+    Cow::Owned(output)
 }
 
-pub(super) fn nfkc(text: &str) -> String {
-    normalize(text, Form::Compatibility, true)
+pub(super) const fn stream_safe_by_length(text: &str) -> bool {
+    text.len() <= MAX_NON_STARTERS
 }
 
-pub(super) fn nfd(text: &str) -> String {
+pub(super) fn nfkc(text: &str) -> Cow<'_, str> {
+    normalize(text, Form::Compatibility, !stream_safe_by_length(text))
+}
+
+pub(super) fn nfd(text: &str) -> Cow<'_, str> {
     normalize(text, Form::Canonical, true)
 }
 
-pub(super) fn nfd_unbounded(text: &str) -> String {
+pub(super) fn nfd_unbounded(text: &str) -> Cow<'_, str> {
     normalize(text, Form::Canonical, false)
 }
 
@@ -232,7 +255,12 @@ pub(super) fn nfkc_quick_check(text: &str) -> bool {
                 return false;
             }
         }
-        if !props.quick_check_yes {
+        if props.combines_backward
+            || (!props.unchanged
+                && ComposingNormalizerBorrowed::new_nfkc()
+                    .normalize_iter(iter::once(value))
+                    .ne(iter::once(value)))
+        {
             return false;
         }
         last_ccc = props.lead_ccc;

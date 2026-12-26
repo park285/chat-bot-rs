@@ -52,39 +52,6 @@ async fn session_cancel_searches_the_active_session_index() {
     fixture.state.close().await;
 }
 
-async fn assert_pk_outbox_plans(fixture: &Fixture) {
-    let pk_queries = [
-        ("load_reply", LOAD_REPLY, vec![text("message:1")]),
-        (
-            "clear_reply",
-            CLEAR_REPLY,
-            vec![text("message:1"), Value::Integer(100)],
-        ),
-        (
-            "mark_reply_delivered",
-            MARK_REPLY_DELIVERED,
-            vec![text("message:1"), Value::Integer(100)],
-        ),
-        (
-            "block_reply",
-            BLOCK_REPLY,
-            vec![text("message:1"), Value::Integer(100)],
-        ),
-    ];
-    let pk_search = "SEARCH question_reply_outbox USING INDEX sqlite_autoindex_question_reply_outbox_1 (canonical_message_id=?)";
-    for (label, sql, args) in pk_queries {
-        let details = plan(fixture, sql, args).await;
-        assert!(
-            details.iter().any(|detail| detail.contains(pk_search)),
-            "{label}: {details:?}"
-        );
-        assert!(
-            !details.iter().any(|detail| detail.contains("SCAN ")),
-            "{label}: {details:?}"
-        );
-    }
-}
-
 fn sample_stage_args() -> Vec<Value> {
     vec![
         text("message:new"),
@@ -115,7 +82,26 @@ fn sample_stage_args() -> Vec<Value> {
     ]
 }
 
-async fn assert_stage_and_cancel_plans(fixture: &Fixture) {
+async fn assert_outbox_plans(fixture: &Fixture) {
+    let pk_search = "SEARCH question_reply_outbox USING INDEX sqlite_autoindex_question_reply_outbox_1 (canonical_message_id=?)";
+    let update_args = || vec![text("message:1"), Value::Integer(100)];
+    for (label, sql, args) in [
+        ("load_reply", LOAD_REPLY, vec![text("message:1")]),
+        ("clear_reply", CLEAR_REPLY, update_args()),
+        ("mark_reply_delivered", MARK_REPLY_DELIVERED, update_args()),
+        ("block_reply", BLOCK_REPLY, update_args()),
+    ] {
+        let details = plan(fixture, sql, args).await;
+        assert!(
+            details.iter().any(|detail| detail.contains(pk_search)),
+            "{label}: {details:?}"
+        );
+        assert!(
+            !details.iter().any(|detail| detail.contains("SCAN ")),
+            "{label}: {details:?}"
+        );
+    }
+
     let cancel = plan(
         fixture,
         CANCEL_SESSION_REPLIES,
@@ -140,9 +126,7 @@ async fn assert_stage_and_cancel_plans(fixture: &Fixture) {
         }),
         "stage_reply: {stage:?}"
     );
-}
 
-async fn assert_prune_outbox_plan(fixture: &Fixture) {
     let prune = plan(
         fixture,
         PRUNE_REPLIES,
@@ -161,12 +145,6 @@ async fn assert_prune_outbox_plan(fixture: &Fixture) {
             .any(|detail| detail.contains("idx_question_reply_outbox_terminal_retention")),
         "prune_replies terminal: {prune:?}"
     );
-}
-
-async fn assert_outbox_plans(fixture: &Fixture) {
-    assert_pk_outbox_plans(fixture).await;
-    assert_stage_and_cancel_plans(fixture).await;
-    assert_prune_outbox_plan(fixture).await;
 }
 
 #[tokio::test]

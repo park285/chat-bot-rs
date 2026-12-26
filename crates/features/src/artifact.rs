@@ -87,99 +87,47 @@ impl Prepared {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
+    #[error("unsupported artifact format {0:?}")]
     UnsupportedFormat(String),
+    #[error("validate artifact source: content is required")]
     ContentRequired,
+    #[error("validate artifact source: content is too large: {0} bytes exceeds {MAX_SOURCE_BYTES}")]
     ContentTooLarge(usize),
+    #[error("validate artifact source: content must not contain NUL")]
     ContentNul,
+    #[error(
+        "prepare artifact content: sanitize HTML artifact: parse fragment: html: open stack of elements exceeds 512 nodes"
+    )]
     TooManyOpenElements,
+    #[error("prepare artifact content: sanitize HTML artifact: sanitized HTML is too large")]
     SanitizedTooLarge,
+    #[error("prepare artifact content: normalize CSV artifact: parse CSV: {0}")]
     Csv(CsvParseError),
+    #[error("prepare artifact content: normalize CSV artifact: CSV must contain at least one row")]
     CsvEmpty,
+    #[error(
+        "prepare artifact content: normalize CSV artifact: CSV rows exceed {}",
+        csv::MAX_ROWS
+    )]
     CsvTooManyRows,
+    #[error(
+        "prepare artifact content: normalize CSV artifact: CSV row {0} columns exceed {max}",
+        max = csv::MAX_COLUMNS
+    )]
     CsvTooManyColumns(usize),
+    #[error("restore artifact contract: unsupported code language \"\"")]
     UnsupportedCodeLanguage,
+    #[error("restore artifact file name: {0}")]
     FileName(FileNameError),
+    #[error("restore artifact content type {got:?}, want {want:?}")]
     ContentType { got: String, want: &'static str },
+    #[error("restore artifact content length {0} is outside 1..{MAX_STORED_BYTES}")]
     ContentLength(usize),
+    #[error("restore artifact content must be non-binary UTF-8")]
     Binary,
 }
-
-impl fmt::Display for Error {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::UnsupportedFormat(format) => {
-                write!(formatter, "unsupported artifact format {format:?}")
-            }
-            Self::ContentRequired => {
-                formatter.write_str("validate artifact source: content is required")
-            }
-            Self::ContentTooLarge(size) => write!(
-                formatter,
-                "validate artifact source: content is too large: {size} bytes exceeds {MAX_SOURCE_BYTES}"
-            ),
-            Self::ContentNul => {
-                formatter.write_str("validate artifact source: content must not contain NUL")
-            }
-            Self::TooManyOpenElements | Self::SanitizedTooLarge => self.fmt_html(formatter),
-            Self::Csv(_) | Self::CsvEmpty | Self::CsvTooManyRows | Self::CsvTooManyColumns(_) => {
-                self.fmt_csv(formatter)
-            }
-            _ => self.fmt_restore(formatter),
-        }
-    }
-}
-
-impl Error {
-    fn fmt_html(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("prepare artifact content: sanitize HTML artifact: ")?;
-        match self {
-            Self::TooManyOpenElements => formatter
-                .write_str("parse fragment: html: open stack of elements exceeds 512 nodes"),
-            _ => formatter.write_str("sanitized HTML is too large"),
-        }
-    }
-
-    fn fmt_csv(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("prepare artifact content: normalize CSV artifact: ")?;
-        match self {
-            Self::Csv(error) => write!(formatter, "parse CSV: {error}"),
-            Self::CsvEmpty => formatter.write_str("CSV must contain at least one row"),
-            Self::CsvTooManyRows => write!(formatter, "CSV rows exceed {}", csv::MAX_ROWS),
-            Self::CsvTooManyColumns(row) => {
-                write!(
-                    formatter,
-                    "CSV row {row} columns exceed {}",
-                    csv::MAX_COLUMNS
-                )
-            }
-            _ => Ok(()),
-        }
-    }
-
-    fn fmt_restore(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::UnsupportedCodeLanguage => {
-                formatter.write_str("restore artifact contract: unsupported code language \"\"")
-            }
-            Self::FileName(error) => write!(formatter, "restore artifact file name: {error}"),
-            Self::ContentType { got, want } => {
-                write!(
-                    formatter,
-                    "restore artifact content type {got:?}, want {want:?}"
-                )
-            }
-            Self::ContentLength(size) => write!(
-                formatter,
-                "restore artifact content length {size} is outside 1..{MAX_STORED_BYTES}"
-            ),
-            _ => formatter.write_str("restore artifact content must be non-binary UTF-8"),
-        }
-    }
-}
-
-impl std::error::Error for Error {}
 
 pub fn prepare(request: &Request<'_>) -> Result<Prepared, Error> {
     let file_name = request.file_name.trim();

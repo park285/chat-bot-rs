@@ -55,13 +55,7 @@ impl Drain {
     }
 
     pub(super) fn into_parts(self) -> (Option<Quiesce>, Step) {
-        let Self {
-            name,
-            close,
-            quiesce,
-        } = self;
-        let step = Step::new(name, move |deadline| close(deadline));
-        (quiesce, step)
+        (self.quiesce, Step::new(self.name, self.close))
     }
 }
 

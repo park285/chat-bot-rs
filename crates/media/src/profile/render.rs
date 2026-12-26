@@ -162,11 +162,8 @@ pub fn render_nick_search(
         {
             let _ = write!(body, "\n   {line}");
         }
-        let _ = write!(
-            body,
-            "\n   매칭: {}",
-            source_label(&matched.sources, &query_label)
-        );
+        body.push_str("\n   매칭: ");
+        push_source_label(&mut body, &matched.sources, &query_label);
     }
     if let Some(hidden) = matches
         .len()
@@ -178,21 +175,29 @@ pub fn render_nick_search(
     body
 }
 
-fn source_label(sources: &[NickSearchSource], query_label: &str) -> String {
+fn push_source_label(body: &mut String, sources: &[NickSearchSource], query_label: &str) {
+    if sources.is_empty() {
+        body.push_str("알 수 없음");
+        return;
+    }
     let has_current = sources.contains(&NickSearchSource::Current);
-    let labels: Vec<String> = sources
-        .iter()
-        .filter_map(|source| match source {
-            NickSearchSource::Current => Some("현재 닉".to_owned()),
-            NickSearchSource::Past if has_current => None,
-            NickSearchSource::Past => Some(format!("이전 닉 '{query_label}'")),
-            NickSearchSource::Designated => Some(format!("고정닉 '{query_label}'")),
-        })
-        .collect();
-    if labels.is_empty() {
-        "알 수 없음".to_owned()
-    } else {
-        labels.join(", ")
+    let start = body.len();
+    for source in sources {
+        if has_current && *source == NickSearchSource::Past {
+            continue;
+        }
+        if body.len() > start {
+            body.push_str(", ");
+        }
+        match source {
+            NickSearchSource::Current => body.push_str("현재 닉"),
+            NickSearchSource::Past => {
+                let _ = write!(body, "이전 닉 '{query_label}'");
+            }
+            NickSearchSource::Designated => {
+                let _ = write!(body, "고정닉 '{query_label}'");
+            }
+        }
     }
 }
 

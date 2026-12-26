@@ -170,11 +170,7 @@ impl<R: Runtime, F: ChunkFetcher + Send + Sync + 'static> Controller<R, F> {
     }
 
     pub async fn ask_without_image(&self, context: &MessageContext) {
-        if context.user_id.trim().is_empty() {
-            self.parts.metrics.count(Event::BotIgnored);
-            return;
-        }
-        self.say(context, USAGE).await;
+        self.say_to_user(context, USAGE).await;
     }
 
     pub async fn tip(&self, context: &MessageContext) {

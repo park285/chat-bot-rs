@@ -88,7 +88,7 @@ impl Presenter<'_> {
         apply_search_metadata(&mut parsed, completion);
         let Some(requested) = parsed
             .artifact
-            .clone()
+            .as_ref()
             .filter(|_| parsed.response_mode == Mode::Artifact)
         else {
             return self.parsed(parsed);
@@ -111,7 +111,7 @@ impl Presenter<'_> {
             output.artifact = Some(prepared);
             return Ok(output);
         }
-        let storage_text = parsed.answer_body.trim().to_owned();
+        let storage_text = storage_text(parsed.answer_body);
         Ok(Output {
             reply_text: render_math_markdown(&storage_text),
             storage_text,
@@ -120,28 +120,26 @@ impl Presenter<'_> {
     }
 
     fn parsed(&self, mut parsed: AssistantResponse) -> Result<Output, OutputError> {
-        let mut storage_text = parsed.answer_body.trim().to_owned();
-        let evidence_required = parsed.search_status == Some(SearchStatus::Unavailable)
-            || !parsed.input_video_urls.is_empty();
         if parsed.response_mode != Mode::Artifact
             && self.kind == CommandKind::Ask
             && is_casual_prompt(self.prompt)
         {
-            storage_text = compact_casual_text(&storage_text);
-            if !evidence_required {
+            parsed.answer_body = compact_casual_text(&parsed.answer_body);
+            if parsed.search_status != Some(SearchStatus::Unavailable)
+                && parsed.input_video_urls.is_empty()
+            {
                 return Ok(Output {
-                    reply_text: render_math_markdown(&storage_text),
-                    storage_text,
+                    reply_text: render_math_markdown(&parsed.answer_body),
+                    storage_text: parsed.answer_body,
                     artifact: None,
                 });
             }
-            parsed.answer_body.clone_from(&storage_text);
         }
         let context = RenderContext {
             locale: resolve_locale(self.prompt).to_owned(),
         };
-        let rendered = match self.renderer.render(&parsed, &context) {
-            Ok(rendered) => rendered,
+        let reply_text = match self.renderer.render(&parsed, &context) {
+            Ok(rendered) => render_math_markdown(&rendered),
             Err(error) => {
                 self.fallback(Fallback::RenderFailed, &error);
                 if parsed.search_status == Some(SearchStatus::Unavailable) {
@@ -150,12 +148,12 @@ impl Presenter<'_> {
                 if !parsed.input_video_urls.is_empty() {
                     return Err(OutputError::InputVideos(error));
                 }
-                storage_text.clone()
+                render_math_markdown(parsed.answer_body.trim())
             }
         };
         Ok(Output {
-            reply_text: render_math_markdown(&rendered),
-            storage_text,
+            reply_text,
+            storage_text: storage_text(parsed.answer_body),
             artifact: None,
         })
     }
@@ -177,6 +175,15 @@ impl Presenter<'_> {
             "structured_output_fallback"
         );
     }
+}
+
+fn storage_text(mut body: String) -> String {
+    body.truncate(body.trim_end().len());
+    let leading = body.len() - body.trim_start().len();
+    if leading > 0 {
+        body.drain(..leading);
+    }
+    body
 }
 
 pub fn validate(protection: &GenerationProtection, output: &Output) -> Result<(), OutputError> {

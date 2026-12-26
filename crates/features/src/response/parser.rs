@@ -95,17 +95,10 @@ fn build_response(raw: RawResponse) -> Result<AssistantResponse, Error> {
             .unwrap_or_default()
             .into_iter()
             .map(|source| {
-                let source = source.map_or(
-                    RawSource {
-                        title: None,
-                        url: None,
-                    },
-                    |JsonObject(source)| source,
-                );
-                Source {
+                source.map_or_default(|JsonObject(source)| Source {
                     title: text(source.title),
                     url: text(source.url),
-                }
+                })
             })
             .collect(),
         input_video_urls: Vec::new(),

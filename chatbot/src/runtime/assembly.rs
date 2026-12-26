@@ -72,13 +72,9 @@ impl Foundation {
         let analytics = Arc::new(analytics::Repository::new(Arc::clone(&base.db)));
         let writer = Arc::new(analytics::Writer::start(Arc::clone(&analytics)));
         let recorder: Arc<dyn Recorder> = writer.clone();
-        let inputs = clients::Inputs {
-            config: &base.config,
-            metrics: &base.metrics,
-            recorder,
-            credentials: env.var_os(clients::CREDENTIALS_ENV).map(PathBuf::from),
-        };
-        let clients = match Clients::build(inputs).await {
+        let credentials = env.var_os(clients::CREDENTIALS_ENV).map(PathBuf::from);
+        let clients = match Clients::build(&base.config, &base.metrics, recorder, credentials).await
+        {
             Ok(clients) => clients,
             Err(error) => {
                 let _ = writer.close(tokio::time::Instant::now()).await;

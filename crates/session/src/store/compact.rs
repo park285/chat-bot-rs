@@ -6,11 +6,11 @@ use tokio::time::{Instant, sleep_until};
 
 use super::super::memoryv2::memtypes::{RecentMeta, Snapshot};
 use super::super::memoryv2::{
-    ContextError, PrefixTargets, TriggerDecision, choose_prefix_to_compact,
+    CommitParams, ContextError, PrefixTargets, TriggerDecision, choose_prefix_to_compact,
 };
 use super::claims::CommitHold;
 use super::error::CompactError;
-use super::stages::{self, Batch, Finished, Omitted};
+use super::stages::{self, Batch, Omitted};
 use super::{CompactionTarget, Shared};
 use crate::SessionRevision;
 
@@ -111,15 +111,23 @@ impl Shared {
                 stages::finish(shared, &prepared, &text)
             })
             .await?;
-        let params = settle_finish(finished)?;
-        self.commit(sid, params, deadline).await?;
+        if let Some(omitted) = finished.omitted.filter(Omitted::reportable) {
+            tracing::warn!(
+                rejected_fields = omitted.rejected_fields,
+                rejected_items = omitted.rejected_items,
+                aggregate_fallback = omitted.aggregate_fallback,
+                oversized_items = omitted.oversized_items,
+                "session_memoryv2_patch_content_omitted"
+            );
+        }
+        self.commit(sid, finished.params?, deadline).await?;
         Ok(true)
     }
 
     async fn commit(
         self: &Arc<Self>,
         sid: &str,
-        params: stages::Params,
+        params: CommitParams,
         deadline: Instant,
     ) -> Result<(), CompactError> {
         let hold = CommitHold::begin(Arc::clone(self), sid);
@@ -174,19 +182,6 @@ impl Shared {
             }
         }
     }
-}
-
-fn settle_finish(finished: Finished) -> Result<stages::Params, CompactError> {
-    if let Some(omitted) = finished.omitted.filter(Omitted::reportable) {
-        tracing::warn!(
-            rejected_fields = omitted.rejected_fields,
-            rejected_items = omitted.rejected_items,
-            aggregate_fallback = omitted.aggregate_fallback,
-            oversized_items = omitted.oversized_items,
-            "session_memoryv2_patch_content_omitted"
-        );
-    }
-    finished.params
 }
 
 const fn commit_error(error: ContextError) -> CompactError {

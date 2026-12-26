@@ -1,3 +1,5 @@
+use crate::guardtext::has_independent_rule_regions;
+
 use super::aggregate::AggregatePrefilter;
 use super::decoded::RegionWork;
 use super::evaluation::mark_incomplete;
@@ -5,7 +7,7 @@ use super::matching::MatchContext;
 use super::policy::CompiledPolicy;
 use super::proof::DecodeLiteralFilter;
 use super::rulepack::{CompiledRule, RequiredLiteralFilter, attach_required_literal_filter};
-use super::scan::{Scan, required_literal_context_chars};
+use super::scan::required_literal_context_chars;
 use super::types::Evaluation;
 
 #[derive(Debug)]
@@ -51,16 +53,15 @@ impl Engine {
     }
 
     pub fn evaluate_parts_with_work(&self, parts: &[&str]) -> (Evaluation, RegionWork) {
-        let scan = Scan::new(self);
-        let raw = scan.evaluate_text_parts(parts);
-        if let Some(result) = scan.evaluate_decoded_regions_parts(parts, raw.clone()) {
-            return result;
+        let raw = self.evaluate_text_parts(parts);
+        if parts.iter().any(|part| has_independent_rule_regions(part)) {
+            return self.evaluate_decoded_regions_parts(parts, raw);
         }
-        let (decoded, status) = scan.decoded_segments_with_parts(parts, &raw);
+        let (decoded, status) = self.decoded_segments_with_parts(parts, &raw);
         let mut evaluation = if decoded.is_empty() {
             raw
         } else {
-            scan.evaluate_segments_with_base(&raw, &decoded)
+            self.evaluate_segments_with_base(&raw, &decoded)
         };
         mark_incomplete(&mut evaluation, status);
         (evaluation, RegionWork::default())

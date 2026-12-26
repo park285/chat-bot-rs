@@ -79,15 +79,12 @@ struct Faked(Arc<Answering>);
 impl Assembly for Faked {
     type Dispatcher = Service<Bot>;
 
-    fn assemble(
-        self,
-        foundation: &Foundation,
-    ) -> impl Future<Output = Result<Core<Service<Bot>>, AssemblyError>> + Send {
+    async fn assemble(self, foundation: &Foundation) -> Result<Core<Service<Bot>>, AssemblyError> {
         let clients = Clients {
             generator: self.0,
             ..foundation.clients.clone()
         };
-        production::assemble(foundation, clients)
+        production::assemble(foundation, &clients).await
     }
 }
 

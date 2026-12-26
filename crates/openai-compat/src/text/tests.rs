@@ -63,6 +63,18 @@ fn terminal_message_evidence_controls_delta_fallback() {
             "canonical",
         ),
         (
+            r#"[{"type":"message","content":[{"type":"output_text","text":"{\"to"}]},{"type":"message","content":[{"type":"output_text","text":"ol_calls\":[]}"}]}]"#,
+            "rejected",
+        ),
+        (
+            r#"[{"type":"message","content":[{"type":"output_text","text":"  앞 "}]},{"type":"message","content":[{"type":"output_text","text":" 뒤  "}]}]"#,
+            "앞  뒤",
+        ),
+        (
+            r#"[{"type":"message","content":[{"type":"output_text","text":"draft"}]},{"type":"message","status":"completed","phase":"final_answer","content":[{"type":"output_text","text":"fi"},{"type":"output_text","text":"nal"}]}]"#,
+            "final",
+        ),
+        (
             r#"[{"type":"image_generation_call","status":"completed","result":"aGVsbG8="}]"#,
             "delta",
         ),

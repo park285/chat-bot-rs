@@ -34,21 +34,25 @@ fn normalized_rule_decode_input(input: &str, needed: bool) -> String {
 }
 
 pub fn has_potential_rule_decode_surface(input: &str) -> bool {
-    let (potential, needs_normalization) = rule_decode_preflight(input);
-    if potential {
+    let preflight = rule_decode_preflight(input);
+    if preflight.potential {
         return true;
     }
-    let normalized = normalized_rule_decode_input(input, needs_normalization);
+    if !preflight.may_expose_token() {
+        return false;
+    }
+    let normalized = normalized_rule_decode_input(input, preflight.needs_normalization);
     if !normalized.is_empty()
         && (decode::has_potential_decode_surface(&normalized)
             || has_plausible_short_rule_decode_surface(&normalized))
     {
         return true;
     }
-    matches!(
-        normalize_single_space_base64(input),
-        std::borrow::Cow::Owned(_)
-    )
+    preflight.may_join_split_tokens()
+        && matches!(
+            normalize_single_space_base64(input),
+            std::borrow::Cow::Owned(_)
+        )
 }
 
 pub const fn decoded_candidate_fits_budget(candidate: &str) -> bool {
@@ -59,7 +63,7 @@ pub fn prepare_rule_input(input: &str, contribute: Contribute<'_>) -> (String, D
     let semantic = decode_semantic_rule_input(input, contribute);
     let mut result = DecodeResult::with_candidates(semantic.candidates);
     result.status = semantic.status;
-    (semantic.projected, result)
+    (semantic.projected.into_owned(), result)
 }
 
 fn merge_split_base64_readings(mut original: DecodeResult, joined: &DecodeResult) -> DecodeResult {
@@ -112,12 +116,12 @@ fn decode_for_rules(
         partial.status = status;
         return partial;
     }
-    let input = semantic.projected.as_str();
-    let (original_potential, needs_normalization) = rule_decode_preflight(input);
-    if owner && !original_potential && !needs_normalization {
+    let input = semantic.projected.as_ref();
+    let preflight = rule_decode_preflight(input);
+    if owner && !preflight.potential && !preflight.needs_normalization {
         return DecodeResult::with_candidates(semantic.candidates);
     }
-    let normalized = normalized_rule_decode_input(input, needs_normalization);
+    let normalized = normalized_rule_decode_input(input, preflight.needs_normalization);
     let mut matchers = matchers;
     if !owner
         || (input.len() <= MAX_DECODED_CANDIDATE_LEN
@@ -128,7 +132,7 @@ fn decode_for_rules(
     let roots = RuleRoots {
         input,
         normalized: &normalized,
-        original_potential,
+        original_potential: preflight.potential,
     };
     let rule_proof = match proof {
         Some(proof) => Proof {

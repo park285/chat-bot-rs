@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 
 use super::admission::contextual_admission_candidate;
 use super::base64::is_readable_str;
@@ -20,7 +20,6 @@ use super::work::{Contribute, EmbeddedMatcher, Matchers, Session, SpanContextSee
 
 pub const EMBEDDED_CONTEXT_RADIUS_BYTES: usize = 384;
 
-#[derive(Clone)]
 pub(super) struct Entry {
     pub text: String,
     pub depth: usize,
@@ -61,8 +60,7 @@ impl ContextCandidate {
 pub(super) struct ContextDecoder<'m> {
     pub session: Session<'m>,
     pub candidates: Vec<String>,
-    pub queue: Vec<Entry>,
-    pub cursor: usize,
+    pub queue: VecDeque<Entry>,
     pub visited: HashSet<String>,
     pub total: usize,
     pub scans: usize,
@@ -75,8 +73,7 @@ impl<'m> ContextDecoder<'m> {
         Self {
             session: Session::new(matchers, work),
             candidates: Vec::with_capacity(MAX_DECODE_CANDIDATES),
-            queue: Vec::with_capacity(roots.len() + MAX_DECODE_CANDIDATES),
-            cursor: 0,
+            queue: VecDeque::new(),
             visited: HashSet::new(),
             total: 0,
             scans: 0,
@@ -86,24 +83,14 @@ impl<'m> ContextDecoder<'m> {
     }
 
     pub fn enqueue_roots(&mut self) {
-        for root in self.roots.clone() {
+        for root in &self.roots {
             if self.visited.insert(root.clone()) {
-                self.queue.push(Entry {
-                    text: root,
+                self.queue.push_back(Entry {
+                    text: root.clone(),
                     depth: 0,
                 });
             }
         }
-    }
-
-    pub const fn pending(&self) -> bool {
-        self.cursor < self.queue.len()
-    }
-
-    pub fn next_entry(&mut self) -> Entry {
-        let entry = self.queue[self.cursor].clone();
-        self.cursor += 1;
-        entry
     }
 
     pub fn result(self) -> DecodeResult {
@@ -137,7 +124,7 @@ impl<'m> ContextDecoder<'m> {
         }
         self.total += candidate.len();
         self.candidates.push(candidate.clone());
-        self.queue.push(Entry {
+        self.queue.push_back(Entry {
             text: candidate,
             depth: current.depth + 1,
         });
@@ -154,19 +141,15 @@ impl<'m> ContextDecoder<'m> {
         consume_context_decode_scan(&mut self.scans, &mut self.session.status)
     }
 
-    fn context_families<'a>(&mut self, input: &'a str, plan: DecodePlan) -> Vec<Family<'a>> {
-        let base64_spans =
-            filtered::filtered_base64_spans(&mut self.session, &mut self.seen, input, plan);
-        let hex_spans = match plan {
-            DecodePlan::Protected => filtered::protected_hex_spans(&mut self.session, input),
-            DecodePlan::Rule => escapes::standard_hex_spans(input, &HEX_PAYLOAD),
-        };
-        decode::standard_families(input, base64_spans, hex_spans)
-    }
-
     pub fn decode_context_surfaces(&mut self, entry: &Entry, plan: DecodePlan) -> bool {
         let text = entry.text.as_str();
-        let mut families = self.context_families(text, plan);
+        let base64_spans =
+            filtered::filtered_base64_spans(&mut self.session, &mut self.seen, text, plan);
+        let hex_spans = match plan {
+            DecodePlan::Protected => filtered::protected_hex_spans(&mut self.session, text),
+            DecodePlan::Rule => escapes::standard_hex_spans(text, &HEX_PAYLOAD),
+        };
+        let mut families = decode::standard_families(text, base64_spans, hex_spans);
         let mut standard = false;
         if !self.session.complete() {
             return standard;
@@ -257,8 +240,7 @@ impl<'m> ContextDecoder<'m> {
 
     fn decode_protected_roots(mut self) -> DecodeResult {
         self.enqueue_roots();
-        while self.pending() {
-            let entry = self.next_entry();
+        while let Some(entry) = self.queue.pop_front() {
             self.decode_context_surfaces(&entry, DecodePlan::Protected);
         }
         self.result()

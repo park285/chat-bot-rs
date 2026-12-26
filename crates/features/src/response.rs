@@ -56,6 +56,13 @@ pub enum SearchStatus {
 }
 
 impl SearchStatus {
+    const ALL: [Self; 4] = [
+        Self::NotApplicable,
+        Self::WebSearchUsed,
+        Self::WebSearchNoResults,
+        Self::Unavailable,
+    ];
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::NotApplicable => "not_applicable",
@@ -92,24 +99,25 @@ pub struct AssistantResponse {
 
 impl AssistantResponse {
     pub fn normalize(&mut self) {
-        self.answer_body = self.answer_body.trim().to_owned();
+        trim_in_place(&mut self.answer_body);
         if let Some(artifact) = &mut self.artifact {
             artifact.format = plaintext::lower(artifact.format.trim());
-            artifact.file_name = artifact.file_name.trim().to_owned();
+            trim_in_place(&mut artifact.file_name);
             artifact.language = plaintext::lower(artifact.language.trim());
         }
         for source in &mut self.sources {
-            source.title = source.title.trim().to_owned();
-            source.url = source.url.trim().to_owned();
+            trim_in_place(&mut source.title);
+            trim_in_place(&mut source.url);
         }
     }
 
     pub fn validate(&self) -> Result<(), Invalid> {
-        self.validate_fields(|value| value)
+        self.validate_fields(|value| value).map(|_| ())
     }
 
-    fn validate_fields(&self, field: fn(&str) -> &str) -> Result<(), Invalid> {
-        if self.answer_body.trim().is_empty() {
+    fn validate_fields(&self, field: fn(&str) -> &str) -> Result<&str, Invalid> {
+        let body = self.answer_body.trim();
+        if body.is_empty() {
             return Err(Invalid::EmptyAnswerBody);
         }
         self.validate_artifact(field)?;
@@ -121,7 +129,7 @@ impl AssistantResponse {
                 return Err(Invalid::EmptySourceUrl(index));
             }
         }
-        Ok(())
+        Ok(body)
     }
 
     fn validate_artifact(&self, field: fn(&str) -> &str) -> Result<(), Invalid> {
@@ -198,14 +206,6 @@ impl fmt::Display for Error {
                     "resolve labels: labels for locale {locale:?} not found"
                 )
             }
-            _ => self.fmt_render(formatter),
-        }
-    }
-}
-
-impl Error {
-    fn fmt_render(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
             Self::UnavailableStatusHidden => formatter.write_str(
                 "render response: unavailable search status must have a visible localized label",
             ),
@@ -219,12 +219,6 @@ impl Error {
                 )
             }
             Self::InputVideo(_) => formatter.write_str("render response: invalid input video"),
-            _ => self.fmt_config(formatter),
-        }
-    }
-
-    fn fmt_config(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
             Self::Read(context, _) | Self::Yaml(context, _) => formatter.write_str(context),
             Self::EmptyCatalog => formatter.write_str("label catalog must not be empty"),
             Self::FallbackLocaleRequired => formatter
@@ -233,7 +227,6 @@ impl Error {
                 formatter,
                 "new renderer: labels for fallback_locale {locale:?} not found"
             ),
-            _ => Ok(()),
         }
     }
 }
@@ -248,6 +241,14 @@ impl std::error::Error for Error {
             Self::Yaml(_, error) => Some(error),
             _ => None,
         }
+    }
+}
+
+fn trim_in_place(text: &mut String) {
+    text.truncate(text.trim_end().len());
+    let leading = text.len() - text.trim_start().len();
+    if leading > 0 {
+        text.drain(..leading);
     }
 }
 

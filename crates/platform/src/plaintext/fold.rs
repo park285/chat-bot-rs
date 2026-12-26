@@ -1,10 +1,13 @@
 pub fn lower(text: &str) -> String {
-    text.chars()
-        .map(|letter| match letter {
-            '\u{130}' => 'i',
-            letter => letter.to_lowercase().next().unwrap_or(letter),
-        })
-        .collect()
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    let mut lower = String::with_capacity(text.len());
+    lower.extend(text.chars().map(|letter| match letter {
+        '\u{130}' => 'i',
+        letter => letter.to_lowercase().next().unwrap_or(letter),
+    }));
+    lower
 }
 
 pub fn fold_eq_ascii(text: &str, ascii: &str) -> bool {

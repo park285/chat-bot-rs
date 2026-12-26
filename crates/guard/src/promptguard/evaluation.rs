@@ -14,16 +14,16 @@ pub struct EvaluationState {
 }
 
 impl EvaluationState {
-    pub fn apply_hits(&mut self, matched: &[Match]) {
+    pub fn apply_hits(&mut self, matched: impl IntoIterator<Item = Match>) {
         for hit in matched {
             self.positive_total += hit.weight;
             self.hard_block |= hit.action == Action::Block.as_str();
-            self.hits.push(hit.clone());
+            self.hits.push(hit);
         }
     }
 
     pub fn evaluation(self, policy: &CompiledPolicy) -> Evaluation {
-        let families = distinct_positive_families(&self.hits).len();
+        let families = positive_families(&self.hits).len();
         let score = self.positive_total.max(0.0);
         Evaluation {
             decision: decide(policy, score, families, self.hard_block),
@@ -47,12 +47,17 @@ pub fn decide(policy: &CompiledPolicy, score: f64, families: usize, hard_block: 
     }
 }
 
-pub fn distinct_positive_families(hits: &[Match]) -> Vec<String> {
+fn positive_families(hits: &[Match]) -> BTreeSet<&str> {
     hits.iter()
-        .filter(|hit| !hit.family.is_empty())
-        .map(|hit| hit.family.clone())
-        .collect::<BTreeSet<_>>()
+        .map(|hit| hit.family.as_str())
+        .filter(|family| !family.is_empty())
+        .collect()
+}
+
+pub fn distinct_positive_families(hits: &[Match]) -> Vec<String> {
+    positive_families(hits)
         .into_iter()
+        .map(str::to_owned)
         .collect()
 }
 

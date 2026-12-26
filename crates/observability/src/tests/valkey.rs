@@ -56,8 +56,12 @@ fn parses_the_info_cases() {
     }
 }
 
-fn unavailable_cases() -> Vec<String> {
-    let mut cases: Vec<String> = [
+#[test]
+fn rejects_the_unavailable_cases() {
+    let reject = |info: &str| {
+        assert_eq!(parse_info(info), Err(InfoError::Malformed), "{info:?}");
+    };
+    for (from, to) in [
         ("# Memory\r\n", ""),
         ("# Stats\r\n", ""),
         ("# Errorstats\r\n", ""),
@@ -73,11 +77,10 @@ fn unavailable_cases() -> Vec<String> {
         ("evicted_keys:4\r\n", ""),
         ("used_memory:101", "used_memory:101\r\nused_memory:102"),
         ("count=5", "5"),
-    ]
-    .into_iter()
-    .map(|(from, to)| VALID.replace(from, to))
-    .collect();
-    cases.extend([
+    ] {
+        reject(&VALID.replace(from, to));
+    }
+    for info in [
         String::new(),
         VALID.replace("used_memory:101\r\n", "") + "used_memory:101\r\n",
         format!("{VALID}# Errorstats\r\n"),
@@ -87,7 +90,9 @@ fn unavailable_cases() -> Vec<String> {
         format!("{VALID}invalid\r\n"),
         format!("mkd:{VALID}"),
         format!("txt:txt:{VALID}"),
-    ]);
+    ] {
+        reject(&info);
+    }
     for value in [
         "",
         "-1",
@@ -100,16 +105,8 @@ fn unavailable_cases() -> Vec<String> {
         "1 ",
         "١",
     ] {
-        cases.push(VALID.replace("used_memory:101", &format!("used_memory:{value}")));
-        cases.push(VALID.replace("count=5", &format!("count={value}")));
-    }
-    cases
-}
-
-#[test]
-fn rejects_the_unavailable_cases() {
-    for info in unavailable_cases() {
-        assert_eq!(parse_info(&info), Err(InfoError::Malformed), "{info:?}");
+        reject(&VALID.replace("used_memory:101", &format!("used_memory:{value}")));
+        reject(&VALID.replace("count=5", &format!("count={value}")));
     }
 }
 

@@ -18,32 +18,6 @@ pub enum Mode {
     InputTokens,
 }
 
-struct Entry<'a> {
-    role: Role,
-    content: &'a str,
-    attach_images: bool,
-    cache_breakpoint: bool,
-}
-
-fn entries(messages: &[Message], cacheable: bool, has_images: bool) -> Vec<Entry<'_>> {
-    let last_user = messages
-        .iter()
-        .rposition(|message| message.role == Role::User && !message.content.trim().is_empty());
-    messages
-        .iter()
-        .enumerate()
-        .filter(|(_, message)| !message.content.trim().is_empty())
-        .map(|(index, message)| Entry {
-            role: message.role,
-            content: message.content.trim(),
-            attach_images: has_images && Some(index) == last_user,
-            cache_breakpoint: cacheable
-                && message.cache_breakpoint
-                && message.role != Role::Assistant,
-        })
-        .collect()
-}
-
 pub fn responses_body(
     preset: &Preset,
     request: &CompletionRequest,
@@ -52,11 +26,7 @@ pub fn responses_body(
     let model = preset.model(request);
     let cacheable = mode == Mode::Stream && supports_explicit_prompt_cache(model);
     let adapted = Preset::adapt(request)?;
-    let entries = entries(&adapted, cacheable, !request.input_images.is_empty());
-    let input = match mode {
-        Mode::Stream => stream_input(&entries, &request.input_images),
-        Mode::InputTokens => token_input(&entries, &request.input_images),
-    };
+    let input = responses_input(adapted, &request.input_images, mode, cacheable);
     let mut body = Map::new();
     body.insert("model".into(), json!(model));
     body.insert("input".into(), Value::Array(input));
@@ -66,8 +36,15 @@ pub fn responses_body(
     }
     web_search_options(&mut body, request, mode);
     if let Some(format) = &request.response_format {
-        let format = json!({"type": "json_schema", "name": format.name.trim(), "schema": format.schema, "strict": format.strict});
-        body.insert("text".into(), json!({ "format": format }));
+        body.insert(
+            "text".into(),
+            json!({"format": {
+                "type": "json_schema",
+                "name": format.name.trim(),
+                "schema": format.schema,
+                "strict": format.strict,
+            }}),
+        );
     }
     if let Some(effort) = preset.reasoning_effort(request) {
         body.insert("reasoning".into(), json!({ "effort": effort }));
@@ -100,69 +77,75 @@ fn web_search_options(body: &mut Map<String, Value>, request: &CompletionRequest
     }
 }
 
-fn stream_input(entries: &[Entry<'_>], images: &[InputImage]) -> Vec<Value> {
-    let mut input = Vec::with_capacity(entries.len() + 1);
-    let mut attached = false;
-    for entry in entries {
-        let role = entry.role.as_str();
-        if entry.attach_images
-            && let Some(mut items) = text_with_images(entry.content, images)
-        {
-            if entry.cache_breakpoint {
-                mark_breakpoint(&mut items);
+fn responses_input(
+    messages: Vec<Message>,
+    images: &[InputImage],
+    mode: Mode,
+    cacheable: bool,
+) -> Vec<Value> {
+    let has_images = images.iter().any(|image| !image.data.is_empty());
+    let last_user = if has_images {
+        messages
+            .iter()
+            .rposition(|message| message.role == Role::User && !message.content.trim().is_empty())
+    } else {
+        None
+    };
+    let standalone = has_images && last_user.is_none();
+    let mut input = Vec::with_capacity(messages.len() + usize::from(standalone));
+    for (index, message) in messages.into_iter().enumerate() {
+        let text = message.content.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let text = if text.len() == message.content.len() {
+            message.content
+        } else {
+            text.to_owned()
+        };
+        let attach = Some(index) == last_user;
+        let breakpoint = cacheable && message.cache_breakpoint && message.role != Role::Assistant;
+        let token_blocks = mode == Mode::InputTokens && message.role != Role::Assistant;
+        let content = if attach || breakpoint || token_blocks {
+            let mut block = Map::new();
+            block.insert("type".into(), json!(INPUT_TEXT));
+            block.insert("text".into(), Value::String(text));
+            if breakpoint {
+                block.insert(
+                    "prompt_cache_breakpoint".into(),
+                    json!({ "mode": EXPLICIT }),
+                );
             }
-            input.push(json!({ "role": role, "content": items }));
-            attached = true;
-            continue;
-        }
-        if entry.cache_breakpoint {
-            let block = json!({"type": INPUT_TEXT, "text": entry.content, "prompt_cache_breakpoint": { "mode": EXPLICIT }});
-            input.push(json!({ "role": role, "content": [block] }));
-            continue;
-        }
-        input.push(json!({ "role": role, "content": entry.content }));
+            let mut items = Vec::with_capacity(if attach { 1 + images.len() } else { 1 });
+            items.push(Value::Object(block));
+            if attach {
+                items.extend(images.iter().filter_map(input_image));
+            }
+            Value::Array(items)
+        } else {
+            Value::String(text)
+        };
+        input.push(input_message(mode, message.role.as_str(), content));
     }
-    if !attached && let Some(items) = image_items(images) {
-        input.push(json!({ "role": Role::User.as_str(), "content": items }));
-    }
-    input
-}
-
-fn token_input(entries: &[Entry<'_>], images: &[InputImage]) -> Vec<Value> {
-    let mut input = Vec::with_capacity(entries.len() + 1);
-    let mut attached = false;
-    for entry in entries {
-        let role = entry.role.as_str();
-        if entry.role == Role::Assistant {
-            input.push(json!({ "type": "message", "role": role, "content": entry.content }));
-            continue;
-        }
-        let mut content = vec![json!({ "type": INPUT_TEXT, "text": entry.content })];
-        if entry.attach_images
-            && let Some(items) = text_with_images(entry.content, images)
-        {
-            content = items;
-            attached = true;
-        }
-        input.push(json!({ "type": "message", "role": role, "content": content }));
-    }
-    if !attached && let Some(items) = image_items(images) {
-        input.push(json!({ "type": "message", "role": Role::User.as_str(), "content": items }));
+    if standalone {
+        let items: Vec<Value> = images.iter().filter_map(input_image).collect();
+        input.push(input_message(
+            mode,
+            Role::User.as_str(),
+            Value::Array(items),
+        ));
     }
     input
 }
 
-fn text_with_images(content: &str, images: &[InputImage]) -> Option<Vec<Value>> {
-    let images = image_items(images)?;
-    let mut items = Vec::with_capacity(images.len() + 1);
-    items.push(json!({ "type": INPUT_TEXT, "text": content }));
-    items.extend(images);
-    Some(items)
-}
-
-fn image_items(images: &[InputImage]) -> Option<Vec<Value>> {
-    let items: Vec<Value> = images.iter().filter_map(input_image).collect();
-    (!items.is_empty()).then_some(items)
+pub fn input_message(mode: Mode, role: &str, content: Value) -> Value {
+    let mut message = Map::new();
+    if mode == Mode::InputTokens {
+        message.insert("type".into(), json!("message"));
+    }
+    message.insert("role".into(), json!(role));
+    message.insert("content".into(), content);
+    Value::Object(message)
 }
 
 pub fn input_image(image: &InputImage) -> Option<Value> {
@@ -170,7 +153,7 @@ pub fn input_image(image: &InputImage) -> Option<Value> {
     let mut item = Map::new();
     item.insert("type".into(), json!("input_image"));
     item.insert("detail".into(), json!("auto"));
-    item.insert("image_url".into(), json!(url));
+    item.insert("image_url".into(), Value::String(url));
     Some(Value::Object(item))
 }
 
@@ -183,18 +166,6 @@ pub fn data_url(image: &InputImage) -> Option<String> {
         image.mime_type.trim(),
         Base64::encode_string(&image.data)
     ))
-}
-
-fn mark_breakpoint(items: &mut [Value]) {
-    if let Some(Value::Object(item)) = items
-        .iter_mut()
-        .find(|item| item.get("type").and_then(Value::as_str) == Some(INPUT_TEXT))
-    {
-        item.insert(
-            "prompt_cache_breakpoint".into(),
-            json!({ "mode": EXPLICIT }),
-        );
-    }
 }
 
 pub fn supports_explicit_prompt_cache(model: &str) -> bool {

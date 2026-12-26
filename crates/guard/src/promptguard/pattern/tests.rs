@@ -8,6 +8,20 @@ fn compile(pattern: &str) -> Pattern {
 }
 
 #[test]
+fn empty_matches_advance_across_utf8_and_skip_the_previous_end() {
+    let pattern = compile("가*");
+    assert_eq!(pattern.find_all("가나").collect::<Vec<_>>(), [0..3, 6..6]);
+    assert_eq!(pattern.find_all("").next(), Some(0..0));
+}
+
+#[test]
+fn exclusions_use_the_first_group_only_when_declared() {
+    let pattern = compile("a(b)?|가");
+    assert_eq!(pattern.exclusion_ranges("a가ab").next(), Some(5..6));
+    assert_eq!(compile("가").exclusion_ranges("a가ab").next(), Some(1..4));
+}
+
+#[test]
 fn perl_classes_keep_their_ascii_meaning() {
     assert!(!compile(r"^\d$").is_match("\u{663}"));
     assert!(!compile(r"^\s$").is_match("\u{a0}"));

@@ -272,6 +272,10 @@ fn casual_prompts_get_compact_replies() {
     assert!(!is_casual_prompt("오늘 서울 날씨 알려줘"));
     assert!(!is_casual_prompt(&"ㅎ".repeat(2000)));
     assert_eq!(compact_casual_text("안녕하세요!"), "안녕하세요!");
+    assert_eq!(
+        compact_casual_text("고객님\n  첫\t번째  \n사용자님\n두 번째\n고객님\n검증된 출처\n무시"),
+        "첫 번째\n\n두 번째"
+    );
 }
 
 #[test]
