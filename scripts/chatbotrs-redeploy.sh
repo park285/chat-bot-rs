@@ -188,11 +188,12 @@ check_candidate_binaries() {
 }
 
 verify_candidate_binary_provenance() {
-  local name owner dir probe identity cancelled=0 status=0
+  local name owner dir probe identity probe_pattern cancelled=0 status=0
 
   read -r name </proc/sys/kernel/random/uuid
   read -r owner </proc/sys/kernel/random/uuid
   name="chatbotrs-probe-$name"
+  probe_pattern="^([0-9a-f]{64}) ${owner}$"
   trap 'cancelled=129' HUP
   trap 'cancelled=130' INT
   trap 'cancelled=143' TERM
@@ -203,7 +204,7 @@ verify_candidate_binary_provenance() {
   fi
   if run_probe_cleanup podman container inspect --format '{{.ID}} {{index .Config.Labels "chatbotrs.probe"}}' "$name" >"$dir/identity" &&
     identity="$(<"$dir/identity")" &&
-    [[ "$identity" =~ ^([0-9a-f]{64})" $owner"$ ]]; then
+    [[ "$identity" =~ $probe_pattern ]]; then
     probe=${BASH_REMATCH[1]}
     if [[ "$status" == 0 && "$(<"$dir/id")" == "$probe" ]]; then
       check_candidate_binaries || status=$?
