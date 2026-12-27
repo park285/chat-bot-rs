@@ -152,6 +152,10 @@ case "$1" in
   rm)
     [[ $# == 3 && $2 == -f && $3 == "$(printf '%064d' 7)" ]] || exit 95
     [[ ${FAKE_PROBE_FAILURE:-} != remove ]] || exit 1
+    if [[ ${FAKE_PROBE_FAILURE:-} == interrupt ]]; then
+      read -r verifier <"$s/verifier-pid"
+      [[ $verifier =~ ^[1-9][0-9]*$ && ! -e /proc/$verifier && ! -e $s/verifier-expired ]] || exit 95
+    fi
     if [[ ${FAKE_PROBE_FAILURE:-} == remove-signal ]]; then signal_deploy_group; fi
     rm "$s/probe" ;;
   *) exit 95 ;;
@@ -182,10 +186,12 @@ exec /usr/bin/id "$@"
 pub const PROVENANCE: &str = r#"#!/usr/bin/env bash
 [[ $# == 5 && $1 == -I && $2 == */scripts/lib/chatbotrs-binary-provenance.py && $5 == */Cargo.lock ]] || exit 96
 if [[ ${FAKE_PROBE_FAILURE:-} == interrupt ]]; then
-  trap 'touch "$FAKE_STATE/verifier-stopped"; exit 0' TERM
-  kill -s "$FAKE_SIGNAL" "$FAKE_DEPLOY_PID"
-  while (( SECONDS < 4 )); do :; done
-  exit 0
+  mkfifo "$FAKE_STATE/verifier-wait" || exit 96
+  printf '%s\n' "$$" >"$FAKE_STATE/verifier-pid" || exit 96
+  kill -s "$FAKE_SIGNAL" "$FAKE_DEPLOY_PID" || exit 96
+  read -r -t 5 <> "$FAKE_STATE/verifier-wait"
+  : >"$FAKE_STATE/verifier-expired"
+  exit 96
 fi
 for binary in "$3" "$4"; do
   [[ -s "$binary" ]] || exit 96

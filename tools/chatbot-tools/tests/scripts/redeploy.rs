@@ -128,8 +128,13 @@ fn cancellation_waits_for_probe_cleanup_before_unlocking() {
                 "{failure} {signal}: {}",
                 outcome.output
             );
-            assert_eq!(flow.exists("verifier-stopped"), failure == "interrupt");
-            assert!(!flow.exists("probe"));
+            assert_eq!(flow.exists("verifier-pid"), failure == "interrupt");
+            assert!(!flow.exists("verifier-expired"), "{failure} {signal}");
+            assert!(
+                !flow.exists("probe"),
+                "{failure} {signal}: {}",
+                outcome.output
+            );
             assert!(flow.root.join("tmp").read_dir().unwrap().next().is_none());
             File::open(flow.state_dir().join(".redeploy.lock"))
                 .unwrap()
