@@ -1,9 +1,10 @@
 use std::time::{Duration, SystemTime};
 
 use sqlitedb::WriteOptions;
+use sqlitedb::rusqlite::{self, StatementStatus, params};
 
 use super::{Fixture, HOUR, MEMORY_DELETE, MINUTE, SESSION_RESET, actions, event};
-use crate::audit::{Event, LIST_CHUNK_SIZE, ListOptions};
+use crate::audit::{Event, LIST_CHUNK_SIZE, ListOptions, PRUNE_SQL};
 
 #[tokio::test]
 async fn listing_hides_entries_outside_the_retention_window() {
@@ -115,5 +116,72 @@ async fn idle_retention_prunes_in_bounded_batches() {
         .await
         .expect("zero batch");
     assert_eq!(unchanged, 0);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn pruning_keeps_id_order_and_counts_overlapping_expirations_once() {
+    let fixture = Fixture::open().await;
+    fixture
+        .state
+        .db
+        .write(WriteOptions::default(), |tx| {
+            tx.execute(
+                "INSERT INTO chatbot_admin_audit (id, created_utc, payload, expires_at) VALUES
+                 (1, '2026-03-02', x'00', 100),
+                 (2, '2026-03-04', x'00', 100),
+                 (3, '2026-03-01', x'00', NULL),
+                 (4, '2026-03-01', x'00', 99),
+                 (5, '2026-03-03', x'00', NULL),
+                 (6, '2026-03-04', x'00', 101)",
+                [],
+            )?;
+            for (limit, deleted, remaining) in [(2, 2, "3,4,5,6"), (4, 2, "5,6")] {
+                assert_eq!(
+                    tx.execute(PRUNE_SQL, params!["2026-03-03", limit, 100])?,
+                    deleted
+                );
+                let ids: String = tx.query_row(
+                    "SELECT group_concat(id ORDER BY id) FROM chatbot_admin_audit",
+                    [],
+                    |row| row.get(0),
+                )?;
+                assert_eq!(ids, remaining);
+            }
+            Ok::<_, rusqlite::Error>(())
+        })
+        .await
+        .expect("prune overlapping expirations");
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn pruning_avoids_walking_the_table_for_sparse_and_dense_expirations() {
+    let fixture = Fixture::open().await;
+    fixture
+        .state
+        .db
+        .write(WriteOptions::default(), |tx| {
+            tx.execute(
+                "WITH RECURSIVE ids(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM ids WHERE id<4096)
+                 INSERT INTO chatbot_admin_audit (id, created_utc, payload, expires_at)
+                 SELECT id, iif(id BETWEEN 4089 AND 4095, '2026-03-01', '2026-03-03'), x'00',
+                        iif(id>=4090, 100, NULL) FROM ids",
+                [],
+            )?;
+            for (cutoff, now, deleted) in [
+                ("2026-03-01", 99, 0),
+                ("2026-03-03", 100, 8),
+                ("2026-03-04", 100, 8),
+            ] {
+                let mut statement = tx.prepare(PRUNE_SQL)?;
+                assert_eq!(statement.execute(params![cutoff, 8, now])?, deleted);
+                let steps = statement.get_status(StatementStatus::VmStep);
+                assert!((1..4096).contains(&steps), "cutoff={cutoff}, steps={steps}");
+            }
+            Ok::<_, rusqlite::Error>(())
+        })
+        .await
+        .expect("check audit pruning work");
     fixture.close().await;
 }
