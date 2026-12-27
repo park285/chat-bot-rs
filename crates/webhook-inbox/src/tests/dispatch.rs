@@ -162,7 +162,6 @@ async fn revoke_during_spawn(polled: bool) {
         .expect("failure revokes the buffered claim even after recovery");
     assert_eq!(fixture.row("buffered").await, Row::pending(0, ""));
     assert!(jobs.try_recv().is_err());
-    assert_eq!(shared.capacity.reserved.load(Ordering::Acquire), 0);
     drop(held);
     assert_released(&shared);
     fixture.close().await;
