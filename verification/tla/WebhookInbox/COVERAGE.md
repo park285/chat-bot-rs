@@ -8,6 +8,7 @@
 
 `chatbot/src/app/close.rs`는 수신 중지 기한이 지난 뒤 작업자를 정리하는 동안 확인된 오류도 반환합니다. 종료가 확인되지 않으면 출력을 마감하지 않습니다. 수락 트랜잭션과 HTTP 응답 순서는 그대로이며, 종료 시점의 오류 수집은 `chatbot/src/app/tests/close.rs`에서 검사합니다.
 `assemble.rs`와 `close.rs`는 자식 작업의 신규 실행을 차단한 뒤 수신함 작업자를 중지합니다. 차단 기한 초과와 실패 뒤의 재호출은 모델 범위 밖이며 `chatbot/src/app/tests/close.rs`와 `chatbot/src/app/tests/drains.rs`에서 검사합니다.
+차단 실패를 확인한 호출은 반납을 기다리기 전에 새 수락과 선점, 대기 중인 작업의 실행을 즉시 막습니다. 반납 대기 중 호출을 취소하더라도 이 차단은 유지되며 이미 실행 중인 작업의 취소는 다음 종료 단계가 맡습니다. 이 순서는 모델 밖이며 `failed_quiesce_stops_admission_before_the_release_wait_can_be_cancelled`에서 확인합니다.
 차단 성공을 기한이 지난 뒤에야 확인하면 새 선점을 멈추고 실행 중인 부모의 정리는 다음 호출까지 미룹니다. 기동 자체에 실패한 경우는 재호출할 앱이 없어서 정리 콜백의 패닉을 보고하고 나머지 정리를 계속합니다. 콜백 호출이나 대기 중 오류가 난 뒤 같은 단계의 캡처를 해제하다 패닉이 나도 앞선 오류를 원인으로 남깁니다. 이 동작은 모델 밖이며 `startup_cleanup_keeps_close_failures_when_dropping_the_hook_panics`에서 확인합니다. 두 경우 모두 수락과 파티션 선점의 트랜잭션은 같습니다.
 실행 중인 작업은 중단 요청과 실제 취소를 구분합니다. 합류 시점의 결과는 [수신함 복구](../WebhookInboxRecovery/COVERAGE.md)의 입력이며 수락·선점 순서에 영향을 주지 않습니다.
 

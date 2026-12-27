@@ -14,7 +14,6 @@ impl Shared {
     ) -> Outcome {
         let permit = self.finalizers.acquire().await;
         let settlement = self.settlement(item, outcome, handler_ran);
-        let unattempted = matches!(settlement, Settlement::Unattempted { .. });
         let deadline = deadline_after(self.settings.cleanup_timeout);
         let result = self.repo.settle(item, settlement, deadline).await;
         drop(permit);
@@ -23,7 +22,7 @@ impl Shared {
             Ok(Transition::Dead(DeadReason::Permanent)) if handler_ran => Outcome::Permanent,
             _ => outcome,
         };
-        if unattempted && result.is_err() && self.loops.is_cancelled() {
+        if !handler_ran && result.is_err() && self.loops.is_cancelled() {
             self.release_failed.set(()).ok();
         }
         self.log_finalize(item, outcome, &result);
@@ -42,6 +41,9 @@ impl Shared {
             .repo
             .settle(item, Settlement::StaleClaim, deadline)
             .await;
+        if result.is_err() && self.loops.is_cancelled() {
+            self.release_failed.set(()).ok();
+        }
         if let Err(error) = &result
             && !self.quiet(error)
         {

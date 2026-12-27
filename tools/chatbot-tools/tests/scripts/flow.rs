@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -160,6 +161,7 @@ impl Flow {
         write_file(&self.fake_state.join("events"), "", 0o600);
         let mut command = Command::new("bash");
         command
+            .process_group(0)
             .arg(&self.script)
             .args(args)
             .current_dir(&self.root)

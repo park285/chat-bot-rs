@@ -77,42 +77,8 @@ async fn a_failed_quiesce_does_not_start_worker_drains_or_close_clients() {
             confirmed.notify_one();
         }
     });
-    let harness = Harness::start_with(
-        |settings| {
-            settings.inbox.max_attempts = 1;
-            settings.inbox.attempt_timeout = PATIENCE * 4;
-            settings.inbox.processing_lease = PATIENCE * 12;
-        },
-        |parts| parts.drains = vec![bot],
-    )
-    .await;
+    let (harness, gate) = buffered_partition(bot).await;
     let app = &harness.app;
-    let gate = harness.dispatched.hold();
-    let addresses = app.listen().await.expect("listen");
-    let client = h3_client(&harness.identity, addresses.h3);
-    let authority = format!("localhost:{}", addresses.h3.port());
-    let request = signed(&authority, "child-1", body("child-1", "hello"));
-    assert_eq!(send(&client, request).await.status, StatusCode::OK);
-    assert_eq!(harness.dispatched.wait_for(1).await, ["message:child-1"]);
-    let mut second: iris_client::webhook::WebhookRequest =
-        serde_json::from_slice(&body("child-2", "hello")).expect("second webhook");
-    second.user_id = "user-2".to_owned();
-    second.room = "other-room".to_owned();
-    let request = signed(
-        &authority,
-        "child-2",
-        serde_json::to_vec(&second).expect("encode"),
-    );
-    assert_eq!(send(&client, request).await.status, StatusCode::OK);
-    tokio::time::timeout(PATIENCE, async {
-        while app.inbox.diagnostics().local_buffered_depth != 1 {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("second partition waiting");
-    assert_eq!(message_row(&harness.state.db, "message:child-2").await.1, 1);
-    client.close().await;
     let failure = app
         .close(app.close_deadline())
         .await
@@ -157,6 +123,144 @@ async fn a_failed_quiesce_does_not_start_worker_drains_or_close_clients() {
         ["bot"]
     );
     assert!(harness.clients.iris.closed.load(Ordering::SeqCst));
+}
+
+async fn buffered_partition(bot: Drain) -> (Harness, Arc<tokio::sync::Notify>) {
+    let harness = Harness::start_with(
+        |settings| {
+            settings.inbox.max_attempts = 1;
+            settings.inbox.attempt_timeout = PATIENCE * 4;
+            settings.inbox.processing_lease = PATIENCE * 12;
+        },
+        |parts| parts.drains = vec![bot],
+    )
+    .await;
+    let app = &harness.app;
+    let gate = harness.dispatched.hold();
+    let addresses = app.listen().await.expect("listen");
+    let client = h3_client(&harness.identity, addresses.h3);
+    let authority = format!("localhost:{}", addresses.h3.port());
+    let request = signed(&authority, "child-1", body("child-1", "hello"));
+    assert_eq!(send(&client, request).await.status, StatusCode::OK);
+    assert_eq!(harness.dispatched.wait_for(1).await, ["message:child-1"]);
+    let mut second: iris_client::webhook::WebhookRequest =
+        serde_json::from_slice(&body("child-2", "hello")).expect("second webhook");
+    second.user_id = "user-2".to_owned();
+    second.room = "other-room".to_owned();
+    let request = signed(
+        &authority,
+        "child-2",
+        serde_json::to_vec(&second).expect("encode"),
+    );
+    assert_eq!(send(&client, request).await.status, StatusCode::OK);
+    tokio::time::timeout(PATIENCE, async {
+        while app.inbox.diagnostics().local_buffered_depth != 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("second partition waiting");
+    assert_eq!(message_row(&harness.state.db, "message:child-2").await.1, 1);
+    client.close().await;
+    (harness, gate)
+}
+
+#[tokio::test]
+async fn failed_quiesce_stops_admission_before_the_release_wait_can_be_cancelled() {
+    use iris_client::webhook::{MessageAdmitter, decode_message};
+    use tokio_util::bytes::Bytes;
+
+    let failed = Arc::new(tokio::sync::Notify::new());
+    let signal = Arc::clone(&failed);
+    let first = AtomicBool::new(true);
+    let bot = drain(&Journal::default(), "bot", false).quiescing(move || {
+        if first.swap(false, Ordering::SeqCst) {
+            signal.notify_one();
+            panic!("child start fence failed");
+        }
+    });
+    let (harness, gate) = buffered_partition(bot).await;
+    let app = &harness.app;
+    {
+        let mut close = std::pin::pin!(app.close(app.close_deadline()));
+        tokio::select! {
+            biased;
+            () = failed.notified() => {}
+            result = &mut close => panic!("missing fence failure: {result:?}"),
+        }
+        tokio::select! {
+            biased;
+            result = &mut close => panic!("buffered claim still held: {result:?}"),
+            () = std::future::ready(()) => {}
+        }
+    }
+    let body = Bytes::from(body("after", "hello"));
+    let message = decode_message(&body).expect("decode");
+    let error = app
+        .inbox
+        .admit_message(&message, &body)
+        .await
+        .expect_err("stopped");
+    assert!(matches!(
+        error.downcast_ref(),
+        Some(chatbot_inbox::AdmitFailure::Stopped)
+    ));
+    gate.notify_one();
+    app.close(app.close_deadline()).await.expect("retry");
+    assert_eq!(harness.dispatched.ids(), ["message:child-1"]);
+    let reopened = harness.state.reopen().await;
+    assert_eq!(message_row(&reopened, "message:child-2").await.1, 0);
+    reopened.close().await.expect("close reopened state");
+}
+
+#[tokio::test]
+async fn failed_refunds_survive_close_retries_without_blocking_cleanup() {
+    for fail_first in [false, true] {
+        let journal = Journal::default();
+        let first = AtomicBool::new(fail_first);
+        let bot = drain(&journal, "bot", false).quiescing(move || {
+            assert!(
+                !first.swap(false, Ordering::SeqCst),
+                "child start fence failed"
+            );
+        });
+        let (harness, _gate) = buffered_partition(bot).await;
+        let app = &harness.app;
+        let rotate = "UPDATE iris_webhook_inbox SET claim_token='replacement' WHERE message_id='message:child-2'";
+        assert_eq!(harness.state.exec(rotate, vec![]).await.expect("rotate"), 1);
+        if fail_first {
+            let error = app
+                .close(app.close_deadline())
+                .await
+                .expect_err("quiesce failed");
+            let message = error.to_string();
+            assert!(message.contains("child start fence failed"), "{message}");
+            assert!(
+                message.contains("failed to settle buffered webhook claims"),
+                "{message}"
+            );
+            assert!(!harness.clients.iris.closed.load(Ordering::SeqCst));
+        }
+        for _ in 0..2 {
+            let error = app
+                .close(app.close_deadline())
+                .await
+                .expect_err("claim lost");
+            assert!(
+                error
+                    .to_string()
+                    .contains("failed to settle buffered webhook claims"),
+                "{error}"
+            );
+            assert!(harness.clients.iris.closed.load(Ordering::SeqCst));
+            assert!(harness.clients.valkey.closed.load(Ordering::SeqCst));
+        }
+        assert_eq!(harness.dispatched.ids(), ["message:child-1"]);
+        assert_eq!(
+            *journal.lock().unwrap_or_else(PoisonError::into_inner),
+            ["bot"]
+        );
+    }
 }
 
 struct PanicOnDrop(&'static str, Journal);

@@ -171,10 +171,9 @@ fn close_panic(payload: Box<dyn std::any::Any + Send>) -> StepError {
 
 fn timed_out(error: &StepError) -> bool {
     error.is::<tokio::time::error::Elapsed>()
-        || error.is::<chatbot_inbox::CloseError>()
         || matches!(
-            error.downcast_ref::<chatbot_inbox::ReleaseError>(),
-            Some(chatbot_inbox::ReleaseError::Deadline { .. })
+            error.downcast_ref::<chatbot_inbox::CloseError>(),
+            Some(chatbot_inbox::CloseError::Deadline { .. })
         )
         || error.is::<chatbot_session::CloseError>()
         || matches!(
@@ -198,7 +197,7 @@ pub(super) struct Plan {
     pub profile: Vec<Arc<BackgroundLoop>>,
     pub loops: Vec<Arc<BackgroundLoop>>,
     pub quiesce: Option<Step>,
-    pub release_buffered: Option<Step>,
+    pub inbox: Option<chatbot_inbox::Inbox>,
     pub workers: Vec<Step>,
     pub outputs: Vec<Step>,
     pub resources: Vec<Step>,
@@ -282,13 +281,15 @@ impl Plan {
         )
         .await
         {
-            stage(
-                &mut failures,
-                Stage::Workers,
-                self.release_buffered.as_slice(),
-                budget(deadline, workers),
-            )
-            .await;
+            if let Some(inbox) = &self.inbox
+                && let Err(error) = inbox.release_buffered(budget(deadline, workers)).await
+            {
+                failures.push(CloseFailure::Step {
+                    stage: Stage::Workers.label(),
+                    step: "buffered webhook claims",
+                    error: error.into(),
+                });
+            }
         } else if self.drain(&mut failures, stopped, drain_deadline).await {
             self.close_resources(&mut failures, loops_stopped, deadline)
                 .await;
@@ -394,14 +395,19 @@ async fn stage(
     steps: &[Step],
     deadline: Instant,
 ) -> bool {
-    let before = failures.len();
+    let mut complete = true;
     for step in steps {
-        let role = if matches!(stage, Stage::Workers) && failures.len() != before {
+        let role = if matches!(stage, Stage::Workers) && !complete {
             Stage::Signal
         } else {
             stage
         };
         if let Err(error) = step.run(role, deadline).await {
+            complete &= matches!(stage, Stage::Workers)
+                && matches!(
+                    error.downcast_ref::<chatbot_inbox::CloseError>(),
+                    Some(chatbot_inbox::CloseError::Settlement)
+                );
             failures.push(CloseFailure::Step {
                 stage: stage.label(),
                 step: step.name,
@@ -412,7 +418,7 @@ async fn stage(
             }
         }
     }
-    failures.len() == before
+    complete
 }
 
 async fn loops_ended(loops: &[Arc<BackgroundLoop>], deadline: Instant) -> bool {

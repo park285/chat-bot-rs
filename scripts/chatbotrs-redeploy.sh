@@ -155,39 +155,94 @@ write_chatbotrs_state() {
   write_chatbotrs_state_file "${CHATBOTRS_STATE_LINES[@]}"
 }
 
-cleanup_candidate_probe() {
-  local status=$1 probe=$2 dir=$3
-  trap 'status=1' HUP INT TERM
-  if [[ -n "$probe" ]] && ! podman rm -f "$probe" >/dev/null; then
-    echo "[chatbotrs-redeploy] could not remove probe container ${probe}" >&2
-    status=1
-  fi
-  if [[ -n "$dir" ]] && ! rm -rf -- "$dir"; then
-    status=1
-  fi
-  exit "$status"
+cancel_probe() {
+  local attempt group=$active_probe_pid
+  active_probe_pid=
+  trap '' HUP INT TERM
+  cancelled=$1
+  [[ -n "$group" ]] || return 0
+  kill -TERM -- "-$group" 2>/dev/null || return 0
+  for (( attempt=0; attempt<40; attempt++ )); do
+    kill -0 -- "-$group" 2>/dev/null || return 0
+    sleep 0.05 {CHATBOTRS_DEPLOY_LOCK_FD}>&-
+  done
+  kill -KILL -- "-$group" 2>/dev/null || true
 }
 
-verify_candidate_binary_provenance() (
-  local probe="" dir="" binary
-
-  trap 'cleanup_candidate_probe "$?" "$probe" "$dir"' EXIT
-  trap 'exit 129' HUP
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
-  dir="$(mktemp -d)" || exit 1
-  if ! probe="$(podman create --pull=never "$CHATBOTRS_CANDIDATE_IMAGE_ID")" || [[ -z "$probe" ]]; then
-    echo "[chatbotrs-redeploy] could not create a stopped probe container from the candidate image" >&2
-    exit 1
+run_probe_command() {
+  local phase=$1 pid completed status=0
+  shift
+  [[ "$phase" == cleanup ]] || (( cancelled == 0 )) || return "$cancelled"
+  set -m
+  "$@" {CHATBOTRS_DEPLOY_LOCK_FD}>&- &
+  pid=$!
+  set +m
+  if [[ "$phase" == verify ]]; then
+    active_probe_pid=$pid
+    if (( cancelled != 0 )); then cancel_probe "$cancelled"; fi
   fi
+  wait -p completed "$pid" || status=$?
+  active_probe_pid=
+  if [[ ! -v completed ]]; then
+    wait "$pid"
+  else
+    return "$status"
+  fi
+}
+
+run_probe_cleanup() {
+  run_probe_command cleanup timeout -k 2 30 "$@"
+}
+
+check_candidate_binaries() {
+  local binary
   for binary in chat-bot healthcheck; do
-    if ! podman cp "$probe:/app/$binary" "$dir/$binary" >/dev/null; then
+    if ! run_probe_command verify podman cp "$probe:/app/$binary" "$dir/$binary" >/dev/null; then
       echo "[chatbotrs-redeploy] could not extract candidate /app/$binary" >&2
-      exit 1
+      return 1
     fi
   done
-  python3 -I "$ROOT_DIR/scripts/lib/chatbotrs-binary-provenance.py" "$dir/chat-bot" "$dir/healthcheck" "$ROOT_DIR/Cargo.lock"
-)
+  run_probe_command verify python3 -I "$ROOT_DIR/scripts/lib/chatbotrs-binary-provenance.py" "$dir/chat-bot" "$dir/healthcheck" "$ROOT_DIR/Cargo.lock"
+}
+
+verify_candidate_binary_provenance() {
+  local name owner dir probe identity probe_pattern active_probe_pid="" cancelled=0 status=0
+
+  read -r name </proc/sys/kernel/random/uuid
+  read -r owner </proc/sys/kernel/random/uuid
+  name="chatbotrs-probe-$name"
+  probe_pattern="^([0-9a-f]{64}) ${owner}$"
+  trap 'cancel_probe 129' HUP
+  trap 'cancel_probe 130' INT
+  trap 'cancel_probe 143' TERM
+  dir="$(mktemp -d)" || exit 1
+  if ! run_probe_command verify podman create --pull=never --name "$name" --label "chatbotrs.probe=$owner" "$CHATBOTRS_CANDIDATE_IMAGE_ID" >"$dir/id"; then
+    echo "[chatbotrs-redeploy] could not create a stopped probe container from the candidate image" >&2
+    status=1
+  fi
+  if run_probe_cleanup podman container inspect --format '{{.ID}} {{index .Config.Labels "chatbotrs.probe"}}' "$name" >"$dir/identity" &&
+    identity="$(<"$dir/identity")" &&
+    [[ "$identity" =~ $probe_pattern ]]; then
+    probe=${BASH_REMATCH[1]}
+    if [[ "$status" == 0 && "$(<"$dir/id")" == "$probe" ]]; then
+      check_candidate_binaries || status=$?
+    else
+      echo "[chatbotrs-redeploy] missing or mismatched probe container ID for $name" >&2
+      status=1
+    fi
+    if ! run_probe_cleanup podman rm -f "$probe" >/dev/null; then
+      echo "[chatbotrs-redeploy] could not remove probe container $probe" >&2
+      if (( status == 0 )); then status=1; fi
+    fi
+  else
+    echo "[chatbotrs-redeploy] could not confirm probe ownership for $name" >&2
+    status=1
+  fi
+  if ! run_probe_cleanup rm -rf -- "$dir" && (( status == 0 )); then status=1; fi
+  trap - HUP INT TERM
+  (( cancelled == 0 )) || return "$cancelled"
+  return "$status"
+}
 
 container_image_label() {
   local container_id="$1"
@@ -294,7 +349,7 @@ require_root
 . "$ROOT_DIR/scripts/lib/chatbotrs-quadlet.sh"
 CHATBOTRS_ACTIVATION_PENDING_FILE="${CHATBOTRS_STATE_DIR}/.activation.pending"
 . "$ROOT_DIR/scripts/lib/chatbotrs-state-origin.sh"
-for command_name in podman systemctl journalctl python3 sha256sum flock; do
+for command_name in podman systemctl journalctl python3 sha256sum flock timeout; do
   require_command "$command_name"
 done
 

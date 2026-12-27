@@ -478,7 +478,7 @@ async fn a_reader_delayed_past_forced_shutdown_cannot_acquire_a_new_lease() {
     let consumer = shared
         .tasks
         .track_future(consume::run(Arc::clone(&shared), Arc::new(handler)));
-    tokio::pin!(consumer);
+    let mut consumer = Box::pin(consumer);
     tokio::select! {
         biased;
         () = &mut consumer => panic!("readers are occupied"),
@@ -494,7 +494,35 @@ async fn a_reader_delayed_past_forced_shutdown_cannot_acquire_a_new_lease() {
     }
     readers.join_all().await;
     consumer.await;
+    assert_eq!(
+        shared.close(Instant::now() + super::PATIENCE).await,
+        Err(crate::CloseError::Settlement)
+    );
     assert!(received.try_recv().is_err());
     assert_eq!(fixture.row("waiting").await, Row::pending(0, ""));
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn forced_close_before_batch_release_cannot_confirm_settlement_on_retry() {
+    let fixture = Fixture::open().await;
+    fixture.admit("waiting", "waiting").await;
+    let shared = fixture.shared(settings());
+    let active = shared.tasks.token();
+    let item = fixture.claim_one().await;
+    assert!(matches!(
+        shared.close(Instant::now()).await,
+        Err(crate::CloseError::Deadline { .. })
+    ));
+    shared.release_cancelled([item]).await;
+    drop(active);
+    assert_eq!(
+        shared.close(Instant::now() + super::PATIENCE).await,
+        Err(crate::CloseError::Settlement)
+    );
+    assert_eq!(
+        fixture.row("waiting").await,
+        Row::terminal("processing", None, 1, "")
+    );
     fixture.close().await;
 }
