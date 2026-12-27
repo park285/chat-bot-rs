@@ -155,33 +155,39 @@ write_chatbotrs_state() {
   write_chatbotrs_state_file "${CHATBOTRS_STATE_LINES[@]}"
 }
 
-verify_candidate_binary_provenance() {
-  local probe dir binary status=0
+cleanup_candidate_probe() {
+  local status=$1 probe=$2 dir=$3
+  trap 'status=1' HUP INT TERM
+  if [[ -n "$probe" ]] && ! podman rm -f "$probe" >/dev/null; then
+    echo "[chatbotrs-redeploy] could not remove probe container ${probe}" >&2
+    status=1
+  fi
+  if [[ -n "$dir" ]] && ! rm -rf -- "$dir"; then
+    status=1
+  fi
+  exit "$status"
+}
 
-  dir="$(mktemp -d)"
-  if ! probe="$(podman create --pull=never "$CHATBOTRS_CANDIDATE_IMAGE_ID")"; then
-    rm -rf -- "$dir"
+verify_candidate_binary_provenance() (
+  local probe="" dir="" binary
+
+  trap 'cleanup_candidate_probe "$?" "$probe" "$dir"' EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  dir="$(mktemp -d)" || exit 1
+  if ! probe="$(podman create --pull=never "$CHATBOTRS_CANDIDATE_IMAGE_ID")" || [[ -z "$probe" ]]; then
     echo "[chatbotrs-redeploy] could not create a stopped probe container from the candidate image" >&2
-    return 1
+    exit 1
   fi
   for binary in chat-bot healthcheck; do
     if ! podman cp "$probe:/app/$binary" "$dir/$binary" >/dev/null; then
       echo "[chatbotrs-redeploy] could not extract candidate /app/$binary" >&2
-      status=1
-      break
+      exit 1
     fi
   done
-  if (( status == 0 )); then
-    python3 -I "$ROOT_DIR/scripts/lib/chatbotrs-binary-provenance.py" "$dir/chat-bot" "$dir/healthcheck" "$ROOT_DIR/Cargo.lock" || status=1
-  fi
-  if ! podman rm -f "$probe" >/dev/null; then
-    echo "[chatbotrs-redeploy] could not remove probe container ${probe}" >&2
-    status=1
-  fi
-  rm -rf -- "$dir"
-  (( status == 0 )) || return 1
-  echo "[chatbotrs-redeploy] candidate binary provenance verified against Cargo.lock"
-}
+  python3 -I "$ROOT_DIR/scripts/lib/chatbotrs-binary-provenance.py" "$dir/chat-bot" "$dir/healthcheck" "$ROOT_DIR/Cargo.lock"
+)
 
 container_image_label() {
   local container_id="$1"
@@ -325,6 +331,7 @@ fi
 
 resolve_and_bind_chatbotrs_candidate_image
 verify_candidate_binary_provenance
+echo "[chatbotrs-redeploy] candidate binary provenance verified against Cargo.lock"
 if ! chatbotrs_vault_gate_installed; then
   render_chatbotrs_bot_interpolated_env
 fi

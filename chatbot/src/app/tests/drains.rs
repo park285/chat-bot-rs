@@ -18,7 +18,7 @@ use super::support::{
     Clients, Dispatched, Harness, PATIENCE, body, h3_client, parts, send, settings, signed,
 };
 
-const INBOX_ROW: &str = "SELECT inbox.status, inbox.attempts, metadata.last_error FROM iris_webhook_inbox AS inbox JOIN chatbot_webhook_inbox_metadata AS metadata ON metadata.inbox_id = inbox.id WHERE inbox.message_id = 'message:child-1'";
+const INBOX_ROW: &str = "SELECT inbox.status, inbox.attempts, metadata.last_error FROM iris_webhook_inbox AS inbox JOIN chatbot_webhook_inbox_metadata AS metadata ON metadata.inbox_id = inbox.id WHERE inbox.message_id = ?1";
 
 type Journal = Arc<Mutex<Vec<&'static str>>>;
 
@@ -79,6 +79,7 @@ async fn a_failed_quiesce_does_not_start_worker_drains_or_close_clients() {
     });
     let harness = Harness::start_with(
         |settings| {
+            settings.inbox.max_attempts = 1;
             settings.inbox.attempt_timeout = PATIENCE * 4;
             settings.inbox.processing_lease = PATIENCE * 12;
         },
@@ -93,6 +94,24 @@ async fn a_failed_quiesce_does_not_start_worker_drains_or_close_clients() {
     let request = signed(&authority, "child-1", body("child-1", "hello"));
     assert_eq!(send(&client, request).await.status, StatusCode::OK);
     assert_eq!(harness.dispatched.wait_for(1).await, ["message:child-1"]);
+    let mut second: iris_client::webhook::WebhookRequest =
+        serde_json::from_slice(&body("child-2", "hello")).expect("second webhook");
+    second.user_id = "user-2".to_owned();
+    second.room = "other-room".to_owned();
+    let request = signed(
+        &authority,
+        "child-2",
+        serde_json::to_vec(&second).expect("encode"),
+    );
+    assert_eq!(send(&client, request).await.status, StatusCode::OK);
+    tokio::time::timeout(PATIENCE, async {
+        while app.inbox.diagnostics().local_buffered_depth != 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("second partition waiting");
+    assert_eq!(message_row(&harness.state.db, "message:child-2").await.1, 1);
     client.close().await;
     let failure = app
         .close(app.close_deadline())
@@ -111,6 +130,11 @@ async fn a_failed_quiesce_does_not_start_worker_drains_or_close_clients() {
     assert!(!harness.clients.iris.closed.load(Ordering::SeqCst));
     assert_eq!(attempts.load(Ordering::SeqCst), 1);
     assert_eq!(inbox_row(&harness.state.db).await.0, "processing");
+    assert_eq!(
+        message_row(&harness.state.db, "message:child-2").await,
+        ("pending".to_owned(), 0, String::new())
+    );
+    assert_eq!(harness.dispatched.ids(), ["message:child-1"]);
     let release = async {
         tokio::time::timeout(PATIENCE, confirmed.notified())
             .await
@@ -261,9 +285,13 @@ async fn failed_start_still_closes_every_assembly_drain() {
 }
 
 async fn inbox_row(db: &StateDb) -> (String, i64, String) {
-    db.read(|connection| {
+    message_row(db, "message:child-1").await
+}
+
+async fn message_row(db: &StateDb, id: &'static str) -> (String, i64, String) {
+    db.read(move |connection| {
         connection
-            .query_row(INBOX_ROW, [], |row| {
+            .query_row(INBOX_ROW, [id], |row| {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?))
             })
             .map_err(|source| sqlitedb::Error::Sqlite {

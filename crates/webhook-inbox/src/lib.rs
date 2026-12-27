@@ -31,7 +31,7 @@ pub use dispatch::DispatchGate;
 pub use outcome::Outcome;
 pub use processing::{Dispatcher, Job, Processing, ProcessingTiming};
 pub use settings::{Settings, StartError};
-pub use shared::CloseError;
+pub use shared::{CloseError, ReleaseError};
 
 use shared::Shared;
 pub use shared::WORKER_KIND;
@@ -85,6 +85,10 @@ impl Inbox {
 
     pub fn failure(&self) -> Option<String> {
         self.shared.failure.get().cloned()
+    }
+
+    pub async fn release_buffered(&self, deadline: Instant) -> Result<(), ReleaseError> {
+        self.shared.release_buffered(deadline).await
     }
 
     pub async fn close(&self, deadline: Instant) -> Result<(), CloseError> {

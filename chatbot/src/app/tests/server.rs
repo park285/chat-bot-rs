@@ -291,6 +291,53 @@ async fn warmer_panic_fails_the_run_and_closes_clients() {
 }
 
 #[tokio::test]
+async fn ready_warmer_panic_survives_simultaneous_shutdown_and_cleanup_failure() {
+    let harness = Harness::start_with(
+        |_| {},
+        |parts| {
+            parts.iris = std::sync::Arc::new(super::support::Probe {
+                panic_on_ping: true,
+                ..super::support::Probe::default()
+            });
+            parts
+                .drains
+                .push(super::super::Drain::new("bot", |_| async {
+                    Err("bot cleanup failed".into())
+                }));
+        },
+    )
+    .await;
+    tokio::time::timeout(PATIENCE, harness.app.warmer_failed.cancelled())
+        .await
+        .expect("warmer panic");
+    let error = harness
+        .app
+        .wait(async {})
+        .await
+        .expect_err("panic and cleanup");
+    assert!(matches!(error.failure(), Some(RunFailure::WarmerStopped)));
+    assert!(
+        error
+            .close()
+            .expect("cleanup failure")
+            .to_string()
+            .contains("bot cleanup failed")
+    );
+}
+
+#[tokio::test]
+async fn shutdown_that_wins_the_select_still_reports_a_concurrent_warmer_failure() {
+    let harness = Harness::start(|_| {}).await;
+    let app = &harness.app;
+    let error = app
+        .wait(async { app.warmer_failed.cancel() })
+        .await
+        .expect_err("concurrent failure");
+    assert!(matches!(error.failure(), Some(RunFailure::WarmerStopped)));
+    assert!(error.close().is_none(), "{error}");
+}
+
+#[tokio::test]
 async fn normal_shutdown_cancels_the_warmer_without_reporting_failure() {
     let harness = Harness::start(|_| {}).await;
     harness.app.wait(async {}).await.expect("clean shutdown");

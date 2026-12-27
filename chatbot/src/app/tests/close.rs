@@ -51,6 +51,7 @@ fn plan(journal: &Journal, workers: Vec<Step>, loops: Vec<Arc<BackgroundLoop>>) 
         profile: Vec::new(),
         loops,
         quiesce: None,
+        release_buffered: None,
         workers,
         outputs: Vec::new(),
         resources: vec![
@@ -218,10 +219,16 @@ async fn background_loop_timeout_aborts_the_stuck_loop() {
     let parent = CancellationToken::new();
     let dropped = CancellationToken::new();
     let guard = dropped.clone().drop_guard();
-    let stuck = BackgroundLoop::start(&parent, "state_expiry", |_cancel| async move {
-        let _guard = guard;
-        std::future::pending::<()>().await;
-    });
+    let failed = CancellationToken::new();
+    let stuck = BackgroundLoop::start_observed(
+        &parent,
+        "ready_cache_warmer",
+        Some(failed.clone()),
+        |_cancel| async move {
+            let _guard = guard;
+            std::future::pending::<()>().await;
+        },
+    );
     stuck
         .stop(Instant::now())
         .await
@@ -230,6 +237,7 @@ async fn background_loop_timeout_aborts_the_stuck_loop() {
         .await
         .expect("stuck loop is aborted");
     stuck.stop(far()).await.expect("aborted loop is reaped");
+    assert!(!failed.is_cancelled());
 }
 
 #[tokio::test]

@@ -61,12 +61,22 @@ impl<D: Dispatcher> Consumer<D> {
     }
 
     async fn claim(&mut self, limit: usize, generation: u64) -> Result<(), Error> {
+        let _claim = self.shared.releases.token();
+        if self.shared.loops.is_cancelled() {
+            return Ok(());
+        }
         let gate = Arc::clone(&self.shared.dispatch_ready);
         let ready = move || gate.ready_generation() == Some(generation);
         let claimed = tokio::select! {
             biased;
             () = self.shared.forced.cancelled() => return Ok(()),
-            result = self.shared.repo.poll(limit, ready) => result?,
+            result = self.shared.repo.poll(limit, ready) => result.inspect_err(|error| {
+                if matches!(error, Error::ClaimUnknown { release: Some(_), .. })
+                    && self.shared.loops.is_cancelled()
+                {
+                    self.shared.release_failed.set(()).ok();
+                }
+            })?,
         };
         self.next_retry = claimed.next_available_at.and_then(|at| {
             let wait = at.duration_since(SystemTime::now()).unwrap_or_default();
@@ -104,6 +114,7 @@ impl<D: Dispatcher> Consumer<D> {
         }
         let mut set = self.spawn_cancelled_releases(items);
         if !self.await_cancelled_releases(&mut set).await {
+            self.shared.release_failed.set(()).ok();
             set.abort_all();
             drain_join_set(&mut set).await;
         }

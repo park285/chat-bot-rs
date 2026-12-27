@@ -172,6 +172,10 @@ fn close_panic(payload: Box<dyn std::any::Any + Send>) -> StepError {
 fn timed_out(error: &StepError) -> bool {
     error.is::<tokio::time::error::Elapsed>()
         || error.is::<chatbot_inbox::CloseError>()
+        || matches!(
+            error.downcast_ref::<chatbot_inbox::ReleaseError>(),
+            Some(chatbot_inbox::ReleaseError::Deadline { .. })
+        )
         || error.is::<chatbot_session::CloseError>()
         || matches!(
             error.downcast_ref::<super::listener::ShutdownError>(),
@@ -194,6 +198,7 @@ pub(super) struct Plan {
     pub profile: Vec<Arc<BackgroundLoop>>,
     pub loops: Vec<Arc<BackgroundLoop>>,
     pub quiesce: Option<Step>,
+    pub release_buffered: Option<Step>,
     pub workers: Vec<Step>,
     pub outputs: Vec<Step>,
     pub resources: Vec<Step>,
@@ -268,10 +273,23 @@ impl Plan {
         let loops_stopped = self
             .stop_maintenance(&mut failures, budget(deadline, workers))
             .await;
-        if self
-            .drain(&mut failures, stopped, budget(deadline, workers))
-            .await
+        let drain_deadline = budget(deadline, workers);
+        if !stage(
+            &mut failures,
+            Stage::Quiesce,
+            self.quiesce.as_slice(),
+            drain_deadline,
+        )
+        .await
         {
+            stage(
+                &mut failures,
+                Stage::Workers,
+                self.release_buffered.as_slice(),
+                budget(deadline, workers),
+            )
+            .await;
+        } else if self.drain(&mut failures, stopped, drain_deadline).await {
             self.close_resources(&mut failures, loops_stopped, deadline)
                 .await;
         }
@@ -289,9 +307,7 @@ impl Plan {
         ingress_stopped: bool,
         deadline: Instant,
     ) -> bool {
-        if !stage(failures, Stage::Quiesce, self.quiesce.as_slice(), deadline).await
-            || !stage(failures, Stage::Workers, &self.workers, deadline).await
-        {
+        if !stage(failures, Stage::Workers, &self.workers, deadline).await {
             return false;
         }
         if !ingress_stopped && !self.ingress_ended(failures, deadline).await {

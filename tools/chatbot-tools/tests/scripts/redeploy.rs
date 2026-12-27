@@ -110,6 +110,39 @@ fn rejects_foreign_candidate_binary_before_side_effects() {
 }
 
 #[test]
+fn cleans_up_and_aborts_before_install_on_probe_failure() {
+    for (failure, message) in [
+        ("interrupt", None),
+        ("extract", Some("could not extract candidate")),
+        ("remove", Some("could not remove probe container")),
+    ] {
+        let flow = Flow::new();
+        let outcome = flow.deploy_with(
+            &[NO_BUILD, FRESH_INSTALL],
+            &[&image(NEW_IMAGE), &format!("FAKE_PROBE_FAILURE={failure}")],
+        );
+        let events = flow.events();
+        assert!(!outcome.ok(), "{failure}: {}", outcome.output);
+        if let Some(message) = message {
+            assert!(outcome.contains(message), "{}", outcome.output);
+        } else {
+            assert_eq!(outcome.code(), Some(143), "{}", outcome.output);
+        }
+        assert_eq!(count(&events, "podman rm -f probe"), 1, "{events:?}");
+        assert_eq!(count(&events, "quadlet"), 0, "{events:?}");
+        assert_eq!(count(&events, "systemctl"), 0, "{events:?}");
+        assert!(
+            flow.root
+                .join("tmp")
+                .read_dir()
+                .expect("read tmp")
+                .next()
+                .is_none()
+        );
+    }
+}
+
+#[test]
 fn owns_checked_out_log_directory() {
     let flow = Flow::new();
     flow.must_deploy(&[&image(NEW_IMAGE)]);

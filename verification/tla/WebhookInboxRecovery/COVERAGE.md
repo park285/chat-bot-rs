@@ -4,7 +4,7 @@
 
 동기화 커밋: 3eaec2618370ab908683ac60845017f5856bdc80
 
-자식 작업 차단에 실패하거나 기한을 넘겨 수신함 종료가 미뤄져도 `crates/webhook-inbox/src/item.rs`는 작업자를 기다리는 동안과 확보한 직후에 런타임 중지를 확인합니다. 실행 전이면 `NotRun`의 `unattempted`로 반납하고 실행 중이면 기존 정산을 따릅니다. `crates/webhook-inbox/src/tests/dispatch.rs`에서 작업자 하나와 서로 다른 두 파티션으로 검사합니다.
+자식 작업 차단에 실패하거나 기한을 넘겨 수신함 종료가 미뤄져도 `crates/webhook-inbox/src/item.rs`는 작업자를 기다리는 동안과 확보한 직후에 런타임 중지를 확인합니다. 실행 전이면 `NotRun`의 `unattempted`로 반납하고 실행 중이면 기존 정산을 따릅니다. `consume.rs`의 선점 조회부터 `item.rs`의 실행 시작 또는 반납 정산까지 추적합니다. `chatbot/src/app/close.rs`는 차단 실패 시 전체 종료 기한 안에서 작업자 종료 예산을 한 번 더 배정해 반납을 기다립니다. 반납 기한이 지나면 차단 오류와 함께 보고합니다. 실제 종료 시간은 모델 밖이며 `chatbot/src/app/tests/drains.rs`에서 작업자 하나와 서로 다른 두 파티션으로 종료 직후의 시도 횟수를 확인합니다. `crates/webhook-inbox/src/tests/dispatch.rs`에서 정산 지연과 재호출을 검사합니다.
 
 Iris 준비를 확인하기 전에는 `Claim`을 시작하지 않습니다. 쓰기 트랜잭션 안에서도 준비 여부를 확인하며, 선점 후 실행 직전에 준비가 풀리면 `NotRun`을 거쳐 원래 대기 시각으로 반납합니다. `RecoverExpired`와 `SweepStalePending`은 계속 실행합니다. 준비 확인을 기다리는 시간은 모델 밖입니다.
 생성이 끝날 때 전송 중인 진행 안내의 불확실성은 본답을 저장하기 전까지 보존합니다. 본답이 저장되면 `waiting` 증거를 따르며, 본답 발송 중단이나 부분 전송은 여전히 결과 불명입니다.
