@@ -130,20 +130,28 @@ async fn recovery_before_first_poll_revokes_the_claim_even_with_a_free_worker() 
 
 #[tokio::test]
 async fn immediate_recovery_does_not_keep_the_previous_windows_claim() {
+    for polled in [false, true] {
+        revoke_during_spawn(polled).await;
+    }
+}
+
+async fn revoke_during_spawn(polled: bool) {
     let fixture = Fixture::open().await;
     fixture.admit("buffered", "lane").await;
-    let item = fixture.claim_one().await;
     let shared = fixture.shared(settings());
     let generation = shared.dispatch_ready.ready_generation().unwrap();
+    let item = fixture.claim_one().await;
     let slot = Slot::claim(&shared, &item, generation);
     let held = shared.workers.acquire().await.unwrap();
     let (handler, mut jobs) = recorder();
     let waiting = item::run(Arc::clone(&shared), Arc::new(handler), item, slot);
     let mut waiting = std::pin::pin!(waiting);
-    tokio::select! {
-        biased;
-        () = &mut waiting => panic!("worker is occupied"),
-        () = std::future::ready(()) => {}
+    if polled {
+        tokio::select! {
+            biased;
+            () = &mut waiting => panic!("worker is occupied"),
+            () = std::future::ready(()) => {}
+        }
     }
     shared.dispatch_ready.update(None);
     shared
@@ -154,6 +162,7 @@ async fn immediate_recovery_does_not_keep_the_previous_windows_claim() {
         .expect("failure revokes the buffered claim even after recovery");
     assert_eq!(fixture.row("buffered").await, Row::pending(0, ""));
     assert!(jobs.try_recv().is_err());
+    assert_eq!(shared.capacity.reserved.load(Ordering::Acquire), 0);
     drop(held);
     assert_released(&shared);
     fixture.close().await;
