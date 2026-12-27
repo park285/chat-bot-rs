@@ -69,7 +69,10 @@ impl<D: Dispatcher> Consumer<D> {
         let ready = move || gate.ready_generation() == Some(generation);
         let claimed = tokio::select! {
             biased;
-            () = self.shared.forced.cancelled() => return Ok(()),
+            () = self.shared.forced.cancelled() => {
+                self.shared.release_failed.set(()).ok();
+                return Ok(());
+            }
             result = self.shared.repo.poll(limit, ready) => result.inspect_err(|error| {
                 if matches!(error, Error::ClaimUnknown { release: Some(_), .. })
                     && self.shared.loops.is_cancelled()
@@ -103,42 +106,9 @@ impl<D: Dispatcher> Consumer<D> {
             self.spawn(item, generation);
         }
         if let Some(first) = stopped {
-            self.release_cancelled(std::iter::once(first).chain(pending))
+            self.shared
+                .release_cancelled(std::iter::once(first).chain(pending))
                 .await;
-        }
-    }
-
-    async fn release_cancelled(&self, items: impl IntoIterator<Item = Item>) {
-        if self.shared.forced.is_cancelled() {
-            return;
-        }
-        let mut set = self.spawn_cancelled_releases(items);
-        if !self.await_cancelled_releases(&mut set).await {
-            self.shared.release_failed.set(()).ok();
-            set.abort_all();
-            drain_join_set(&mut set).await;
-        }
-    }
-
-    fn spawn_cancelled_releases(&self, items: impl IntoIterator<Item = Item>) -> JoinSet<()> {
-        let mut set = JoinSet::new();
-        for item in items {
-            let shared = Arc::clone(&self.shared);
-            set.spawn(async move {
-                shared.finalize(&item, Outcome::Shutdown, false).await;
-            });
-        }
-        set
-    }
-
-    async fn await_cancelled_releases(&self, set: &mut JoinSet<()>) -> bool {
-        tokio::select! {
-            biased;
-            () = self.shared.forced.cancelled() => false,
-            timed = tokio::time::timeout(
-                self.shared.settings.cleanup_timeout,
-                drain_join_set(set),
-            ) => timed.is_ok(),
         }
     }
 
@@ -170,6 +140,44 @@ async fn drain_join_set(set: &mut JoinSet<()>) {
 }
 
 impl Shared {
+    pub(super) async fn release_cancelled(self: &Arc<Self>, items: impl IntoIterator<Item = Item>) {
+        if self.forced.is_cancelled() {
+            self.release_failed.set(()).ok();
+            return;
+        }
+        let mut set = self.spawn_cancelled_releases(items);
+        if !self.await_cancelled_releases(&mut set).await {
+            self.release_failed.set(()).ok();
+            set.abort_all();
+            drain_join_set(&mut set).await;
+        }
+    }
+
+    fn spawn_cancelled_releases(
+        self: &Arc<Self>,
+        items: impl IntoIterator<Item = Item>,
+    ) -> JoinSet<()> {
+        let mut set = JoinSet::new();
+        for item in items {
+            let shared = Arc::clone(self);
+            set.spawn(async move {
+                shared.finalize(&item, Outcome::Shutdown, false).await;
+            });
+        }
+        set
+    }
+
+    async fn await_cancelled_releases(&self, set: &mut JoinSet<()>) -> bool {
+        tokio::select! {
+            biased;
+            () = self.forced.cancelled() => false,
+            timed = tokio::time::timeout(
+                self.settings.cleanup_timeout,
+                drain_join_set(set),
+            ) => timed.is_ok(),
+        }
+    }
+
     pub(super) async fn refresh_backlog(&self, schedule: &mut BacklogSchedule, now: Instant) {
         if schedule.active_due(now) {
             self.refresh_active().await;

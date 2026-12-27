@@ -42,6 +42,10 @@ ChatBotRs의 현재 릴리즈 버전 단일 기준은 저장소 루트의 `VERSI
    그 이미지 ID로 `podman create`한 컨테이너에서 `/app/chat-bot`과 `/app/healthcheck`를 꺼내
    `python3 -I scripts/lib/chatbotrs-binary-provenance.py <chat-bot 경로> <healthcheck 경로> Cargo.lock`으로 함께 검사합니다. 바이너리에 내장된
    cargo-auditable 의존성 목록이 모두 `Cargo.lock`에 있고, 내장된 `Cargo.lock` SHA-256이 checkout과 같아야 합니다.
+   재배포 스크립트는 검증용 컨테이너에 매번 고유 이름과 소유 라벨을 지정합니다. 생성 도중 실패하거나 검증 중
+   HUP·INT·TERM을 받으면 설치 전에 중단합니다. 취소할 때 검증 명령 그룹에 TERM을 보내고 2초 뒤에도 명령이 실행 중이면
+   강제로 종료합니다. 소유 확인과 삭제는 신호를 받은 배포 그룹과 분리해 명령당 30초를 허용하고, 2초의 종료 유예를 둡니다.
+   소유 라벨이 일치하는 컨테이너만 전체 ID로 삭제합니다. 소유 확인이나 삭제에 실패하면 출력된 이름 또는 ID로 잔여 컨테이너를 확인합니다.
    실패하면 같은 `VERSION`에서 고친 뒤 2단계부터 다시 진행합니다.
 6. tag 생성·push 승인을 받고 같은 이름의 tag가 로컬과 원격에 없는지 확인한 뒤, 4단계에서 기록한 `main`
    commit에 annotated tag `r<version>`을 만들어 승인된 publish 절차로 push합니다. 배포는 `r<VERSION>` tag가 가리키는 commit의 깨끗한 checkout에서만 합니다. 릴리즈 사이의 `main`은 직전 릴리즈의 `VERSION`을 그대로 가지므로 tag 없는 commit을 그 이름으로 배포하지 않습니다.

@@ -96,27 +96,84 @@ async fn parent_cancellation_returns_buffered_claim_before_running_handler_finis
 }
 
 #[tokio::test]
-async fn failed_gate_refund_only_affects_an_overlapping_shutdown() {
+async fn failed_predispatch_settlements_only_affect_overlapping_shutdown() {
     for stopping in [false, true] {
-        let fixture = Fixture::open().await;
-        fixture.admit("waiting", "a").await;
-        let shared = fixture.shared(settings());
-        let mut item = fixture.claim_one().await;
-        item.claim_token.clear();
-        if stopping {
-            shared.loops.cancel();
+        for outcome in [
+            Some(crate::Outcome::Rejected),
+            Some(crate::Outcome::Stale),
+            None,
+        ] {
+            let fixture = Fixture::open().await;
+            fixture.admit("waiting", "a").await;
+            let shared = fixture.shared(settings());
+            let mut item = fixture.claim_one().await;
+            item.claim_token.clear();
+            if stopping {
+                shared.loops.cancel();
+            }
+            if let Some(outcome) = outcome {
+                shared.finalize(&item, outcome, false).await;
+            } else {
+                shared.discard_stale(&item).await;
+            }
+            let deadline = Instant::now() + PATIENCE;
+            let released = shared.release_buffered(deadline).await;
+            let closed = shared.close(deadline).await;
+            if stopping {
+                assert_eq!(released, Err(crate::ReleaseError::Settlement));
+                assert_eq!(closed, Err(crate::CloseError::Settlement));
+            } else {
+                released.unwrap();
+                closed.unwrap();
+            }
+            fixture.close().await;
         }
-        shared
-            .finalize(&item, crate::Outcome::Rejected, false)
-            .await;
-        let result = shared.release_buffered(Instant::now() + PATIENCE).await;
-        if stopping {
-            assert_eq!(result, Err(crate::ReleaseError::Settlement));
-        } else {
-            result.unwrap();
-        }
-        fixture.close().await;
     }
+}
+
+#[tokio::test]
+async fn cancelled_release_preserves_a_late_refund_failure_on_close() {
+    let fixture = Fixture::open().await;
+    fixture.admit("waiting", "a").await;
+    let (handler, mut jobs) = recorder();
+    let running = fixture.start(handler, settings());
+    let inbox = &running.inbox;
+    let worker = inbox.shared.workers.acquire().await.unwrap();
+    let finalizer = inbox.shared.finalizers.acquire().await.unwrap();
+    wait_until("buffered claim", || {
+        inbox.shared.dispatch_ready.waiters() == 1
+    })
+    .await;
+    {
+        let release = inbox.release_buffered(Instant::now() + PATIENCE);
+        tokio::select! {
+            biased;
+            result = release => panic!("refund still blocked: {result:?}"),
+            () = std::future::ready(()) => {}
+        }
+    }
+    drop(worker);
+    assert!(matches!(
+        inbox.close(Instant::now()).await,
+        Err(crate::CloseError::Deadline { .. })
+    ));
+    fixture
+        .backdate("waiting", "lease_until", Duration::from_secs(1))
+        .await;
+    drop(finalizer);
+    for _ in 0..2 {
+        assert_eq!(
+            inbox.close(Instant::now() + PATIENCE).await,
+            Err(crate::CloseError::Settlement)
+        );
+    }
+    assert_eq!(
+        inbox.diagnostics().transition(TransitionLabel::ClaimLost),
+        1
+    );
+    assert!(jobs.try_recv().is_err());
+    assert_released(&inbox.shared);
+    fixture.close().await;
 }
 
 #[tokio::test]

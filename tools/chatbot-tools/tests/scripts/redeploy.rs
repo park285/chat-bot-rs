@@ -76,10 +76,10 @@ fn verifies_candidate_binaries_before_install() {
     assert_order(
         &events,
         &[
-            format!("podman create --pull=never {}", sha(OLD_IMAGE)),
+            format!("probe-created {}", sha(OLD_IMAGE)),
             "provenance chat-bot".to_owned(),
             "provenance healthcheck".to_owned(),
-            "podman rm -f probe".to_owned(),
+            format!("podman rm -f {:064}", 7),
             "quadlet -dryrun".to_owned(),
         ],
     );
@@ -95,12 +95,12 @@ fn rejects_foreign_candidate_binary_before_side_effects() {
         let outcome = flow.deploy(&[&image(NEW_IMAGE), &reject]);
         let events = flow.events();
         assert!(
-            !outcome.ok()
+            outcome.code() == Some(42)
                 && outcome.contains(&format!("/{binary}: fixture rejected"))
                 && flow.exists("bot-active")
                 && count(&events, "systemctl") == 0
                 && count(&events, "quadlet") == 0
-                && count(&events, "podman rm -f probe") == 1,
+                && count(&events, "podman rm -f ") == 1,
             "{}\n{}",
             outcome.output,
             events.join("\n")
@@ -110,11 +110,54 @@ fn rejects_foreign_candidate_binary_before_side_effects() {
 }
 
 #[test]
+fn cancellation_waits_for_probe_cleanup_before_unlocking() {
+    for failure in ["interrupt", "group", "inspect-signal", "remove-signal"] {
+        for (signal, code) in [("HUP", 129), ("INT", 130), ("TERM", 143)] {
+            let flow = Flow::new();
+            let outcome = flow.deploy_with(
+                &[NO_BUILD, FRESH_INSTALL],
+                &[
+                    &image(NEW_IMAGE),
+                    &format!("FAKE_PROBE_FAILURE={failure}"),
+                    &format!("FAKE_SIGNAL={signal}"),
+                ],
+            );
+            assert_eq!(
+                outcome.code(),
+                Some(code),
+                "{failure} {signal}: {}",
+                outcome.output
+            );
+            assert_eq!(flow.exists("verifier-stopped"), failure == "interrupt");
+            assert!(!flow.exists("probe"));
+            assert!(flow.root.join("tmp").read_dir().unwrap().next().is_none());
+            File::open(flow.state_dir().join(".redeploy.lock"))
+                .unwrap()
+                .try_lock()
+                .unwrap();
+            let events = flow.events();
+            assert_eq!(count(&events, "podman rm -f "), 1);
+            assert_eq!(count(&events, "quadlet"), 0);
+            assert_eq!(count(&events, "systemctl"), 0);
+        }
+    }
+}
+
+#[test]
+fn preserves_unrelated_container_on_probe_name_collision() {
+    let flow = Flow::new();
+    let outcome = flow.deploy(&[&image(NEW_IMAGE), "FAKE_PROBE_FAILURE=foreign"]);
+    assert!(!outcome.ok() && outcome.contains("could not confirm probe ownership"));
+    assert!(flow.exists("probe"));
+    assert_eq!(count(&flow.events(), "podman rm"), 0);
+}
+
+#[test]
 fn cleans_up_and_aborts_before_install_on_probe_failure() {
     for (failure, message) in [
-        ("interrupt", None),
-        ("extract", Some("could not extract candidate")),
-        ("remove", Some("could not remove probe container")),
+        ("create", "could not create a stopped probe"),
+        ("extract", "could not extract candidate"),
+        ("remove", "could not remove probe container"),
     ] {
         let flow = Flow::new();
         let outcome = flow.deploy_with(
@@ -123,12 +166,9 @@ fn cleans_up_and_aborts_before_install_on_probe_failure() {
         );
         let events = flow.events();
         assert!(!outcome.ok(), "{failure}: {}", outcome.output);
-        if let Some(message) = message {
-            assert!(outcome.contains(message), "{}", outcome.output);
-        } else {
-            assert_eq!(outcome.code(), Some(143), "{}", outcome.output);
-        }
-        assert_eq!(count(&events, "podman rm -f probe"), 1, "{events:?}");
+        assert!(outcome.contains(message), "{}", outcome.output);
+        assert_eq!(flow.exists("probe"), failure == "remove");
+        assert_eq!(count(&events, "podman rm -f "), 1, "{events:?}");
         assert_eq!(count(&events, "quadlet"), 0, "{events:?}");
         assert_eq!(count(&events, "systemctl"), 0, "{events:?}");
         assert!(

@@ -157,16 +157,20 @@ impl Shared {
         if waited.is_err() {
             self.forced.cancel();
         }
-        waited.map_err(|_| CloseError {
+        waited.map_err(|_| CloseError::Deadline {
             pending: self.tasks.len(),
-        })
+        })?;
+        if self.release_failed.get().is_some() {
+            return Err(CloseError::Settlement);
+        }
+        Ok(())
     }
 
     pub(super) async fn settled(&self, deadline: Instant) -> Result<(), CloseError> {
         self.settlements.close();
         tokio::time::timeout_at(deadline, self.settlements.wait())
             .await
-            .map_err(|_| CloseError {
+            .map_err(|_| CloseError::Deadline {
                 pending: self.settlements.len(),
             })
     }
@@ -215,13 +219,18 @@ pub enum ReleaseError {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, DeriveError)]
-#[error("close webhook inbox runtime: deadline passed with {pending} tasks still running")]
-pub struct CloseError {
-    pending: usize,
+pub enum CloseError {
+    #[error("close webhook inbox runtime: deadline passed with {pending} tasks still running")]
+    Deadline { pending: usize },
+    #[error("failed to settle buffered webhook claims")]
+    Settlement,
 }
 
 impl CloseError {
     pub const fn pending(&self) -> usize {
-        self.pending
+        match self {
+            Self::Deadline { pending } => *pending,
+            Self::Settlement => 0,
+        }
     }
 }

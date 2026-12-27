@@ -6,6 +6,10 @@
 
 자식 작업 차단에 실패하거나 기한을 넘겨 수신함 종료가 미뤄져도 `crates/webhook-inbox/src/item.rs`는 작업자를 기다리는 동안과 확보한 직후에 런타임 중지를 확인합니다. 실행 전이면 `NotRun`의 `unattempted`로 반납하고 실행 중이면 기존 정산을 따릅니다. `consume.rs`의 선점 조회부터 `item.rs`의 실행 시작 또는 반납 정산까지 추적합니다. `chatbot/src/app/close.rs`는 차단 실패 시 전체 종료 기한 안에서 작업자 종료 예산을 한 번 더 배정해 반납을 기다립니다. 반납 기한이 지나면 차단 오류와 함께 보고합니다. 실제 종료 시간은 모델 밖이며 `chatbot/src/app/tests/drains.rs`에서 작업자 하나와 서로 다른 두 파티션으로 종료 직후의 시도 횟수를 확인합니다. `crates/webhook-inbox/src/tests/dispatch.rs`에서 정산 지연과 재호출을 검사합니다.
 
+종료 중 핸들러 실행 전에 반납이나 만료 처리가 실패하면 `shared.rs`의 `close`는 작업자가 멈춘 뒤에도 `CloseError::Settlement`를 반환합니다. 종료를 다시 호출해도 이 오류를 유지합니다. 앱은 작업자 대기 기한 초과와 구별하여 자식 작업과 출력, 공유 자원 정리를 계속합니다. 정산 트랜잭션과 처리권 검사는 같습니다. 모델 밖인 반납 대기 취소와 기한 이후의 오류는 `cancelled_release_preserves_a_late_refund_failure_on_close`, 두 만료 경로는 `failed_predispatch_settlements_only_affect_overlapping_shutdown`, 자원 정리는 `failed_refunds_survive_close_retries_without_blocking_cleanup`에서 확인합니다.
+
+강제 종료가 선점 조회를 중단하거나 선점한 묶음의 반납을 건너뛰면 처리권 반환을 확인할 수 없어 재호출 때도 정산 오류가 남습니다. 실행 중인 핸들러만 기한을 넘겼다면 정산 완료 뒤 정상 종료할 수 있습니다. 이 구분은 `crates/webhook-inbox/src/tests/shutdown.rs`에서 임시 DB로 검사합니다.
+
 Iris 준비를 확인하기 전에는 `Claim`을 시작하지 않습니다. 쓰기 트랜잭션 안에서도 준비 여부를 확인하며, 선점 후 실행 직전에 준비가 풀리면 `NotRun`을 거쳐 원래 대기 시각으로 반납합니다. `RecoverExpired`와 `SweepStalePending`은 계속 실행합니다. 준비 확인을 기다리는 시간은 모델 밖입니다.
 생성이 끝날 때 전송 중인 진행 안내의 불확실성은 본답을 저장하기 전까지 보존합니다. 본답이 저장되면 `waiting` 증거를 따르며, 본답 발송 중단이나 부분 전송은 여전히 결과 불명입니다.
 진행 안내 자체는 복구 때 다시 시작하지 않습니다. 명령 하나의 증거를 나타내는 모델의 범위는 그대로이며 `crates/service/src/tests/recovery/question/progress.rs`에서 안내 취소와 본답 재개를 대조합니다.

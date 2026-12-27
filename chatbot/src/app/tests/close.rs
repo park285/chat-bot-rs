@@ -51,7 +51,7 @@ fn plan(journal: &Journal, workers: Vec<Step>, loops: Vec<Arc<BackgroundLoop>>) 
         profile: Vec::new(),
         loops,
         quiesce: None,
-        release_buffered: None,
+        inbox: None,
         workers,
         outputs: Vec::new(),
         resources: vec![

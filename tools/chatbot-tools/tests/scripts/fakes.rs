@@ -60,6 +60,11 @@ s="$FAKE_STATE"
 printf 'podman %s\n' "$*" >>"$s/events"
 if env | grep -Fqf "$s/canaries"; then printf 'podman environment exposed a secret\n' >>"$s/events"; fi
 state_dir="$(dirname "$FAKE_STATE_FILE")"
+signal_deploy_group() {
+  read -r pid _ _ _ group _ <"/proc/$FAKE_DEPLOY_PID/stat"
+  [[ $group == "$pid" && $pid -gt 1 ]] || exit 95
+  kill -s "$FAKE_SIGNAL" -- "-$group"
+}
 case "$1" in
   info) printf '%s\n' "$FAKE_PLATFORM" ;;
   image)
@@ -83,6 +88,12 @@ case "$1" in
       *) exit 97 ;;
     esac ;;
   container)
+    if [[ $2 == inspect ]]; then
+      [[ $3 == --format && $4 == *chatbotrs.probe* && $5 == "$(<"$s/probe-name")" ]] || exit 95
+      if [[ ${FAKE_PROBE_FAILURE:-} == inspect-signal ]]; then signal_deploy_group; fi
+      cat "$s/probe"
+      exit 0
+    fi
     case "$3" in
       chatbotrs-bot) if [[ -n "${FAKE_BOT_EXISTS_STATUS:-}" ]]; then exit "$FAKE_BOT_EXISTS_STATUS"; fi; [[ -e "$s/bot-active" ]] ;;
       *) exit 1 ;;
@@ -122,14 +133,27 @@ case "$1" in
       *) exit 95 ;;
     esac ;;
   create)
-    [[ $# == 3 && $2 == --pull=never && $3 == "sha256:$FAKE_BOT_ID" ]] || exit 95
-    printf 'probe\n' ;;
+    [[ $# == 7 && $2 == --pull=never && $3 == --name && $4 == chatbotrs-probe-?* ]] || exit 95
+    [[ $5 == --label && $6 == chatbotrs.probe=?* && $7 == "sha256:$FAKE_BOT_ID" ]] || exit 95
+    printf 'probe-created %s\n' "$7" >>"$s/events"
+    printf '%s\n' "$4" >"$s/probe-name"
+    printf '%064d %s\n' 7 "${6#*=}" >"$s/probe"
+    case ${FAKE_PROBE_FAILURE:-} in
+      foreign) printf '%064d other\n' 8 >"$s/probe"; exit 125 ;;
+      create) exit 125 ;;
+      group)
+        signal_deploy_group
+        exit 125 ;;
+    esac
+    printf '%064d\n' 7 ;;
   cp)
     [[ "$3" == *:* ]] || printf 'fixture binary\n' >"$3"
     [[ ${FAKE_PROBE_FAILURE:-} != extract ]] || exit 1 ;;
   rm)
-    [[ $# == 3 && $2 == -f && $3 == probe ]] || exit 95
-    [[ ${FAKE_PROBE_FAILURE:-} != remove ]] || exit 1 ;;
+    [[ $# == 3 && $2 == -f && $3 == "$(printf '%064d' 7)" ]] || exit 95
+    [[ ${FAKE_PROBE_FAILURE:-} != remove ]] || exit 1
+    if [[ ${FAKE_PROBE_FAILURE:-} == remove-signal ]]; then signal_deploy_group; fi
+    rm "$s/probe" ;;
   *) exit 95 ;;
 esac
 "#;
@@ -158,7 +182,9 @@ exec /usr/bin/id "$@"
 pub const PROVENANCE: &str = r#"#!/usr/bin/env bash
 [[ $# == 5 && $1 == -I && $2 == */scripts/lib/chatbotrs-binary-provenance.py && $5 == */Cargo.lock ]] || exit 96
 if [[ ${FAKE_PROBE_FAILURE:-} == interrupt ]]; then
-  kill -TERM "$PPID"
+  trap 'touch "$FAKE_STATE/verifier-stopped"; exit 0' TERM
+  kill -s "$FAKE_SIGNAL" "$FAKE_DEPLOY_PID"
+  while (( SECONDS < 4 )); do :; done
   exit 0
 fi
 for binary in "$3" "$4"; do
@@ -166,13 +192,14 @@ for binary in "$3" "$4"; do
   printf 'provenance %s\n' "${binary##*/}" >>"$FAKE_STATE/events"
   if [[ ${binary##*/} == "${FAKE_PROVENANCE_REJECT:-}" ]]; then
     echo "chatbotrs-binary-provenance: $binary: fixture rejected" >&2
-    exit 1
+    exit 42
   fi
 done
 "#;
 
 pub const BUILD_METADATA_STUB: &str = r#"#!/usr/bin/env bash
 configure_chatbotrs_build_metadata() {
+  export FAKE_DEPLOY_PID=$$
   VERSION=1.2.3
   REVISION=cccccccccccccccccccccccccccccccccccccccc
   CREATED=2026-11-04T00:00:00Z

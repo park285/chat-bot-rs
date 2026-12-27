@@ -436,16 +436,7 @@ fn plan(core: &Core, loops: Loops, servers: &Arc<Servers>, drains: Vec<Drain>) -
         profile: vec![loops.profile],
         loops: loops.maintenance,
         quiesce,
-        release_buffered: Some(step(
-            "buffered webhook claims",
-            &Arc::new(core.inbox.clone()),
-            |inbox, deadline| async move {
-                inbox
-                    .release_buffered(deadline)
-                    .await
-                    .map_err(StepError::from)
-            },
-        )),
+        inbox: Some(core.inbox.clone()),
         workers,
         outputs: vec![
             step(

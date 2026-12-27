@@ -155,39 +155,75 @@ write_chatbotrs_state() {
   write_chatbotrs_state_file "${CHATBOTRS_STATE_LINES[@]}"
 }
 
-cleanup_candidate_probe() {
-  local status=$1 probe=$2 dir=$3
-  trap 'status=1' HUP INT TERM
-  if [[ -n "$probe" ]] && ! podman rm -f "$probe" >/dev/null; then
-    echo "[chatbotrs-redeploy] could not remove probe container ${probe}" >&2
-    status=1
+run_probe_command() {
+  local pid status=0
+  (( cancelled == 0 )) || return "$cancelled"
+  timeout -k 2 0 "$@" {CHATBOTRS_DEPLOY_LOCK_FD}>&- &
+  pid=$!
+  if (( cancelled == 0 )); then
+    wait "$pid" || status=$?
   fi
-  if [[ -n "$dir" ]] && ! rm -rf -- "$dir"; then
-    status=1
+  if (( cancelled != 0 )); then
+    trap '' HUP INT TERM
+    kill -TERM "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    return "$cancelled"
   fi
-  exit "$status"
+  return "$status"
 }
 
-verify_candidate_binary_provenance() (
-  local probe="" dir="" binary
+run_probe_cleanup() {
+  timeout -k 2 30 "$@" {CHATBOTRS_DEPLOY_LOCK_FD}>&-
+}
 
-  trap 'cleanup_candidate_probe "$?" "$probe" "$dir"' EXIT
-  trap 'exit 129' HUP
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
-  dir="$(mktemp -d)" || exit 1
-  if ! probe="$(podman create --pull=never "$CHATBOTRS_CANDIDATE_IMAGE_ID")" || [[ -z "$probe" ]]; then
-    echo "[chatbotrs-redeploy] could not create a stopped probe container from the candidate image" >&2
-    exit 1
-  fi
+check_candidate_binaries() {
+  local binary
   for binary in chat-bot healthcheck; do
-    if ! podman cp "$probe:/app/$binary" "$dir/$binary" >/dev/null; then
+    if ! run_probe_command podman cp "$probe:/app/$binary" "$dir/$binary" >/dev/null; then
       echo "[chatbotrs-redeploy] could not extract candidate /app/$binary" >&2
-      exit 1
+      return 1
     fi
   done
-  python3 -I "$ROOT_DIR/scripts/lib/chatbotrs-binary-provenance.py" "$dir/chat-bot" "$dir/healthcheck" "$ROOT_DIR/Cargo.lock"
-)
+  run_probe_command python3 -I "$ROOT_DIR/scripts/lib/chatbotrs-binary-provenance.py" "$dir/chat-bot" "$dir/healthcheck" "$ROOT_DIR/Cargo.lock"
+}
+
+verify_candidate_binary_provenance() {
+  local name owner dir probe identity cancelled=0 status=0
+
+  read -r name </proc/sys/kernel/random/uuid
+  read -r owner </proc/sys/kernel/random/uuid
+  name="chatbotrs-probe-$name"
+  trap 'cancelled=129' HUP
+  trap 'cancelled=130' INT
+  trap 'cancelled=143' TERM
+  dir="$(mktemp -d)" || exit 1
+  if ! run_probe_command podman create --pull=never --name "$name" --label "chatbotrs.probe=$owner" "$CHATBOTRS_CANDIDATE_IMAGE_ID" >"$dir/id"; then
+    echo "[chatbotrs-redeploy] could not create a stopped probe container from the candidate image" >&2
+    status=1
+  fi
+  if run_probe_cleanup podman container inspect --format '{{.ID}} {{index .Config.Labels "chatbotrs.probe"}}' "$name" >"$dir/identity" &&
+    identity="$(<"$dir/identity")" &&
+    [[ "$identity" =~ ^([0-9a-f]{64})" $owner"$ ]]; then
+    probe=${BASH_REMATCH[1]}
+    if [[ "$status" == 0 && "$(<"$dir/id")" == "$probe" ]]; then
+      check_candidate_binaries || status=$?
+    else
+      echo "[chatbotrs-redeploy] missing or mismatched probe container ID for $name" >&2
+      status=1
+    fi
+    if ! run_probe_cleanup podman rm -f "$probe" >/dev/null; then
+      echo "[chatbotrs-redeploy] could not remove probe container $probe" >&2
+      if (( status == 0 )); then status=1; fi
+    fi
+  else
+    echo "[chatbotrs-redeploy] could not confirm probe ownership for $name" >&2
+    status=1
+  fi
+  if ! run_probe_cleanup rm -rf -- "$dir" && (( status == 0 )); then status=1; fi
+  trap - HUP INT TERM
+  (( cancelled == 0 )) || return "$cancelled"
+  return "$status"
+}
 
 container_image_label() {
   local container_id="$1"
@@ -294,7 +330,7 @@ require_root
 . "$ROOT_DIR/scripts/lib/chatbotrs-quadlet.sh"
 CHATBOTRS_ACTIVATION_PENDING_FILE="${CHATBOTRS_STATE_DIR}/.activation.pending"
 . "$ROOT_DIR/scripts/lib/chatbotrs-state-origin.sh"
-for command_name in podman systemctl journalctl python3 sha256sum flock; do
+for command_name in podman systemctl journalctl python3 sha256sum flock timeout; do
   require_command "$command_name"
 done
 
