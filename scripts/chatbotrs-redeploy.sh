@@ -165,13 +165,15 @@ verify_candidate_binary_provenance() {
     return 1
   fi
   for binary in chat-bot healthcheck; do
-    if ! podman cp "$probe:/app/$binary" "$dir/$binary" >/dev/null ||
-      ! python3 -I "$ROOT_DIR/scripts/lib/chatbotrs-binary-provenance.py" "$dir/$binary" "$ROOT_DIR/Cargo.lock"; then
-      echo "[chatbotrs-redeploy] candidate /app/${binary} does not match the reviewed Cargo.lock" >&2
+    if ! podman cp "$probe:/app/$binary" "$dir/$binary" >/dev/null; then
+      echo "[chatbotrs-redeploy] could not extract candidate /app/$binary" >&2
       status=1
       break
     fi
   done
+  if (( status == 0 )); then
+    python3 -I "$ROOT_DIR/scripts/lib/chatbotrs-binary-provenance.py" "$dir/chat-bot" "$dir/healthcheck" "$ROOT_DIR/Cargo.lock" || status=1
+  fi
   if ! podman rm -f "$probe" >/dev/null; then
     echo "[chatbotrs-redeploy] could not remove probe container ${probe}" >&2
     status=1

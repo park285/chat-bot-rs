@@ -144,9 +144,7 @@ def read_lock(path):
     return data
 
 
-def verify(binary_path, lock_path):
-    lock_bytes = read_lock(lock_path)
-    lock_digest = hashlib.sha256(lock_bytes).hexdigest()
+def verify(binary_path, lock_digest, locked):
     sections = read_sections(binary_path, (DEPENDENCY_SECTION, LOCK_SECTION))
     recorded = sections[LOCK_SECTION].decode("ascii", "replace").strip()
     if recorded != lock_digest:
@@ -155,7 +153,6 @@ def verify(binary_path, lock_path):
     roots = [package["name"] for package in packages if package.get("root") is True]
     if roots != [ROOT_PACKAGE]:
         raise ProvenanceError(f"binary root package is {roots}, expected [{ROOT_PACKAGE!r}]")
-    locked = locked_packages(lock_bytes.decode("utf-8"))
     unknown = sorted(
         f"{package['name']} {package['version']} ({package['source']})"
         for package in packages
@@ -163,19 +160,24 @@ def verify(binary_path, lock_path):
     )
     if unknown:
         raise ProvenanceError(f"{len(unknown)} embedded packages are not in Cargo.lock: {', '.join(unknown[:10])}")
-    return len(packages), lock_digest
+    return len(packages)
 
 
 def main(argv):
-    if len(argv) != 3:
-        print("usage: chatbotrs-binary-provenance.py BINARY CARGO_LOCK", file=sys.stderr)
+    if len(argv) < 3:
+        print("usage: chatbotrs-binary-provenance.py BINARY [BINARY ...] CARGO_LOCK", file=sys.stderr)
         return 2
+    path = argv[-1]
     try:
-        count, digest = verify(argv[1], argv[2])
+        lock_bytes = read_lock(path)
+        digest = hashlib.sha256(lock_bytes).hexdigest()
+        locked = locked_packages(lock_bytes.decode("utf-8"))
+        for path in argv[1:-1]:
+            count = verify(path, digest, locked)
+            print(f"verified {count} embedded packages against Cargo.lock sha256 {digest}")
     except (OSError, UnicodeDecodeError, ProvenanceError) as error:
-        print(f"chatbotrs-binary-provenance: {error}", file=sys.stderr)
+        print(f"chatbotrs-binary-provenance: {path}: {error}", file=sys.stderr)
         return 1
-    print(f"verified {count} embedded packages against Cargo.lock sha256 {digest}")
     return 0
 
 

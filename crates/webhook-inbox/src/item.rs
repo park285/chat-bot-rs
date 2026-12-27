@@ -163,12 +163,13 @@ impl Shared {
     ) -> Result<SemaphorePermit<'_>, Outcome> {
         let permit = tokio::select! {
             biased;
+            () = self.loops.cancelled() => return Err(Outcome::Shutdown),
             () = self.jobs.cancelled() => return Err(Outcome::Shutdown),
             () = tokio::time::sleep(remaining) => return Err(Outcome::Stale),
             () = self.dispatch_ready.closed(generation) => return Err(Outcome::Rejected),
             acquired = self.workers.acquire() => acquired.map_err(|_| Outcome::Shutdown)?,
         };
-        if self.jobs.is_cancelled() {
+        if self.loops.is_cancelled() || self.jobs.is_cancelled() {
             return Err(Outcome::Shutdown);
         }
         remaining_queue_age(self.settings.max_queue_age, created_at, SystemTime::now())

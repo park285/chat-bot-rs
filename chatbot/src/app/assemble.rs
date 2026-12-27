@@ -41,6 +41,7 @@ struct Core {
     writer: Arc<analytics::Writer>,
     clients: Clients,
     budgets: Budgets,
+    warmer_failed: CancellationToken,
     runtime: CancellationToken,
 }
 
@@ -240,6 +241,7 @@ fn assemble<D>(
         writer,
         clients,
         budgets: budgets(&settings),
+        warmer_failed: CancellationToken::new(),
         runtime,
     };
     let extensions = Extensions {
@@ -281,6 +283,7 @@ fn finish(core: &Core, loops: Loops, settings: Settings, extensions: Extensions)
         servers,
         inbox: core.inbox.clone(),
         plan,
+        warmer_failed: core.warmer_failed.clone(),
         runtime: core.runtime.clone(),
     }
 }
@@ -365,8 +368,12 @@ fn start_loops(core: &Core, settings: &Settings, maintenance: Maintenance) -> Lo
     });
     let readiness = Arc::clone(&core.readiness);
     let interval = readiness::warm_interval(settings.ready.cache_ttl);
+    let failure = core.warmer_failed.clone().drop_guard();
     let warmer = BackgroundLoop::start(runtime, "ready_cache_warmer", |cancel| async move {
-        loops::run_warmer(interval, || readiness.warm(), cancel).await;
+        loops::run_warmer(interval, || readiness.warm(), cancel.clone()).await;
+        if cancel.is_cancelled() {
+            failure.disarm();
+        }
     });
     let mut maintenance = vec![Arc::new(expiry), Arc::new(warmer)];
     maintenance.extend(optional_loops(core, sampler, mention_prune));

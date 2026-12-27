@@ -274,6 +274,31 @@ async fn h3_close_forces_a_stuck_request_after_the_grace_period() {
 }
 
 #[tokio::test]
+async fn warmer_panic_fails_the_run_and_closes_clients() {
+    let iris = std::sync::Arc::new(super::support::Probe {
+        panic_on_ping: true,
+        ..super::support::Probe::default()
+    });
+    let harness = Harness::start_with(|_| {}, |parts| parts.iris = iris.clone()).await;
+    let error = tokio::time::timeout(PATIENCE, harness.app.wait(std::future::pending()))
+        .await
+        .expect("warmer failure ends the run")
+        .expect_err("panic is fatal");
+    assert!(matches!(error.failure(), Some(RunFailure::WarmerStopped)));
+    assert!(error.close().is_none(), "{error}");
+    assert!(harness.app.runtime.is_cancelled());
+    assert!(iris.closed.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn normal_shutdown_cancels_the_warmer_without_reporting_failure() {
+    let harness = Harness::start(|_| {}).await;
+    harness.app.wait(async {}).await.expect("clean shutdown");
+    assert!(!harness.app.warmer_failed.is_cancelled());
+    assert!(harness.clients.iris.closed.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
 async fn inbox_failure_cancels_runtime_work_and_ends_the_run() {
     let harness = Harness::start(|_| {}).await;
     harness.app.listen().await.expect("listen");

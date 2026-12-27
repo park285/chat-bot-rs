@@ -4,6 +4,8 @@
 
 동기화 커밋: 3eaec2618370ab908683ac60845017f5856bdc80
 
+자식 작업 차단에 실패하거나 기한을 넘겨 수신함 종료가 미뤄져도 `crates/webhook-inbox/src/item.rs`는 작업자를 기다리는 동안과 확보한 직후에 런타임 중지를 확인합니다. 실행 전이면 `NotRun`의 `unattempted`로 반납하고 실행 중이면 기존 정산을 따릅니다. `crates/webhook-inbox/src/tests/dispatch.rs`에서 작업자 하나와 서로 다른 두 파티션으로 검사합니다.
+
 Iris 준비를 확인하기 전에는 `Claim`을 시작하지 않습니다. 쓰기 트랜잭션 안에서도 준비 여부를 확인하며, 선점 후 실행 직전에 준비가 풀리면 `NotRun`을 거쳐 원래 대기 시각으로 반납합니다. `RecoverExpired`와 `SweepStalePending`은 계속 실행합니다. 준비 확인을 기다리는 시간은 모델 밖입니다.
 생성이 끝날 때 전송 중인 진행 안내의 불확실성은 본답을 저장하기 전까지 보존합니다. 본답이 저장되면 `waiting` 증거를 따르며, 본답 발송 중단이나 부분 전송은 여전히 결과 불명입니다.
 진행 안내 자체는 복구 때 다시 시작하지 않습니다. 명령 하나의 증거를 나타내는 모델의 범위는 그대로이며 `crates/service/src/tests/recovery/question/progress.rs`에서 안내 취소와 본답 재개를 대조합니다.

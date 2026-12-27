@@ -67,6 +67,7 @@ pub struct App {
     servers: Arc<serve::Servers>,
     inbox: Inbox,
     plan: close::Plan,
+    warmer_failed: CancellationToken,
     runtime: CancellationToken,
 }
 

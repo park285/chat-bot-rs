@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -33,7 +37,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 0
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           persist-credentials: false
 
       - name: Detect affected surfaces
@@ -44,6 +48,8 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
         run: |
           [[ "$(git rev-parse HEAD)" == "$HEAD_SHA" ]] || exit 1
+          source scripts/lib/chatbotrs-build-metadata.sh
+          configure_chatbotrs_build_metadata "$PWD"
           emit_all() {
             {
               echo "formal=true"

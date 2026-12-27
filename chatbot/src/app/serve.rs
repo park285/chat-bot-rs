@@ -158,6 +158,10 @@ pub(super) async fn wait(
         () = app.servers.exited.cancelled() => {
             Some(RunFailure::IngressStopped)
         }
+        () = app.warmer_failed.cancelled() => {
+            app.runtime.cancel();
+            Some(RunFailure::WarmerStopped)
+        }
         () = app.inbox.failed() => {
             app.runtime.cancel();
             Some(RunFailure::InboxFailed(app.inbox.failure().unwrap_or_default()))
