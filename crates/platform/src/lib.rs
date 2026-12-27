@@ -6,6 +6,7 @@ pub mod errorchain;
 pub mod hostport;
 pub mod identity;
 pub mod inbox_status;
+#[cfg(feature = "iris")]
 pub mod irisrequest;
 pub mod irisroute;
 pub mod jsonstrict;
@@ -17,6 +18,7 @@ pub mod numeric;
 pub mod offload;
 pub mod plaintext;
 pub mod publicip;
+#[cfg(feature = "sqlite")]
 pub mod sqlite;
 pub mod sse;
 pub mod useragent;

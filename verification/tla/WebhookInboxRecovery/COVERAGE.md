@@ -6,7 +6,10 @@
 
 앱에서 프로필을 `chatbot_inbox::Settings`로 변환하고 수신함에서 검증합니다.
 `crates/service/src/lane.rs`는 작업자 대기가 끝나면 시작·만료·종료 경로 모두에서 대기열 표식을 한 번만 제거합니다.
-마무리 예약은 정산 뒤에 반환합니다.
+정산과 유료 작업 슬롯 반환을 마친 뒤 마무리 예약을 돌려주고 부모에게 결과를 알립니다. 예약을 잡지 못한 거절은 다른 작업의 예약을 돌려주지 않습니다.
+`HandlerDone`은 작업을 중단하려 한 시점이 아니라 합류 후 보고를 합친 결과를 받습니다. 강제 종료 중 정상 반환한 작업은 재시도로 바꾸지 않습니다. 주식 조회 실패 안내도 발송을 맡은 작업에 귀속하며 영구 거절과 불명은 각각 `permanent`, `unknown`으로 남깁니다. 마지막 실행과 취소 요청의 경합은 모델 밖입니다. `crates/webhook-inbox/src/tests/shutdown.rs`에서 SQLite 완료·수동 검토 행을, `crates/service/src/tests/handlers.rs`에서 전송 도중 취소된 안내의 귀속을 대조합니다.
+실행 전 폐기나 유료 작업 슬롯 반환 중 패닉은 원래 정산 사유를 바꾸지 않습니다. 정산 콜백과 부모에게 전달되는 결과, 후속 작업의 예약 가능 여부를 `crates/service/src/lane/tests.rs`에서 검사합니다. 임대 회수와 영속 기록 분류의 전이는 그대로입니다.
+`chatbot/src/app/assemble.rs`에서 자식 작업 시작 차단을 수신함 종료보다 앞에 둡니다. 차단 확인이 늦어져도 임대 만료와 선점 토큰 검사는 그대로 적용합니다. 종료 순서와 재호출은 모델 밖이며 앱의 `close`와 `drains` 시험에서 확인합니다.
 이미지 문맥은 기존과 동일한 마지막 8개를 검사하고 Vertex AI는 한 이벤트를 해석한 뒤에만 버퍼를 재사용합니다.
 호출 증거와 불명 상태의 분류는 동일합니다.
 
@@ -308,6 +311,7 @@ draw의 `failed`는 기존대로 `done`입니다.
 검색을 거친 그림은 `decision`이 `finished`이므로 `command_decision`이 `failed` 보고를 완료로 바꿉니다.
 모델에서는 `success`에 해당합니다.
 전송 여부를 확인하지 못한 안내는 `crates/webhook-inbox/src/outcome.rs`의 `combine`에서 `Unknown`이 우선하므로 전처럼 `unknown`입니다.
+그림 예약의 환불이나 결과 불명 정산을 확인하지 못하면 예약 당시의 남은 횟수는 안내하지 않습니다. 시작 쓰기가 미확정일 때 결과 불명 정산까지 실패하면 원래 예약은 만료 후 환불될 수 있습니다. 결과 불명 정산에 성공하면 차감은 유지됩니다. `crates/service/src/tests/recovery/charged.rs`에서 두 경우의 원장과 안내를 구분합니다. 두 경우 모두 수신함에는 `Unknown`을 보고하며 재실행 조건은 바뀌지 않습니다.
 
 고유 상태 수가 그대로인 것은 `EvidenceProgress`가 `HandlerDone`과 `Settle` 사이에도 일어나기 때문입니다.
 `none`에서 `failed`나 `permanent`를 보고한 뒤 증거가 `done`이 된 상태를 이전 모델도 이미 탐색했고, 이번에는 그 상태로 가는 전이만 늘었습니다.

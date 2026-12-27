@@ -1,10 +1,13 @@
+use std::pin::{Pin, pin};
 use std::sync::{Arc, mpsc};
+use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use crate::analytics::{CloseError, Observation, Provider, Recorder, Repository, Writer};
 use chatbot_state::storage::statedb::StateDb;
 use chatbot_state::testsupport::TempState;
 use sqlitedb::WriteOptions;
+use tokio::runtime::Builder;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -37,6 +40,20 @@ impl Fixture {
         }
     }
 
+    async fn hold_batch(&self) -> (mpsc::Sender<()>, JoinHandle<()>) {
+        let held = hold(&self.state.db).await;
+        tokio::time::pause();
+        self.record(1);
+        self.writer
+            .record(Observation::start(Provider::OpenAi, LUNA, "", GENERATION));
+        while self.errors() == 0 {
+            tokio::task::yield_now().await;
+        }
+        self.record(5);
+        assert_eq!(self.errors(), 1);
+        held
+    }
+
     async fn rows(&self) -> i64 {
         scalar(&self.state.db, ROWS_SQL, Vec::new()).await
     }
@@ -56,6 +73,13 @@ fn valid() -> Observation {
 
 fn soon() -> Instant {
     Instant::now() + Duration::from_secs(60)
+}
+
+fn assert_pending(close: Pin<&mut impl Future<Output = Result<(), CloseError>>>) {
+    assert_eq!(
+        close.poll(&mut Context::from_waker(Waker::noop())),
+        Poll::Pending
+    );
 }
 
 async fn hold(db: &Arc<StateDb>) -> (mpsc::Sender<()>, JoinHandle<()>) {
@@ -116,26 +140,105 @@ async fn a_full_queue_counts_each_rejected_observation() {
 }
 
 #[tokio::test]
+async fn a_timed_out_contender_and_dropped_owner_leave_the_queue_draining() {
+    let fixture = Fixture::open().await;
+    let (release, held) = fixture.hold_batch().await;
+    {
+        let mut owner = pin!(fixture.writer.close(soon()));
+        assert_pending(owner.as_mut());
+        fixture.record(1);
+        assert_eq!(fixture.errors(), 2);
+        let deadline = Instant::now() + Duration::from_millis(1);
+        let mut contender = pin!(fixture.writer.close(deadline));
+        assert_pending(contender.as_mut());
+        tokio::time::advance(Duration::from_millis(2)).await;
+        assert_eq!(contender.await, Err(CloseError::Expired));
+    }
+    {
+        let mut successor = pin!(fixture.writer.close(soon()));
+        assert_pending(successor.as_mut());
+        fixture.record(1);
+        assert_eq!(fixture.errors(), 3);
+        tokio::time::resume();
+        release.send(()).expect("release SQLite");
+        assert_eq!(successor.await, Ok(()));
+    }
+    held.await.expect("release writer");
+    assert_eq!(fixture.rows().await, 6);
+    assert_eq!(fixture.errors(), 3);
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn closing_past_the_deadline_counts_every_unwritten_observation() {
     let fixture = Fixture::open().await;
-    let (release, held) = hold(&fixture.state.db).await;
-    fixture.record(10);
-    tokio::task::yield_now().await;
-    fixture.record(5);
-    let releaser = tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        release.send(()).ok();
-    });
-    let closed = fixture
-        .writer
-        .close(Instant::now() + Duration::from_millis(30))
-        .await;
-    assert_eq!(closed, Err(CloseError::Expired));
-    releaser.await.expect("releaser");
+    let (release, held) = fixture.hold_batch().await;
+    {
+        let deadline = Instant::now() + Duration::from_millis(1);
+        let mut owner = pin!(fixture.writer.close(deadline));
+        assert_pending(owner.as_mut());
+        tokio::time::advance(Duration::from_millis(2)).await;
+        tokio::time::sleep_until(deadline).await;
+        assert_pending(owner.as_mut());
+    }
+    {
+        let mut successor = pin!(fixture.writer.close(soon()));
+        assert_pending(successor.as_mut());
+        tokio::time::resume();
+        release.send(()).expect("release SQLite");
+        assert_eq!(successor.await, Err(CloseError::Expired));
+    }
     held.await.expect("release writer");
-    let rows = fixture.rows().await;
-    let errors = fixture.errors();
-    assert!(errors >= 5, "errors={errors}");
-    assert_eq!(u64::try_from(rows).expect("row count") + errors, 15);
+    assert_eq!(fixture.writer.close(soon()).await, Ok(()));
+    assert_eq!(fixture.rows().await, 1);
+    assert_eq!(fixture.errors(), 6);
     fixture.close().await;
+}
+
+async fn canceled_writer(repository: Arc<Repository>) -> Writer {
+    tokio::task::spawn_blocking(move || {
+        let runtime = Builder::new_current_thread()
+            .build()
+            .expect("writer runtime");
+        let _entered = runtime.enter();
+        let writer = Writer::start(repository);
+        writer.record(valid());
+        writer
+    })
+    .await
+    .expect("shut down writer runtime")
+}
+
+#[tokio::test]
+async fn runtime_shutdown_reports_writer_cancellation_once() {
+    let state = TempState::open().await;
+    let repository = Arc::new(Repository::new(Arc::clone(&state.db)));
+    let writer = canceled_writer(Arc::clone(&repository)).await;
+    assert_eq!(writer.close(soon()).await, Err(CloseError::Canceled));
+    assert_eq!(writer.close(soon()).await, Ok(()));
+    assert_eq!(repository.recording_errors(), 1);
+    state.close().await;
+}
+
+#[tokio::test]
+async fn canceled_sqlite_admission_counts_only_unconfirmed_rows_once() {
+    let state = TempState::open().await;
+    let repository = Repository::new(Arc::clone(&state.db));
+    let (release, held) = hold(&state.db).await;
+    {
+        let invalid = Observation::start(Provider::OpenAi, LUNA, "", GENERATION);
+        let mut write = pin!(repository.persist_batch(vec![valid(), invalid, valid()], soon()));
+        assert!(
+            write
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+        assert_eq!(repository.recording_errors(), 1);
+    }
+    assert_eq!(repository.recording_errors(), 3);
+    release.send(()).expect("release");
+    held.await.expect("release writer");
+    assert_eq!(scalar::<i64>(&state.db, ROWS_SQL, Vec::new()).await, 0);
+    state.close().await;
 }

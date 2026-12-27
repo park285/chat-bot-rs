@@ -117,6 +117,77 @@ async fn shutdown_lets_a_running_handler_finish_its_work() {
     fixture.close().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn a_handler_finishing_during_forced_shutdown_is_not_replayed() {
+    use crate::item::{self, Slot};
+
+    let fixture = Fixture::open().await;
+    for (id, reported, child, expected) in [
+        ("done", Outcome::Success, None, Row::completed()),
+        (
+            "uncertain",
+            Outcome::Unknown,
+            None,
+            Row::dead("outcome_unknown"),
+        ),
+        ("refused", Outcome::Permanent, None, Row::dead("permanent")),
+        (
+            "child",
+            Outcome::Success,
+            Some(Outcome::Failed),
+            Row::pending(1, "failed"),
+        ),
+    ] {
+        fixture.admit(id, id).await;
+        let claimed = fixture.claim_one().await;
+        let shared = fixture.shared(settings());
+        let slot = Slot::claim(&shared, &claimed);
+        let (started, mut starts) = mpsc::unbounded_channel();
+        let handler = Handler(move |job: Job| {
+            let (release, wait) = std::sync::mpsc::channel();
+            let (finish, receipt) = tokio::sync::oneshot::channel();
+            started.send((release, finish)).expect("last poll");
+            wait.recv_timeout(super::PATIENCE).expect("release");
+            if child.is_some() {
+                job.processing.defer(receipt);
+            }
+            job.processing.report(reported);
+            std::future::ready(())
+        });
+        let mut run = std::pin::pin!(item::run(
+            Arc::clone(&shared),
+            Arc::new(handler),
+            claimed,
+            slot
+        ));
+        let (release, finish) = tokio::select! {
+            biased;
+            () = &mut run => panic!("handler has not started"),
+            release = next(&mut starts) => release,
+        };
+        shared.jobs.cancel();
+        shared.forced.cancel();
+        tokio::select! {
+            biased;
+            () = &mut run => panic!("handler has not returned"),
+            () = std::future::ready(()) => {}
+        }
+        release.send(()).expect("finish last poll");
+        run.await;
+        if let Some(result) = child {
+            assert_eq!(fixture.row(id).await.status, "processing");
+            finish.send(result).expect("waiting for receipt");
+            shared
+                .settled(Instant::now() + super::PATIENCE)
+                .await
+                .expect("settled");
+        }
+        assert_eq!(fixture.row(id).await, expected);
+        assert_released(&shared);
+    }
+    fixture.close().await;
+}
+
 #[tokio::test]
 async fn drop_guard_reporting_unknown_dead_letters_the_aborted_attempt() {
     let fixture = Fixture::open().await;

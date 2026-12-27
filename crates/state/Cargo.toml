@@ -14,7 +14,7 @@ path = "src/lib.rs"
 aws-lc-rs = { workspace = true, features = ["aws-lc-sys"] }
 base64ct = { workspace = true, features = ["alloc"] }
 chatbot-guard = { workspace = true, optional = true }
-chatbot-platform.workspace = true
+chatbot-platform = { workspace = true, features = ["iris", "sqlite"] }
 iris-client.workspace = true
 redis = { workspace = true, features = ["connection-manager", "tokio-rustls-comp"], optional = true }
 serde = { workspace = true, features = ["derive"] }

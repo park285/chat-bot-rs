@@ -68,7 +68,7 @@ pub(super) fn parse(text: &str, positive: bool) -> Result<Parsed, DecimalError> 
     if positive && value <= 0.0 {
         return Err(DecimalError::NotPositive);
     }
-    let digits = integer
+    let digits: Vec<u8> = integer
         .bytes()
         .chain(fraction.bytes())
         .map(|digit| digit - b'0')

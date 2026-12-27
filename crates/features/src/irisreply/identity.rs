@@ -1,11 +1,10 @@
 use aws_lc_rs::digest::{Context, Digest, SHA256};
 use chatbot_platform::digest::{hex, sha256_hex};
+use chatbot_platform::irisrequest::client_request_id_for_canonical;
 use tokio_util::bytes::Bytes;
 
 use crate::artifact::Prepared;
 use crate::types::{ImageReplyCommand, ReplyAddress, ReplyTarget};
-
-pub use chatbot_platform::irisrequest::client_request_id_for_canonical;
 
 const TRUNCATED_HASH_LEN: usize = 32;
 const ARTIFACT_DIGEST_BYTES: usize = 8;

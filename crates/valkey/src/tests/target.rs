@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use crate::{ConfigError, MAX_CA_FILE_BYTES, Settings, Target};
+use crate::{ConfigError, MAX_CA_FILE_BYTES, Target};
+use chatbot_platform::valkey::Settings;
 
 const CA: &str = include_str!("../testdata/ca.pem");
 const SECRET: &str = "hunter2-sentinel-value";

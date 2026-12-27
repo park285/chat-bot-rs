@@ -100,11 +100,10 @@ impl<R: Runtime> Controller<R> {
         let stage = ticket.cell.get();
         self.observe_interruption(meta, outcome);
         let finish = settled(stage, outcome);
-        let landed = self
+        let (landed, remaining) = self
             .finish_operation(&ticket.operation, finish.outcome)
             .await;
-        let (notice, remaining) =
-            settlement_feedback(stage, finish, landed, ticket.operation.remaining);
+        let (notice, remaining) = settlement_feedback(stage, finish, landed, remaining);
         let mut untold = notice.is_some();
         if Finalization::deadline().is_none_or(|deadline| tokio::time::Instant::now() < deadline) {
             if let Some(notice) = notice {
@@ -131,19 +130,23 @@ impl<R: Runtime> Controller<R> {
         &self,
         operation: &DrawOperation,
         outcome: DrawOutcome,
-    ) -> DrawOutcome {
+    ) -> (DrawOutcome, Option<i64>) {
         let write = self
             .parts
             .quota
             .finish_draw(operation, outcome, Finalization::deadline());
         match Finalization::commit(write).await {
-            Ok(()) => outcome,
+            Ok(()) => (outcome, operation.remaining),
             Err(error) => {
                 tracing::error!(
                     error = &error as &(dyn std::error::Error + 'static),
                     "draw_operation_finalize_failed"
                 );
-                DrawOutcome::Unknown
+                let remaining = match outcome {
+                    DrawOutcome::Released | DrawOutcome::Unknown => None,
+                    DrawOutcome::HandoffCompleted | DrawOutcome::Failed => operation.remaining,
+                };
+                (DrawOutcome::Unknown, remaining)
             }
         }
     }

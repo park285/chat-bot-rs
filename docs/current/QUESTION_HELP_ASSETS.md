@@ -9,6 +9,10 @@
 - runtime 전체 텍스트 도움말이 catalog의 모든 카드 제목, 명령, 설명을 포함한다.
 - `!이미지`는 더 이상 명령으로 처리하지 않으며 도움말에도 노출하지 않는다.
 
+## 카드 전송 제한
+
+`crates/service/src/commands/help.rs`는 방과 사용자별로 1분에 한 번만 카드 묶음을 허용한다. 전송 실패나 취소 뒤에도 그 시간에는 텍스트만 보낸다. 예약 오류가 나면 텍스트만 보낸다. Valkey가 예약을 적용한 뒤 응답이 끊기면 만료 전까지 제한이 유지될 수 있다. 카드 내용과 PNG 검증은 `chatbot-features`가 맡는다. 제한과 만료는 일회용 Valkey를 사용하는 `chatbot/src/tests/platform/ttlwindow.rs`에서 확인한다.
+
 ## 카드 변경 절차
 
 1. `catalog.json`의 명령, 설명, 순서 또는 제목을 먼저 수정한다.

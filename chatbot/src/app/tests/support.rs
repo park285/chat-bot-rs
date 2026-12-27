@@ -9,6 +9,7 @@ use chatbot_admin::audit::AuditLog;
 use chatbot_inbox::{Dispatcher, Job, Outcome};
 use chatbot_observability::Metrics;
 use chatbot_observability::analytics;
+use chatbot_observability::health::{Dependency, DependencyFuture, ProbeError};
 use chatbot_provider::config::{self, Config};
 use chatbot_state::storage::statedb::{self, StateDb, Tx};
 use chatbot_state::storage::webhook_inbox::{BoxError, DrawEvidence, RecoveryReconciler};
@@ -29,9 +30,7 @@ use workercontract::{
     QueueTarget, QueueValues, Registration, RegistryBuilder, SampleTime, Totals, WorkerTotals,
 };
 
-use super::super::{
-    App, Dependency, DependencyFuture, MetricsSettings, Parts, ProbeError, Settings,
-};
+use super::super::{App, MetricsSettings, Parts, Settings};
 use super::cert::{self, Identity};
 
 pub const WEBHOOK_TOKEN: &str = "test-webhook-token";

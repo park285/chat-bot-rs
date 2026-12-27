@@ -1,5 +1,6 @@
-use std::any::Any;
 use std::sync::Arc;
+
+use chatbot_platform::background::panic_message;
 
 use tokio::task::JoinError;
 
@@ -42,24 +43,11 @@ impl Shared {
         if let Err(error) = exit
             && error.is_panic()
         {
-            tracing::error!(
-                task = task.name(),
-                panic = %panic_message(error.into_panic()),
-                "task_panic_recovered"
-            );
+            let panic = panic_message(error.into_panic());
+            tracing::error!(task = task.name(), %panic, "task_panic_recovered");
         }
         if task.required() && !self.loops.is_cancelled() {
             self.fail(task.name());
         }
-    }
-}
-
-pub fn panic_message(payload: Box<dyn Any + Send>) -> String {
-    match payload.downcast::<String>() {
-        Ok(message) => *message,
-        Err(payload) => payload.downcast_ref::<&'static str>().map_or_else(
-            || "Box<dyn Any>".to_owned(),
-            |message| (*message).to_owned(),
-        ),
     }
 }

@@ -1,7 +1,6 @@
 use chatbot_features::artifact::{Format, Prepared};
 use chatbot_features::irisreply::{
     Confirmed, Delivery, DeliveryError, DeliveryOutcome, ReplyTransport, TextReply, Unconfirmed,
-    client_request_id_for_canonical,
 };
 use chatbot_features::types::{
     FileReplyCommand, MarkdownReplyCommand, MessageContext, ReplyAddress, ReplyCommand, ReplyTarget,
@@ -9,6 +8,7 @@ use chatbot_features::types::{
 use chatbot_observability::Event;
 use chatbot_observability::deliverylatency::Tracker;
 use chatbot_observability::labels::{ArtifactFormat, ArtifactStatus};
+use chatbot_platform::irisrequest::client_request_id_for_canonical;
 use chatbot_quota::usage::{Content, Reply};
 use thiserror::Error;
 

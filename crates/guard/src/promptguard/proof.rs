@@ -77,7 +77,7 @@ impl DecodeLiteralFilter {
         let Some(automaton) = automaton else {
             return Self::default();
         };
-        let branches = branches
+        let branches: Vec<Vec<Vec<usize>>> = branches
             .iter()
             .map(|groups| {
                 groups

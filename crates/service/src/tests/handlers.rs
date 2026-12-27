@@ -1,3 +1,5 @@
+mod help;
+
 use crate::staged::Outgoing;
 use std::future::{Future, ready};
 use std::sync::Arc;
@@ -33,6 +35,7 @@ use crate::commands::preferences::{ImageQuota, Preferences, StatusBoard};
 use crate::commands::stock::{StockCards, StockJob};
 use crate::escalation::{Escalation, Tracker};
 use crate::routing::{Feed, Routed, observe_feed, route_job};
+use crate::scope::Attribution;
 use crate::staged::deliverable_file;
 use iris_client::webhook::SignatureVersionDiagnostics;
 use iris_client::{RoomEventRecord, RoomEventsQuery};
@@ -103,15 +106,60 @@ async fn stock_failure_logs(query: &str, failure: fn() -> SnapshotError) -> Logs
     logs
 }
 
+fn stock_unavailable() -> SnapshotError {
+    SnapshotError::Stock(DataError {
+        failure: Failure::Unavailable,
+        source: "decode stocks response".into(),
+    })
+}
+
+#[tokio::test]
+async fn stock_generation_notice_preserves_delivery_on_the_explicit_stage() {
+    for (transport, expected) in super::commands::stock_notice_failures() {
+        let replies = replies(transport);
+        let stage = CommandStage::default();
+        let job = StockJob {
+            replies: &replies,
+            cards: &FailingCards(stock_unavailable),
+        };
+        assert_eq!(job.run(&meta(), "삼성전자", &stage).await, expected);
+        assert_eq!(stage.reported(), expected);
+        assert_eq!(
+            bodies(&replies),
+            [replies.message(Failure::Unavailable.message_key(), &[])]
+        );
+    }
+}
+
+#[tokio::test]
+async fn interrupted_stock_notice_marks_only_the_explicit_stage_unknown() {
+    let replies = replies(Transport::hanging());
+    let stage = CommandStage::default();
+    let ambient = CommandStage::default();
+    let job = StockJob {
+        replies: &replies,
+        cards: &FailingCards(stock_unavailable),
+    };
+    let context = meta();
+    tokio::select! {
+        biased;
+        _ = Attribution::Job(ambient.clone()).scope(job.run(&context, "삼성전자", &stage)) => panic!("Iris is blocked"),
+        () = ready(()) => {}
+    }
+    assert_eq!(sent(&replies).len(), 1);
+    assert_eq!(
+        stage.settle(JobOutcome::Timeout),
+        Settlement::Settled(Outcome::Unknown)
+    );
+    assert_eq!(
+        ambient.settle(JobOutcome::Timeout),
+        Settlement::FailedBeforeWork
+    );
+}
+
 #[tokio::test]
 async fn a_stock_provider_failure_logs_its_cause() {
-    let logs = stock_failure_logs("삼성전자", || {
-        SnapshotError::Stock(DataError {
-            failure: Failure::Unavailable,
-            source: "decode stocks response".into(),
-        })
-    })
-    .await;
+    let logs = stock_failure_logs("삼성전자", stock_unavailable).await;
     assert_eq!(
         logs.field("stock_cards_failed", "error_class"),
         "provider_unavailable"
@@ -232,13 +280,27 @@ async fn ask_usage(
     text_only: bool,
 ) -> (Outcome, Vec<super::Sent>, u64) {
     let state = TempState::open().await;
-    let preferences = preferences(&state);
     let replies = replies(transport);
+    let outcome = deliver_help(&state, &replies, gate, &mut meta(), text_only).await;
+    let sent = sent(&replies);
+    let counted = counter(replies.metrics(), "chat_bot_bot_usage_replies_total");
+    state.close().await;
+    (outcome, sent, counted)
+}
+
+async fn deliver_help(
+    state: &TempState,
+    replies: &super::Replies<Transport>,
+    gate: Option<&impl CardGate>,
+    meta: &mut MessageContext,
+    text_only: bool,
+) -> Outcome {
+    let preferences = preferences(state);
     let help = Help::embedded().expect("embedded help");
     let catalog = super::catalog();
-    let usage = usage_replies(&state);
+    let usage = usage_replies(state);
     let help_flow = QuestionHelp {
-        replies: &replies,
+        replies,
         board: StatusBoard {
             preferences: &preferences,
             usage: &usage,
@@ -253,11 +315,7 @@ async fn ask_usage(
             gate,
         }),
     };
-    let outcome = help_flow.ask_usage(&mut meta(), text_only).await;
-    let sent = sent(&replies);
-    let counted = counter(replies.metrics(), "chat_bot_bot_usage_replies_total");
-    state.close().await;
-    (outcome, sent, counted)
+    help_flow.ask_usage(meta, text_only).await
 }
 
 #[tokio::test]

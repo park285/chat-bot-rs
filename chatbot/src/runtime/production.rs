@@ -3,8 +3,8 @@ mod loaded;
 
 use std::sync::Arc;
 
-use chatbot_features::questionhelp::Limiter;
 use chatbot_market::integrations::hangang::Reporter;
+use chatbot_observability::health::ProbeError;
 use chatbot_quota::InboxDrawReconciler;
 use chatbot_service::assembly::Service;
 use chatbot_service::ports::Ports;
@@ -14,7 +14,7 @@ use tokio::time::Instant;
 use super::assembly::{Assembly, AssemblyError, Core, Foundation};
 use super::clients::{Clients, StockCards};
 use super::workers;
-use crate::app::{Drain, ProbeError};
+use crate::app::Drain;
 
 use builder::Builder;
 use loaded::Loaded;
@@ -28,7 +28,7 @@ impl Ports for Bot {
     type Hangang = Reporter;
     type Stock = Arc<StockCards>;
     type Windows = ValkeyStore;
-    type Cards = Limiter;
+    type Cards = ValkeyStore;
 }
 
 impl Assembly for Production {
@@ -51,13 +51,14 @@ pub(super) async fn assemble(
     let memory = builder.memory()?;
     match builder.service(loaded, &memory) {
         Ok(service) => Ok(core(foundation, service, memory)),
-        Err(error) => {
+        Err(mut error) => {
             let deadline = Instant::now() + foundation.config.workers.shutdown_timeout;
             if let Err(close) = memory.close(deadline).await {
                 tracing::warn!(
                     error = &close as &(dyn std::error::Error + 'static),
                     "app_close_step_failed"
                 );
+                error = error.with_note(Box::new(close));
             }
             Err(error.into())
         }

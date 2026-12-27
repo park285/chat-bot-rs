@@ -8,8 +8,9 @@ use std::time::Duration;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use crate::{BootstrapError, Failure, Retry, Settings, Target, connect};
+use crate::{BootstrapError, Failure, Retry, Target, connect};
 use chatbot_platform::errorchain::Chain;
+use chatbot_platform::valkey::Settings;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Refused;

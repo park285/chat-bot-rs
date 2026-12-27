@@ -16,7 +16,7 @@ impl<'a> Line<'a> {
     pub(super) fn new(face: &'a Face, text: &str, points: f64) -> Self {
         let scale = face.scale(points);
         let (glyphs, truncated) = face.glyphs(text, MAX_TEXT_CHARS);
-        let chars = text.chars().take(glyphs.len()).collect();
+        let chars: Vec<char> = text.chars().take(glyphs.len()).collect();
         let mut starts = Vec::with_capacity(glyphs.len() + 1);
         let mut cursor = 0_i32;
         starts.push(cursor);

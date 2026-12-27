@@ -1,6 +1,9 @@
 use std::fmt;
-use std::pin::Pin;
+use std::future::poll_fn;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::pin::{Pin, pin};
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 
 use chatbot_platform::errorchain::Chain;
@@ -19,6 +22,7 @@ type CloseFn = Arc<dyn Fn(Instant) -> StepFuture + Send + Sync>;
 enum Stage {
     Ingress(Instant),
     Admission,
+    Quiesce,
     Workers,
     Signal,
     Finalize,
@@ -30,7 +34,7 @@ impl Stage {
         match self {
             Self::Ingress(_) => "stop ingress",
             Self::Admission => "stop webhook admission",
-            Self::Workers | Self::Signal => "stop workers",
+            Self::Quiesce | Self::Workers | Self::Signal => "stop workers",
             Self::Finalize => "finish worker outputs",
             Self::Resources => "close runtime resources",
         }
@@ -62,6 +66,15 @@ impl Step {
             progress: Mutex::new(Progress::Idle),
             close: Arc::new(close),
         }
+    }
+
+    pub(super) async fn close_startup(&self, deadline: Instant) -> Result<(), StepError> {
+        let mut close = pin!(async { (self.close)(deadline).await });
+        poll_fn(|cx| {
+            catch_unwind(AssertUnwindSafe(|| close.as_mut().poll(cx)))
+                .unwrap_or_else(|panic| Poll::Ready(Err(close_panic(panic))))
+        })
+        .await
     }
 
     async fn run(&self, stage: Stage, deadline: Instant) -> Result<(), StepError> {
@@ -106,19 +119,28 @@ impl Step {
                 provisional: matches!(stage, Stage::Signal),
             };
         }
-        self.join(progress, deadline).await
+        if self.join(progress, deadline).await?
+            && (!matches!(stage, Stage::Quiesce) || Instant::now() < deadline)
+        {
+            Ok(())
+        } else {
+            Err("deadline exceeded".into())
+        }
     }
 
-    async fn join(&self, progress: &mut Progress, deadline: Instant) -> Result<(), StepError> {
+    async fn join(&self, progress: &mut Progress, deadline: Instant) -> Result<bool, StepError> {
         let Progress::Running { task, provisional } = progress else {
-            return Ok(());
+            return Ok(matches!(progress, Progress::Done));
         };
-        let result = timeout_at(deadline, task)
-            .await
-            .map_err(|_| "deadline exceeded")?;
+        let Ok(result) = timeout_at(deadline, task).await else {
+            return Ok(false);
+        };
         let provisional = *provisional;
         *progress = Progress::Idle;
-        let result = result?;
+        let result = match result {
+            Ok(outcome) => outcome,
+            Err(error) => Err(join_error(error)),
+        };
         if let Err(error) = &result {
             tracing::error!(
                 step = self.name,
@@ -128,8 +150,23 @@ impl Step {
         } else if !provisional {
             *progress = Progress::Done;
         }
-        result
+        result.map(|()| true)
     }
+}
+
+pub(super) fn join_error(error: tokio::task::JoinError) -> StepError {
+    match error.try_into_panic() {
+        Ok(payload) => close_panic(payload),
+        Err(canceled) => canceled.into(),
+    }
+}
+
+fn close_panic(payload: Box<dyn std::any::Any + Send>) -> StepError {
+    format!(
+        "close task panicked: {}",
+        chatbot_platform::background::panic_message(payload)
+    )
+    .into()
 }
 
 fn timed_out(error: &StepError) -> bool {
@@ -156,6 +193,7 @@ pub(super) struct Plan {
     pub admission: Vec<Step>,
     pub profile: Vec<Arc<BackgroundLoop>>,
     pub loops: Vec<Arc<BackgroundLoop>>,
+    pub quiesce: Option<Step>,
     pub workers: Vec<Step>,
     pub outputs: Vec<Step>,
     pub resources: Vec<Step>,
@@ -197,18 +235,26 @@ impl CloseError {
     pub fn failures(&self) -> &[CloseFailure] {
         &self.failures
     }
-}
 
-impl fmt::Display for CloseError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    pub(super) fn fmt_causes(
+        &self,
+        formatter: &mut fmt::Formatter<'_>,
+        cause: super::error::FormatCause,
+    ) -> fmt::Result {
         formatter.write_str("close app: ")?;
         for (index, failure) in self.failures.iter().enumerate() {
             if index > 0 {
                 formatter.write_str("; ")?;
             }
-            write!(formatter, "{failure}")?;
+            cause(failure, formatter)?;
         }
         Ok(())
+    }
+}
+
+impl fmt::Display for CloseError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.fmt_causes(formatter, |cause, f| cause.fmt(f))
     }
 }
 
@@ -243,10 +289,12 @@ impl Plan {
         ingress_stopped: bool,
         deadline: Instant,
     ) -> bool {
-        if !stage(failures, Stage::Workers, &self.workers, deadline).await {
+        if !stage(failures, Stage::Quiesce, self.quiesce.as_slice(), deadline).await
+            || !stage(failures, Stage::Workers, &self.workers, deadline).await
+        {
             return false;
         }
-        if !ingress_stopped && !self.ingress_ended(deadline).await {
+        if !ingress_stopped && !self.ingress_ended(failures, deadline).await {
             return false;
         }
         stage(failures, Stage::Finalize, &self.outputs, deadline).await
@@ -262,19 +310,31 @@ impl Plan {
         ingress && admission_stopped
     }
 
-    async fn ingress_ended(&self, deadline: Instant) -> bool {
-        for step in self.ingress.iter().chain(&self.admission) {
+    async fn ingress_ended(&self, failures: &mut Vec<CloseFailure>, deadline: Instant) -> bool {
+        let mut ended = true;
+        let ingress = self
+            .ingress
+            .iter()
+            .map(|step| (Stage::Ingress(deadline), step));
+        let admission = self.admission.iter().map(|step| (Stage::Admission, step));
+        for (stage, step) in ingress.chain(admission) {
             let Ok(mut progress) = timeout_at(deadline, step.progress.lock()).await else {
-                return false;
+                ended = false;
+                continue;
             };
-            if matches!(*progress, Progress::Idle) {
-                return false;
-            }
-            if step.join(&mut progress, deadline).await.is_err() {
-                return false;
+            match step.join(&mut progress, deadline).await {
+                Ok(done) => ended &= done,
+                Err(error) => {
+                    ended = false;
+                    failures.push(CloseFailure::Step {
+                        stage: stage.label(),
+                        step: step.name,
+                        error,
+                    });
+                }
             }
         }
-        true
+        ended
     }
 
     async fn stop_maintenance(&self, failures: &mut Vec<CloseFailure>, deadline: Instant) -> bool {

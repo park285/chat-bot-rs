@@ -10,7 +10,7 @@ use tokio::task::{JoinError, JoinHandle};
 use super::outcome::Outcome;
 use super::processing::{Dispatcher, Finish, Job, Processing, ProcessingTiming};
 use super::shared::{Shared, WORKER_KIND};
-use super::supervise::panic_message;
+use chatbot_platform::background::panic_message;
 use chatbot_state::storage::webhook_inbox::Item;
 
 pub struct Slot {
@@ -186,7 +186,7 @@ impl Shared {
             () = self.jobs.cancelled() => Ok(Outcome::Shutdown),
         };
         let outcome = match stopped {
-            Err(joined) => handler_outcome(joined, Outcome::Success),
+            Err(joined) => handler_outcome(joined, Outcome::Shutdown),
             Ok(stopped) => self.wind_down(handler, stopped).await,
         };
         drop(permit);
@@ -195,31 +195,25 @@ impl Shared {
     }
 
     async fn wind_down(&self, mut handler: JoinHandle<()>, stopped: Outcome) -> Outcome {
-        let finished = tokio::select! {
+        tokio::select! {
             biased;
-            joined = &mut handler => Some(joined),
-            () = tokio::time::sleep(self.settings.cleanup_timeout) => None,
-            () = self.forced.cancelled() => None,
-        };
-        if let Some(joined) = finished {
-            return handler_outcome(joined, Outcome::Success);
+            joined = &mut handler => return handler_outcome(joined, Outcome::Shutdown),
+            () = tokio::time::sleep(self.settings.cleanup_timeout) => {}
+            () = self.forced.cancelled() => {}
         }
         handler.abort();
         handler_outcome(handler.await, stopped)
     }
 }
 
-fn handler_outcome(joined: Result<(), JoinError>, otherwise: Outcome) -> Outcome {
+fn handler_outcome(joined: Result<(), JoinError>, canceled: Outcome) -> Outcome {
     match joined {
+        Ok(()) => Outcome::Success,
         Err(error) if error.is_panic() => {
-            tracing::error!(
-                kind = WORKER_KIND,
-                panic = %panic_message(error.into_panic()),
-                "managed_worker_job_panicked"
-            );
+            let panic = panic_message(error.into_panic());
+            tracing::error!(kind = WORKER_KIND, %panic, "managed_worker_job_panicked");
             Outcome::Panic
         }
-        Err(_) if otherwise == Outcome::Success => Outcome::Shutdown,
-        Ok(()) | Err(_) => otherwise,
+        Err(_) => canceled,
     }
 }

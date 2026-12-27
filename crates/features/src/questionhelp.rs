@@ -1,6 +1,5 @@
 mod cards;
 mod catalog;
-mod limiter;
 #[cfg(test)]
 mod tests;
 
@@ -8,7 +7,6 @@ use thiserror::Error as DeriveError;
 
 pub use cards::Card;
 pub use catalog::{Catalog, CatalogCard, Entry};
-pub use limiter::{DEFAULT_WINDOW, LimitError, Limiter};
 
 const CATALOG_JSON: &str = include_str!("questionhelp/assets/catalog.json");
 
@@ -32,6 +30,10 @@ impl Help {
             cards,
             plaintext,
         })
+    }
+
+    pub fn into_parts(self) -> (Vec<Card>, String) {
+        (self.cards, self.plaintext)
     }
 
     pub const fn catalog(&self) -> &Catalog {

@@ -1,7 +1,6 @@
 use std::fmt;
 
-use chatbot_inbox::panic_message;
-use chatbot_platform::background::Task;
+use chatbot_platform::background::{Task, panic_message};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -37,11 +36,8 @@ impl BackgroundLoop {
             if let Err(error) = inner.await
                 && error.is_panic()
             {
-                tracing::error!(
-                    task = name,
-                    panic = %panic_message(error.into_panic()),
-                    "task_panic_recovered"
-                );
+                let panic = panic_message(error.into_panic());
+                tracing::error!(task = name, %panic, "task_panic_recovered");
             }
         });
         Self {

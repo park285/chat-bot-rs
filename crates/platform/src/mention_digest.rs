@@ -1,6 +1,7 @@
 use std::fmt;
 use std::str::FromStr;
 
+#[cfg(feature = "sqlite")]
 use sqlitedb::rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use thiserror::Error;
 
@@ -36,6 +37,16 @@ macro_rules! labels {
                     .copied()
                     .find(|label| label.as_str() == raw)
                     .ok_or_else(|| UnknownLabel(raw.to_owned()))
+            }
+        }
+
+        #[cfg(feature = "sqlite")]
+        impl FromSql for $name {
+            fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+                value
+                    .as_str()?
+                    .parse()
+                    .map_err(|error: UnknownLabel| FromSqlError::Other(Box::new(error)))
             }
         }
     };
@@ -130,29 +141,3 @@ pub trait DeliveryMetrics: Send + Sync {
         count: usize,
     );
 }
-
-macro_rules! read_labels {
-    ($($name:ident),+) => {
-        $(
-        impl FromSql for $name {
-            fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-                value
-                    .as_str()?
-                    .parse()
-                    .map_err(|error: UnknownLabel| FromSqlError::Other(Box::new(error)))
-            }
-        }
-        )+
-    };
-}
-
-read_labels!(
-    ItemState,
-    ClaimState,
-    Resolution,
-    RecordResult,
-    ClaimResult,
-    SendResult,
-    PolicyPhase,
-    PolicyScope
-);

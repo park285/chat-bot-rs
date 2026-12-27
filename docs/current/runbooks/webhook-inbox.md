@@ -42,6 +42,8 @@ The overload notice says the command will be retried automatically; `queueFullNo
 이 해제마저 Valkey 오류로 실패하면 `queue_full_notice_release_failed` 경고 로그를 남기고, 창이 60초 TTL로 만료될 때까지 같은 방·안내 종류의 재알림이 억제될 수 있습니다.
 창 확인이 Valkey 오류로 실패하면 안내를 보내고(fail-open) `queue_full_notice_gate_failed` 경고 로그를 남기므로, 장애 중에는 재시도마다 안내가 중복될 수 있습니다.
 오류여도 `SET NX`가 서버에 적용됐을 수 있으므로, 그 뒤 안내 전송이 실패하면 같은 token으로 `DELIFEQ`를 보내 그 창을 닫습니다.
+예약 중 취소되면 응답을 기다린 뒤 자기 token만 해제합니다. 안내를 종료할 때는 새 예약을 받지 않고, 진행 중인 예약·전송·해제를 기존 작업자 종료 기한까지 기다립니다.
+기한을 넘기면 서비스는 `queue-full notice` 종료 실패를 반환합니다. 앱이 먼저 대기를 끝내면 CLI에는 `deadline exceeded`만 표시될 수 있습니다. 정리를 마치기 전에 프로세스가 종료되면 창이 만료될 때까지 안내가 억제될 수 있습니다.
 Command timeout은 cancellation-independent cleanup context로 실패 안내 전송에 성공하면 terminal 처리하고, 안내 전송도 실패한 경우에만 retry합니다.
 `command.ask_timeout_ms`는 항상 `AI_STREAM_TIMEOUT + command.cleanup_timeout_ms` 이상이어야 합니다.
 `command.image_timeout_ms`는 `30s cumulative referenced image download + IMAGE_VISION_TIMEOUT + 15s execution margin` 이상이어야 하며 cancellation-independent cleanup은 별도 processing lease 예산으로 계산합니다.
@@ -290,6 +292,9 @@ sudo podman exec chatbotrs-bot /app/chat-bot resolve-webhook-inbox-dead -ids=101
 
 수신 중지와 접수 종료를 요청한 뒤 유지 작업을 중단합니다.
 이어서 자식 작업의 신규 실행을 막고 수신함의 부모 처리, 명령·그림·요약, 세션 압축을 차례로 정리합니다.
+자식 작업 차단을 기한 안에 확인하지 못하면 새 선점은 멈추되 이미 실행 중인 부모와 작업자는 정리하지 않습니다. 다음 종료 요청에서 차단 완료를 먼저 확인합니다.
+기동 실패로 앱을 돌려줄 수 없을 때는 차단이나 정리 중 패닉이 나도 나머지 정리를 계속하고, 기동 오류와 정리 오류를 함께 보고합니다.
+기동이나 실행에 실패한 경우 CLI의 `app_run_failed` 한 건에서 최초 오류에 이어 각 정리 작업의 이름과 오류를 확인할 수 있습니다. 오류마다 민감한 값을 따로 가리므로 한 오류의 인용부호가 닫히지 않아도 다음 오류를 확인할 수 있습니다. 종료 코드는 1입니다.
 마지막으로 수신함 정산과 분석 기록을 비운 뒤 외부 클라이언트와 DB를 닫습니다.
 [실행 계약](../architecture/execution-partitions.md)과 [조립 순서](../../../chatbot/src/app/assemble.rs)를 참조하십시오.
 
@@ -336,6 +341,7 @@ HTTP/3의 유예 기한에 도달하면 남은 요청의 강제 종료를 시작
 횟수를 돌려줬는지는 `message_id`가 같은 `draw_operations` 행의 `state`로 확인합니다.
 `failed`이면 돌려주지 않았고 `released`이면 돌려줬습니다.
 예약 전에 끝났으면 이 행이 없습니다.
+환불이나 결과 불명 상태를 원장에 반영했는지 확인하지 못한 경우에는 예약 당시의 남은 횟수를 안내하지 않습니다. 공급자 호출을 시작하지 않은 예약은 나중에 만료 정리로 환불될 수 있습니다.
 
 `send_safety_block_message_failed`는 가드 차단 안내뿐 아니라 공급자가 거절한 그림에서도 남으므로, 같은 방에 `draw_generation_refused`가 먼저 남았는지 보고 구분합니다.
 정산 기한이 지나 안내를 시도하지 못한 행에는 안내 미전송 로그가 없습니다.

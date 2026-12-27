@@ -34,7 +34,6 @@ pub use shared::CloseError;
 use shared::Shared;
 pub use shared::WORKER_KIND;
 use supervise::Loop;
-pub use supervise::panic_message;
 
 pub struct Parts<D> {
     pub repo: Arc<Repository>,
