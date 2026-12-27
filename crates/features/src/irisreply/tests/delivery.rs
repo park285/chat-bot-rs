@@ -163,6 +163,7 @@ async fn unknown_conflict_preserves_ambiguous_delivery_for_review() {
     let (result, sender) = send(transport).await;
     let error = result.expect_err("not a permanent conflict");
     assert!(matches!(error, DeliveryError::OutcomeUnknown { .. }));
+    assert_eq!(error.phase(), DeliveryPhase::IrisAdmission);
     assert_eq!(
         crate::irisreply::Unconfirmed::from(&error),
         crate::irisreply::Unconfirmed::Unknown
@@ -190,20 +191,29 @@ async fn terminal_statuses_fail_without_retry() {
         (
             not_joined,
             "iris message delivery failed: bot account is not in the room",
+            "permanent",
         ),
         (
             failed,
             "iris message delivery failed: state=failed detail=device offline",
+            "not_sent",
         ),
         (
             status("req-1", "mystery"),
             "iris message delivery outcome_unknown: state=mystery detail=",
+            "unknown",
         ),
     ];
-    for (snapshot, expected) in cases {
+    for (snapshot, expected, outcome) in cases {
         let transport = FakeTransport::with([Ok(accepted("queued", "req-1"))], [Ok(snapshot)]);
         let (result, sender) = send(transport).await;
-        assert_eq!(result.expect_err("terminal").to_string(), expected);
+        let error = result.expect_err("terminal");
+        assert_eq!(error.to_string(), expected);
+        assert_eq!(error.phase(), DeliveryPhase::IrisConfirmation);
+        assert_eq!(
+            crate::irisreply::Unconfirmed::from(&error).as_str(),
+            outcome
+        );
         assert_eq!(
             (sender.transport().sent().len(), sender.transport().polled()),
             (1, 1)

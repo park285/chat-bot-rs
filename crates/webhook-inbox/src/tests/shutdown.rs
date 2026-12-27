@@ -141,7 +141,8 @@ async fn a_handler_finishing_during_forced_shutdown_is_not_replayed() {
         fixture.admit(id, id).await;
         let claimed = fixture.claim_one().await;
         let shared = fixture.shared(settings());
-        let slot = Slot::claim(&shared, &claimed);
+        let generation = shared.dispatch_ready.ready_generation().unwrap();
+        let slot = Slot::claim(&shared, &claimed, generation);
         let (started, mut starts) = mpsc::unbounded_channel();
         let handler = Handler(move |job: Job| {
             let (release, wait) = std::sync::mpsc::channel();
@@ -268,13 +269,14 @@ async fn close_deadline_still_cancels_running_jobs() {
 async fn shutdown_releases_queued_items_without_consuming_attempts() {
     let fixture = Fixture::open().await;
     fixture.admit("running", "running").await;
-    fixture.admit("queued", "queued").await;
     let (handler, mut starts) = gated();
     let running = fixture.start(handler, settings());
-    let (_job, _release) = next(&mut starts).await;
+    let (job, _release) = next(&mut starts).await;
+    assert_eq!(job.message_id, "message:running");
+    fixture.admit("queued", "queued").await;
     let inbox = running.inbox.clone();
     super::wait_until("queued item", || {
-        inbox.diagnostics().local_buffered_depth == 1
+        inbox.diagnostics().local_buffered_depth == 1 && inbox.shared.dispatch_ready.waiters() == 1
     })
     .await;
     running.close().await;

@@ -56,6 +56,8 @@ pub struct FileReplyCommand {
 
 pub trait HandoffGuard: Sync {
     fn permits(&self) -> Pin<Box<dyn Future<Output = bool> + Send + '_>>;
+
+    fn retrying_unsent(&self) {}
 }
 
 pub struct Handoff<'a, T> {

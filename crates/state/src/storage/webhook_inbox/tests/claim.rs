@@ -244,9 +244,42 @@ async fn late_and_busy_partition_heads_cannot_hide_other_eligible_partitions() {
     f.close().await;
 }
 
+#[tokio::test]
+async fn queued_claim_rechecks_dispatch_inside_the_writer() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let fixture = Fixture::open().await;
+    fixture.admit_in("queued", "lane").await;
+    let release = fixture.state.hold_writer().await;
+    let ready = Arc::new(AtomicBool::new(true));
+    let gate = Arc::clone(&ready);
+    let mut claim = Box::pin(
+        fixture
+            .repo
+            .claim_when(1, move || gate.load(Ordering::Acquire)),
+    );
+    let first = std::future::poll_fn(|cx| Poll::Ready(claim.as_mut().poll(cx))).await;
+    assert!(first.is_pending());
+    ready.store(false, Ordering::Release);
+    release.send(()).expect("release writer");
+    assert_eq!(claim.await.expect("paused claim"), ClaimResult::default());
+    let paused = fixture.repo.poll(1, || false).await.expect("paused poll");
+    assert_eq!(paused, ClaimResult::default());
+    assert_eq!(fixture.row("queued").await, Row::pending(0, "", false));
+    ready.store(true, Ordering::Release);
+    let batch = fixture
+        .repo
+        .poll(1, move || ready.load(Ordering::Acquire))
+        .await
+        .expect("resume");
+    assert_eq!(batch.items[0].attempts, 1);
+    fixture.close().await;
+}
+
 async fn poll_with_busy_writer(fixture: &Fixture) -> ClaimResult {
     let release = fixture.state.hold_writer().await;
-    let poll = tokio::time::timeout(Duration::from_secs(2), fixture.repo.poll(8)).await;
+    let poll = tokio::time::timeout(Duration::from_secs(2), fixture.repo.poll(8, || true)).await;
     release.send(()).expect("release writer");
     poll.expect("idle poll waited for the writer")
         .expect("poll")
@@ -278,7 +311,7 @@ async fn empty_busy_and_deferred_partitions_do_not_open_a_writer() {
         }
     );
     fixture.admit_in("free", "independent").await;
-    let ready = fixture.repo.poll(8).await.expect("claim due head");
+    let ready = fixture.repo.poll(8, || true).await.expect("claim due head");
     assert_eq!(ready.next_available_at, Some(available_at));
     assert_eq!(ready.items.len(), 1);
     assert_eq!(ready.items[0].message_id, "message:free");
@@ -298,7 +331,7 @@ async fn a_blocked_prefix_never_hides_ready_partitions_or_overfills_a_batch() {
             .await;
     }
     for (start, count) in [(0, 16), (16, 4)] {
-        let batch = f.repo.poll(16).await.expect("claim");
+        let batch = f.repo.poll(16, || true).await.expect("claim");
         assert_eq!(batch.items.len(), count);
         for (offset, item) in batch.items.iter().enumerate() {
             assert_eq!(item.message_id, format!("message:free-{}", start + offset));
@@ -306,9 +339,7 @@ async fn a_blocked_prefix_never_hides_ready_partitions_or_overfills_a_batch() {
     }
     assert_eq!(poll_with_busy_writer(&f).await, ClaimResult::default());
     f.settle(&busy, Settlement::Succeeded).await;
-    assert_eq!(
-        f.repo.poll(usize::MAX).await.expect("claim").items[0].message_id,
-        "message:waiting-0"
-    );
+    let resumed = f.repo.poll(usize::MAX, || true).await.expect("claim");
+    assert_eq!(resumed.items[0].message_id, "message:waiting-0");
     f.close().await;
 }

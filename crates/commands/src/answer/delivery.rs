@@ -133,6 +133,11 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
                 true
             }
             Err(failure) => {
+                tracing::warn!(
+                    answer_ref = %log_ref(stored.reply.client_request_id.trim()),
+                    answer_outcome = failure.as_str(),
+                    "question_answer_unconfirmed"
+                );
                 self.runtime.report_unconfirmed(context, failure).await;
                 false
             }

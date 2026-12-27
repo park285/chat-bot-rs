@@ -1,5 +1,7 @@
 use std::fmt;
 
+use chatbot_observability::answermetrics::DeliveryPhase;
+
 use super::Unconfirmed;
 use super::transport::TransportError;
 
@@ -40,6 +42,7 @@ pub enum DeliveryError {
     RoomNotJoined(ReplyKind),
     OutcomeUnknown {
         kind: ReplyKind,
+        phase: DeliveryPhase,
         state: String,
         detail: String,
     },
@@ -52,6 +55,39 @@ pub enum DeliveryError {
 }
 
 impl DeliveryError {
+    pub const fn phase(&self) -> DeliveryPhase {
+        match self {
+            Self::MissingClientRequestId | Self::MixedImageBatch => DeliveryPhase::OutputPrepare,
+            Self::Admission(_)
+            | Self::Conflict(_)
+            | Self::ReissueExhausted(_)
+            | Self::NotAccepted { .. } => DeliveryPhase::IrisAdmission,
+            Self::Failed { .. }
+            | Self::RoomNotJoined(_)
+            | Self::MissingRequestId { .. }
+            | Self::Status(_)
+            | Self::StatusTimeout(_) => DeliveryPhase::IrisConfirmation,
+            Self::OutcomeUnknown { phase, .. } => *phase,
+        }
+    }
+
+    pub const fn failure_class(&self) -> &'static str {
+        match self {
+            Self::MissingClientRequestId => "missing_client_request_id",
+            Self::MixedImageBatch => "mixed_image_batch",
+            Self::Admission(_) => "admission",
+            Self::Conflict(_) => "conflict",
+            Self::ReissueExhausted(_) => "reissue_exhausted",
+            Self::NotAccepted { .. } => "not_accepted",
+            Self::Failed { .. } => "failed",
+            Self::RoomNotJoined(_) => "room_not_joined",
+            Self::OutcomeUnknown { .. } => "outcome_unknown",
+            Self::MissingRequestId { .. } => "missing_request_id",
+            Self::Status(_) => "status",
+            Self::StatusTimeout(_) => "status_timeout",
+        }
+    }
+
     pub fn is_retryable(&self) -> bool {
         match self {
             Self::Admission(error) => error.is_not_admitted() && error.is_retryable(),
@@ -127,6 +163,7 @@ impl fmt::Display for DeliveryError {
                 kind,
                 state,
                 detail,
+                ..
             } => write_settled(formatter, *kind, "outcome_unknown", state, detail),
             Self::RoomNotJoined(kind) => write!(
                 formatter,
@@ -156,6 +193,17 @@ impl std::error::Error for DeliveryError {
             | Self::ReissueExhausted(error)
             | Self::Status(error) => Some(error),
             _ => None,
+        }
+    }
+}
+
+impl Unconfirmed {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NotSent => "not_sent",
+            Self::Permanent => "permanent",
+            Self::Unknown => "unknown",
+            Self::Conflict => "conflict",
         }
     }
 }

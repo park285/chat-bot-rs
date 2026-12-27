@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use chatbot_observability::health::{Dependencies, ready_status_text};
@@ -11,6 +11,8 @@ use super::support::Probe;
 
 struct Fixture {
     readiness: Readiness,
+    cache: Arc<ReadyCache>,
+    wakes: Arc<AtomicUsize>,
     valkey: Arc<Probe>,
     iris: Arc<Probe>,
     state: Arc<Probe>,
@@ -18,6 +20,13 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
+    with_timing(Duration::from_secs(10), Duration::from_secs(1))
+}
+
+fn with_timing(ttl: Duration, timeout: Duration) -> Fixture {
+    let cache = Arc::new(ReadyCache::new(ttl));
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let notified = Arc::clone(&wakes);
     let valkey = Arc::new(Probe::default());
     let iris = Arc::new(Probe::default());
     let state = Arc::new(Probe::default());
@@ -30,9 +39,14 @@ fn fixture() -> Fixture {
             state: state.clone(),
         },
         runtime_failed: Box::new(move || failed.load(Ordering::SeqCst)),
+        wake_dispatch: Box::new(move || {
+            notified.fetch_add(1, Ordering::SeqCst);
+        }),
     };
     Fixture {
-        readiness: Readiness::new(checks, Duration::from_secs(10), Duration::from_secs(1)),
+        readiness: Readiness::new(checks, Arc::clone(&cache), timeout),
+        cache,
+        wakes,
         valkey,
         iris,
         state,
@@ -67,6 +81,30 @@ async fn ready_cache_expires_after_its_ttl() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn dispatch_wakes_only_on_cold_expired_or_failed_to_fresh_iris() {
+    let f = fixture();
+    f.valkey.failing.store(true, Ordering::SeqCst);
+    assert!(!f.cache.dispatch.is_ready());
+    f.readiness.warm().await;
+    assert!(f.cache.dispatch.is_ready());
+    assert_eq!(f.wakes.load(Ordering::SeqCst), 1);
+    f.readiness.warm().await;
+    assert_eq!(f.wakes.load(Ordering::SeqCst), 1);
+    tokio::time::advance(Duration::from_secs(11)).await;
+    assert!(!f.cache.dispatch.is_ready());
+    f.readiness.warm().await;
+    assert_eq!(f.wakes.load(Ordering::SeqCst), 2);
+    f.iris.failing.store(true, Ordering::SeqCst);
+    f.readiness.warm().await;
+    assert!(!f.cache.dispatch.is_ready());
+    assert_eq!(f.wakes.load(Ordering::SeqCst), 2);
+    f.iris.failing.store(false, Ordering::SeqCst);
+    f.readiness.warm().await;
+    assert!(f.cache.dispatch.is_ready());
+    assert_eq!(f.wakes.load(Ordering::SeqCst), 3);
+}
+
 #[tokio::test]
 async fn public_ready_never_probes_on_a_cache_miss() {
     let fixture = fixture();
@@ -97,7 +135,7 @@ async fn problems_are_reported_in_check_order() {
     fixture.iris.failing.store(true, Ordering::SeqCst);
     fixture.state.failing.store(true, Ordering::SeqCst);
     assert_eq!(
-        fixture.readiness.evaluate().await,
+        fixture.readiness.cached().await,
         ["valkey", "iris", "state-db"]
     );
     assert_eq!(ready_status_text(&["valkey"]), "degraded");
@@ -115,31 +153,43 @@ async fn inbox_failure_reaches_cached_and_public_readiness_once() {
     assert_eq!(fixture.readiness.cached().await, ["webhook-inbox"]);
 }
 
-fn stalled_valkey(cache_ttl: Duration, timeout: Duration) -> Readiness {
-    let valkey = Arc::new(Probe::default());
-    valkey.stalled.store(true, Ordering::SeqCst);
-    let checks = Checks {
-        dependencies: Dependencies {
-            valkey,
-            iris: Arc::new(Probe::default()),
-            state: Arc::new(Probe::default()),
-        },
-        runtime_failed: Box::new(|| false),
-    };
-    Readiness::new(checks, cache_ttl, timeout)
+#[tokio::test(start_paused = true)]
+async fn public_cache_starts_at_join_but_dispatch_expires_from_iris_completion() {
+    let f = with_timing(Duration::from_secs(1), Duration::from_secs(2));
+    f.valkey.stalled.store(true, Ordering::SeqCst);
+    let mut probe = std::pin::pin!(f.readiness.cached());
+    tokio::select! {
+        biased;
+        _ = &mut probe => panic!("valkey should still be pending"),
+        () = std::future::ready(()) => {}
+    }
+    assert!(f.cache.dispatch.is_ready());
+    assert_eq!(f.readiness.public(), ["ready-cache"]);
+    f.iris.failing.store(true, Ordering::SeqCst);
+    assert_eq!(probe.await, ["valkey"]);
+    assert_eq!(f.readiness.public(), ["valkey"]);
+    assert!(!f.cache.dispatch.is_ready());
+    assert_eq!(f.iris.pings.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_stalled_valkey_does_not_fail_iris_or_the_state_db() {
-    let readiness = stalled_valkey(Duration::from_secs(10), Duration::from_secs(1));
-    assert_eq!(readiness.evaluate().await, ["valkey"]);
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_ready_cache_ages_from_the_end_of_the_evaluation() {
-    let readiness = stalled_valkey(Duration::from_secs(1), Duration::from_secs(2));
-    assert_eq!(readiness.cached().await, ["valkey"]);
-    assert_eq!(readiness.public(), ["valkey"]);
+async fn iris_failure_closes_dispatch_while_state_is_still_pending() {
+    let f = fixture();
+    f.readiness.warm().await;
+    assert!(f.cache.dispatch.is_ready());
+    f.iris.failing.store(true, Ordering::SeqCst);
+    f.state.stalled.store(true, Ordering::SeqCst);
+    let mut probe = std::pin::pin!(f.readiness.warm());
+    tokio::select! {
+        biased;
+        () = &mut probe => panic!("state should still be pending"),
+        () = std::future::ready(()) => {}
+    }
+    assert!(!f.cache.dispatch.is_ready());
+    assert_eq!(f.readiness.public(), [] as [&str; 0]);
+    probe.await;
+    assert_eq!(f.readiness.public(), ["iris", "state-db"]);
+    assert_eq!(f.iris.pings.load(Ordering::SeqCst), 2);
 }
 
 #[test]
@@ -190,11 +240,12 @@ async fn diagnostic_http1_client_keeps_sdk_ping_but_cannot_report_reply_readines
                 state: Arc::new(Probe::default()),
             },
             runtime_failed: Box::new(|| false),
+            wake_dispatch: Box::new(|| {}),
         },
-        Duration::from_secs(1),
+        Arc::new(ReadyCache::new(Duration::from_secs(1))),
         Duration::from_secs(1),
     );
-    assert_eq!(readiness.evaluate().await, ["iris"]);
+    assert_eq!(readiness.cached().await, ["iris"]);
     client.close().await;
 }
 
@@ -211,6 +262,85 @@ async fn a_cold_cache_shares_an_inflight_probe_with_other_readers_and_the_warmer
     assert_eq!(a, b);
     assert_eq!(f.iris.pings.load(Ordering::SeqCst), 1);
     assert_eq!(f.state.pings.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelled_refresh_releases_a_waiting_reader_without_extending_iris() {
+    let f = fixture();
+    f.iris.stalled.store(true, Ordering::SeqCst);
+    let mut reader = std::pin::pin!(f.readiness.cached());
+    {
+        let mut warmer = std::pin::pin!(f.readiness.warm());
+        tokio::select! {
+            biased;
+            () = &mut warmer => panic!("iris is stalled"),
+            _ = &mut reader => panic!("reader must share the pending refresh"),
+            () = std::future::ready(()) => {}
+        }
+        assert_eq!(f.iris.pings.load(Ordering::SeqCst), 1);
+    }
+    assert!(!f.cache.dispatch.is_ready());
+    f.iris.stalled.store(false, Ordering::SeqCst);
+    let problems = tokio::time::timeout(Duration::from_secs(1), reader)
+        .await
+        .expect("reader takes over the cancelled refresh");
+    assert_eq!(problems, [] as [&str; 0]);
+    assert!(f.cache.dispatch.is_ready());
+    assert_eq!(f.iris.pings.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn cold_warm_schedules_a_durable_deferred_head_before_the_hourly_poll() {
+    use std::time::SystemTime;
+
+    use chatbot_emoticon::parse::ordering_partition_key;
+    use chatbot_state::storage::statedb;
+    use chatbot_state::storage::webhook_inbox::{InboxPolicy, Repository, Settlement};
+    use chatbot_state::testsupport::TempState;
+    use iris_client::webhook::decode_message;
+    use tokio_util::bytes::Bytes;
+
+    use super::super::App;
+    use super::{cert, support};
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let identity = cert::localhost(directory.path());
+    let mut settings = support::settings(&identity);
+    settings.inbox.poll_interval = Duration::from_hours(1);
+    let state = TempState::open().await;
+    statedb::record_fresh_origin(&state.db)
+        .await
+        .expect("origin");
+    let dispatched = Arc::new(support::Dispatched::default());
+    let clients = support::Clients::default();
+    let parts = support::parts(&state.db, &dispatched, &clients, directory.path());
+    let repo = Repository::new(
+        Arc::clone(&state.db),
+        InboxPolicy {
+            lease: settings.inbox.processing_lease,
+            terminal_retention: settings.inbox.terminal_retention,
+        },
+        Arc::clone(&parts.reconciler),
+        ordering_partition_key,
+    )
+    .expect("repository");
+    let body = Bytes::from(support::body("deferred", "hello"));
+    let message = decode_message(&body).expect("decode");
+    repo.admit(&message, &body, None).await.expect("admission");
+    let claim = repo.claim(1).await.expect("claim");
+    let available_at = SystemTime::now() + Duration::from_millis(350);
+    repo.settle(
+        &claim.items[0],
+        Settlement::Unattempted { available_at },
+        None,
+    )
+    .await
+    .expect("defer");
+    let app = App::start(parts, settings).await.expect("start app");
+    assert_eq!(dispatched.wait_for(1).await, ["message:deferred"]);
+    assert!(SystemTime::now() + Duration::from_millis(2) >= available_at);
+    app.close(app.close_deadline()).await.expect("close app");
+    assert_eq!(dispatched.ids(), ["message:deferred"]);
 }
 
 #[tokio::test]

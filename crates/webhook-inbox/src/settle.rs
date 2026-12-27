@@ -54,16 +54,19 @@ impl Shared {
     }
 
     fn settlement(&self, item: &Item, outcome: Outcome, handler_ran: bool) -> Settlement<'static> {
-        let available_at = SystemTime::now() + self.settings.retry_delay(item.attempts);
+        let retry_at = || SystemTime::now() + self.settings.retry_delay(item.attempts);
         match outcome {
             Outcome::Success => Settlement::Succeeded,
             Outcome::Stale => Settlement::StaleClaim,
-            Outcome::Rejected | Outcome::Shutdown if !handler_ran => {
-                Settlement::Unattempted { available_at }
-            }
+            Outcome::Rejected if !handler_ran => Settlement::Unattempted {
+                available_at: item.eligible_at,
+            },
+            Outcome::Shutdown if !handler_ran => Settlement::Unattempted {
+                available_at: retry_at(),
+            },
             _ => Settlement::Retry {
                 detail: outcome.as_str(),
-                available_at,
+                available_at: retry_at(),
                 max_attempts: i64::from(self.settings.max_attempts),
                 terminal: outcome.dead_reason(),
             },

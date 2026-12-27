@@ -33,6 +33,10 @@ resolution. `retry_scheduled` distinguishes a scheduled retry from an unattempte
 it does not own claim eligibility. The core row owns status, identity, attempts, lease, and retention.
 
 Claim 수는 managed inbox queue의 실제 빈 slot로 제한하므로 local pool 포화가 실행 attempt를 소비하지 않습니다.
+Iris 준비 확인 결과가 없거나 만료됐거나 실패한 경우에도 새 행을 선점하지 않습니다. 최초 확인과 주기적인 갱신은 기존 준비 상태 검사기가 맡습니다.
+다른 의존성의 실패만으로는 이 보류가 적용되지 않습니다. 서명 검증과 영속 접수, 진행 중인 작업 정산, 임대 회수와 대기 만료 처리는 계속합니다.
+Iris 응답을 받은 시점부터 준비 결과를 사용합니다. 최초 성공이나 복구 시에는 다음 주기를 기다리지 않고 대기열을 깨웁니다.
+저장소 쓰기를 기다리는 동안이나 처리기 배정을 기다리는 동안 준비 상태가 바뀌면 아직 실행하지 않은 작업을 시도 횟수 차감 없이 보류합니다. 원래 대기 한도를 넘긴 명령은 자동 실행하지 않습니다.
 `ordering_key`는 `<room/thread digest>:<user/lane partition digest>`입니다.
 기존 두 digest의 입력과 encoding은 보존합니다.
 user identity가 없으면 기존 canonical builder의 room/thread partition을 사용합니다.
@@ -312,6 +316,10 @@ HTTP/3의 유예 기한에 도달하면 남은 요청의 강제 종료를 시작
 전송 전 미실행이 확인되고 재시도 가능한 오류만 재처리합니다.
 접수 후 상태 조회 실패, 응답 단절과 전송 중 취소는 `outcome_unknown`으로 수동 검토하며, 영구 거절은 `permanent`로 보류합니다.
 이미 접수된 같은 요청은 동일 request ID로 확인합니다.
+
+질문 생성이 끝나면 진행 안내의 전송이나 확인을 더 기다리지 않습니다. 이미 Iris에 넘긴 안내는 뒤늦게 도착할 수 있습니다. `question_progress_unconfirmed`는 진행 안내만 가리킵니다. 답변을 발송함에 저장하면 이후 재처리 때 생성과 진행 안내를 반복하지 않으므로 안내의 불명 상태가 답변 결과를 바꾸지 않습니다. 저장하지 못한 채 안내 전송 여부가 불명으로 남으면 자동 재처리하지 않습니다.
+
+`send_answer_failed`의 `reply_ref`로 같은 조각의 `iris_reply_admitted`를 찾습니다. `part_index`는 0부터 시작합니다. `phase=iris_confirmation`, `failure_class=failed`, `delivery_outcome=not_sent`는 해당 조각의 미전송이 확인됐다는 뜻입니다. 앞 조각이 전달됐다면 답변 전체는 `question_answer_unconfirmed`의 `answer_outcome=unknown`으로 남기고 다시 보내지 않습니다. 상태 조회 오류나 확인 기한 초과도 미전송으로 보지 않습니다.
 
 `!관리자 세션리셋`, `!세션 새로`와 가드 위반을 센 차단 안내는 예외입니다.
 결과를 SQLite에 저장한 뒤 답장이 전송되지 않은 것이 확인되면 재시도하지 않고 바로 `permanent`로 보류합니다.

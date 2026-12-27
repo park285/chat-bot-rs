@@ -26,7 +26,7 @@ use super::inputs::{Drain, MentionPrune, Quiesce, Sampler};
 use super::listener::Diagnostics;
 use super::loops::{self, EXPIRY_INTERVAL, Pruning};
 use super::metrics::Exposition;
-use super::readiness::{self, Checks, Readiness};
+use super::readiness::{self, Checks, Readiness, ReadyCache};
 use super::routes::Table;
 use super::serve::Servers;
 use super::{App, CleanupFailure, Parts, Settings, StartError, StartFailure};
@@ -96,7 +96,8 @@ pub(super) async fn start<D: Dispatcher>(
 ) -> Result<App, StartError> {
     let runtime = CancellationToken::new();
     let budget = settings.worker_shutdown;
-    let inbox = match start_inbox(&parts, &settings, &runtime) {
+    let cache = Arc::new(ReadyCache::new(settings.ready.cache_ttl));
+    let inbox = match start_inbox(&parts, &settings, &runtime, &cache) {
         Ok(inbox) => inbox,
         Err(failure) => {
             let mut error = StartError::new(failure);
@@ -104,7 +105,7 @@ pub(super) async fn start<D: Dispatcher>(
             return Err(error);
         }
     };
-    match assemble(parts, settings, inbox.clone(), runtime) {
+    match assemble(parts, settings, inbox.clone(), runtime, cache) {
         Ok(app) => Ok(app),
         Err(abandoned) => Err(unwind(&inbox, abandoned, budget).await),
     }
@@ -161,6 +162,7 @@ fn start_inbox<D: Dispatcher>(
     parts: &Parts<D>,
     settings: &Settings,
     runtime: &CancellationToken,
+    cache: &ReadyCache,
 ) -> Result<Inbox, StartFailure> {
     let policy = InboxPolicy {
         lease: settings.inbox.processing_lease,
@@ -181,6 +183,7 @@ fn start_inbox<D: Dispatcher>(
         repo: Arc::new(repo),
         dispatcher: Arc::clone(&parts.dispatcher),
         analytics,
+        dispatch_ready: Arc::clone(&cache.dispatch),
     };
     Inbox::start(
         inbox_parts,
@@ -195,6 +198,7 @@ fn assemble<D>(
     settings: Settings,
     inbox: Inbox,
     runtime: CancellationToken,
+    cache: Arc<ReadyCache>,
 ) -> Result<App, Abandoned> {
     let mut maintenance = Maintenance::from_parts(&parts);
     let Parts {
@@ -221,7 +225,13 @@ fn assemble<D>(
     };
     let clients = Clients { iris, valkey };
     let core = Core {
-        readiness: Arc::new(readiness(&db, &clients, &inbox, &settings)),
+        readiness: Arc::new(readiness(
+            &db,
+            &clients,
+            &inbox,
+            cache,
+            settings.ready.timeout,
+        )),
         exposition: Arc::new(exposition(Arc::clone(&metrics), &handler, &inbox, registry)),
         db,
         metrics,
@@ -279,7 +289,8 @@ fn readiness(
     db: &Arc<StateDb>,
     clients: &Clients,
     inbox: &Inbox,
-    settings: &Settings,
+    cache: Arc<ReadyCache>,
+    timeout: Duration,
 ) -> Readiness {
     let checks = Checks {
         dependencies: Dependencies {
@@ -288,8 +299,12 @@ fn readiness(
             state: Checks::state(Arc::clone(db)),
         },
         runtime_failed: runtime_failure(inbox),
+        wake_dispatch: {
+            let inbox = inbox.clone();
+            Box::new(move || inbox.wake_dispatch())
+        },
     };
-    Readiness::new(checks, settings.ready.cache_ttl, settings.ready.timeout)
+    Readiness::new(checks, cache, timeout)
 }
 
 fn runtime_failure(inbox: &Inbox) -> readiness::RuntimeFailure {

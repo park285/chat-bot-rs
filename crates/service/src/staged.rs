@@ -8,11 +8,10 @@ use chatbot_features::types::{
 use chatbot_observability::Event;
 use chatbot_observability::deliverylatency::Tracker;
 use chatbot_observability::labels::{ArtifactFormat, ArtifactStatus};
+use chatbot_platform::digest::log_ref;
 use chatbot_platform::irisrequest::client_request_id_for_canonical;
-use chatbot_quota::usage::{Content, Reply};
-use thiserror::Error;
-
 use chatbot_platform::offload::{Canceled, Offload};
+use chatbot_quota::usage::{Content, Reply};
 
 use super::mention::mentioned_answer_target;
 use super::reply::Replies;
@@ -46,18 +45,34 @@ pub async fn split_off_runtime(text: &str) -> Result<Vec<String>, Canceled> {
     SPLITS.try_run(move || split_reply_text(&owned)).await
 }
 
-fn classify(result: &Result<DeliveryOutcome, DeliveryError>) -> Delivery {
-    match result {
-        Ok(outcome) => Confirmed::of(*outcome).ok_or(Unconfirmed::Conflict),
-        Err(error) => Err(error.into()),
-    }
-}
-
-const fn outcome_label(result: &Result<DeliveryOutcome, DeliveryError>) -> &'static str {
-    match result {
-        Ok(outcome) => outcome.as_str(),
-        Err(_) => "unknown",
-    }
+fn classify(
+    result: &Result<DeliveryOutcome, DeliveryError>,
+    request_id: &str,
+    part_index: usize,
+    event: &'static str,
+) -> Delivery {
+    let (failure, phase, class) = match result {
+        Ok(outcome) => {
+            if let Some(confirmed) = Confirmed::of(*outcome) {
+                return Ok(confirmed);
+            }
+            (Unconfirmed::Conflict, "iris_admission", "conflict")
+        }
+        Err(error) => (
+            Unconfirmed::from(error),
+            error.phase().as_str(),
+            error.failure_class(),
+        ),
+    };
+    tracing::error!(
+        reply_ref = %log_ref(request_id.trim()),
+        phase,
+        failure_class = class,
+        delivery_outcome = failure.as_str(),
+        part_index,
+        "{event}"
+    );
+    Err(failure)
 }
 
 pub fn deliverable_file(file_name: &str, content_type: &str) -> (String, String) {
@@ -144,24 +159,12 @@ impl<T: ReplyTransport> Replies<T> {
                 dispatch.latency,
             )
             .await;
-        let delivery = classify(&result);
-        if let Err(error) = &result {
-            tracing::error!(
-                room = %reply.room_id,
-                client_request_id = %reply.client_request_id,
-                delivery_outcome = outcome_label(&result),
-                error = error as &(dyn std::error::Error + 'static),
-                "send_question_notice_failed"
-            );
-        } else if delivery.is_err() {
-            tracing::error!(
-                room = %reply.room_id,
-                client_request_id = %reply.client_request_id,
-                delivery_outcome = outcome_label(&result),
-                "send_question_notice_failed"
-            );
-        }
-        delivery
+        classify(
+            &result,
+            &command.client_request_id,
+            0,
+            "send_question_notice_failed",
+        )
     }
 
     async fn deliver_answer(
@@ -172,8 +175,9 @@ impl<T: ReplyTransport> Replies<T> {
     ) -> Delivery {
         let Ok(parts) = split_off_runtime(&reply.reply_text).await else {
             tracing::warn!(
-                room = %reply.room_id,
-                client_request_id = %reply.client_request_id,
+                reply_ref = %log_ref(reply.client_request_id.trim()),
+                phase = "output_prepare",
+                delivery_outcome = "unknown",
                 "split_reply_offload_canceled"
             );
             return Err(Unconfirmed::Unknown);
@@ -191,13 +195,17 @@ impl<T: ReplyTransport> Replies<T> {
                 open_chat: dispatch.open_chat,
                 plaintext: !reply.rich_text,
             };
-            let delivered = self.deliver_part(dispatch, &command).await;
-            if index > 0 && delivered.is_err() {
-                return Err(Unconfirmed::Unknown);
-            }
-            match delivered? {
-                Confirmed::Fresh => fresh = true,
-                Confirmed::Duplicate => {}
+            match self.deliver_part(dispatch, &command, index).await {
+                Ok(Confirmed::Fresh) => fresh = true,
+                Ok(Confirmed::Duplicate) => {}
+                Err(failure) => {
+                    self.metrics().count(Event::BotReplyFailure);
+                    return Err(if index == 0 {
+                        failure
+                    } else {
+                        Unconfirmed::Unknown
+                    });
+                }
             }
         }
         self.metrics().count(Event::BotAnswerReply);
@@ -212,39 +220,34 @@ impl<T: ReplyTransport> Replies<T> {
         &self,
         dispatch: Dispatch<'_>,
         command: &MarkdownReplyCommand,
+        part_index: usize,
     ) -> Delivery {
-        let failure = |outcome: &str, error: &(dyn std::error::Error + 'static)| {
-            self.metrics().count(Event::BotReplyFailure);
+        let failure = |class: &'static str| {
             tracing::error!(
-                room = %command.room_id,
-                client_request_id = %command.client_request_id,
-                delivery_outcome = outcome,
-                error = error,
+                reply_ref = %log_ref(command.client_request_id.trim()),
+                phase = "output_prepare",
+                failure_class = class,
+                delivery_outcome = "unknown",
+                part_index,
                 "send_answer_failed"
             );
+            Unconfirmed::Unknown
         };
         if command.client_request_id.is_empty() {
-            failure("unknown", &PartFailure::MissingRequestId);
-            return Err(Unconfirmed::Unknown);
+            return Err(failure("missing_client_request_id"));
         }
-        let reply = match TextReply::render_markdown(command) {
-            Ok(reply) => reply,
-            Err(error) => {
-                failure("unknown", &error);
-                return Err(Unconfirmed::Unknown);
-            }
-        };
+        let reply =
+            TextReply::render_markdown(command).map_err(|_| failure("markdown_too_large"))?;
         let result = self
             .sender()
             .send_text(dispatch.attempt.handoff(&reply), dispatch.latency)
             .await;
-        let delivery = classify(&result);
-        match (&result, delivery) {
-            (Err(error), _) => failure(outcome_label(&result), error),
-            (Ok(_), Err(_)) => failure(outcome_label(&result), &PartFailure::NotConfirmed),
-            (Ok(_), Ok(_)) => {}
-        }
-        delivery
+        classify(
+            &result,
+            &command.client_request_id,
+            part_index,
+            "send_answer_failed",
+        )
     }
 
     async fn deliver_artifact(
@@ -257,22 +260,20 @@ impl<T: ReplyTransport> Replies<T> {
         let has_companion = !reply.reply_text.trim().is_empty();
         if has_companion && companion.client_request_id.is_empty() {
             self.metrics().count(Event::BotReplyFailure);
-            tracing::error!(room = %reply.room_id, "send_artifact_companion_identity_missing");
+            tracing::error!(
+                phase = "output_prepare",
+                delivery_outcome = "unknown",
+                "send_artifact_companion_identity_missing"
+            );
             return Err(Unconfirmed::Unknown);
         }
         let result = self.send_artifact_file(dispatch, reply, artifact).await;
         let format = artifact_format(artifact.format());
         self.metrics()
             .observe_artifact_delivery(format, artifact_status(&result));
-        let file = classify(&result);
+        let file = classify(&result, &reply.client_request_id, 0, "send_artifact_failed");
         if let Err(undelivered) = file {
             self.metrics().count(Event::BotReplyFailure);
-            tracing::error!(
-                room = %reply.room_id,
-                client_request_id = %reply.client_request_id,
-                delivery_outcome = outcome_label(&result),
-                "send_artifact_failed"
-            );
             return Err(undelivered);
         }
         if !has_companion {
@@ -325,12 +326,4 @@ fn companion_notice(reply: &Reply) -> Reply {
         reply_text: reply.reply_text.clone(),
         content: Content::Notice,
     }
-}
-
-#[derive(Debug, Error)]
-enum PartFailure {
-    #[error("reply part client request id requires a canonical message id")]
-    MissingRequestId,
-    #[error("delivery was not confirmed")]
-    NotConfirmed,
 }

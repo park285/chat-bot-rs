@@ -9,6 +9,9 @@
 차단 성공을 기한이 지난 뒤에야 확인하면 새 선점을 멈추고 실행 중인 부모의 정리는 다음 호출까지 미룹니다. 기동 자체에 실패한 경우는 재호출할 앱이 없어서 정리 콜백의 패닉을 보고하고 나머지 정리를 계속합니다. 콜백 호출이나 대기 중 오류가 난 뒤 같은 단계의 캡처를 해제하다 패닉이 나도 앞선 오류를 원인으로 남깁니다. 이 동작은 모델 밖이며 `startup_cleanup_keeps_close_failures_when_dropping_the_hook_panics`에서 확인합니다. 두 경우 모두 수락과 파티션 선점의 트랜잭션은 같습니다.
 실행 중인 작업은 중단 요청과 실제 취소를 구분합니다. 합류 시점의 결과는 [수신함 복구](../WebhookInboxRecovery/COVERAGE.md)의 입력이며 수락·선점 순서에 영향을 주지 않습니다.
 
+`chatbot/src/app/{assemble,readiness}.rs`와 `crates/webhook-inbox/src/consume.rs`는 유효한 Iris 준비 확인 결과가 있어야 새 선점 트랜잭션을 시작합니다.
+확인을 기다리는 동안에도 웹훅 수락과 같은 파티션의 순서 조건은 동일합니다. 대기는 모델의 무변화 단계이며 실제 갱신과 재개는 `chatbot/src/app/tests/readiness.rs`와 `crates/webhook-inbox/src/tests/runtime.rs`에서 검사합니다.
+
 `chatbot/src/app/serve.rs`는 `iris_h3` 요청 본문을 감싸지 않고 `Ingress::respond`에 넘깁니다. 본문 수신 시간 초과는 `iris-client`의 처리기가 408로 응답하며, 수락 트랜잭션을 시작하기 전이라 이 모델의 동작에 닿지 않습니다.
 
 수신 프로필을 런타임 설정으로 변환하는 코드는 `chatbot/src/app/settings.rs`에 있습니다.
