@@ -108,6 +108,7 @@ pub enum BindError {
 pub enum RunFailure {
     Bind(BindError),
     IngressStopped,
+    WarmerStopped,
     InboxFailed(String),
 }
 
@@ -118,6 +119,7 @@ impl fmt::Display for RunFailure {
             Self::IngressStopped => {
                 formatter.write_str("h3 ingress server stopped accepting connections")
             }
+            Self::WarmerStopped => formatter.write_str("required loop exited: ready_cache_warmer"),
             Self::InboxFailed(reason) => write!(formatter, "durable inbox failed: {reason}"),
         }
     }

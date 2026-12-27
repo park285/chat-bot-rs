@@ -96,9 +96,7 @@ fn rejects_foreign_candidate_binary_before_side_effects() {
         let events = flow.events();
         assert!(
             !outcome.ok()
-                && outcome.contains(&format!(
-                    "candidate /app/{binary} does not match the reviewed Cargo.lock"
-                ))
+                && outcome.contains(&format!("/{binary}: fixture rejected"))
                 && flow.exists("bot-active")
                 && count(&events, "systemctl") == 0
                 && count(&events, "quadlet") == 0

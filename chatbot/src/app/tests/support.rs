@@ -129,6 +129,7 @@ pub struct Clients {
 
 #[derive(Default)]
 pub struct Probe {
+    pub panic_on_ping: bool,
     pub failing: AtomicBool,
     pub stalled: AtomicBool,
     pub pings: AtomicUsize,
@@ -137,6 +138,7 @@ pub struct Probe {
 
 impl Dependency for Probe {
     fn ping(&self) -> DependencyFuture<'_, Result<(), ProbeError>> {
+        assert!(!self.panic_on_ping, "probe panic");
         self.pings.fetch_add(1, Ordering::SeqCst);
         let failing = self.failing.load(Ordering::SeqCst);
         let stalled = self.stalled.load(Ordering::SeqCst);

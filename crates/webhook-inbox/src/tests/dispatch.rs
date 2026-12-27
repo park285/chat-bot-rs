@@ -66,6 +66,36 @@ async fn closed_gate_returns_both_buffered_lanes_without_backoff() {
 }
 
 #[tokio::test]
+async fn parent_cancellation_returns_buffered_claim_before_running_handler_finishes() {
+    let fixture = Fixture::open().await;
+    fixture.admit("first", "a").await;
+    let (handler, mut starts) = gated();
+    let running = fixture.start(handler, settings());
+    let (first, release) = next(&mut starts).await;
+    assert_eq!(first.message_id, "message:first");
+    fixture.admit("second", "b").await;
+    let inbox = &running.inbox;
+    wait_until("second partition waiting for the worker", || {
+        inbox.shared.dispatch_ready.waiters() == 1
+    })
+    .await;
+    running.parent.cancel();
+    wait_until("buffered claim returned", || {
+        inbox.diagnostics().transition(TransitionLabel::Released) == 1
+    })
+    .await;
+    assert_eq!(fixture.row("second").await, Row::pending(0, ""));
+    assert!(!inbox.shared.jobs.is_cancelled());
+    release.send(()).expect("first handler still running");
+    fixture.settled("first", &Row::completed()).await;
+    running.close().await;
+    assert!(starts.try_recv().is_err());
+    assert_eq!(inbox.totals().attempts.success, 1);
+    assert_eq!(inbox.totals().discarded.shutdown, 1);
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn closing_dispatch_leaves_the_running_handler_in_charge() {
     let fixture = Fixture::open().await;
     fixture.admit("first", "a").await;

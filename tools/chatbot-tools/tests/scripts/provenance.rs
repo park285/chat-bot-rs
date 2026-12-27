@@ -189,12 +189,12 @@ fn sections(packages: &str, lock_digest: &str) -> Vec<Section> {
     ]
 }
 
-fn verify(binary: &Path, lock: &Path) -> Outcome {
+fn verify<const N: usize>(binaries: [&Path; N], lock: &Path) -> Outcome {
     let mut command = Command::new("python3");
     command
         .arg("-I")
         .arg(script("scripts/lib/chatbotrs-binary-provenance.py"))
-        .arg(binary)
+        .args(binaries)
         .arg(lock);
     combined(command)
 }
@@ -206,7 +206,7 @@ fn lock_digest() -> String {
 #[test]
 fn accepts_binary_built_from_the_checkout_lock() {
     let fixture = fixture(sections(PACKAGES, &lock_digest()));
-    let outcome = verify(&fixture.binary, &fixture.lock);
+    let outcome = verify([&fixture.binary], &fixture.lock);
     assert!(outcome.ok(), "{}", outcome.output);
     assert_eq!(
         outcome.output.trim(),
@@ -215,6 +215,15 @@ fn accepts_binary_built_from_the_checkout_lock() {
             lock_digest()
         )
     );
+}
+
+#[test]
+fn rejects_a_second_binary_built_from_another_lock() {
+    let first = fixture(sections(PACKAGES, &lock_digest()));
+    let second = fixture(sections(PACKAGES, &"0".repeat(64)));
+    let outcome = verify([&first.binary, &second.binary], &first.lock);
+    assert_eq!(outcome.code(), Some(1), "{}", outcome.output);
+    assert!(outcome.contains("binary was built from Cargo.lock sha256"));
 }
 
 #[test]
@@ -247,7 +256,7 @@ fn rejects_binaries_that_do_not_match_the_lock() {
     ];
     for (sections, error) in cases {
         let fixture = fixture(sections);
-        let outcome = verify(&fixture.binary, &fixture.lock);
+        let outcome = verify([&fixture.binary], &fixture.lock);
         assert!(
             outcome.code() == Some(1) && outcome.contains(error),
             "want {error}: {}",
@@ -273,7 +282,7 @@ fn rejects_malformed_binaries() {
     ];
     for (sections, error) in cases {
         let fixture = fixture(sections);
-        let outcome = verify(&fixture.binary, &fixture.lock);
+        let outcome = verify([&fixture.binary], &fixture.lock);
         assert!(
             outcome.code() == Some(1) && outcome.contains(error),
             "want {error}: {}",
@@ -282,7 +291,7 @@ fn rejects_malformed_binaries() {
     }
     let fixture = fixture(sections(PACKAGES, &digest));
     std::fs::write(&fixture.binary, b"#!/bin/sh\n").expect("overwrite fixture");
-    let outcome = verify(&fixture.binary, &fixture.lock);
+    let outcome = verify([&fixture.binary], &fixture.lock);
     assert!(
         outcome.code() == Some(1) && outcome.contains("not an ELF binary"),
         "{}",
@@ -297,7 +306,7 @@ fn bounds_decompression_of_hostile_dependency_section() {
     assert!(hostile[1].data.len() < 1 << 20);
     let fixture = fixture(hostile);
     let started = Instant::now();
-    let outcome = verify(&fixture.binary, &fixture.lock);
+    let outcome = verify([&fixture.binary], &fixture.lock);
     let elapsed = started.elapsed();
     assert!(
         outcome.code() == Some(1)

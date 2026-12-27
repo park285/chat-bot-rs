@@ -39,8 +39,8 @@ ChatBotRs의 현재 릴리즈 버전 단일 기준은 저장소 루트의 `VERSI
    `%Y-%m-%dT%H:%M:%SZ`로 변환)를 각각 `--build-arg`로 넘깁니다.
    `podman image inspect`로 이미지 ID를 기록하고 OS·아키텍처와 `org.opencontainers.image.*`의 `version`·`revision`·`created`
    라벨이 대상 플랫폼·버전·전체 SHA·UTC 시각과 모두 일치하는지 확인합니다. 하나라도 다르면 tag 발행을 중단합니다.
-   그 이미지 ID로 `podman create`한 컨테이너에서 `/app/chat-bot`과 `/app/healthcheck`를 꺼내 각각
-   `python3 -I scripts/lib/chatbotrs-binary-provenance.py <바이너리> Cargo.lock`으로 검사합니다. 바이너리에 내장된
+   그 이미지 ID로 `podman create`한 컨테이너에서 `/app/chat-bot`과 `/app/healthcheck`를 꺼내
+   `python3 -I scripts/lib/chatbotrs-binary-provenance.py <chat-bot 경로> <healthcheck 경로> Cargo.lock`으로 함께 검사합니다. 바이너리에 내장된
    cargo-auditable 의존성 목록이 모두 `Cargo.lock`에 있고, 내장된 `Cargo.lock` SHA-256이 checkout과 같아야 합니다.
    실패하면 같은 `VERSION`에서 고친 뒤 2단계부터 다시 진행합니다.
 6. tag 생성·push 승인을 받고 같은 이름의 tag가 로컬과 원격에 없는지 확인한 뒤, 4단계에서 기록한 `main`

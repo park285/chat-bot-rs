@@ -50,7 +50,7 @@ select_chatbot_checks() {
         checks[rust_packages]=all
         ;;
       scripts/ci/*) ;;
-      scripts/* | deploy/* | tools/chatbot-tools/*)
+      VERSION | scripts/* | deploy/* | tools/chatbot-tools/*)
         if [[ "$path" == tools/chatbot-tools/* ]]; then checks[sql]=true; fi
         if [[ "${checks[rust_packages]}" == none ]]; then checks[rust_packages]=chatbot-tools; fi
         ;;

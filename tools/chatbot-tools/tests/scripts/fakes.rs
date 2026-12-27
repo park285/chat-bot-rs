@@ -152,12 +152,15 @@ exec /usr/bin/id "$@"
 "#;
 
 pub const PROVENANCE: &str = r#"#!/usr/bin/env bash
-[[ $# == 4 && $1 == -I && $2 == */scripts/lib/chatbotrs-binary-provenance.py && $4 == */Cargo.lock ]] || exit 96
-printf 'provenance %s\n' "${3##*/}" >>"$FAKE_STATE/events"
-if [[ ${3##*/} == "${FAKE_PROVENANCE_REJECT:-}" ]]; then
-  echo "chatbotrs-binary-provenance: fixture rejected ${3##*/}" >&2
-  exit 1
-fi
+[[ $# == 5 && $1 == -I && $2 == */scripts/lib/chatbotrs-binary-provenance.py && $5 == */Cargo.lock ]] || exit 96
+for binary in "$3" "$4"; do
+  [[ -s "$binary" ]] || exit 96
+  printf 'provenance %s\n' "${binary##*/}" >>"$FAKE_STATE/events"
+  if [[ ${binary##*/} == "${FAKE_PROVENANCE_REJECT:-}" ]]; then
+    echo "chatbotrs-binary-provenance: $binary: fixture rejected" >&2
+    exit 1
+  fi
+done
 "#;
 
 pub const BUILD_METADATA_STUB: &str = r#"#!/usr/bin/env bash

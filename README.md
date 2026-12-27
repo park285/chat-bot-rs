@@ -310,7 +310,7 @@ mute 중 해당 명령은 다운로드·모델 호출·안내 전송·outbox 변
 bash scripts/ci/rust-gate.sh
 ```
 
-GitHub Actions의 `ci`는 PR에서 변경된 크레이트와 경로 의존성으로 연결된 소비자를 `cargo metadata`로 찾습니다. `chatbot/`·`crates/` 변경에는 작업공간 전체를 읽는 `chat-bot`과 `chatbot-tools`도 포함하고, SQL 계약과 형식 검증을 실행합니다. 공통 Rust 입력, 소유자가 불확실한 경로, `main` push와 수동 실행은 Rust 전체를 검사합니다. 셸·평가 JavaScript 검사도 변경 경로로 선택하며 `fast-gate`는 선택한 작업의 성공을 요구합니다. `security`는 `main` push, 매주, 수동 실행에서 `cargo audit`·`cargo deny`를 실행합니다.
+GitHub Actions의 `ci`는 PR에서 변경된 크레이트와 경로 의존성으로 연결된 소비자를 `cargo metadata`로 찾습니다. `chatbot/`·`crates/` 변경에는 작업공간 전체를 읽는 `chat-bot`과 `chatbot-tools`도 포함하고, SQL 계약과 형식 검증을 실행합니다. 배포 스크립트로 실제 `VERSION`과 커밋 정보를 확인합니다. 릴리스 번호만 바뀐 PR은 배포 스크립트를 검증하는 `chatbot-tools`를 선택합니다. 공통 Rust 입력, 소유자가 불확실한 경로, `main` push와 수동 실행은 Rust 전체를 검사합니다. 셸·평가 JavaScript 검사도 변경 경로로 선택하며 `fast-gate`는 선택한 작업의 성공을 요구합니다. `security`는 `main` push, 매주, 수동 실행에서 `cargo audit`·`cargo deny`를 실행합니다.
 
 로컬 `scripts/ci/pre-push-gate.sh`는 기본 푸시에서 주석 금지 스캔을 실행하고 Rust 입력이 바뀌거나 범위를 확정할 수 없으면 `cargo fmt --check`도 실행합니다. `configs/skills/`와 시험 데이터의 Markdown도 제품 입력으로 분류합니다. 전체 로컬 검증(형식 검증·SQL 계약·Rust 게이트·`cargo audit`/`cargo deny`)은 `FULL_PRE_PUSH=true bash scripts/ci/pre-push-gate.sh`로 실행합니다. Rust 게이트는 자체 일회용 Valkey를 띄우므로 전체 pre-push는 상속된 `TEST_VALKEY_ADDR`를 거절합니다.
 
