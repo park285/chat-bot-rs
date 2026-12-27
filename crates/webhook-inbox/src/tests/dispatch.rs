@@ -6,8 +6,9 @@ use chatbot_observability::analytics;
 use tokio::time::Instant;
 use workercontract::{AttemptTotals, WorkerTotals};
 
+use super::finalize::available_at;
 use super::{
-    Fixture, Row, assert_released, gated, next, open_gate, recorder, settings, wait_until,
+    Fixture, PATIENCE, Row, assert_released, gated, next, open_gate, recorder, settings, wait_until,
 };
 use crate::item::{self, Slot};
 use crate::{Settings, TransitionLabel};
@@ -129,10 +130,63 @@ async fn recovery_before_first_poll_revokes_the_claim_even_with_a_free_worker() 
 }
 
 #[tokio::test]
+async fn a_queued_poll_cannot_claim_under_a_reopened_window() {
+    let fixture = Fixture::open().await;
+    fixture.admit("queued", "lane").await;
+    let held = fixture.hold_writer().await;
+    let (handler, mut jobs) = recorder();
+    let gate = open_gate();
+    let limits = Settings {
+        poll_interval: Duration::from_hours(1),
+        ..settings()
+    };
+    let running = fixture.start_when(handler, limits, Arc::clone(&gate));
+    tokio::time::timeout(PATIENCE, gate.checked.notified())
+        .await
+        .expect("poll");
+    gate.update(None);
+    gate.update(Some(Instant::now() + PATIENCE));
+    held.release().await;
+    tokio::time::timeout(PATIENCE, gate.checked.notified())
+        .await
+        .expect("writer");
+    assert_eq!(fixture.row("queued").await, Row::pending(0, ""));
+    running.inbox.wake_dispatch();
+    assert_eq!(next(&mut jobs).await.message_id, "message:queued");
+    fixture.settled("queued", &Row::completed()).await;
+    running.close().await;
+    assert_eq!(
+        running
+            .inbox
+            .diagnostics()
+            .transition(TransitionLabel::Released),
+        0
+    );
+    assert_eq!(running.inbox.totals().attempts.success, 1);
+    assert!(jobs.try_recv().is_err());
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn immediate_recovery_does_not_keep_the_previous_windows_claim() {
     for polled in [false, true] {
         revoke_during_spawn(polled).await;
     }
+}
+
+async fn assert_waiting(waiting: impl Future<Output = ()>) {
+    tokio::select! {
+        biased;
+        () = waiting => panic!("worker is occupied"),
+        () = std::future::ready(()) => {}
+    }
+}
+
+async fn age_buffered_claim(fixture: &Fixture) -> i64 {
+    fixture
+        .backdate("buffered", "available_at", Duration::from_secs(2))
+        .await;
+    available_at(fixture, "buffered").await
 }
 
 async fn revoke_during_spawn(polled: bool) {
@@ -140,6 +194,7 @@ async fn revoke_during_spawn(polled: bool) {
     fixture.admit("buffered", "lane").await;
     let shared = fixture.shared(settings());
     let generation = shared.dispatch_ready.ready_generation().unwrap();
+    let initial = age_buffered_claim(&fixture).await;
     let item = fixture.claim_one().await;
     let slot = Slot::claim(&shared, &item, generation);
     let held = shared.workers.acquire().await.unwrap();
@@ -147,11 +202,7 @@ async fn revoke_during_spawn(polled: bool) {
     let waiting = item::run(Arc::clone(&shared), Arc::new(handler), item, slot);
     let mut waiting = std::pin::pin!(waiting);
     if polled {
-        tokio::select! {
-            biased;
-            () = &mut waiting => panic!("worker is occupied"),
-            () = std::future::ready(()) => {}
-        }
+        assert_waiting(&mut waiting).await;
     }
     shared.dispatch_ready.update(None);
     shared
@@ -162,6 +213,7 @@ async fn revoke_during_spawn(polled: bool) {
         .expect("failure revokes the buffered claim even after recovery");
     assert_eq!(fixture.row("buffered").await, Row::pending(0, ""));
     assert!(jobs.try_recv().is_err());
+    assert_eq!(available_at(&fixture, "buffered").await, initial);
     drop(held);
     assert_released(&shared);
     fixture.close().await;
@@ -184,11 +236,7 @@ async fn renewed_dispatch_expires_during_worker_wait_without_resetting_queue_age
         gate.update(Some(start + Duration::from_secs(4)));
         let waiting = item::run(Arc::clone(&shared), Arc::new(handler), item, slot);
         let mut waiting = std::pin::pin!(waiting);
-        tokio::select! {
-            biased;
-            () = &mut waiting => panic!("worker is occupied"),
-            () = std::future::ready(()) => {}
-        }
+        assert_waiting(&mut waiting).await;
         tokio::time::advance(Duration::from_secs(3)).await;
         gate.update(Some(start + Duration::from_secs(renewal)));
         tokio::time::advance(Duration::from_secs(2)).await;
