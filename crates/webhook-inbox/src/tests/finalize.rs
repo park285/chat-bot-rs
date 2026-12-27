@@ -162,7 +162,7 @@ async fn stale_finalization_preserves_durable_draw_evidence() {
     }
 }
 
-async fn available_at(fixture: &Fixture, id: &str) -> i64 {
+pub(super) async fn available_at(fixture: &Fixture, id: &str) -> i64 {
     let message_id = format!("message:{id}");
     fixture
         .state
