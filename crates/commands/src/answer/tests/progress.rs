@@ -1,6 +1,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use chatbot_features::types::MessageContext;
+use chatbot_provider::ai::{CompletionResult, GenerationError, StatusError};
 use tokio::time::Instant;
 
 use super::pipeline::ask;
@@ -58,6 +59,40 @@ async fn failed_progress_send_is_recorded_as_send_failed() {
         harness.controller.runtime().replies(),
         [message("bot.notify.progress")]
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn generation_finishes_without_waiting_for_pending_progress() {
+    for success in [true, false] {
+        let mut generator = if success {
+            FakeGenerator::default()
+        } else {
+            FakeGenerator::answering(vec![Err(GenerationError::new(
+                CompletionResult::default(),
+                StatusError::new("responses", 503),
+            ))])
+        };
+        generator.delay = Duration::from_secs(15);
+        let harness = timed(generator);
+        let runtime = harness.controller.runtime();
+        runtime.fail(Fault::HangProgress);
+        let context = eligible();
+        let started = Instant::now();
+        harness.controller.ask(ask(&context, QUESTION)).await;
+        assert!(started.elapsed() < Duration::from_secs(20));
+        assert_eq!(harness.generator.requests().len(), 1);
+        assert!(first_progress(&harness, "canceled"));
+        tokio::time::advance(Duration::from_hours(1)).await;
+        let mut expected = vec![message("bot.notify.progress")];
+        if !success {
+            expected.push(message("bot.errors.generation_failed"));
+        }
+        assert_eq!(runtime.replies(), expected);
+        assert_eq!(
+            locked(&harness.memory.state).appended.len(),
+            usize::from(success)
+        );
+    }
 }
 
 #[tokio::test(start_paused = true)]

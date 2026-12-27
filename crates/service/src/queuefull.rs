@@ -6,7 +6,11 @@ use chatbot_features::irisreply::ReplyTransport;
 use chatbot_features::types::{MessageContext, ReplyPolicy};
 use chatbot_platform::digest::hex;
 use chatbot_valkey::ttlwindow::{self, ValkeyStore};
+use tokio::time::{Instant, timeout_at};
+use tokio_util::task::TaskTracker;
+use tokio_util::task::task_tracker::TaskTrackerToken;
 
+use super::lane::CloseError;
 use super::reply::Replies;
 
 pub const SUPPRESS_WINDOW: Duration = Duration::from_mins(1);
@@ -59,11 +63,24 @@ pub struct Notice {
 
 pub struct QueueFullNotices<W> {
     windows: W,
+    active: TaskTracker,
 }
 
 impl<W: Windows + Clone + Send + 'static> QueueFullNotices<W> {
-    pub const fn new(windows: W) -> Self {
-        Self { windows }
+    pub fn new(windows: W) -> Self {
+        Self {
+            windows,
+            active: TaskTracker::new(),
+        }
+    }
+
+    pub(crate) async fn close(&self, deadline: Instant) -> Result<(), CloseError> {
+        self.active.close();
+        timeout_at(deadline, self.active.wait())
+            .await
+            .map_err(|_| CloseError {
+                lane: "queue-full notice",
+            })
     }
 
     pub async fn notify<T: ReplyTransport>(
@@ -76,25 +93,32 @@ impl<W: Windows + Clone + Send + 'static> QueueFullNotices<W> {
             message_key,
             failure_log,
         } = notice;
-        let key = queue_full_notice_key(&meta.room_id, message_key);
-        let token = notice_token();
-        match self.windows.reserve(&key, &token, SUPPRESS_WINDOW).await {
-            Ok(false) => return,
-            Ok(true) => {}
-            Err(error) => warn(
-                "queue_full_notice_gate_failed",
-                &meta.room_id,
-                message_key,
-                &error,
-            ),
+        let active = self.active.token();
+        if self.active.is_closed() {
+            return;
         }
-        let held = Held(Some(Reservation {
+        let reservation = Reservation {
+            _active: active,
             windows: self.windows.clone(),
-            key,
-            token,
+            key: queue_full_notice_key(&meta.room_id, message_key),
+            token: notice_token(),
             room: meta.room_id.clone(),
             message_key,
-        }));
+        };
+        let held = match tokio::spawn(reservation.acquire()).await {
+            Ok(Some(held)) => held,
+            Ok(None) => return,
+            Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+            Err(error) => {
+                warn(
+                    "queue_full_notice_reservation_cancelled",
+                    &meta.room_id,
+                    message_key,
+                    &error,
+                );
+                return;
+            }
+        };
         let policy = ReplyPolicy {
             request_phase: NOTICE_PHASE,
             ..ReplyPolicy::new(failure_log)
@@ -111,6 +135,7 @@ impl<W: Windows + Clone + Send + 'static> QueueFullNotices<W> {
 }
 
 struct Reservation<W> {
+    _active: TaskTrackerToken,
     windows: W,
     key: String,
     token: String,
@@ -118,7 +143,25 @@ struct Reservation<W> {
     message_key: &'static str,
 }
 
-impl<W: Windows> Reservation<W> {
+impl<W: Windows + Clone + Send + 'static> Reservation<W> {
+    async fn acquire(self) -> Option<Held<W>> {
+        match self
+            .windows
+            .reserve(&self.key, &self.token, SUPPRESS_WINDOW)
+            .await
+        {
+            Ok(false) => return None,
+            Ok(true) => {}
+            Err(error) => warn(
+                "queue_full_notice_gate_failed",
+                &self.room,
+                self.message_key,
+                &error,
+            ),
+        }
+        Some(Held(Some(self)))
+    }
+
     async fn release(&self) {
         let released = self.windows.release(&self.key, &self.token);
         match tokio::time::timeout(RELEASE_TIMEOUT, released).await {

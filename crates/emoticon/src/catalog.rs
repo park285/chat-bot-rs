@@ -391,7 +391,7 @@ impl Builder {
                 keys,
             })
             .collect();
-        let rendered_categories = categories
+        let rendered_categories: Vec<Arc<str>> = categories
             .iter()
             .map(|category| Arc::from(format_category(category)))
             .collect();

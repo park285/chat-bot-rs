@@ -10,7 +10,7 @@ use chatbot_commands::question::{self, Policy, Retention, SaturationObserver};
 use chatbot_commands::sessioncmd::{self, Limits};
 use chatbot_emoticon::Emoticons;
 use chatbot_features::abuse::StateTracker;
-use chatbot_features::questionhelp::{DEFAULT_WINDOW, Help, Limiter};
+use chatbot_features::questionhelp::Help;
 use chatbot_guard::promptguard::BlockingGuard;
 use chatbot_media::ImageDownloader;
 use chatbot_media::profile::{NicknameProjection, Roster};
@@ -106,11 +106,11 @@ impl<'a> Builder<'a> {
 
     pub(super) fn service(
         &self,
-        mut loaded: Loaded,
+        loaded: Loaded,
         memory: &chatbot_session::Store,
     ) -> Result<Service<Bot>, StageError> {
         let config = self.config();
-        let options = self.options(std::mem::take(&mut loaded.schema));
+        let options = self.options(loaded.schema);
         let quota = config.workers.draw.enabled.then(|| {
             let limit = i64::try_from(config.image.quota.daily).unwrap_or(i64::MAX);
             Arc::new(Enforcer::new(self.db(), limit))
@@ -163,7 +163,7 @@ impl<'a> Builder<'a> {
                 access: AccessPolicy::new(&inbox.disabled_room_ids, &inbox.disabled_user_ids),
             }),
             retention: self.retention()?,
-            extras: self.extras(&loaded.help),
+            extras: self.extras(loaded.help),
         };
         Service::start(wiring, parts, options).map_err(created)
     }
@@ -307,7 +307,8 @@ impl<'a> Builder<'a> {
         )))
     }
 
-    fn extras(&self, help: &Help) -> Extras<Bot> {
+    fn extras(&self, help: Help) -> Extras<Bot> {
+        let (cards, help_text) = help.into_parts();
         let settings = chatbot_emoticon::Settings {
             stat_interval: chatbot_emoticon::DEFAULT_STAT_CHECK_INTERVAL,
             ..chatbot_emoticon::Settings::default()
@@ -318,10 +319,10 @@ impl<'a> Builder<'a> {
             emoticons: Arc::new(Emoticons::open(self.db(), settings, Some(observer))),
             stock: self.clients.stock.clone(),
             help: Some(service::Help {
-                cards: help.cards().to_vec(),
-                gate: Limiter::new(self.windows(), DEFAULT_WINDOW),
+                cards,
+                gate: self.windows(),
             }),
-            help_text: help.plaintext().to_owned(),
+            help_text,
         }
     }
 }

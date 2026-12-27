@@ -6,6 +6,7 @@ pub(in crate::runtime) mod clients;
 mod commands;
 mod flags;
 mod golden;
+mod iris;
 mod probe;
 mod providers;
 mod report;

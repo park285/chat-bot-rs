@@ -107,6 +107,7 @@ pub enum Fault {
     Mark,
     Clear,
     Reply,
+    HangProgress,
     SessionLoad,
     Append,
     Count,
@@ -186,14 +187,17 @@ pub fn stored_reply(context: &MessageContext, staging: Staging) -> StoredReply {
 }
 
 impl PolicyReplier for FakeRuntime {
-    fn send_reply_with_policy(
+    async fn send_reply_with_policy(
         &self,
         _context: &MessageContext,
         message: &str,
-        _policy: ReplyPolicy,
-    ) -> impl Future<Output = bool> + Send {
+        policy: ReplyPolicy,
+    ) -> bool {
         locked(&self.state).replies.push(message.to_owned());
-        ready(!self.fails(Fault::Reply))
+        if self.fails(Fault::HangProgress) && policy.request_phase == "progress" {
+            std::future::pending::<()>().await;
+        }
+        !self.fails(Fault::Reply)
     }
 }
 

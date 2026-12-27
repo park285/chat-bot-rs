@@ -2,14 +2,14 @@ use std::future::Future;
 use std::sync::Arc;
 
 use chatbot_features::irisreply::{ReplyTransport, image_reply_command};
-use chatbot_features::types::MessageContext;
+use chatbot_features::types::{MessageContext, ReplyPolicy};
 use chatbot_inbox::Outcome;
 use chatbot_market::stock::{
     CardGenerator, Failure, GenerateError, MarketData, Resolution, SymbolResolver, validate_query,
 };
 
 use crate::command::CommandStage;
-use crate::reply::Replies;
+use crate::reply::{Replies, ReplyError};
 use crate::scope::Attribution;
 
 const CARD_MIME_TYPE: &str = "image/png";
@@ -43,19 +43,19 @@ pub fn stock_context(meta: &MessageContext) -> MessageContext {
 }
 
 pub fn format_candidates(candidates: &[Resolution]) -> String {
-    candidates
-        .iter()
-        .take(MAX_LISTED_CANDIDATES)
-        .map(|candidate| {
-            format!(
-                "{} · {} ({})",
-                candidate.name,
-                candidate.symbol,
-                candidate.market.as_str()
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut listed = String::new();
+    for candidate in candidates.iter().take(MAX_LISTED_CANDIDATES) {
+        if !listed.is_empty() {
+            listed.push('\n');
+        }
+        listed.push_str(&candidate.name);
+        listed.push_str(" · ");
+        listed.push_str(&candidate.symbol);
+        listed.push_str(" (");
+        listed.push_str(candidate.market.as_str());
+        listed.push(')');
+    }
+    listed
 }
 
 pub async fn admit_stock<T: ReplyTransport>(
@@ -65,7 +65,7 @@ pub async fn admit_stock<T: ReplyTransport>(
     prompt: &str,
 ) -> Result<String, Outcome> {
     let query = prompt.trim();
-    let refusal = if query.is_empty() {
+    let (key, failure_log) = if query.is_empty() {
         ("bot.stock.usage", "send_stock_usage_failed")
     } else if validate_query(query).is_err() {
         ("bot.stock.invalid_query", "send_stock_invalid_query_failed")
@@ -74,12 +74,26 @@ pub async fn admit_stock<T: ReplyTransport>(
     } else {
         return Ok(query.to_owned());
     };
-    let (key, failure_log) = refusal;
-    if replies.send_message(meta, key, failure_log).await {
-        Err(Outcome::Success)
-    } else {
-        Err(Outcome::Failed)
-    }
+    let message = replies.messages().get_in(&meta.room_id, key, &[]);
+    Err(send_notice(replies, meta, &message, failure_log).await)
+}
+
+async fn send_notice<T: ReplyTransport>(
+    replies: &Replies<T>,
+    meta: &MessageContext,
+    message: &str,
+    failure_log: &'static str,
+) -> Outcome {
+    let policy = ReplyPolicy::new(failure_log);
+    let result = replies
+        .send_reply(meta, message, policy.request_phase)
+        .await;
+    let outcome = result
+        .as_ref()
+        .err()
+        .map_or(Outcome::Success, ReplyError::outcome);
+    replies.settle(result, meta, policy);
+    outcome
 }
 
 pub struct StockJob<'a, T, G> {
@@ -90,13 +104,18 @@ pub struct StockJob<'a, T, G> {
 impl<T: ReplyTransport, G: StockCards> StockJob<'_, T, G> {
     pub async fn run(&self, meta: &MessageContext, query: &str, stage: &CommandStage) -> Outcome {
         let replies = self.replies;
-        let image = match self.cards.generate(query).await {
-            Ok(image) => image,
-            Err(error) => return reply_failure(replies, meta, &error).await,
-        };
-        let command = image_reply_command(meta, image.into(), CARD_MIME_TYPE.to_owned());
+        let generated = self.cards.generate(query).await;
         Attribution::Job(stage.clone())
-            .scope(replies.send_command_image(meta, &command))
+            .scope(async {
+                match generated {
+                    Ok(image) => {
+                        let command =
+                            image_reply_command(meta, image.into(), CARD_MIME_TYPE.to_owned());
+                        replies.send_command_image(meta, &command).await
+                    }
+                    Err(error) => reply_failure(replies, meta, &error).await,
+                }
+            })
             .await
     }
 }
@@ -130,12 +149,9 @@ async fn reply_failure<T: ReplyTransport>(
             .messages()
             .get_in(&meta.room_id, failure.message_key(), &[]),
     };
-    let policy = chatbot_features::types::ReplyPolicy::new("send_stock_error_failed");
-    let sent = replies.send_reply(meta, &message, "").await;
-    if replies.settle(sent, meta, policy) {
-        Outcome::Success
-    } else {
+    let outcome = send_notice(replies, meta, &message, "send_stock_error_failed").await;
+    if outcome != Outcome::Success {
         tracing::warn!(error = "send stock generation failure reply", room = %meta.room_id, "stock_command_delivery_failed");
-        Outcome::Failed
     }
+    outcome
 }

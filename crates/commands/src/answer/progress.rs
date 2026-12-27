@@ -7,7 +7,7 @@ use chatbot_observability::answermetrics::{
     FirstProgressPhaseObservation,
 };
 
-pub use notifier::Notices;
+pub use notifier::{Notices, sending_notice};
 
 use chatbot_features::types::MessageContext;
 

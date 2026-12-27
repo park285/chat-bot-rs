@@ -32,7 +32,12 @@ else
   selection=("${packages[@]/#/--package=}")
 fi
 
+test_args=()
 for pkg in "${packages[@]}"; do
+  case "$pkg" in
+    chatbot-platform) test_args+=(--features "chatbot-platform/iris,chatbot-platform/sqlite") ;;
+    chatbot-observability) test_args+=(--features "chatbot-observability/reports") ;;
+  esac
   cargo clippy --locked --all-targets -p "$pkg" -- -D warnings
 done
 cargo clippy --locked --all-targets "${selection[@]}" --all-features -- -D warnings
@@ -44,4 +49,4 @@ if [[ "${packages[*]}" != chatbot-tools ]]; then
   trap ephemeral_valkey_trap_term TERM
   start_ephemeral_valkey "${VALKEY_TEST_IMAGE:-}" "chatbotrs-rusttest" "${VALKEY_TEST_READY_TIMEOUT:-60}"
 fi
-cargo test --locked "${selection[@]}"
+cargo test --locked "${selection[@]}" "${test_args[@]}"

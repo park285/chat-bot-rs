@@ -1,7 +1,8 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use chatbot_inbox::{Outcome, WORKER_KIND};
+use chatbot_observability::health::ProbeError;
 use chatbot_state::storage::statedb::StateDb;
 use chatbot_state::testsupport::TempState;
 use http::StatusCode;
@@ -11,7 +12,7 @@ use workercontract::{
     WorkerTotals,
 };
 
-use super::super::{App, Drain, ProbeError};
+use super::super::{App, Drain};
 use super::cert;
 use super::support::{
     Clients, Dispatched, Harness, PATIENCE, body, h3_client, parts, send, settings, signed,
@@ -60,6 +61,127 @@ async fn assembly_drains_run_in_order_and_failures_surface_on_close() {
 }
 
 #[tokio::test]
+async fn a_failed_quiesce_does_not_start_worker_drains_or_close_clients() {
+    let journal = Journal::default();
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let confirmed = Arc::new(tokio::sync::Notify::new());
+    let bot = drain(&journal, "bot", false).quiescing({
+        let attempts = Arc::clone(&attempts);
+        let confirmed = Arc::clone(&confirmed);
+        move || {
+            assert_ne!(
+                attempts.fetch_add(1, Ordering::SeqCst),
+                0,
+                "child start fence failed"
+            );
+            confirmed.notify_one();
+        }
+    });
+    let harness = Harness::start_with(
+        |settings| {
+            settings.inbox.attempt_timeout = PATIENCE * 4;
+            settings.inbox.processing_lease = PATIENCE * 12;
+        },
+        |parts| parts.drains = vec![bot],
+    )
+    .await;
+    let app = &harness.app;
+    let gate = harness.dispatched.hold();
+    let addresses = app.listen().await.expect("listen");
+    let client = h3_client(&harness.identity, addresses.h3);
+    let authority = format!("localhost:{}", addresses.h3.port());
+    let request = signed(&authority, "child-1", body("child-1", "hello"));
+    assert_eq!(send(&client, request).await.status, StatusCode::OK);
+    assert_eq!(harness.dispatched.wait_for(1).await, ["message:child-1"]);
+    client.close().await;
+    let failure = app
+        .close(app.close_deadline())
+        .await
+        .expect_err("quiesce failed");
+    assert!(
+        failure.to_string().contains("child start fence failed"),
+        "{failure}"
+    );
+    assert!(
+        journal
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty()
+    );
+    assert!(!harness.clients.iris.closed.load(Ordering::SeqCst));
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(inbox_row(&harness.state.db).await.0, "processing");
+    let release = async {
+        tokio::time::timeout(PATIENCE, confirmed.notified())
+            .await
+            .expect("failed fence was not cached");
+        gate.notify_one();
+    };
+    let (first, second, ()) = tokio::join!(
+        app.close(app.close_deadline()),
+        app.close(app.close_deadline()),
+        release
+    );
+    first.expect("retry");
+    second.expect("concurrent retry");
+    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    let reopened = harness.state.reopen().await;
+    assert_eq!(inbox_row(&reopened).await.0, "completed");
+    reopened.close().await.expect("close reopened state");
+    assert_eq!(
+        *journal.lock().unwrap_or_else(PoisonError::into_inner),
+        ["bot"]
+    );
+    assert!(harness.clients.iris.closed.load(Ordering::SeqCst));
+}
+
+struct PanicOnDrop(&'static str, Journal);
+
+impl PanicOnDrop {
+    fn record(&self) {
+        self.1
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(self.0);
+    }
+}
+
+impl Drop for PanicOnDrop {
+    fn drop(&mut self) {
+        assert!(std::thread::panicking(), "{} dropped", self.0);
+    }
+}
+
+#[tokio::test]
+async fn startup_cleanup_keeps_close_failures_when_dropping_the_hook_panics() {
+    let cases = [
+        Drain::new(
+            "factory failed",
+            |_| -> std::future::Ready<Result<(), ProbeError>> { panic!("factory failed") },
+        ),
+        Drain::new("poll failed", |_| async {
+            tokio::task::yield_now().await;
+            panic!("poll failed")
+        }),
+        Drain::new("close failed", |_| {
+            std::future::ready(Err("close failed".into()))
+        }),
+    ];
+    for drain in cases {
+        let cause = drain.name();
+        let hook = PanicOnDrop("hook", Journal::default());
+        let error = drain
+            .quiescing(move || hook.record())
+            .close_after_start_failure(tokio::time::Instant::now() + PATIENCE)
+            .await
+            .expect_err("close and hook drop failed");
+        assert!(error.to_string().contains("hook dropped"), "{error}");
+        let prior = error.source().expect("retained close error");
+        assert!(prior.to_string().contains(cause), "{prior}");
+    }
+}
+
+#[tokio::test]
 async fn failed_start_still_closes_every_assembly_drain() {
     let journal: Journal = Arc::default();
     let directory = tempfile::tempdir().expect("temporary directory");
@@ -85,8 +207,25 @@ async fn failed_start_still_closes_every_assembly_drain() {
             totals: Totals::Snapshot(Box::new(WorkerTotals::default)),
         })
         .expect("claim the inbox worker id first");
+    let factory = PanicOnDrop("factory", Arc::clone(&journal));
+    let hook = PanicOnDrop("hook", Arc::clone(&journal));
     parts.drains = vec![
         drain(&journal, "bot", true),
+        Drain::new(
+            "factory panic",
+            |_| -> std::future::Ready<Result<(), ProbeError>> { panic!("drain creation failed") },
+        ),
+        Drain::new("late panic", |_| async {
+            tokio::task::yield_now().await;
+            panic!("drain failed")
+        }),
+        Drain::new("factory drop", move |_| {
+            factory.record();
+            std::future::ready(Ok(()))
+        }),
+        Drain::new("hook drop", |_| std::future::ready(Ok(()))).quiescing(move || {
+            hook.record();
+        }),
         drain(&journal, "session compaction", false),
     ];
     let error = App::start(parts, settings(&identity))
@@ -102,9 +241,21 @@ async fn failed_start_still_closes_every_assembly_drain() {
         message.contains("close bot: pool refused to stop"),
         "{message}"
     );
+    assert!(message.contains("close factory panic:"), "{message}");
+    assert!(message.contains("drain creation failed"), "{message}");
+    assert!(message.contains("close late panic:"), "{message}");
+    assert!(message.contains("drain failed"), "{message}");
+    assert!(
+        message.contains("close factory drop: close task panicked: factory dropped"),
+        "{message}"
+    );
+    assert!(
+        message.contains("close hook drop: close task panicked: hook dropped"),
+        "{message}"
+    );
     assert_eq!(
         *journal.lock().unwrap_or_else(PoisonError::into_inner),
-        ["bot", "session compaction"]
+        ["hook", "bot", "factory", "session compaction"]
     );
     state.close().await;
 }
@@ -222,18 +373,36 @@ async fn failed_start_quiesces_child_lanes_before_closing_the_inbox() {
         })
         .expect("claim the inbox worker id first");
     let hook = Arc::clone(&journal);
-    parts.drains = vec![drain(&journal, "bot", false).quiescing(move || {
-        hook.lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push("quiesce");
-    })];
-    App::start(parts, settings(&identity))
+    let consumer = Arc::downgrade(&dispatched);
+    drop(dispatched);
+    parts.drains = vec![
+        drain(&journal, "first", false).quiescing(|| panic!("fence failed")),
+        drain(&journal, "bot", false).quiescing(move || {
+            hook.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push("quiesce");
+        }),
+    ];
+    let failure = App::start(parts, settings(&identity))
         .await
         .err()
         .expect("duplicate inbox worker rejects the start");
+    let message = failure.to_string();
+    assert!(
+        message.contains("register webhook inbox worker"),
+        "{message}"
+    );
+    assert!(
+        message.contains("first: quiesce child jobs: fence failed"),
+        "{message}"
+    );
+    assert!(
+        consumer.upgrade().is_none(),
+        "consumer still owns the dispatcher"
+    );
     assert_eq!(
         *journal.lock().unwrap_or_else(PoisonError::into_inner),
-        ["quiesce", "bot"]
+        ["quiesce", "first", "bot"]
     );
     state.close().await;
 }
@@ -275,4 +444,20 @@ async fn cancelled_reader_bounds_close_until_a_retry_reaps_it() {
         .await
         .expect("retry joins state close");
     assert!(harness.clients.valkey.closed.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn startup_cleanup_consumes_a_recursively_panicking_payload_once() {
+    struct Recursive;
+    impl Drop for Recursive {
+        fn drop(&mut self) {
+            std::panic::panic_any(Self);
+        }
+    }
+    let drain = Drain::new("recursive", |_| async { std::panic::panic_any(Recursive) });
+    let error = drain
+        .close_after_start_failure(tokio::time::Instant::now() + PATIENCE)
+        .await
+        .expect_err("panic");
+    assert!(error.to_string().contains("panic dropping payload"));
 }

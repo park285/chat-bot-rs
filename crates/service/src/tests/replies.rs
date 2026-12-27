@@ -1,8 +1,12 @@
-use chatbot_features::irisreply::client_request_id;
-use chatbot_features::irisreply::{Confirmed, Unconfirmed};
+use chatbot_features::irisreply::{
+    Confirmed, ConflictCode, FailureClass, QUESTION_REPLY, TransportError, Unconfirmed,
+    client_request_id,
+};
 use chatbot_features::types::{MessageContext, PolicyReplier, ReplyPolicy};
+use chatbot_platform::digest::log_ref;
 use chatbot_quota::usage::{Answer, Content, Reply, Tokens};
 use chatbot_state::testsupport::logs::Logs;
+use iris_client::ReplyAcceptedResponse;
 
 use crate::staged::Outgoing;
 
@@ -139,6 +143,107 @@ async fn failed_part_stops_delivery_and_counts_one_failure() {
         0
     );
     assert_eq!(logs.count("send_answer_failed"), 1);
+    assert_eq!(
+        logs.field("send_answer_failed", "delivery_outcome"),
+        "permanent"
+    );
+    assert_eq!(logs.field("send_answer_failed", "part_index"), "1");
+    let id = &sent(&replies)[1].request_id;
+    assert_eq!(logs.field("send_answer_failed", "reply_ref"), log_ref(id));
+    logs.assert_absent(&[id, "rejected by fake transport"]);
+}
+
+fn accepted(state: &str) -> ReplyAcceptedResponse {
+    let mut response = ReplyAcceptedResponse::default();
+    response.success = true;
+    response.delivery = state.to_owned();
+    response.request_id = "opaque-iris-request".to_owned();
+    response
+}
+
+#[tokio::test]
+async fn answer_failures_correlate_with_admission_without_exposing_ids_or_detail() {
+    for (state, cause, expected) in [
+        ("failed", "failed", Unconfirmed::NotSent),
+        ("outcome_unknown", "outcome_unknown", Unconfirmed::Unknown),
+        ("queued", "status", Unconfirmed::Unknown),
+    ] {
+        let (logs, _guard) = Logs::capture();
+        let transport = Transport::default();
+        transport.script().responses.push_back(Ok(accepted(state)));
+        let replies = replies(transport);
+        let mut reply = staged("private body", answer());
+        reply.client_request_id = " staged-id ".to_owned();
+        let result = QUESTION_REPLY
+            .scope(
+                (),
+                replies.deliver_staged(&meta(), &reply, Outgoing::default()),
+            )
+            .await;
+        assert_eq!(result, Err(expected));
+        let event = "send_answer_failed";
+        assert_eq!(logs.field(event, "phase"), "iris_confirmation");
+        assert_eq!(logs.field(event, "failure_class"), cause);
+        assert_eq!(logs.field(event, "delivery_outcome"), expected.as_str());
+        let reference = logs.field(event, "reply_ref");
+        assert_eq!(reference, log_ref("staged-id"));
+        assert_eq!(reference, logs.field("iris_reply_admitted", "reply_ref"));
+        logs.assert_absent(&[
+            "opaque-iris-request",
+            "staged-id",
+            "private body",
+            "rejected by fake transport",
+        ]);
+    }
+}
+
+#[tokio::test]
+async fn an_identity_conflict_is_distinct_from_an_ambiguous_admission() {
+    let (logs, _guard) = Logs::capture();
+    let transport = Transport::default();
+    transport
+        .script()
+        .responses
+        .push_back(Err(TransportError::new(
+            FailureClass {
+                conflict: Some(ConflictCode::PayloadMismatch),
+                permanent: true,
+                ..FailureClass::default()
+            },
+            "private conflict detail",
+        )));
+    let result = replies(transport)
+        .deliver_staged(&meta(), &staged("reply", answer()), Outgoing::default())
+        .await;
+    assert_eq!(result, Err(Unconfirmed::Conflict));
+    assert_eq!(logs.field("send_answer_failed", "phase"), "iris_admission");
+    assert_eq!(
+        logs.field("send_answer_failed", "delivery_outcome"),
+        "conflict"
+    );
+    logs.assert_absent(&["staged-id", "private conflict detail"]);
+}
+
+#[tokio::test]
+async fn a_failed_second_part_does_not_make_the_whole_answer_replayable() {
+    let (logs, _guard) = Logs::capture();
+    let transport = Transport::default();
+    transport
+        .script()
+        .responses
+        .extend([Ok(accepted("handoff_completed")), Ok(accepted("failed"))]);
+    let replies = replies(transport);
+    let text = ["가".repeat(7_000), "나".repeat(7_000), "다".repeat(7_000)].join("\n");
+    let result = replies
+        .deliver_staged(&meta(), &staged(&text, answer()), Outgoing::default())
+        .await;
+    assert_eq!(result, Err(Unconfirmed::Unknown));
+    assert_eq!(sent(&replies).len(), 2);
+    assert_eq!(
+        logs.field("send_answer_failed", "delivery_outcome"),
+        "not_sent"
+    );
+    assert_eq!(logs.field("send_answer_failed", "part_index"), "1");
 }
 
 #[tokio::test]

@@ -192,6 +192,9 @@ impl<P: Ports> Handle<P> {
     pub async fn close(&self, deadline: Instant) -> Vec<CloseError> {
         let mut failures = self.pools.close(deadline).await;
         self.settlements.close();
+        if let Err(error) = self.notices.close(deadline).await {
+            failures.push(error);
+        }
         if tokio::time::timeout_at(deadline, self.settlements.wait())
             .await
             .is_err()

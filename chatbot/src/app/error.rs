@@ -8,6 +8,8 @@ use thiserror::Error as DeriveError;
 
 use super::close::CloseError;
 
+pub(super) type FormatCause = fn(&dyn fmt::Display, &mut fmt::Formatter<'_>) -> fmt::Result;
+
 #[derive(Debug, DeriveError)]
 pub enum StartFailure {
     #[error("create durable webhook inbox repository")]
@@ -61,15 +63,24 @@ impl StartError {
     pub(super) fn cleanup(&mut self, failure: CleanupFailure) {
         self.cleanup.push(failure);
     }
+
+    pub(crate) fn fmt_causes(
+        &self,
+        formatter: &mut fmt::Formatter<'_>,
+        cause: FormatCause,
+    ) -> fmt::Result {
+        cause(&Chain(self.failure.as_ref()), formatter)?;
+        for failure in &self.cleanup {
+            formatter.write_str("; ")?;
+            cause(failure, formatter)?;
+        }
+        Ok(())
+    }
 }
 
 impl fmt::Display for StartError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{}", Chain(self.failure.as_ref()))?;
-        for failure in &self.cleanup {
-            write!(formatter, "; {failure}")?;
-        }
-        Ok(())
+        self.fmt_causes(formatter, |cause, f| cause.fmt(f))
     }
 }
 
@@ -146,21 +157,32 @@ impl RunError {
     pub const fn close(&self) -> Option<&CloseError> {
         self.close.as_ref()
     }
+
+    pub(crate) fn fmt_causes(
+        &self,
+        formatter: &mut fmt::Formatter<'_>,
+        cause: FormatCause,
+    ) -> fmt::Result {
+        if let Some(failure) = &self.failure {
+            cause(failure, formatter)?;
+        }
+        if let Some(close) = &self.close {
+            formatter.write_str(if self.failure.is_some() {
+                "; close app after runtime failure: "
+            } else {
+                "close app after run: "
+            })?;
+            close.fmt_causes(formatter, cause)?;
+        } else if self.failure.is_none() {
+            formatter.write_str("app run failed")?;
+        }
+        Ok(())
+    }
 }
 
 impl fmt::Display for RunError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match (&self.failure, &self.close) {
-            (Some(failure), Some(close)) => {
-                write!(
-                    formatter,
-                    "{failure}; close app after runtime failure: {close}"
-                )
-            }
-            (Some(failure), None) => write!(formatter, "{failure}"),
-            (None, Some(close)) => write!(formatter, "close app after run: {close}"),
-            (None, None) => formatter.write_str("app run failed"),
-        }
+        self.fmt_causes(formatter, |cause, f| cause.fmt(f))
     }
 }
 

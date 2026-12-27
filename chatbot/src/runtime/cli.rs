@@ -10,7 +10,7 @@ use super::assembly::Assembly;
 use super::environment::{Environment, Loaded};
 use super::flags::{FlagSet, Kind, Parsed, Rejection, Spec};
 use super::providers::{self, Endpoints};
-use super::serve::{self, Failure, Logging};
+use super::serve::{self, Logging};
 use super::{backup, clients, emoticon_sync, probe, report, resolve};
 
 const DEFAULT_PROGRAM: &str = "chat-bot";
@@ -196,16 +196,8 @@ async fn serve<A: Assembly>(loaded: Loaded, invocation: &mut Invocation<'_>, ass
     let shutdown = invocation.shutdown.clone();
     match serve::run(loaded, invocation.logging, shutdown, assembly).await {
         Ok(()) => 0,
-        Err(Failure::Build(error)) => {
-            report::stage(invocation.stderr, "build app", &error);
-            1
-        }
-        Err(Failure::Run(error)) => {
-            report::failure(
-                invocation.stderr,
-                report::RUN_FAILED,
-                &Chain(&error).to_string(),
-            );
+        Err(failure) => {
+            report::serve_failure(invocation.stderr, &failure);
             1
         }
     }

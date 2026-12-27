@@ -1,5 +1,3 @@
-mod iris;
-
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -21,10 +19,10 @@ use tokio_util::sync::CancellationToken;
 
 use super::super::production::{self, Bot};
 use super::super::{Assembly, AssemblyError, Clients, Core, Foundation};
+use super::iris::FakeIris;
 use super::support::{Fixture, Outcome, command, run};
 use crate::app::tests::cert::{self, Identity};
 use crate::app::tests::support::{WEBHOOK_TOKEN, h3_client, signed};
-use iris::FakeIris;
 
 const ANSWER: &str = "부팅 검증 답변";
 const PATIENCE: Duration = Duration::from_secs(30);

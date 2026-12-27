@@ -2,6 +2,8 @@ use std::borrow::Cow;
 use std::error::Error;
 use std::fmt;
 
+use chatbot_platform::errorchain::Chain;
+
 pub(super) type BoxError = Box<dyn Error + Send + Sync>;
 
 #[derive(Debug)]
@@ -13,9 +15,8 @@ pub(super) enum StageError {
         source: BoxError,
     },
     WithNote {
-        stage: Cow<'static, str>,
-        source: BoxError,
-        note: BoxError,
+        failure: Box<Self>,
+        notes: Vec<BoxError>,
     },
 }
 
@@ -45,17 +46,31 @@ impl StageError {
         }
     }
 
-    pub(super) fn with_note<E: Error + Send + Sync + 'static, N: Error + Send + Sync + 'static>(
-        stage: impl Into<Cow<'static, str>>,
-        source: E,
-        note: N,
-    ) -> Self {
-        Self::WithNote {
-            stage: stage.into(),
-            source: Box::new(source),
-            note: Box::new(note),
+    pub(super) fn with_note(mut self, note: BoxError) -> Self {
+        if let Self::WithNote { notes, .. } = &mut self {
+            notes.push(note);
+            self
+        } else {
+            Self::WithNote {
+                failure: Box::new(self),
+                notes: vec![note],
+            }
         }
     }
+}
+
+pub(super) fn fmt_notes(
+    failure: &StageError,
+    notes: &[BoxError],
+    formatter: &mut fmt::Formatter<'_>,
+    chain: fn(&(dyn Error + 'static), &mut fmt::Formatter<'_>) -> fmt::Result,
+) -> fmt::Result {
+    chain(failure, formatter)?;
+    for note in notes {
+        formatter.write_str("\n")?;
+        chain(note.as_ref(), formatter)?;
+    }
+    Ok(())
 }
 
 impl fmt::Display for StageError {
@@ -64,17 +79,10 @@ impl fmt::Display for StageError {
             Self::Leaf(message) => formatter.write_str(message),
             Self::Transparent(source) => fmt::Display::fmt(source, formatter),
             Self::Wrap { stage, .. } => formatter.write_str(stage),
-            Self::WithNote {
-                stage,
-                source,
-                note,
-            } => {
-                write!(
-                    formatter,
-                    "{stage}: {}\n{}",
-                    chatbot_platform::errorchain::Chain(&**source),
-                    chatbot_platform::errorchain::Chain(&**note)
-                )
+            Self::WithNote { failure, notes } => {
+                fmt_notes(failure, notes, formatter, |error, f| {
+                    write!(f, "{}", Chain(error))
+                })
             }
         }
     }

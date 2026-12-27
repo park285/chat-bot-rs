@@ -96,9 +96,20 @@ impl Replies {
         draft: Draft,
         on_write: impl FnOnce() + Send,
     ) -> Result<StoredReply, Error> {
+        self.stage_reply_until(meta, draft, self.write_deadline(), on_write)
+            .await
+    }
+
+    pub async fn stage_reply_until(
+        &self,
+        meta: &MessageContext,
+        draft: Draft,
+        deadline: Instant,
+        on_write: impl FnOnce() + Send,
+    ) -> Result<StoredReply, Error> {
         let reply = staged_reply(meta, draft)?;
         let options = WriteOptions {
-            deadline: Some(self.write_deadline()),
+            deadline: Some(deadline),
             ..WriteOptions::default()
         };
         on_write();

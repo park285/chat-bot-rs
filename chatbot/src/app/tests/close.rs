@@ -50,6 +50,7 @@ fn plan(journal: &Journal, workers: Vec<Step>, loops: Vec<Arc<BackgroundLoop>>) 
         admission: vec![recording(journal, "webhook admission")],
         profile: Vec::new(),
         loops,
+        quiesce: None,
         workers,
         outputs: Vec::new(),
         resources: vec![
@@ -302,6 +303,75 @@ async fn concurrent_deadlines_do_not_duplicate_a_close_or_lose_the_running_task(
 }
 
 #[tokio::test(start_paused = true)]
+async fn late_quiesce_confirmation_waits_for_a_fresh_deadline_before_draining() {
+    let journal = Journal::default();
+    let mut plan = plan(&journal, vec![recording(&journal, "inbox")], Vec::new());
+    plan.ingress.clear();
+    plan.admission.clear();
+    plan.quiesce = Some(recording(&journal, "quiesce"));
+    let mut close = std::pin::pin!(plan.close(far()));
+    tokio::select! {
+        biased;
+        result = &mut close => panic!("quiesce should be pending: {result:?}"),
+        () = std::future::ready(()) => {}
+    }
+    let mut concurrent = std::pin::pin!(plan.close(far()));
+    tokio::select! {
+        biased;
+        result = &mut concurrent => panic!("fence is still owned: {result:?}"),
+        () = std::future::ready(()) => {}
+    }
+    tokio::time::advance(plan.budgets.workers).await;
+    assert_eq!(entries(&journal), ["quiesce"]);
+    let error = close.await.expect_err("confirmation exceeded the budget");
+    concurrent
+        .await
+        .expect_err("cached result observed at expiry");
+    assert!(
+        error
+            .to_string()
+            .contains("close quiesce: deadline exceeded")
+    );
+    tokio::task::yield_now().await;
+    assert_eq!(entries(&journal), ["quiesce"]);
+    tokio::try_join!(plan.close(far()), plan.close(far())).expect("drain after confirmation");
+    assert_eq!(
+        entries(&journal),
+        ["quiesce", "inbox", "iris client", "state database"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unfinished_quiesce_blocks_the_inbox_until_the_next_close_joins_it() {
+    let journal = Journal::default();
+    let release = Arc::new(Notify::new());
+    let mut plan = plan(
+        &journal,
+        vec![
+            recording(&journal, "webhook inbox"),
+            recording(&journal, "child"),
+        ],
+        Vec::new(),
+    );
+    plan.quiesce = Some(forced_step(&release));
+    let error = plan.close(far()).await.expect_err("quiesce timeout");
+    assert!(
+        error.to_string().contains("forced: deadline exceeded"),
+        "{error}"
+    );
+    tokio::task::yield_now().await;
+    assert_eq!(entries(&journal), ["h3 ingress", "webhook admission"]);
+    release.notify_one();
+    plan.close(far()).await.expect("join the original stop");
+    assert!(entries(&journal).ends_with(&[
+        "webhook inbox",
+        "child",
+        "iris client",
+        "state database"
+    ]));
+}
+
+#[tokio::test(start_paused = true)]
 async fn spent_worker_budget_still_stops_children_and_tracks_settlement_before_clients() {
     use chatbot_features::types::{JobOutcome, MessageContext};
     use chatbot_inbox::{Outcome, Processing};
@@ -318,14 +388,14 @@ async fn spent_worker_budget_still_stops_children_and_tracks_settlement_before_c
             .await
     );
     started.await.expect("running");
+    let quiesce = Step::new("quiesce", {
+        let lane = lane.clone();
+        move |_| {
+            lane.quiesce();
+            Box::pin(std::future::ready(Ok(())))
+        }
+    });
     let workers = vec![
-        Step::new("quiesce", {
-            let lane = lane.clone();
-            move |_| {
-                lane.quiesce();
-                Box::pin(std::future::ready(Ok(())))
-            }
-        }),
         blocking(&journal, "held parent", &release),
         Step::new("child", move |deadline| {
             let lane = lane.clone();
@@ -333,6 +403,7 @@ async fn spent_worker_budget_still_stops_children_and_tracks_settlement_before_c
         }),
     ];
     let mut plan = plan(&journal, workers, Vec::new());
+    plan.quiesce = Some(quiesce);
     plan.outputs.push(recording(&journal, "analytics"));
     assert!(plan.close(far()).await.is_err());
     assert_eq!(
@@ -487,6 +558,69 @@ fn delayed_failure(release: &Arc<Notify>, panic: bool) -> Step {
             Ok(())
         })
     })
+}
+
+#[tokio::test(start_paused = true)]
+async fn worker_drain_keeps_late_ingress_and_admission_failures_alongside_their_timeouts() {
+    let journal = Journal::default();
+    let ingress = Arc::new(Notify::new());
+    let admission = Arc::new(Notify::new());
+    let slow = delayed_failure(&ingress, true);
+    let refused = delayed_failure(&admission, false);
+    let worker = Step::new("worker", move |_| {
+        ingress.notify_one();
+        admission.notify_one();
+        Box::pin(std::future::ready(Ok(())))
+    });
+    let mut plan = plan(&journal, vec![worker], Vec::new());
+    plan.ingress = vec![slow];
+    plan.admission = vec![refused];
+    plan.outputs.push(recording(&journal, "flush"));
+
+    let error = plan.close(far()).await.expect_err("late failures");
+    assert_eq!(error.failures().len(), 4, "{error}");
+    for (index, stage) in ["stop ingress", "stop webhook admission"]
+        .iter()
+        .enumerate()
+    {
+        let timeout = &error.failures()[index];
+        assert_eq!(
+            timeout.to_string(),
+            format!("{stage}: close pending: deadline exceeded")
+        );
+        let late = error.failures()[index + 2].to_string();
+        assert!(
+            late.starts_with(&format!("{stage}: close pending: ")),
+            "{late}"
+        );
+        assert!(late.contains("delayed failure"), "{late}");
+    }
+    assert_eq!(entries(&journal), Vec::<&str>::new());
+    plan.close(far()).await.expect("subsequent retry");
+    assert_eq!(
+        entries(&journal),
+        ["flush", "iris client", "state database"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_still_running_ingress_step_reports_its_deadline_only_once() {
+    let journal = Journal::default();
+    let release = Arc::new(Notify::new());
+    let mut plan = plan(&journal, Vec::new(), Vec::new());
+    plan.ingress = vec![forced_step(&release)];
+    plan.admission.clear();
+    plan.outputs.push(recording(&journal, "flush"));
+    let error = plan.close(far()).await.expect_err("still pending");
+    assert_eq!(error.failures().len(), 1, "{error}");
+    assert!(error.to_string().contains("forced: deadline exceeded"));
+    assert_eq!(entries(&journal), Vec::<&str>::new());
+    release.notify_one();
+    plan.close(far()).await.expect("drained");
+    assert_eq!(
+        entries(&journal),
+        ["flush", "iris client", "state database"]
+    );
 }
 
 #[tokio::test(start_paused = true)]

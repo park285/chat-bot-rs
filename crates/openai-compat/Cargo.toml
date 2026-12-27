@@ -31,6 +31,7 @@ zeroize = { workspace = true, features = ["alloc"] }
 test-support = ["tokio/io-util", "tokio/net"]
 
 [dev-dependencies]
+chatbot-observability = { workspace = true, features = ["reports"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "test-util"] }
 
 [lints]

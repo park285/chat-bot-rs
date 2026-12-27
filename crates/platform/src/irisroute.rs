@@ -1,3 +1,4 @@
+#[cfg(feature = "iris")]
 use iris_client::webhook::OPEN_CHAT_ROOM_TYPE_PREFIX;
 
 #[cfg(test)]
@@ -22,6 +23,7 @@ impl Role {
     }
 }
 
+#[cfg(feature = "iris")]
 pub fn is_open_chat(room_type: &str, room_link_id: Option<&str>) -> bool {
     let open_room_type =
         room_type.trim().chars().next().is_some_and(|first| {

@@ -26,7 +26,7 @@ use super::inputs::{Drain, MentionPrune, Quiesce, Sampler};
 use super::listener::Diagnostics;
 use super::loops::{self, EXPIRY_INTERVAL, Pruning};
 use super::metrics::Exposition;
-use super::readiness::{self, Checks, Readiness};
+use super::readiness::{self, Checks, Readiness, ReadyCache};
 use super::routes::Table;
 use super::serve::Servers;
 use super::{App, CleanupFailure, Parts, Settings, StartError, StartFailure};
@@ -96,7 +96,8 @@ pub(super) async fn start<D: Dispatcher>(
 ) -> Result<App, StartError> {
     let runtime = CancellationToken::new();
     let budget = settings.worker_shutdown;
-    let inbox = match start_inbox(&parts, &settings, &runtime) {
+    let cache = Arc::new(ReadyCache::new(settings.ready.cache_ttl));
+    let inbox = match start_inbox(&parts, &settings, &runtime, &cache) {
         Ok(inbox) => inbox,
         Err(failure) => {
             let mut error = StartError::new(failure);
@@ -104,7 +105,7 @@ pub(super) async fn start<D: Dispatcher>(
             return Err(error);
         }
     };
-    match assemble(parts, settings, inbox.clone(), runtime) {
+    match assemble(parts, settings, inbox.clone(), runtime, cache) {
         Ok(app) => Ok(app),
         Err(abandoned) => Err(unwind(&inbox, abandoned, budget).await),
     }
@@ -113,7 +114,12 @@ pub(super) async fn start<D: Dispatcher>(
 async fn unwind(inbox: &Inbox, abandoned: Abandoned, budget: Duration) -> StartError {
     let Abandoned { mut error, drains } = abandoned;
     for drain in &drains {
-        drain.quiesce();
+        if let Err(failure) = drain.quiesce() {
+            error.cleanup(CleanupFailure::Drain {
+                name: drain.name(),
+                error: failure,
+            });
+        }
     }
     if let Err(closed) = inbox.close(Instant::now() + budget).await {
         error.cleanup(CleanupFailure::Inbox(closed));
@@ -142,9 +148,10 @@ impl Abandoned {
 async fn abandon(drains: Vec<Drain>, error: &mut StartError, budget: Duration) {
     let deadline = Instant::now() + budget;
     for drain in drains {
-        if let Err(closed) = drain.close(deadline).await {
+        let name = drain.name();
+        if let Err(closed) = drain.close_after_start_failure(deadline).await {
             error.cleanup(CleanupFailure::Drain {
-                name: drain.name(),
+                name,
                 error: closed,
             });
         }
@@ -155,6 +162,7 @@ fn start_inbox<D: Dispatcher>(
     parts: &Parts<D>,
     settings: &Settings,
     runtime: &CancellationToken,
+    cache: &ReadyCache,
 ) -> Result<Inbox, StartFailure> {
     let policy = InboxPolicy {
         lease: settings.inbox.processing_lease,
@@ -175,6 +183,7 @@ fn start_inbox<D: Dispatcher>(
         repo: Arc::new(repo),
         dispatcher: Arc::clone(&parts.dispatcher),
         analytics,
+        dispatch_ready: Arc::clone(&cache.dispatch),
     };
     Inbox::start(
         inbox_parts,
@@ -189,6 +198,7 @@ fn assemble<D>(
     settings: Settings,
     inbox: Inbox,
     runtime: CancellationToken,
+    cache: Arc<ReadyCache>,
 ) -> Result<App, Abandoned> {
     let mut maintenance = Maintenance::from_parts(&parts);
     let Parts {
@@ -215,7 +225,13 @@ fn assemble<D>(
     };
     let clients = Clients { iris, valkey };
     let core = Core {
-        readiness: Arc::new(readiness(&db, &clients, &inbox, &settings)),
+        readiness: Arc::new(readiness(
+            &db,
+            &clients,
+            &inbox,
+            cache,
+            settings.ready.timeout,
+        )),
         exposition: Arc::new(exposition(Arc::clone(&metrics), &handler, &inbox, registry)),
         db,
         metrics,
@@ -273,7 +289,8 @@ fn readiness(
     db: &Arc<StateDb>,
     clients: &Clients,
     inbox: &Inbox,
-    settings: &Settings,
+    cache: Arc<ReadyCache>,
+    timeout: Duration,
 ) -> Readiness {
     let checks = Checks {
         dependencies: Dependencies {
@@ -282,8 +299,12 @@ fn readiness(
             state: Checks::state(Arc::clone(db)),
         },
         runtime_failed: runtime_failure(inbox),
+        wake_dispatch: {
+            let inbox = inbox.clone();
+            Box::new(move || inbox.wake_dispatch())
+        },
     };
-    Readiness::new(checks, settings.ready.cache_ttl, settings.ready.timeout)
+    Readiness::new(checks, cache, timeout)
 }
 
 fn runtime_failure(inbox: &Inbox) -> readiness::RuntimeFailure {
@@ -389,6 +410,7 @@ fn optional_loops(
 
 fn plan(core: &Core, loops: Loops, servers: &Arc<Servers>, drains: Vec<Drain>) -> Plan {
     let resources = resource_steps(core, servers);
+    let (quiesce, workers) = worker_steps(core, drains);
     Plan {
         ingress: vec![Servers::h3_step(servers)],
         admission: vec![step(
@@ -405,7 +427,8 @@ fn plan(core: &Core, loops: Loops, servers: &Arc<Servers>, drains: Vec<Drain>) -
         )],
         profile: vec![loops.profile],
         loops: loops.maintenance,
-        workers: worker_steps(core, drains),
+        quiesce,
+        workers,
         outputs: vec![
             step(
                 "webhook inbox settlements",
@@ -442,29 +465,27 @@ fn client_step(name: &'static str, client: &Arc<dyn Dependency>) -> Step {
     })
 }
 
-fn worker_steps(core: &Core, drains: Vec<Drain>) -> Vec<Step> {
-    let inbox = Arc::new(core.inbox.clone());
-    let mut steps = Vec::with_capacity(drains.len() + 2);
-    let (quiesces, drains): (Vec<_>, Vec<_>) = drains.into_iter().map(Drain::into_parts).unzip();
-    let quiesces: Vec<Quiesce> = quiesces.into_iter().flatten().collect();
-    if !quiesces.is_empty() {
-        steps.push(Step::new(
-            "quiesce child jobs",
-            move |_deadline| -> StepFuture {
-                for quiesce in &quiesces {
-                    quiesce();
-                }
-                Box::pin(std::future::ready(Ok(())))
-            },
-        ));
-    }
+fn worker_steps(core: &Core, drains: Vec<Drain>) -> (Option<Step>, Vec<Step>) {
+    let mut steps = Vec::with_capacity(drains.len() + 1);
     steps.push(step(
         "webhook inbox",
-        &inbox,
+        &Arc::new(core.inbox.clone()),
         |inbox, deadline| async move { inbox.close(deadline).await.map_err(StepError::from) },
     ));
-    steps.extend(drains);
-    steps
+    let mut quiesces: Vec<Quiesce> = Vec::new();
+    for drain in drains {
+        quiesces.extend(drain.quiesce);
+        steps.push(drain.step);
+    }
+    let quiesce = (!quiesces.is_empty()).then(|| {
+        Step::new("quiesce child jobs", move |_| -> StepFuture {
+            for quiesce in &quiesces {
+                quiesce();
+            }
+            Box::pin(std::future::ready(Ok(())))
+        })
+    });
+    (quiesce, steps)
 }
 
 fn step<T, F, R>(name: &'static str, target: &Arc<T>, close: F) -> Step

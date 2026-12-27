@@ -1,9 +1,11 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
 use std::sync::Arc;
 
 use chatbot_mentioninbox::{PruneSettings, StateRepository};
 use chatbot_observability::Metrics;
 use chatbot_observability::health::ProbeError;
+use chatbot_platform::background::panic_message;
 use chatbot_valkey::{InfoSource, run_sampler};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -11,14 +13,19 @@ use tokio_util::sync::CancellationToken;
 use super::close::Step;
 use super::loops;
 
-pub type DrainFuture = Pin<Box<dyn Future<Output = Result<(), ProbeError>> + Send>>;
-type Close = Box<dyn Fn(Instant) -> DrainFuture + Send + Sync>;
 pub(super) type Quiesce = Box<dyn Fn() + Send + Sync>;
 
+#[derive(Debug, thiserror::Error)]
+#[error("close task panicked: {message}")]
+struct CapturePanic {
+    message: String,
+    #[source]
+    prior: Option<ProbeError>,
+}
+
 pub struct Drain {
-    name: &'static str,
-    close: Close,
-    quiesce: Option<Quiesce>,
+    pub(super) step: Step,
+    pub(super) quiesce: Option<Quiesce>,
 }
 
 impl Drain {
@@ -28,8 +35,7 @@ impl Drain {
         R: Future<Output = Result<(), ProbeError>> + Send + 'static,
     {
         Self {
-            name,
-            close: Box::new(move |deadline| Box::pin(close(deadline))),
+            step: Step::new(name, move |deadline| Box::pin(close(deadline))),
             quiesce: None,
         }
     }
@@ -40,22 +46,40 @@ impl Drain {
         self
     }
 
-    pub const fn name(&self) -> &'static str {
-        self.name
+    pub(crate) const fn name(&self) -> &'static str {
+        self.step.name
     }
 
-    pub async fn close(&self, deadline: Instant) -> Result<(), ProbeError> {
-        (self.close)(deadline).await
+    pub(crate) async fn close_after_start_failure(
+        self,
+        deadline: Instant,
+    ) -> Result<(), ProbeError> {
+        tokio::spawn(async move {
+            let drain = self;
+            let mut result = drain.step.close_startup(deadline).await;
+            for dropped in [
+                catch_unwind(AssertUnwindSafe(|| drop(drain.step))),
+                catch_unwind(AssertUnwindSafe(|| drop(drain.quiesce))),
+            ] {
+                if let Err(panic) = dropped {
+                    result = Err(Box::new(CapturePanic {
+                        message: panic_message(panic),
+                        prior: result.err(),
+                    }));
+                }
+            }
+            result
+        })
+        .await
+        .map_err(super::close::join_error)?
     }
 
-    pub(super) fn quiesce(&self) {
+    pub(super) fn quiesce(&self) -> Result<(), ProbeError> {
         if let Some(quiesce) = &self.quiesce {
-            quiesce();
+            catch_unwind(AssertUnwindSafe(quiesce))
+                .map_err(|panic| format!("quiesce child jobs: {}", panic_message(panic)))?;
         }
-    }
-
-    pub(super) fn into_parts(self) -> (Option<Quiesce>, Step) {
-        (self.quiesce, Step::new(self.name, self.close))
+        Ok(())
     }
 }
 

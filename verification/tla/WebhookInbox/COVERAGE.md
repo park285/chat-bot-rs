@@ -4,6 +4,14 @@
 
 동기화 커밋: 1404019cc4f8d92f521e8642c14098772d360311
 
+`chatbot/src/app/close.rs`는 수신 중지 기한이 지난 뒤 작업자를 정리하는 동안 확인된 오류도 반환합니다. 종료가 확인되지 않으면 출력을 마감하지 않습니다. 수락 트랜잭션과 HTTP 응답 순서는 그대로이며, 종료 시점의 오류 수집은 `chatbot/src/app/tests/close.rs`에서 검사합니다.
+`assemble.rs`와 `close.rs`는 자식 작업의 신규 실행을 차단한 뒤 수신함 작업자를 중지합니다. 차단 기한 초과와 실패 뒤의 재호출은 모델 범위 밖이며 `chatbot/src/app/tests/close.rs`와 `chatbot/src/app/tests/drains.rs`에서 검사합니다.
+차단 성공을 기한이 지난 뒤에야 확인하면 새 선점을 멈추고 실행 중인 부모의 정리는 다음 호출까지 미룹니다. 기동 자체에 실패한 경우는 재호출할 앱이 없어서 정리 콜백의 패닉을 보고하고 나머지 정리를 계속합니다. 콜백 호출이나 대기 중 오류가 난 뒤 같은 단계의 캡처를 해제하다 패닉이 나도 앞선 오류를 원인으로 남깁니다. 이 동작은 모델 밖이며 `startup_cleanup_keeps_close_failures_when_dropping_the_hook_panics`에서 확인합니다. 두 경우 모두 수락과 파티션 선점의 트랜잭션은 같습니다.
+실행 중인 작업은 중단 요청과 실제 취소를 구분합니다. 합류 시점의 결과는 [수신함 복구](../WebhookInboxRecovery/COVERAGE.md)의 입력이며 수락·선점 순서에 영향을 주지 않습니다.
+
+`chatbot/src/app/{assemble,readiness}.rs`와 `crates/webhook-inbox/src/consume.rs`는 유효한 Iris 준비 확인 결과가 있어야 새 선점 트랜잭션을 시작합니다.
+확인을 기다리는 동안에도 웹훅 수락과 같은 파티션의 순서 조건은 동일합니다. 대기는 모델의 무변화 단계이며 실제 갱신과 재개는 `chatbot/src/app/tests/readiness.rs`와 `crates/webhook-inbox/src/tests/runtime.rs`에서 검사합니다.
+
 `chatbot/src/app/serve.rs`는 `iris_h3` 요청 본문을 감싸지 않고 `Ingress::respond`에 넘깁니다. 본문 수신 시간 초과는 `iris-client`의 처리기가 408로 응답하며, 수락 트랜잭션을 시작하기 전이라 이 모델의 동작에 닿지 않습니다.
 
 수신 프로필을 런타임 설정으로 변환하는 코드는 `chatbot/src/app/settings.rs`에 있습니다.
@@ -175,6 +183,7 @@ main `d55af9de0` 동기화(2026-12-09)에서도 네 변이를 다시 넣어 모�
 자식 작업에 먼저 보낸 중지 신호만으로는 완료를 확정하지 않습니다.
 진단 서버의 대기 제한은 `chatbot/src/app/listener.rs`에 적용하며 DB·클라이언트는 호출자가 정한 전체 종료 기한을 사용합니다.
 이 종료 시각과 실제 소켓·태스크 수명은 네 불변식으로 증명하지 않으며 `chatbot/src/app/tests/close.rs`와 `chatbot/src/app/tests/server.rs`에서 따로 검증합니다.
+CLI에서 기동·종료 실패 원인별로 민감한 값을 가리는 동작은 정산과 종료 순서를 바꾸지 않습니다. `chatbot/src/runtime/tests/serve.rs`는 한 오류에 여러 줄의 값이 있어도 뒤따르는 정리 오류를 함께 보고하는지 확인합니다.
 
 ### 공통 DB 경계와 종결 사유
 

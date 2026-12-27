@@ -8,6 +8,8 @@
 이미지 요청은 빈 발화를 제외한 문맥의 마지막 8개를 시간순으로 검사합니다.
 차단된 문장을 앞선 발화로 채우지 않습니다.
 작업자 대기 종료 시 대기열에서 한 번만 제거하며, 할당량 예약·호출·정산 순서와 중단 복구 조건은 동일합니다.
+거절·만료·종료로 실행하지 않은 작업을 버리다 패닉이 나도 `SkipStart`에서 정산으로 넘어갑니다. `crates/service/src/lane/tests.rs`는 정산 예약이 있는 거절과 없는 거절, 폐기 사유와 예약 반환을 검사합니다. Rust 소멸자의 실행은 모델 밖입니다.
+실행 중 중단 요청을 받더라도 마지막 실행에서 정상 반환하면 완료한 작업으로 정산합니다. `lane/tests.rs`에서 실제 취소와 구별합니다. `Finish`가 따르는 공급자 호출 기록과 환불 조건은 바뀌지 않습니다.
 Vertex AI의 이벤트 디코딩 시 버퍼를 빌리며 전송 횟수는 변하지 않습니다.
 `crates/state/src/storage/statedb.rs`의 0013 이관은 별도 테이블에 요약 안내의 해시를 보관합니다.
 이미지 생성 예약과 차감, 공급자 호출 또는 환불 전이를 변경하지 않습니다.
@@ -50,7 +52,7 @@ TLC_WORKERS=2 bash scripts/ci/verify-tools.sh tlc verification/tla/DrawQuota/Dra
 | 동작 | 한 단계에 해당하는 소스 지점 |
 |---|---|
 | `Reserve` | `crates/quota/src/draws.rs:Enforcer::reserve_draw`의 `StateDb::write` 트랜잭션 하나다. 새 행이면 `insert_draw.sql`과 사용량 과금(`reserve_usage.sql`, `set_draw_remaining.sql`)을 실행한다. 기존 행이면 `replay`가 `crates/quota/src/ledger.rs:expire_draw`(`expire_draws.sql`, `refund_usage.sql`)로 만료분을 먼저 정산하고 `read_draw.sql`로 상태를 읽는다. `released`이면 `reclaim_draw.sql`로 새 토큰과 현재 날짜를 넣고 그 날짜에 다시 과금한다. `released`가 아니면 새 예약이 아님을 돌려주고, `crates/draw/src/controller/admit.rs`의 `reserve`는 작업을 만들지 않는다. 한도 초과(`Exceeded`)면 트랜잭션 오류로 삽입·만료 정산·회수가 모두 rollback된다. 커밋 결과가 불명(`quota::Error::CommitUnknown`)이면 `reserve`가 `quota_failed`로 사용자에게 `OUTCOME_UNKNOWN` 안내를 보내고 `Reservation::OutcomeUnknown`을 돌려준다. 호출부는 작업을 만들지 않고 `Processing::report(Outcome::Unknown)`을 한다. 예약이 실제로 커밋됐으면 과금된 `reserved` 행이 작업 없이 남으며, 모델에서는 `Reserve` 뒤 그 시도가 멈춘 채 `LeaseExpires`·`Sweep`이 만료·환불하는 경로다. |
-| `SkipStart` | 공급자 시작 전에 정산으로 가는 경우다. `crates/service/src/lane.rs`의 거절·큐 대기 만료·종료, `crates/draw/src/controller/job.rs`의 유료 작업 슬롯 거절, 시작 전 grounding 실패가 해당한다. 대기열 포화 거절은 정산 예약을 잡은 `finish_refused` task가 정산 세마포어 안에서, 정산 예약 한도 초과·닫힌 lane 거절은 `submit`이 끝까지 기다리는 별도 task가 정산 세마포어 없이 `settle`을 부른다. 종료 단계의 `quiesce` 뒤에는 대기 중인 작업이 시작하지 않고 `Shutdown`으로 정산된다. 단계 기록이 `Queued`나 `Started`이므로 `crates/draw/src/controller/settle.rs`의 `settled`는 `released`를 요청한다. 아래 `Start`에서 시작 전이가 커밋되지 않은 실패도 같은 결과다. |
+| `SkipStart` | 공급자 시작 전에 정산으로 가는 경우다. `crates/service/src/lane.rs`의 거절·큐 대기 만료·종료, `crates/draw/src/controller/job.rs`의 유료 작업 슬롯 거절, 시작 전 grounding 실패가 해당한다. 대기열 포화 거절은 정산 예약을 잡은 `Finalizer::Reserved` 작업이 정산 세마포어 안에서, 정산 예약 한도 초과·닫힌 lane 거절은 `submit`이 끝까지 기다리는 별도 task가 정산 세마포어 없이 `settle`을 부른다. 종료 단계의 `quiesce` 뒤에는 대기 중인 작업이 시작하지 않고 `Shutdown`으로 정산된다. 단계 기록이 `Queued`나 `Started`이므로 `crates/draw/src/controller/settle.rs`의 `settled`는 `released`를 요청한다. 아래 `Start`에서 시작 전이가 커밋되지 않은 실패도 같은 결과다. |
 | `Start` | `crates/draw/src/controller/job.rs:Controller::start` → `crates/quota/src/draws.rs:start_draw` → `transition_draw.sql`의 `reserved` → `provider_started`다. 토큰이 같고 `claim_expires_at > Tx::now_ms()`일 때만 적용된다. 커밋 결과가 불명(`CommitUnknown`)이면 `outcome_unknown`으로 정산한다. 그 밖의 실패(적용 행 없음, 마감 초과, 저장 오류)는 시작이 커밋되지 않은 경우라 `released`로 정산하고 환불한다. |
 | `Generate` | `crates/draw/src/controller/job.rs`의 `generation_finish`다. 공급자에 보내지 않은 오류(`crates/draw/src/creator/error.rs`의 `ProviderFailure::never_sent`: OpenAI의 차단기 열림·잘못된 요청·미지원·지시문 오류, Gemini/Vertex의 요청 빌드·토큰 획득·모델 파라미터 오류)는 `released`(`unsent`)라 호출로 세지 않는다. 재시도 중 앞 시도를 보낸 뒤 열린 차단기는 `openaicompat`이 `BreakerOpenAfterAttempt`로 구분하므로 `never_sent`가 아니고 `outcome_unknown`이다. Gemini/Vertex 이미지 요청은 hedge 없이 한 번만 시도한다. `crates/vertex-ai/src/image.rs`가 `self.policy.single()`을 쓰고, `crates/provider/src/ai/attempt.rs`의 `Policy::single`이 시도 상한을 1로 두고 `hedge_after`를 비운다. 거절·이미지 없음·크기 초과는 `failed`, 그 밖의 오류는 `outcome_unknown`이고, 이미지가 있으면 발송 단계로 간다. 이 셋과 이미지는 호출로 센다. |
 | `CheckClaim` | `crates/quota/src/draws.rs:check_draw`(`check_draw.sql`, reader 연결, 벽시계)다. 실패하면 보내지 않고 `outcome_unknown`으로 정산한다. |
@@ -99,6 +101,9 @@ main `1404019cc` 동기화(2026-12-22)와 main `2d31949d1` 동기화(2026-12-23)
 | `DeliveredStaysCharged` | `expire_draws.sql`이 만료된 `provider_started`도 `released`로 바꾸고 환불한다. | 기본 설정에서는 `SingleProviderCall`이 먼저 위반된다(깊이 8). 대상만 둔 설정: 예약 → 시작 → 생성 → 확인 → 발송 → 만료 → 재전달 예약. 깊이 8, 종료 12(2026-12-05). |
 
 ## 범위와 한계
+
+만료 정리가 먼저 예약을 환불한 뒤 늦은 작업이 다시 환불을 요청하면 정산 결과는 미확정이다. 이때 예약 때의 남은 횟수는 안내하지 않는다.
+`crates/draw/src/controller/tests/interrupt.rs`에서 만료 정리와 늦은 정산을 순서대로 실행해 사용량과 안내를 확인한다. `crates/service/src/tests/recovery/charged.rs`는 시작과 결과 불명 정산의 커밋을 모두 확인하지 못한 경우에도 나중에 환불될 수 있는 잔액을 안내하지 않는지 검사한다. 안내 내용은 모델 밖이며 `Sweep`과 `Finish`의 원장 전이는 바뀌지 않는다.
 
 - 사용자 1명, 메시지 2개, 메시지마다 시도 2개, 날짜 2개, 한도 1과 2다. 같은 메시지의 재전달은 언제든 겹칠 수 있게 두어 inbox 처리권보다 넓게 탐색한다. 진행성(모든 draw가 언젠가 정산됨)은 검사하지 않는다.
 - 면제 방·사용자와 한도 0은 제외했다. 이때 `charged`가 거짓이라 사용량을 건드리지 않는다. 모델의 draw는 모두 과금 대상이다.

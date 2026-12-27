@@ -13,7 +13,7 @@ path = "src/lib.rs"
 [dependencies]
 chatbot-features.workspace = true
 chatbot-media.workspace = true
-chatbot-platform.workspace = true
+chatbot-platform = { workspace = true, features = ["sqlite"] }
 chatbot-state.workspace = true
 iris-client.workspace = true
 serde = { workspace = true, features = ["derive"] }

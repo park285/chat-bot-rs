@@ -1,5 +1,4 @@
 mod catalog;
-mod limiter;
 
 use super::Help;
 

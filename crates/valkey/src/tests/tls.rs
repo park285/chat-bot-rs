@@ -13,7 +13,8 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::{NamedGroup, ServerConfig, ServerConnection, StreamOwned};
 use tokio_util::sync::CancellationToken;
 
-use crate::{BootstrapError, Retry, Settings, Target, connect};
+use crate::{BootstrapError, Retry, Target, connect};
+use chatbot_platform::valkey::Settings;
 
 const PASSWORD: &str = "tls-fixture-password";
 const ECDSA_SHA256: &[u8] = &[0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x02];

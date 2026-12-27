@@ -17,6 +17,12 @@
 
 공유하는 의존성의 버전과 내부 경로는 루트 `Cargo.toml`에 선언하고 각 패키지에서 필요한 기능을 선택합니다. 실제 빌드 버전은 `Cargo.lock`에 고정합니다. 봇은 `iris-client-rs`를 `iris-client`로 참조합니다. 외부 공통 크레이트는 환경 읽기(`envutil`), SQLite 상태 DB(`sqlitedb`), H3(`iris-h3`), 상태 확인(`healthprobe`), 작업자 계약(`workercontract`), 카카오 평문 서식(`kakaoformat`), 로깅(`logging`)을 맡습니다.
 
+`chatbot-platform`의 `iris` 기능은 요청 ID와 채팅방 판정에, `sqlite` 기능은 상태 DB와 멘션 레이블을 읽을 때 사용합니다. `chatbot-guard`와 `chatbot-market`은 둘 다 요청하지 않습니다. 패키지별 의존성은 `cargo tree --locked -p chatbot-market -e normal`처럼 하나씩 확인하십시오. 여러 패키지를 함께 빌드하면 Cargo가 각 패키지에서 요청한 기능을 합칩니다.
+
+`chatbot-observability`의 `reports` 기능은 분석 기록과 조회에 필요한 SQLite를 연결합니다. 앱과 관리자 도구에서 이 기능을 선택합니다. 관측값을 전달만 하는 공급자 패키지는 일반 빌드에서 사용하지 않습니다. 도움말 카드의 전송 제한은 `chatbot-service`에서 Valkey로 관리합니다.
+
+분석 기록을 종료할 때는 새 관측을 받지 않고 진행 중인 쓰기가 끝날 때까지 기다립니다. 대기자가 취소되면 다음 호출이 같은 작업을 이어서 기다립니다. 기한이 지나면 대기열에 남은 관측과 저장을 확인하지 못한 관측을 기록 오류로 집계합니다. `Writer::close`는 대기 기한 만료(`Expired`), 작업 패닉(`Panicked`), 작업 취소(`Canceled`)를 구분합니다.
+
 ## 페르소나 평가
 
 `eval/persona/run-eval.sh`는 Promptfoo 0.128.0을 사용합니다. `ab`와 `quality`는 기준 태그 `r1.0.37`과 현재 작업 트리를 비교합니다. `p0`는 현재 버전의 P0 사례만 실행합니다. `simulated`는 `JUDGE_MODEL`로 사용자 발화도 생성합니다. 별도 지정이 없으면 `CHAT_MODEL`을 사용합니다. 여섯 대화를 모두 마치면 사용자 발화 30회, 답변 30회, 채점 6회를 요청합니다.
@@ -298,7 +304,7 @@ mute 중 해당 명령은 다운로드·모델 호출·안내 전송·outbox 변
 
 동시 실행, 정산 기한과 복구 판단은 [실행 계약](docs/current/architecture/execution-partitions.md)과 [웹훅 운영 절차](docs/current/runbooks/webhook-inbox.md)를 참조하십시오. 특히 0009 적용 전에 이전 버전에서 처리 중이던 행을 점검하십시오. 전송 여부를 판별할 영수증이 없는 일부 행은 수동 검토로 전환되며 종단 처리와 함께 본문이 지워집니다.
 
-저장소 루트에서 다음 명령을 실행하면 `cargo fmt --check`, 패키지별 기본 기능과 전체 기능의 `cargo clippy --all-targets --locked -- -D warnings`, 일회용 Valkey를 쓰는 `cargo test --workspace --locked`를 실행합니다. 패키지 목록은 `jq`로 Cargo metadata에서 읽습니다.
+저장소 루트에서 다음 명령을 실행하면 `cargo fmt --check`, 패키지별 기본 기능과 전체 기능의 `cargo clippy --all-targets --locked -- -D warnings`, 일회용 Valkey를 쓰는 `cargo test --workspace --locked`를 실행합니다. 패키지 목록은 `jq`로 Cargo metadata에서 읽습니다. 단독 검사에서도 해당 시험이 빠지지 않도록 `chatbot-platform`을 고르면 `iris`와 `sqlite`를, `chatbot-observability`를 고르면 `reports`를 시험할 때 켭니다.
 
 ```bash
 bash scripts/ci/rust-gate.sh

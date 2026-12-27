@@ -1,9 +1,10 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use chatbot_inbox::DispatchGate;
 use chatbot_observability::health::{
     Dependencies, Dependency, DependencyFuture, DependencySnapshot, ProbeError, log_iris_failure,
-    probe_dependencies, ready_status_text,
+    probe_dependencies_with_iris, ready_status_text,
 };
 use chatbot_state::storage::statedb::{self, StateDb};
 use http::{Response, StatusCode};
@@ -38,6 +39,7 @@ impl Dependency for Origin {
 pub(super) struct Checks {
     pub dependencies: Dependencies,
     pub runtime_failed: RuntimeFailure,
+    pub wake_dispatch: Box<dyn Fn() + Send + Sync>,
 }
 
 impl Checks {
@@ -49,26 +51,31 @@ impl Checks {
 pub(super) struct Readiness {
     checks: Checks,
     iris: IrisState,
-    cache: ReadyCache,
+    cache: Arc<ReadyCache>,
     refresh: tokio::sync::Mutex<()>,
+    #[cfg(test)]
+    pub(super) reader_waiting: tokio::sync::Notify,
     timeout: Duration,
 }
 
 impl Readiness {
-    pub(super) fn new(checks: Checks, cache_ttl: Duration, timeout: Duration) -> Self {
+    pub(super) fn new(checks: Checks, cache: Arc<ReadyCache>, timeout: Duration) -> Self {
         Self {
             checks,
             iris: IrisState::default(),
-            cache: ReadyCache::new(cache_ttl),
+            cache,
             refresh: tokio::sync::Mutex::new(()),
+            #[cfg(test)]
+            reader_waiting: tokio::sync::Notify::new(),
             timeout,
         }
     }
 
-    pub(super) async fn evaluate(&self) -> Problems {
-        let deadline = Instant::now() + self.timeout;
-        let probed = probe_dependencies(deadline, &self.checks.dependencies).await;
-        match &probed.iris {
+    fn observe_iris(&self, result: &Result<(), ProbeError>) {
+        if self.cache.update_iris(result.is_ok()) {
+            (self.checks.wake_dispatch)();
+        }
+        match result {
             Ok(()) => {
                 self.iris.record_success();
             }
@@ -76,18 +83,28 @@ impl Readiness {
                 self.iris.record_failure(&**error);
             }
         }
-        probed.problems()
     }
 
     async fn refresh(&self, force: bool) -> Problems {
-        let (permit, force) = match self.refresh.try_lock() {
-            Ok(permit) => (permit, force),
-            Err(_) => (self.refresh.lock().await, false),
+        let (permit, force) = if let Ok(permit) = self.refresh.try_lock() {
+            (permit, force)
+        } else {
+            #[cfg(test)]
+            if !force {
+                self.reader_waiting.notify_one();
+            }
+            (self.refresh.lock().await, false)
         };
         if !force && let Some(problems) = self.cache.load(Instant::now()) {
             return problems;
         }
-        let problems = self.evaluate().await;
+        let deadline = Instant::now() + self.timeout;
+        let problems =
+            probe_dependencies_with_iris(deadline, &self.checks.dependencies, |result| {
+                self.observe_iris(result);
+            })
+            .await
+            .problems();
         self.cache.store(Instant::now(), &problems);
         drop(permit);
         problems
@@ -187,14 +204,21 @@ type Entry = Option<(Instant, Problems)>;
 pub(super) struct ReadyCache {
     ttl: Duration,
     entry: Mutex<Entry>,
+    pub(super) dispatch: Arc<DispatchGate>,
 }
 
 impl ReadyCache {
-    pub(super) const fn new(ttl: Duration) -> Self {
+    pub(super) fn new(ttl: Duration) -> Self {
         Self {
             ttl,
             entry: Mutex::new(None),
+            dispatch: Arc::default(),
         }
+    }
+
+    fn update_iris(&self, success: bool) -> bool {
+        self.dispatch
+            .update(success.then(|| Instant::now() + self.ttl))
     }
 
     pub(super) fn load(&self, now: Instant) -> Option<Problems> {

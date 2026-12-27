@@ -6,8 +6,8 @@ use iris_client::webhook::{Admission, MessageAdmitter};
 use workercontract::AttemptTotals;
 
 use super::{
-    Fixture, Handler, Job, Logs, POLICY, Row, STALE, body, gated, message, next, recorder,
-    settings, wait_until,
+    Fixture, Handler, Job, Logs, PATIENCE, POLICY, Row, STALE, body, gated, message, next,
+    recorder, settings, wait_until,
 };
 use crate::shared::sample;
 use crate::{Settings, TransitionLabel};
@@ -41,6 +41,36 @@ async fn admitted_message_runs_with_its_claimed_identity_and_succeeds() {
         (totals.admissions.accepted, totals.attempts.success),
         (1, 1)
     );
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn an_unready_dispatcher_accepts_work_without_spending_a_claim() {
+    let fixture = Fixture::open().await;
+    let (handler, mut jobs) = recorder();
+    let gate = Arc::new(crate::DispatchGate::default());
+    let running = fixture.start_when(handler, settings(), Arc::clone(&gate));
+    let request = body("paused", "lane");
+    let inbox = &running.inbox;
+    assert_eq!(
+        inbox
+            .admit_message(&message(&request), &request)
+            .await
+            .unwrap(),
+        Admission::Accepted
+    );
+    for _ in 0..2 {
+        tokio::time::timeout(PATIENCE, gate.checked.notified())
+            .await
+            .unwrap();
+    }
+    assert_eq!(fixture.row("paused").await, Row::pending(0, ""));
+    assert_eq!(inbox.totals().attempts, AttemptTotals::default());
+    gate.update(Some(tokio::time::Instant::now() + PATIENCE));
+    inbox.wake_dispatch();
+    assert_eq!(next(&mut jobs).await.message_id, "message:paused");
+    fixture.settled("paused", &Row::completed()).await;
+    running.close().await;
     fixture.close().await;
 }
 
@@ -331,7 +361,7 @@ async fn full_batches_and_released_slots_continue_without_another_poll_or_admiss
             drop(release);
         }
     };
-    let started = tokio::time::timeout(super::PATIENCE, drain).await;
+    let started = tokio::time::timeout(PATIENCE, drain).await;
     assert!(started.is_ok(), "stalled inbox: {:?}", inbox.totals());
     assert_eq!(fixture.statuses("processing").await, 6);
     for finish in children.into_values() {
@@ -442,7 +472,8 @@ async fn worker_ready_at_the_same_poll_as_queue_expiry_cannot_start_a_stale_item
     });
     let (handler, mut jobs) = recorder();
     let held = shared.workers.acquire().await.expect("worker");
-    let slot = Slot::claim(&shared, &claimed);
+    let generation = shared.dispatch_ready.ready_generation().unwrap();
+    let slot = Slot::claim(&shared, &claimed, generation);
     claimed.created_at = std::time::SystemTime::now();
     let mut run = std::pin::pin!(item::run(
         Arc::clone(&shared),

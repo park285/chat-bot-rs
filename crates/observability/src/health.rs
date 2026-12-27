@@ -113,9 +113,21 @@ pub struct Dependencies {
 }
 
 pub async fn probe_dependencies(deadline: Instant, dependencies: &Dependencies) -> Probed {
+    probe_dependencies_with_iris(deadline, dependencies, |_| {}).await
+}
+
+pub async fn probe_dependencies_with_iris(
+    deadline: Instant,
+    dependencies: &Dependencies,
+    observe: impl FnOnce(&Result<(), ProbeError>),
+) -> Probed {
     let (valkey, iris, state) = tokio::join!(
         check(deadline, &*dependencies.valkey),
-        check(deadline, &*dependencies.iris),
+        async {
+            let result = check(deadline, &*dependencies.iris).await;
+            observe(&result);
+            result
+        },
         check(deadline, &*dependencies.state)
     );
     Probed {

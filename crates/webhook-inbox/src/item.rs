@@ -10,24 +10,26 @@ use tokio::task::{JoinError, JoinHandle};
 use super::outcome::Outcome;
 use super::processing::{Dispatcher, Finish, Job, Processing, ProcessingTiming};
 use super::shared::{Shared, WORKER_KIND};
-use super::supervise::panic_message;
+use chatbot_platform::background::panic_message;
 use chatbot_state::storage::webhook_inbox::Item;
 
 pub struct Slot {
     shared: Arc<Shared>,
     id: i64,
+    generation: u64,
     queued: bool,
     reserved: bool,
 }
 
 impl Slot {
-    pub(super) fn claim(shared: &Arc<Shared>, item: &Item) -> Self {
+    pub(super) fn claim(shared: &Arc<Shared>, item: &Item, generation: u64) -> Self {
         shared.capacity.queued.fetch_add(1, Ordering::AcqRel);
         shared.capacity.reserved.fetch_add(1, Ordering::AcqRel);
         shared.ledger().buffered.insert(item.id, item.eligible_at);
         Self {
             shared: Arc::clone(shared),
             id: item.id,
+            generation,
             queued: true,
             reserved: true,
         }
@@ -75,7 +77,10 @@ pub async fn run<D: Dispatcher>(
         return;
     };
     let observation = Observation::start(Provider::Chatbot, "webhook", "", "request");
-    let permit = match shared.wait_for_worker(remaining, item.created_at).await {
+    let permit = match shared
+        .wait_for_worker(remaining, item.created_at, slot.generation)
+        .await
+    {
         Ok(permit) => permit,
         Err(outcome) => {
             slot.dequeue();
@@ -154,20 +159,23 @@ impl Shared {
         &self,
         remaining: Duration,
         created_at: SystemTime,
+        generation: u64,
     ) -> Result<SemaphorePermit<'_>, Outcome> {
-        let acquired = tokio::select! {
+        let permit = tokio::select! {
             biased;
             () = self.jobs.cancelled() => return Err(Outcome::Shutdown),
-            acquired = tokio::time::timeout(remaining, self.workers.acquire()) => acquired,
+            () = tokio::time::sleep(remaining) => return Err(Outcome::Stale),
+            () = self.dispatch_ready.closed(generation) => return Err(Outcome::Rejected),
+            acquired = self.workers.acquire() => acquired.map_err(|_| Outcome::Shutdown)?,
         };
-        let permit = acquired
-            .map_err(|_| Outcome::Stale)?
-            .map_err(|_| Outcome::Shutdown)?;
         if self.jobs.is_cancelled() {
             return Err(Outcome::Shutdown);
         }
         remaining_queue_age(self.settings.max_queue_age, created_at, SystemTime::now())
             .ok_or(Outcome::Stale)?;
+        if self.dispatch_ready.ready_generation() != Some(generation) {
+            return Err(Outcome::Rejected);
+        }
         Ok(permit)
     }
 
@@ -186,7 +194,7 @@ impl Shared {
             () = self.jobs.cancelled() => Ok(Outcome::Shutdown),
         };
         let outcome = match stopped {
-            Err(joined) => handler_outcome(joined, Outcome::Success),
+            Err(joined) => handler_outcome(joined, Outcome::Shutdown),
             Ok(stopped) => self.wind_down(handler, stopped).await,
         };
         drop(permit);
@@ -195,31 +203,25 @@ impl Shared {
     }
 
     async fn wind_down(&self, mut handler: JoinHandle<()>, stopped: Outcome) -> Outcome {
-        let finished = tokio::select! {
+        tokio::select! {
             biased;
-            joined = &mut handler => Some(joined),
-            () = tokio::time::sleep(self.settings.cleanup_timeout) => None,
-            () = self.forced.cancelled() => None,
-        };
-        if let Some(joined) = finished {
-            return handler_outcome(joined, Outcome::Success);
+            joined = &mut handler => return handler_outcome(joined, Outcome::Shutdown),
+            () = tokio::time::sleep(self.settings.cleanup_timeout) => {}
+            () = self.forced.cancelled() => {}
         }
         handler.abort();
         handler_outcome(handler.await, stopped)
     }
 }
 
-fn handler_outcome(joined: Result<(), JoinError>, otherwise: Outcome) -> Outcome {
+fn handler_outcome(joined: Result<(), JoinError>, canceled: Outcome) -> Outcome {
     match joined {
+        Ok(()) => Outcome::Success,
         Err(error) if error.is_panic() => {
-            tracing::error!(
-                kind = WORKER_KIND,
-                panic = %panic_message(error.into_panic()),
-                "managed_worker_job_panicked"
-            );
+            let panic = panic_message(error.into_panic());
+            tracing::error!(kind = WORKER_KIND, %panic, "managed_worker_job_panicked");
             Outcome::Panic
         }
-        Err(_) if otherwise == Outcome::Success => Outcome::Shutdown,
-        Ok(()) | Err(_) => otherwise,
+        Err(_) => canceled,
     }
 }

@@ -2,9 +2,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use thiserror::Error;
-use tokio::sync::{mpsc, oneshot};
-use tokio::task::JoinHandle;
-use tokio::time::Instant;
+use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot};
+use tokio::task::{JoinError, JoinHandle};
+use tokio::time::{Instant, timeout_at};
 
 use super::observation::{Observation, Recorder};
 use super::repository::Repository;
@@ -13,98 +13,141 @@ const QUEUE_SIZE: usize = 256;
 const WRITE_TIMEOUT: Duration = Duration::from_millis(500);
 const WRITE_BATCH: usize = 64;
 
+type Queue = Arc<Mutex<Option<mpsc::Sender<Observation>>>>;
+
 pub struct Writer {
     repository: Arc<Repository>,
-    running: Mutex<Option<Running>>,
+    queue: Queue,
+    running: AsyncMutex<Option<Running>>,
 }
 
 struct Running {
-    queue: mpsc::Sender<Observation>,
-    stop: oneshot::Sender<()>,
+    stop: Option<oneshot::Sender<()>>,
     task: JoinHandle<()>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum CloseError {
-    #[error("close analytics writer: queued observations outlived the deadline")]
+    #[error("close analytics writer: observation drain did not complete")]
     Expired,
     #[error("close analytics writer: writer task panicked")]
     Panicked,
+    #[error("close analytics writer: writer task was canceled")]
+    Canceled,
 }
 
 impl Writer {
     pub fn start(repository: Arc<Repository>) -> Self {
         let (queue, observations) = mpsc::channel(QUEUE_SIZE);
         let (stop, stopped) = oneshot::channel();
-        let task = tokio::spawn(drain(Arc::clone(&repository), observations, stopped));
+        let queue = Arc::new(Mutex::new(Some(queue)));
+        let pending = Pending {
+            queue: Arc::clone(&queue),
+            repository: Arc::clone(&repository),
+            observations,
+        };
+        let task = tokio::spawn(drain(pending, stopped));
         Self {
             repository,
-            running: Mutex::new(Some(Running { queue, stop, task })),
+            queue,
+            running: AsyncMutex::new(Some(Running {
+                stop: Some(stop),
+                task,
+            })),
         }
     }
 
     pub async fn close(&self, deadline: Instant) -> Result<(), CloseError> {
-        let Some(Running {
-            queue,
-            stop,
-            mut task,
-        }) = self.running().take()
-        else {
+        let mut running = timeout_at(deadline, self.running.lock())
+            .await
+            .map_err(|_| CloseError::Expired)?;
+        let Some(worker) = running.as_mut() else {
             return Ok(());
         };
-        drop(queue);
-        let (joined, expired) =
-            if let Ok(joined) = tokio::time::timeout_at(deadline, &mut task).await {
-                (joined, false)
-            } else {
-                stop.send(()).ok();
-                (task.await, true)
-            };
+        drop(self.queue().take());
+        let joined = worker.join(deadline).await;
+        let stopped = worker.stop.is_none();
+        *running = None;
+        drop(running);
         match joined {
-            Err(error) if error.is_panic() => Err(CloseError::Panicked),
-            _ if expired => Err(CloseError::Expired),
-            _ => Ok(()),
+            Err(error) if error.is_panic() => {
+                drop(chatbot_platform::background::panic_message(
+                    error.into_panic(),
+                ));
+                Err(CloseError::Panicked)
+            }
+            Err(_) => Err(CloseError::Canceled),
+            Ok(()) if stopped => Err(CloseError::Expired),
+            Ok(()) => Ok(()),
         }
     }
 
-    fn running(&self) -> MutexGuard<'_, Option<Running>> {
-        self.running.lock().unwrap_or_else(PoisonError::into_inner)
+    fn queue(&self) -> MutexGuard<'_, Option<mpsc::Sender<Observation>>> {
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Running {
+    async fn join(&mut self, deadline: Instant) -> Result<(), JoinError> {
+        if self.stop.is_some()
+            && let Ok(joined) = timeout_at(deadline, &mut self.task).await
+        {
+            joined
+        } else {
+            if let Some(stop) = self.stop.take() {
+                stop.send(()).ok();
+            }
+            (&mut self.task).await
+        }
     }
 }
 
 impl Recorder for Writer {
     fn record(&self, observation: Observation) {
         let queued = self
-            .running()
+            .queue()
             .as_ref()
-            .is_some_and(|running| running.queue.try_send(observation).is_ok());
+            .is_some_and(|queue| queue.try_send(observation).is_ok());
         if !queued {
             self.repository.count_recording_error();
         }
     }
 }
 
-async fn drain(
+struct Pending {
+    queue: Queue,
     repository: Arc<Repository>,
-    mut observations: mpsc::Receiver<Observation>,
-    mut stopped: oneshot::Receiver<()>,
-) {
+    observations: mpsc::Receiver<Observation>,
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        drop(
+            self.queue
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take(),
+        );
+        while self.observations.try_recv().is_ok() {
+            self.repository.count_recording_error();
+        }
+    }
+}
+
+async fn drain(mut pending: Pending, mut stopped: oneshot::Receiver<()>) {
     loop {
         let mut batch = Vec::with_capacity(WRITE_BATCH);
         let received = tokio::select! {
             biased;
-            _ = &mut stopped => break,
-            received = observations.recv_many(&mut batch, WRITE_BATCH) => received,
+            _ = &mut stopped => return,
+            received = pending.observations.recv_many(&mut batch, WRITE_BATCH) => received,
         };
         if received == 0 {
             return;
         }
-        repository
+        pending
+            .repository
             .persist_batch(batch, Instant::now() + WRITE_TIMEOUT)
             .await;
-    }
-    observations.close();
-    while observations.try_recv().is_ok() {
-        repository.count_recording_error();
     }
 }

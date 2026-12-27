@@ -118,7 +118,7 @@ pub fn referenced_plan<'a>(
         && kind.is_some_and(CommandKind::is_question)
         && !matches_thread_source_image(reference, &message.thread_id)
     {
-        let attempts = reference
+        let attempts: Vec<Attempt<'_>> = reference
             .media_declared
             .then_some(Attempt {
                 origin: unavailable,

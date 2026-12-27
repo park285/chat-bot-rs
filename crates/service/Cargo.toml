@@ -23,7 +23,7 @@ chatbot-market.workspace = true
 chatbot-media.workspace = true
 chatbot-mentioninbox.workspace = true
 chatbot-observability.workspace = true
-chatbot-platform.workspace = true
+chatbot-platform = { workspace = true, features = ["iris"] }
 chatbot-provider.workspace = true
 chatbot-quota.workspace = true
 chatbot-session.workspace = true
@@ -50,7 +50,7 @@ chatbot-state = { workspace = true, features = ["test-support"] }
 chatbot-vertexai.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 time = { workspace = true, features = ["formatting", "parsing"] }
-tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
 
 [lints]
 workspace = true
