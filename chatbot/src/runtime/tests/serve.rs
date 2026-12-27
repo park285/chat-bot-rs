@@ -19,6 +19,7 @@ use workercontract::{
 use super::super::Production;
 use super::super::serve::admission;
 use super::super::{Assembly, AssemblyError, Core, Foundation};
+use super::iris::FakeIris;
 use super::support::{Fixture, Outcome, run};
 use crate::app::Drain;
 use crate::app::tests::cert::{self, Identity};
@@ -146,7 +147,18 @@ async fn serving_delivers_webhooks_to_the_assembled_dispatcher_and_drains_on_shu
         return;
     }
     let address = std::env::var("TEST_VALKEY_ADDR").expect("valkey address");
-    let listener = Listener::prepare(&address).await;
+    let directory = tempfile::tempdir().expect("Iris fixture directory");
+    let identity = cert::localhost(directory.path());
+    let iris = FakeIris::start(&identity);
+    let mut listener = Listener::prepare(&address).await;
+    listener
+        .fixture
+        .set("IRIS_BASE_URL", &iris.base_url())
+        .set(
+            "IRIS_H3_CA_FILE",
+            identity.ca_file.to_str().expect("Iris CA path"),
+        )
+        .set("IRIS_H3_SERVER_NAME", "localhost");
     let dispatched = Arc::new(Dispatched::default());
     let drained = Arc::new(AtomicBool::new(false));
     let bot = Arc::clone(&drained);
@@ -167,6 +179,7 @@ async fn serving_delivers_webhooks_to_the_assembled_dispatcher_and_drains_on_shu
     let Some(client) = listener.deliver(&serving, "message-serve-1").await else {
         shutdown.cancel();
         let outcome = serving.await.expect("serving task");
+        iris.stop().await;
         panic!(
             "webhook was not accepted: exit {} {}",
             outcome.code, outcome.stderr
@@ -176,6 +189,7 @@ async fn serving_delivers_webhooks_to_the_assembled_dispatcher_and_drains_on_shu
     client.close().await;
     shutdown.cancel();
     let Outcome { code, stderr, .. } = serving.await.expect("serving task");
+    iris.stop().await;
     assert_eq!((code, stderr.as_str()), (0, ""));
     assert!(drained.load(Ordering::SeqCst));
 }
