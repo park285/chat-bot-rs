@@ -134,6 +134,7 @@ async fn a_queued_poll_cannot_claim_under_a_reopened_window() {
     let fixture = Fixture::open().await;
     fixture.admit("queued", "lane").await;
     let held = fixture.hold_writer().await;
+    let owners_before_claim = Arc::strong_count(&fixture.state.db);
     let (handler, mut jobs) = recorder();
     let gate = open_gate();
     let limits = Settings {
@@ -144,6 +145,10 @@ async fn a_queued_poll_cannot_claim_under_a_reopened_window() {
     tokio::time::timeout(PATIENCE, gate.checked.notified())
         .await
         .expect("poll");
+    wait_until("claim release guard waiting for writer", || {
+        Arc::strong_count(&fixture.state.db) > owners_before_claim
+    })
+    .await;
     gate.update(None);
     gate.update(Some(Instant::now() + PATIENCE));
     held.release().await;
@@ -182,19 +187,33 @@ async fn assert_waiting(waiting: impl Future<Output = ()>) {
     }
 }
 
-async fn age_buffered_claim(fixture: &Fixture) -> i64 {
+async fn due_retry(fixture: &Fixture) -> i64 {
+    use chatbot_state::storage::webhook_inbox::{Settlement, Transition};
+
+    fixture.admit("buffered", "lane").await;
+    let item = fixture.claim_one().await;
+    let now = std::time::SystemTime::now();
     fixture
-        .backdate("buffered", "available_at", Duration::from_secs(2))
+        .stamp("buffered", "created_at", now - Duration::from_secs(2))
         .await;
+    let retry = Settlement::Retry {
+        detail: "failed",
+        available_at: now - Duration::from_secs(1),
+        max_attempts: i64::from(settings().max_attempts),
+        terminal: None,
+    };
+    assert_eq!(
+        fixture.repo.settle(&item, retry, None).await.unwrap(),
+        Transition::Retry
+    );
     available_at(fixture, "buffered").await
 }
 
 async fn revoke_during_spawn(polled: bool) {
     let fixture = Fixture::open().await;
-    fixture.admit("buffered", "lane").await;
+    let initial = due_retry(&fixture).await;
     let shared = fixture.shared(settings());
     let generation = shared.dispatch_ready.ready_generation().unwrap();
-    let initial = age_buffered_claim(&fixture).await;
     let item = fixture.claim_one().await;
     let slot = Slot::claim(&shared, &item, generation);
     let held = shared.workers.acquire().await.unwrap();
@@ -211,7 +230,7 @@ async fn revoke_during_spawn(polled: bool) {
     tokio::time::timeout(Duration::from_secs(2), waiting)
         .await
         .expect("failure revokes the buffered claim even after recovery");
-    assert_eq!(fixture.row("buffered").await, Row::pending(0, ""));
+    assert_eq!(fixture.row("buffered").await, Row::pending(1, "failed"));
     assert!(jobs.try_recv().is_err());
     assert_eq!(available_at(&fixture, "buffered").await, initial);
     drop(held);
