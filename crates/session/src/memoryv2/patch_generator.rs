@@ -59,7 +59,7 @@ impl PatchGenerator {
         model: String,
         timeout: Duration,
     ) -> Result<Self, PatchGenerationError> {
-        let schema =
+        let schema: Map<String, Value> =
             serde_json::from_str(PATCH_SCHEMA_JSON).map_err(PatchGenerationError::Schema)?;
         let protection =
             GenerationProtection::from_instructions(&[PATCH_SYSTEM_PROMPT, PATCH_DEVELOPER_PROMPT])

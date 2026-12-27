@@ -15,11 +15,10 @@ aws-lc-rs = { workspace = true, features = ["aws-lc-sys"] }
 chatbot-guard.workspace = true
 chatbot-inbox.workspace = true
 chatbot-observability.workspace = true
-chatbot-platform.workspace = true
+chatbot-platform = { workspace = true, features = ["iris"] }
 chatbot-provider.workspace = true
 chatbot-session.workspace = true
 chatbot-state.workspace = true
-chatbot-valkey.workspace = true
 html5ever.workspace = true
 http.workspace = true
 iris-client.workspace = true
@@ -47,7 +46,6 @@ chatbot-provider = { workspace = true, features = ["test-support"] }
 chatbot-session = { workspace = true, features = ["test-support"] }
 chatbot-state = { workspace = true, features = ["test-support"] }
 flate2.workspace = true
-redis = { workspace = true, features = ["connection-manager", "tokio-rustls-comp"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "test-util"] }
 

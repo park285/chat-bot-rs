@@ -1,9 +1,10 @@
 use chatbot_media::validate_image_download_url;
+use chatbot_platform::valkey::Settings;
 use chatbot_platform::weburl::http_endpoint;
 use chatbot_provider::ai::Citation;
 use chatbot_provider::websearch::{normalize_sources, valid_source_url};
 use chatbot_provider::youtube::{Error, canonical_url};
-use chatbot_valkey::{Settings, Target};
+use chatbot_valkey::Target;
 
 #[test]
 fn youtube_canonical_urls_enforce_host_and_id_boundaries() {

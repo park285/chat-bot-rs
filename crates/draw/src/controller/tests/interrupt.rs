@@ -150,6 +150,31 @@ async fn a_lost_reservation_cannot_start_web_grounding() {
 }
 
 #[tokio::test]
+async fn a_swept_reservation_cannot_announce_the_pre_refund_balance() {
+    let harness = Harness::new(Vec::new()).await;
+    harness.submit(Base::Previous).await;
+    assert_eq!(harness.used().await, 1);
+    harness
+        .state
+        .exec(
+            "UPDATE draw_operations SET claim_expires_at = 0",
+            Vec::new(),
+        )
+        .await
+        .expect("expire reservation");
+    let expired = chatbot_quota::expire_due_draw_claims(&harness.state.db, 1, None)
+        .await
+        .expect("sweep reservation");
+    assert_eq!(expired, 1);
+    assert_eq!(harness.used().await, 0);
+    assert_eq!(harness.complete().await, Outcome::Unknown);
+    assert_eq!(harness.replies(), ["accepted", "unknown"]);
+    assert_eq!(harness.server.seen(), 0);
+    assert_eq!(harness.used().await, 0);
+    harness.close().await;
+}
+
+#[tokio::test]
 async fn cancellation_while_waiting_for_the_start_write_refunds_the_unsent_request() {
     use chatbot_features::types::ImageDownloadResult;
     use chatbot_media::ImageSource;

@@ -199,6 +199,72 @@ async fn an_unsent_notice_of_a_refunded_grounded_draw_stays_unknown() {
     f.close().await;
 }
 
+async fn require_committable_draw_states(f: &Fixture) {
+    for sql in [
+        "CREATE TABLE permitted (state TEXT PRIMARY KEY)",
+        "CREATE TABLE commit_probe (state TEXT REFERENCES permitted(state) DEFERRABLE INITIALLY DEFERRED)",
+        "CREATE TRIGGER check_draw_commit AFTER UPDATE OF state ON draw_operations
+         WHEN NEW.state IN ('provider_started', 'outcome_unknown')
+         BEGIN INSERT INTO commit_probe VALUES (NEW.state); END",
+    ] {
+        f.state
+            .exec(sql, vec![])
+            .await
+            .expect("deferred constraint");
+    }
+}
+
+#[tokio::test]
+async fn an_unconfirmed_start_with_a_committed_unknown_result_keeps_the_charge() {
+    let (creator, images) = direct().await;
+    let f = Fixture::start(setup(creator)).await;
+    require_committable_draw_states(&f).await;
+    f.state
+        .exec("INSERT INTO permitted VALUES ('outcome_unknown')", vec![])
+        .await
+        .expect("allow the second commit");
+    draw(&f, &[SENT, SENT, SENT]).await;
+    assert_value(&f, UNKNOWN, 1).await;
+    assert_value(
+        &f,
+        "SELECT count(*) FROM commit_probe WHERE state = 'outcome_unknown'",
+        1,
+    )
+    .await;
+    assert_value(&f, USED, 1).await;
+    assert_eq!(images.calls(), 0);
+    let sent = f.iris.sent();
+    assert_eq!(sent.len(), 3, "{sent:?}");
+    assert!(sent[1].request_id.contains("draw-outcome-unknown"));
+    assert!(sent[2].request_id.contains("draw-quota"));
+    f.close().await;
+}
+
+#[tokio::test]
+async fn unconfirmed_start_and_settlement_cannot_announce_a_refundable_charge() {
+    let (creator, images) = direct().await;
+    let f = Fixture::start(setup(creator)).await;
+    require_committable_draw_states(&f).await;
+    draw(&f, &[SENT, SENT]).await;
+    assert_value(&f, UNKNOWN, 1).await;
+    assert_value(&f, USED, 1).await;
+    assert_eq!(images.calls(), 0);
+    f.state
+        .exec("UPDATE draw_operations SET claim_expires_at = 0", vec![])
+        .await
+        .expect("expire reservation");
+    let expired = chatbot_quota::expire_due_draw_claims(&f.state.db, 1, None)
+        .await
+        .expect("sweep reservation");
+    assert_eq!(expired, 1);
+    assert_value(&f, REFUNDED, 1).await;
+    assert_value(&f, USED, 0).await;
+    let sent = f.iris.sent();
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert!(sent[1].request_id.contains("draw-outcome-unknown"));
+    f.close().await;
+}
+
 #[tokio::test]
 async fn an_unsent_notice_of_a_refunded_ungrounded_draw_is_still_sent_by_a_rerun() {
     let (creator, images) = direct().await;

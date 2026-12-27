@@ -41,8 +41,12 @@ impl<D: Dispatcher> Consumer<D> {
         let now = Instant::now();
         let available = self.shared.capacity.available(&self.shared.settings);
         if available > 0
+            && let Some(generation) = self.shared.dispatch_ready.ready_generation()
             && let Err(error) = self
-                .claim(available.min(self.shared.settings.claim_batch_size))
+                .claim(
+                    available.min(self.shared.settings.claim_batch_size),
+                    generation,
+                )
                 .await
             && !self.shared.quiet(&error)
         {
@@ -56,11 +60,13 @@ impl<D: Dispatcher> Consumer<D> {
         }
     }
 
-    async fn claim(&mut self, limit: usize) -> Result<(), Error> {
+    async fn claim(&mut self, limit: usize, generation: u64) -> Result<(), Error> {
+        let gate = Arc::clone(&self.shared.dispatch_ready);
+        let ready = move || gate.ready_generation() == Some(generation);
         let claimed = tokio::select! {
             biased;
             () = self.shared.forced.cancelled() => return Ok(()),
-            result = self.shared.repo.poll(limit) => result?,
+            result = self.shared.repo.poll(limit, ready) => result?,
         };
         self.next_retry = claimed.next_available_at.and_then(|at| {
             let wait = at.duration_since(SystemTime::now()).unwrap_or_default();
@@ -69,14 +75,14 @@ impl<D: Dispatcher> Consumer<D> {
         self.shared
             .record_decode_failures(&claimed.decode_failed_row_ids);
         let follow = claimed.items.len() == limit || !claimed.decode_failed_row_ids.is_empty();
-        self.dispatch_claimed(claimed.items).await;
+        self.dispatch_claimed(claimed.items, generation).await;
         if follow && self.shared.capacity.available(&self.shared.settings) > 0 {
             self.shared.wake.notify_one();
         }
         Ok(())
     }
 
-    async fn dispatch_claimed(&self, items: Vec<Item>) {
+    async fn dispatch_claimed(&self, items: Vec<Item>, generation: u64) {
         let mut pending = items.into_iter();
         let mut stopped = None;
         for item in &mut pending {
@@ -84,7 +90,7 @@ impl<D: Dispatcher> Consumer<D> {
                 stopped = Some(item);
                 break;
             }
-            self.spawn(item);
+            self.spawn(item, generation);
         }
         if let Some(first) = stopped {
             self.release_cancelled(std::iter::once(first).chain(pending))
@@ -125,8 +131,8 @@ impl<D: Dispatcher> Consumer<D> {
         }
     }
 
-    fn spawn(&self, item: Item) {
-        let slot = Slot::claim(&self.shared, &item);
+    fn spawn(&self, item: Item, generation: u64) {
+        let slot = Slot::claim(&self.shared, &item, generation);
         let task = item::run(
             Arc::clone(&self.shared),
             Arc::clone(&self.dispatcher),

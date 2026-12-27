@@ -1,6 +1,6 @@
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use chatbot_state::storage::statedb::{self, Tx};
@@ -19,6 +19,7 @@ use workercontract::{
 use super::super::Production;
 use super::super::serve::admission;
 use super::super::{Assembly, AssemblyError, Core, Foundation};
+use super::iris::FakeIris;
 use super::support::{Fixture, Outcome, run};
 use crate::app::Drain;
 use crate::app::tests::cert::{self, Identity};
@@ -38,7 +39,7 @@ impl RecoveryReconciler for NoDraws {
 
 struct Recording {
     dispatched: Arc<Dispatched>,
-    drained: Arc<AtomicBool>,
+    drains: Vec<Drain>,
 }
 
 fn memory_worker(id: &str) -> Registration {
@@ -66,17 +67,13 @@ impl Assembly for Recording {
             .filter(|id| *id != "draw" || foundation.config.workers.draw.enabled)
             .map(memory_worker)
             .collect();
-        let drained = self.drained;
         std::future::ready(Ok(Core {
             dispatcher: self.dispatched,
             reconciler: Arc::new(NoDraws),
             workers,
             admin: None,
             session_locker: None,
-            drains: vec![Drain::new("bot", move |_deadline| {
-                drained.store(true, Ordering::SeqCst);
-                std::future::ready(Ok(()))
-            })],
+            drains: self.drains,
         }))
     }
 }
@@ -150,12 +147,27 @@ async fn serving_delivers_webhooks_to_the_assembled_dispatcher_and_drains_on_shu
         return;
     }
     let address = std::env::var("TEST_VALKEY_ADDR").expect("valkey address");
-    let listener = Listener::prepare(&address).await;
+    let directory = tempfile::tempdir().expect("Iris fixture directory");
+    let identity = cert::localhost(directory.path());
+    let iris = FakeIris::start(&identity);
+    let mut listener = Listener::prepare(&address).await;
+    listener
+        .fixture
+        .set("IRIS_BASE_URL", &iris.base_url())
+        .set(
+            "IRIS_H3_CA_FILE",
+            identity.ca_file.to_str().expect("Iris CA path"),
+        )
+        .set("IRIS_H3_SERVER_NAME", "localhost");
     let dispatched = Arc::new(Dispatched::default());
     let drained = Arc::new(AtomicBool::new(false));
+    let bot = Arc::clone(&drained);
     let assembly = Recording {
         dispatched: Arc::clone(&dispatched),
-        drained: Arc::clone(&drained),
+        drains: vec![Drain::new("bot", move |_deadline| {
+            bot.store(true, Ordering::SeqCst);
+            std::future::ready(Ok(()))
+        })],
     };
     let shutdown = CancellationToken::new();
     let serving = tokio::spawn(run(
@@ -167,6 +179,7 @@ async fn serving_delivers_webhooks_to_the_assembled_dispatcher_and_drains_on_shu
     let Some(client) = listener.deliver(&serving, "message-serve-1").await else {
         shutdown.cancel();
         let outcome = serving.await.expect("serving task");
+        iris.stop().await;
         panic!(
             "webhook was not accepted: exit {} {}",
             outcome.code, outcome.stderr
@@ -176,6 +189,7 @@ async fn serving_delivers_webhooks_to_the_assembled_dispatcher_and_drains_on_shu
     client.close().await;
     shutdown.cancel();
     let Outcome { code, stderr, .. } = serving.await.expect("serving task");
+    iris.stop().await;
     assert_eq!((code, stderr.as_str()), (0, ""));
     assert!(drained.load(Ordering::SeqCst));
 }
@@ -270,6 +284,153 @@ async fn serve_once(listener: &Listener) -> Outcome {
     .await
 }
 
+fn failing_shutdown(successor: &Arc<AtomicUsize>) -> Recording {
+    let successor = Arc::clone(successor);
+    Recording {
+        dispatched: Arc::new(Dispatched::default()),
+        drains: vec![
+            Drain::new("archive", |_| async {
+                Err("archive failed: Authorization: \"Bearer quoted-canary-value\ncontinuation-canary-value".into())
+            }),
+            Drain::new("first", |_| async { panic!("drain panicked") }),
+            Drain::new("second", |_| async {
+                Err("flush failed: Authorization: Bearer cleanup-canary-value".into())
+            }),
+            Drain::new("journal", |_| async { Err("sync failed".into()) }),
+            Drain::new("successor", move |_| {
+                successor.fetch_add(1, Ordering::SeqCst);
+                std::future::ready(Ok(()))
+            }),
+        ],
+    }
+}
+
+struct InvalidRegistration {
+    worker: &'static str,
+    recording: Recording,
+}
+
+impl Assembly for InvalidRegistration {
+    type Dispatcher = Dispatched;
+
+    async fn assemble(self, foundation: &Foundation) -> Result<Core<Dispatched>, AssemblyError> {
+        let mut core = self.recording.assemble(foundation).await?;
+        core.workers.push(memory_worker(self.worker));
+        Ok(core)
+    }
+}
+
+fn assert_drain_report(outcome: &Outcome, original: &[&str]) {
+    assert_eq!(outcome.code, 1, "{}", outcome.stderr);
+    assert_eq!(outcome.stderr.lines().count(), 1);
+    assert!(outcome.stderr.ends_with('\n'));
+    let line: serde_json::Value = serde_json::from_str(&outcome.stderr).expect("failure report");
+    assert_eq!(line["msg"], "app_run_failed");
+    let error = line["error"].as_str().expect("error diagnostic");
+    for secret in [
+        "quoted-canary-value",
+        "continuation-canary-value",
+        "cleanup-canary-value",
+    ] {
+        assert!(!error.contains(secret));
+    }
+    let mut remaining = error;
+    for part in original.iter().copied().chain([
+        "close archive: archive failed",
+        "close first: ",
+        "drain panicked",
+        "close second: flush failed",
+        "close journal: sync failed",
+    ]) {
+        assert_eq!(error.matches(part).count(), 1, "{error}");
+        remaining = remaining
+            .split_once(part)
+            .unwrap_or_else(|| panic!("{error}"))
+            .1;
+    }
+}
+
+async fn assert_rejected_registration(worker: &'static str, original: &[&str]) {
+    if valkey::connect().await.is_none() {
+        return;
+    }
+    let address = std::env::var("TEST_VALKEY_ADDR").expect("valkey address");
+    let listener = Listener::prepare(&address).await;
+    let successor = Arc::new(AtomicUsize::new(0));
+    let assembly = InvalidRegistration {
+        worker,
+        recording: failing_shutdown(&successor),
+    };
+    let outcome = run(
+        listener.fixture.env(),
+        &["chat-bot"],
+        assembly,
+        CancellationToken::new(),
+    )
+    .await;
+    assert_drain_report(&outcome, original);
+    assert_eq!(successor.load(Ordering::SeqCst), 1);
+    assert_state_reopens(&listener).await;
+}
+
+#[tokio::test]
+async fn failed_preparation_reports_all_drain_failures_and_releases_state() {
+    assert_rejected_registration(
+        "unknown",
+        &[
+            "build app: build stack worker registry: register unknown worker",
+            "unknown: unknown worker",
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn duplicate_inbox_registration_reports_all_drain_failures_and_releases_state() {
+    assert_rejected_registration(
+        chatbot_inbox::WORKER_KIND,
+        &[
+            "build app: register webhook inbox worker",
+            chatbot_inbox::WORKER_KIND,
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn runtime_bind_failure_reports_all_shutdown_failures() {
+    if valkey::connect().await.is_none() {
+        return;
+    }
+    let address = std::env::var("TEST_VALKEY_ADDR").expect("valkey address");
+    let mut listener = Listener::prepare(&address).await;
+    let occupied = UdpSocket::bind("127.0.0.1:0").expect("reserve H3 address");
+    listener.fixture.set(
+        "CHATBOTRS_H3_ADDR",
+        &occupied.local_addr().expect("reserved address").to_string(),
+    );
+    let successor = Arc::new(AtomicUsize::new(0));
+    let outcome = tokio::time::timeout(
+        PATIENCE * 6,
+        run(
+            listener.fixture.env(),
+            &["chat-bot"],
+            failing_shutdown(&successor),
+            CancellationToken::new(),
+        ),
+    )
+    .await
+    .expect("occupied H3 address should reject listen");
+    assert_drain_report(
+        &outcome,
+        &[
+            "create h3 server",
+            "close app after runtime failure: close app: stop workers",
+        ],
+    );
+    assert_eq!(successor.load(Ordering::SeqCst), 1);
+}
+
 #[tokio::test]
 async fn failed_assembly_releases_the_state_database() {
     if valkey::connect().await.is_none() {
@@ -291,6 +452,10 @@ async fn failed_assembly_releases_the_state_database() {
         "{}",
         outcome.stderr
     );
+    assert_state_reopens(&listener).await;
+}
+
+async fn assert_state_reopens(listener: &Listener) {
     let db = statedb::open(listener.fixture.state_db_path().into())
         .await
         .expect("reopen state");

@@ -70,7 +70,10 @@ impl<T: ReplyTransport> Delivery<'_, T> {
         let mut sends = 0;
         let mut queries = 0;
         loop {
-            let error = match self.attempt(base, &mut cached).await {
+            let error = match self
+                .attempt(base, &mut cached, rate_limited.is_some())
+                .await
+            {
                 Ok(outcome) => return Ok(outcome),
                 Err(error) => error,
             };
@@ -93,6 +96,11 @@ impl<T: ReplyTransport> Delivery<'_, T> {
                 DeliveryError::Admission(cause) if cause.is_rate_limited() && !cause.is_not_sent()
             ) {
                 rate_limited = Some(error);
+            } else if rate_limited.is_none()
+                && matches!(&error, DeliveryError::Admission(cause) if cause.is_not_sent())
+                && let Some(guard) = self.guard
+            {
+                guard.retrying_unsent();
             }
             tokio::time::sleep_until(resume_at).await;
             *attempt += 1;
@@ -110,7 +118,9 @@ impl<T: ReplyTransport> Delivery<'_, T> {
                 tracing::warn!(
                     reply_ref = %log_ref(base),
                     kind = self.kind.as_str(),
-                    error = &last as &(dyn std::error::Error + 'static),
+                    phase = last.phase().as_str(),
+                    failure_class = last.failure_class(),
+                    delivery_outcome = "unknown",
                     "iris_reply_unsent_after_rate_limit"
                 );
                 refusal
@@ -123,6 +133,7 @@ impl<T: ReplyTransport> Delivery<'_, T> {
         &self,
         base: &str,
         cached: &mut Option<(ReplyAcceptedResponse, Instant)>,
+        rate_limited: bool,
     ) -> Result<DeliveryOutcome, DeliveryError> {
         let (accepted, admitted_at) = match cached.take() {
             Some(admitted) => {
@@ -136,11 +147,12 @@ impl<T: ReplyTransport> Delivery<'_, T> {
                 admitted
             }
             None => self
-                .admit(base)
+                .admit(base, rate_limited)
                 .await
                 .map(|accepted| (accepted, Instant::now()))
                 .map_err(|error| match error.conflict() {
                     Some(ConflictCode::OutcomeUnknown) => DeliveryError::OutcomeUnknown {
+                        phase: DeliveryPhase::IrisAdmission,
                         kind: self.kind,
                         state: "outcome_unknown".to_owned(),
                         detail: ConflictCode::OutcomeUnknown.as_str().to_owned(),
@@ -173,13 +185,25 @@ impl<T: ReplyTransport> Delivery<'_, T> {
         self.transport.send(self.room, payload, &meta).await
     }
 
-    async fn admit(&self, base: &str) -> Result<ReplyAcceptedResponse, TransportError> {
+    async fn admit(
+        &self,
+        base: &str,
+        rate_limited: bool,
+    ) -> Result<ReplyAcceptedResponse, TransportError> {
         let _timer = PhaseTimer::start(self.tracker, DeliveryPhase::IrisAdmission);
         send_with_reissue(
             base,
             reissued_client_request_id,
             TransportError::is_pre_handoff_conflict,
-            |client_request_id, _generation| self.handoff(client_request_id),
+            |client_request_id, generation| {
+                if generation > 0
+                    && !rate_limited
+                    && let Some(guard) = self.guard
+                {
+                    guard.retrying_unsent();
+                }
+                self.handoff(client_request_id)
+            },
         )
         .await
         .inspect(|accepted| {
@@ -258,6 +282,7 @@ impl<T: ReplyTransport> Delivery<'_, T> {
             },
             ReplyStatusClass::Unknown | _ => {
                 Confirmation::Rejected(DeliveryError::OutcomeUnknown {
+                    phase: DeliveryPhase::IrisConfirmation,
                     kind,
                     state: state(),
                     detail: String::new(),
@@ -306,6 +331,7 @@ fn settle(kind: ReplyKind, status: &ReplyStatusSnapshot) -> Option<Result<(), De
             state: status.state.as_str().to_owned(),
         })),
         ReplyStatusClass::Unknown | _ => Some(Err(DeliveryError::OutcomeUnknown {
+            phase: DeliveryPhase::IrisConfirmation,
             kind,
             detail: detail(),
             state: status.state.as_str().to_owned(),

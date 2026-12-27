@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use chatbot_inbox::panic_message;
+use chatbot_platform::background::panic_message;
 use iris_h3::{Drained, Server};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
@@ -69,11 +69,8 @@ impl Servers {
         if let Err(error) = task.await
             && error.is_panic()
         {
-            tracing::error!(
-                task = "h3_ingress",
-                panic = %panic_message(error.into_panic()),
-                "task_panic_recovered"
-            );
+            let panic = panic_message(error.into_panic());
+            tracing::error!(task = "h3_ingress", %panic, "task_panic_recovered");
         }
     }
 

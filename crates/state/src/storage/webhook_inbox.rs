@@ -199,9 +199,13 @@ impl Repository {
         })
     }
 
-    pub async fn poll(&self, limit: usize) -> Result<ClaimResult, Error> {
+    pub async fn poll(
+        &self,
+        limit: usize,
+        dispatch_ready: impl FnOnce() -> bool + Send + 'static,
+    ) -> Result<ClaimResult, Error> {
         match self.db.read(store::availability).await? {
-            store::Availability::Ready => self.claim(limit).await,
+            store::Availability::Ready => self.claim_when(limit, dispatch_ready).await,
             store::Availability::Idle(next_available_at) => Ok(ClaimResult {
                 next_available_at,
                 ..ClaimResult::default()
@@ -210,6 +214,14 @@ impl Repository {
     }
 
     pub async fn claim(&self, limit: usize) -> Result<ClaimResult, Error> {
+        self.claim_when(limit, || true).await
+    }
+
+    async fn claim_when(
+        &self,
+        limit: usize,
+        dispatch_ready: impl FnOnce() -> bool + Send + 'static,
+    ) -> Result<ClaimResult, Error> {
         if limit == 0 {
             return Ok(ClaimResult::default());
         }
@@ -225,7 +237,12 @@ impl Repository {
         };
         let outcome = self
             .db
-            .write(WriteOptions::default(), move |tx| store::claim(tx, &batch))
+            .write(WriteOptions::default(), move |tx| {
+                if !dispatch_ready() {
+                    return Ok(ClaimResult::default());
+                }
+                store::claim(tx, &batch)
+            })
             .await;
         let token = guard.disarm();
         match outcome {

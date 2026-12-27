@@ -26,17 +26,17 @@ use chatbot_features::userlock::InMemoryLocker;
 use chatbot_inbox::{Dispatcher, Inbox};
 use chatbot_observability::Metrics;
 use chatbot_observability::analytics;
+use chatbot_observability::health::Dependency;
 use chatbot_state::storage::statedb::StateDb;
 use chatbot_state::storage::webhook_inbox::{AdmissionRecorder, RecoveryReconciler};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use workercontract::{ProfileFileChecker, RegistryBuilder};
 
-pub use chatbot_observability::health::{Dependency, DependencyFuture, ProbeError};
 pub use close::{CloseError, CloseFailure};
 pub use console::Admin;
 pub use error::{BindError, CleanupFailure, RunError, RunFailure, StartError, StartFailure};
-pub use inputs::{Drain, DrainFuture, MentionPrune, Sampler};
+pub use inputs::{Drain, MentionPrune, Sampler};
 pub use readiness::Origin;
 pub use settings::{Metrics as MetricsSettings, Settings};
 

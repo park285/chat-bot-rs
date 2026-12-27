@@ -199,23 +199,23 @@ async fn a_rate_limited_reply_stays_unknown_when_a_later_send_proves_non_deliver
     let mut declined = accepted("queued", "req-1");
     declined.success = false;
     let cases = [
-        (then_unsent(vec![limited()]), 7, "connect refused"),
+        (then_unsent(vec![limited()]), 7, "admission"),
         (
             then_unsent(vec![Err(not_sent()), limited()]),
             7,
-            "connect refused",
+            "admission",
         ),
         (
             then_unsent(vec![limited(), Err(epoch_lookup_refused())]),
             7,
-            "connect refused",
+            "admission",
         ),
         (
             vec![limited(), Ok(accepted("failed", "req-1"))],
             2,
-            "state=failed",
+            "failed",
         ),
-        (vec![limited(), Ok(declined)], 2, "not accepted"),
+        (vec![limited(), Ok(declined)], 2, "not_accepted"),
     ];
     for (sends, sent, cause) in cases {
         let (logs, _guard) = Logs::capture();
@@ -228,8 +228,12 @@ async fn a_rate_limited_reply_stays_unknown_when_a_later_send_proves_non_deliver
             logs.field(UNSENT_AFTER_RATE_LIMIT, "reply_ref"),
             log_ref(BASE_ID)
         );
-        let logged = logs.field(UNSENT_AFTER_RATE_LIMIT, "error");
-        assert!(logged.contains(cause), "{logged}");
+        assert_eq!(logs.field(UNSENT_AFTER_RATE_LIMIT, "failure_class"), cause);
+        assert_eq!(
+            logs.field(UNSENT_AFTER_RATE_LIMIT, "delivery_outcome"),
+            "unknown"
+        );
+        logs.assert_absent(&["connect refused", "req-1"]);
     }
 }
 

@@ -12,6 +12,7 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use workercontract::{Counters, ExecutorTracker, QueueSampler, QueueValues};
 
+use super::dispatch::DispatchGate;
 use super::ledger::Ledger;
 use super::settings::Settings;
 use chatbot_state::storage::webhook_inbox::{Error, InboxPolicy, Repository};
@@ -27,6 +28,7 @@ pub struct Shared {
     pub(super) repo: Arc<Repository>,
     pub(super) analytics: Arc<dyn Recorder>,
     pub(super) settings: Settings,
+    pub(super) dispatch_ready: Arc<DispatchGate>,
     pub(super) policy: InboxPolicy,
     pub(super) loops: CancellationToken,
     pub(super) jobs: CancellationToken,
@@ -70,8 +72,10 @@ impl Shared {
         analytics: Arc<dyn Recorder>,
         settings: Settings,
         parent: &CancellationToken,
+        dispatch_ready: Arc<DispatchGate>,
     ) -> Arc<Self> {
         Arc::new(Self {
+            dispatch_ready,
             policy: repo.policy(),
             sampler: QueueSampler::new(ready_source(&repo)),
             repo,

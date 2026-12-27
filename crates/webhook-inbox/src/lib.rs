@@ -1,6 +1,7 @@
 mod admission;
 mod consume;
 mod diagnostics;
+mod dispatch;
 mod item;
 mod ledger;
 mod maintain;
@@ -26,6 +27,7 @@ use chatbot_state::storage::webhook_inbox::Repository;
 
 pub use admission::AdmitFailure;
 pub use diagnostics::{Diagnostics, TransitionLabel};
+pub use dispatch::DispatchGate;
 pub use outcome::Outcome;
 pub use processing::{Dispatcher, Job, Processing, ProcessingTiming};
 pub use settings::{Settings, StartError};
@@ -34,12 +36,12 @@ pub use shared::CloseError;
 use shared::Shared;
 pub use shared::WORKER_KIND;
 use supervise::Loop;
-pub use supervise::panic_message;
 
 pub struct Parts<D> {
     pub repo: Arc<Repository>,
     pub dispatcher: Arc<D>,
     pub analytics: Arc<dyn Recorder>,
+    pub dispatch_ready: Arc<DispatchGate>,
 }
 
 #[derive(Clone)]
@@ -57,9 +59,10 @@ impl Inbox {
             repo,
             dispatcher,
             analytics,
+            dispatch_ready,
         } = parts;
         settings.validate(repo.policy())?;
-        let shared = Shared::new(repo, analytics, settings, parent);
+        let shared = Shared::new(repo, analytics, settings, parent, dispatch_ready);
         shared.start_workers();
         let consumer = consume::run(Arc::clone(&shared), dispatcher);
         supervise::spawn(&shared, Loop::Consumer, consumer);
@@ -70,6 +73,10 @@ impl Inbox {
         );
         supervise::spawn(&shared, Loop::Sampler, shared::sample(Arc::clone(&shared)));
         Ok(Self { shared })
+    }
+
+    pub fn wake_dispatch(&self) {
+        self.shared.wake.notify_one();
     }
 
     pub async fn failed(&self) {

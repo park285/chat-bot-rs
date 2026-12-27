@@ -1,3 +1,5 @@
+mod progress;
+
 use std::time::Duration;
 
 use chatbot_features::types::{LockScope, MessageContext};

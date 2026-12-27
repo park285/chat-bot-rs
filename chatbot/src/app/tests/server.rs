@@ -57,6 +57,51 @@ async fn signed_webhook_reaches_the_dispatcher_once_and_replays_are_rejected() {
 }
 
 #[tokio::test]
+async fn h3_admits_during_iris_outage_and_recovery_wakes_long_poll_once() {
+    let iris = std::sync::Arc::new(super::support::Probe::default());
+    iris.failing.store(true, Ordering::SeqCst);
+    let harness = Harness::start_with(
+        |settings| {
+            settings.inbox.poll_interval = Duration::from_hours(1);
+            settings.ready.cache_ttl = Duration::from_millis(200);
+        },
+        |parts| parts.iris = iris.clone(),
+    )
+    .await;
+    let addresses = harness.app.listen().await.expect("listen");
+    let client = h3_client(&harness.identity, addresses.h3);
+    let authority = format!("localhost:{}", addresses.h3.port());
+    for id in ["old", "queued"] {
+        let request = signed(&authority, id, body(id, "hello"));
+        assert_eq!(send(&client, request).await.status, StatusCode::OK);
+    }
+    let before = iris.pings.load(Ordering::SeqCst);
+    tokio::time::timeout(PATIENCE, async {
+        while iris.pings.load(Ordering::SeqCst) == before {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("failed probe after admission");
+    let pending = "SELECT count(*) FROM iris_webhook_inbox WHERE status='pending' AND attempts=0";
+    assert_eq!(harness.count(pending).await, 2);
+    assert_eq!(harness.dispatched.ids(), [] as [String; 0]);
+    let age =
+        "UPDATE iris_webhook_inbox SET created_at=created_at-60000 WHERE message_id='message:old'";
+    assert_eq!(harness.state.exec(age, vec![]).await.expect("age row"), 1);
+    harness.clients.valkey.failing.store(true, Ordering::SeqCst);
+    iris.failing.store(false, Ordering::SeqCst);
+    assert_eq!(harness.dispatched.wait_for(1).await, ["message:queued"]);
+    client.close().await;
+    harness
+        .app
+        .close(harness.app.close_deadline())
+        .await
+        .expect("close app");
+    assert_eq!(harness.dispatched.ids(), ["message:queued"]);
+}
+
+#[tokio::test]
 async fn webhook_rejections_have_no_side_effects() {
     let harness = Harness::start(|_| {}).await;
     let addresses = harness.app.listen().await.expect("listen");
@@ -181,16 +226,25 @@ async fn health_ready_and_unknown_routes_answer_with_fixed_bodies() {
 
 #[tokio::test]
 async fn h3_close_forces_a_stuck_request_after_the_grace_period() {
-    let harness = Harness::start(|settings| {
-        settings.http.shutdown = Duration::from_millis(20);
-        settings.ready.cache_ttl = Duration::from_millis(50);
-        settings.ready.timeout = Duration::from_secs(30);
-    })
+    let iris = std::sync::Arc::new(super::support::Probe::default());
+    iris.stalled.store(true, Ordering::SeqCst);
+    let harness = Harness::start_with(
+        |settings| {
+            settings.http.shutdown = Duration::from_millis(20);
+            settings.ready.timeout = Duration::from_secs(30);
+        },
+        |parts| parts.iris = iris.clone(),
+    )
     .await;
     let addresses = harness.app.listen().await.expect("listen");
     let client = h3_client(&harness.identity, addresses.h3);
-    harness.clients.iris.stalled.store(true, Ordering::SeqCst);
-    let before = harness.clients.iris.pings.load(Ordering::SeqCst);
+    tokio::time::timeout(PATIENCE, async {
+        while iris.pings.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("warmer entered the stalled Iris probe");
     let (parts, _) = get(addresses.h3, "/ready/runtime", &[]).into_parts();
     let head = Request::from_parts(
         parts,
@@ -198,12 +252,12 @@ async fn h3_close_forces_a_stuck_request_after_the_grace_period() {
     );
     let pending =
         tokio::spawn(async move { client.send(head).await.map(|response| response.head.status) });
-    let deadline = Instant::now() + PATIENCE;
-    while harness.clients.iris.pings.load(Ordering::SeqCst) < before + 2
-        && Instant::now() < deadline
-    {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    let readiness = &harness.app.ingress.readiness;
+    tokio::time::timeout(PATIENCE, readiness.reader_waiting.notified())
+        .await
+        .expect("runtime request joined the blocked refresh");
+    assert_eq!(iris.pings.load(Ordering::SeqCst), 1);
+    assert!(!pending.is_finished());
     let started = Instant::now();
     harness
         .app
@@ -216,7 +270,7 @@ async fn h3_close_forces_a_stuck_request_after_the_grace_period() {
         .expect("stuck request ends")
         .expect("request task");
     assert!(outcome.is_err(), "{outcome:?}");
-    assert!(harness.clients.iris.closed.load(Ordering::SeqCst));
+    assert!(iris.closed.load(Ordering::SeqCst));
 }
 
 #[tokio::test]

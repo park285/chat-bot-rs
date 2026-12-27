@@ -1,3 +1,4 @@
+use std::mem::DropGuard;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
@@ -75,7 +76,11 @@ impl Repository {
         if rows.is_empty() {
             return;
         }
-        let count = rows.len();
+        let pending = DropGuard::new(rows.len(), |count| {
+            self.recording_errors
+                .fetch_add(u64::try_from(count).unwrap_or(u64::MAX), Ordering::Relaxed);
+            tracing::warn!(rows = count, "admin_analytics_record_failed");
+        });
         let options = WriteOptions {
             deadline: Some(deadline),
             ..WriteOptions::default()
@@ -86,10 +91,8 @@ impl Repository {
                 rows.iter().try_for_each(|row| row.insert(tx))
             })
             .await;
-        if written.is_err() {
-            self.recording_errors
-                .fetch_add(u64::try_from(count).unwrap_or(u64::MAX), Ordering::Relaxed);
-            tracing::warn!(rows = count, "admin_analytics_record_failed");
+        if written.is_ok() {
+            DropGuard::dismiss(pending);
         }
     }
 

@@ -1,6 +1,7 @@
 mod admission;
 mod children;
 mod diagnostics;
+mod dispatch;
 mod finalize;
 mod maintenance;
 mod outcome;
@@ -24,7 +25,7 @@ use tokio_util::bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
 use super::shared::Shared;
-use super::{Diagnostics, Dispatcher, Inbox, Job, Parts, Settings};
+use super::{Diagnostics, DispatchGate, Dispatcher, Inbox, Job, Parts, Settings};
 use chatbot_state::storage::statedb::Tx;
 use chatbot_state::storage::webhook_inbox::{
     Admitted, BoxError, DrawEvidence, Error, InboxPolicy, Item, RecoveryReconciler, Repository,
@@ -42,6 +43,12 @@ const STALE: &str = "inbox age exceeded";
 const ROW_SQL: &str = "SELECT inbox.status, inbox.attempts, inbox.terminal_reason, metadata.last_error FROM iris_webhook_inbox AS inbox JOIN chatbot_webhook_inbox_metadata AS metadata ON metadata.inbox_id = inbox.id WHERE inbox.message_id = ?1";
 const PAYLOAD_SQL: &str = "SELECT payload FROM iris_webhook_inbox WHERE message_id = ?1";
 const STATUS_COUNT_SQL: &str = "SELECT count(*) FROM iris_webhook_inbox WHERE status = ?1";
+
+fn open_gate() -> Arc<DispatchGate> {
+    let gate = Arc::new(DispatchGate::default());
+    gate.update(Some(Instant::now() + Duration::from_hours(1)));
+    gate
+}
 
 fn settings() -> Settings {
     Settings {
@@ -291,15 +298,26 @@ impl Fixture {
             self.observed.clone(),
             settings,
             &CancellationToken::new(),
+            open_gate(),
         )
     }
 
     fn start<D: Dispatcher>(&self, dispatcher: D, settings: Settings) -> Running {
+        self.start_when(dispatcher, settings, open_gate())
+    }
+
+    fn start_when<D: Dispatcher>(
+        &self,
+        dispatcher: D,
+        settings: Settings,
+        dispatch_ready: Arc<DispatchGate>,
+    ) -> Running {
         let parent = CancellationToken::new();
         let parts = Parts {
             repo: Arc::clone(&self.repo),
             dispatcher: Arc::new(dispatcher),
             analytics: self.observed.clone(),
+            dispatch_ready,
         };
         let inbox = Inbox::start(parts, settings, &parent).expect("start inbox");
         Running { inbox, parent }

@@ -35,7 +35,7 @@ chatbot-inbox.workspace = true
 chatbot-market.workspace = true
 chatbot-media.workspace = true
 chatbot-mentioninbox.workspace = true
-chatbot-observability.workspace = true
+chatbot-observability = { workspace = true, features = ["reports"] }
 chatbot-openaicompat.workspace = true
 chatbot-platform.workspace = true
 chatbot-provider.workspace = true
@@ -83,6 +83,7 @@ redis = { workspace = true, features = ["connection-manager", "tokio-rustls-comp
 socket2 = "0.6.7"
 syn = { version = "3.0.10", features = ["full", "visit"] }
 tempfile.workspace = true
+time = { workspace = true, features = ["macros"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "test-util"] }
 
 [lints]

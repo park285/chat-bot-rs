@@ -1,3 +1,5 @@
+mod reserve;
+
 use std::collections::VecDeque;
 use std::future::{Future, pending, ready};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -350,11 +352,13 @@ async fn queue_full_notice_is_suppressed_inside_the_window() {
     let notices = QueueFullNotices::new(Arc::clone(&windows));
     let replies = replies(Transport::default());
     notices.notify(&replies, &meta(), QUEUE_FULL).await;
+    assert_eq!(bodies(&replies).len(), 1);
     notices.notify(&replies, &meta(), QUEUE_FULL).await;
     assert_eq!(
         bodies(&replies),
         [replies.message("bot.errors.command_queue_full", &[])]
     );
+    assert_eq!(released(&windows), Vec::<Released>::new());
 }
 
 #[tokio::test]
@@ -374,6 +378,39 @@ async fn failed_queue_full_notice_reopens_the_window_and_gate_errors_fail_open()
     notices.notify(&replies, &meta(), QUEUE_FULL).await;
     assert_eq!(bodies(&replies).len(), 2);
     assert_eq!(logs.count("queue_full_notice_gate_failed"), 1);
+}
+
+#[tokio::test]
+async fn service_close_reports_an_unsettled_queue_notice_and_can_drain_again() {
+    let fixture = Fixture::start(Setup::default()).await;
+    let notices = &fixture.service.handle.notices;
+    let transport = Transport::default();
+    let paused = transport.pause_send(1);
+    let replies = replies(transport);
+    let context = meta();
+    let mut notify = Box::pin(notices.notify(&replies, &context, QUEUE_FULL));
+    tokio::select! {
+        () = &mut notify => panic!("notice finished before the pending send"),
+        () = async {
+            while replies.sender().transport().script().sent.is_empty() {
+                tokio::task::yield_now().await;
+            }
+        } => {}
+        () = tokio::time::sleep(Duration::from_secs(5)) => panic!("notice never started"),
+    }
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(100);
+    let failures = fixture.service.close(deadline).await;
+    assert!(
+        failures
+            .iter()
+            .any(|error| error.lane == "queue-full notice"),
+        "{failures:?}"
+    );
+    drop(notify);
+    assert!(paused.is_closed());
+    notices.notify(&replies, &context, QUEUE_FULL).await;
+    assert_eq!(bodies(&replies).len(), 1);
+    fixture.close().await;
 }
 
 #[tokio::test]

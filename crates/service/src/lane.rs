@@ -185,7 +185,7 @@ impl Lane {
                 true
             }
             Err(refusal) => {
-                drop(run);
+                self.0.dispose(run);
                 self.reject(refusal, child, token).await;
                 false
             }
@@ -204,7 +204,9 @@ impl Lane {
         if refusal.holds_reservation() {
             tokio::spawn(async move {
                 let _token = token;
-                shared.finish_refused(child).await;
+                shared
+                    .finalize(child, JobOutcome::Rejected, Finalizer::Reserved)
+                    .await;
             });
             return;
         }
@@ -291,13 +293,6 @@ impl Shared {
     async fn execute(self: Arc<Self>, attempt: Attempt, child: Child) {
         let outcome = self.attempt(attempt, &child.meta, &child.recorder).await;
         self.finalize(child, outcome, Finalizer::Reserved).await;
-        self.board().release_reservation();
-    }
-
-    async fn finish_refused(self: Arc<Self>, child: Child) {
-        self.finalize(child, JobOutcome::Rejected, Finalizer::Reserved)
-            .await;
-        self.board().release_reservation();
     }
 
     async fn attempt(
@@ -312,14 +307,14 @@ impl Shared {
         self.board().leave_queue(attempt.ticket);
         let permit = match waiting {
             Wait::Worker(permit) => permit,
-            Wait::Stale => return self.discard(DiscardReason::Stale),
-            Wait::Shutdown => return self.discard(DiscardReason::Shutdown),
+            Wait::Stale => return self.discard(attempt.run, DiscardReason::Stale),
+            Wait::Shutdown => return self.discard(attempt.run, DiscardReason::Shutdown),
         };
         if self.draining.is_cancelled() {
-            return self.discard(DiscardReason::Shutdown);
+            return self.discard(attempt.run, DiscardReason::Shutdown);
         }
         if expiry.is_some_and(|expiry| Instant::now() >= expiry) {
-            return self.discard(DiscardReason::Stale);
+            return self.discard(attempt.run, DiscardReason::Stale);
         }
         let running = self.executor.begin_attempt(std::time::Instant::now());
         let deadline = (!attempt.timeout.is_zero()).then(|| Instant::now() + attempt.timeout);
@@ -344,7 +339,14 @@ impl Shared {
         }
     }
 
-    fn discard(&self, reason: DiscardReason) -> JobOutcome {
+    fn dispose<T>(&self, value: T) {
+        if let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(value))) {
+            report_job_panic(self.name, panic);
+        }
+    }
+
+    fn discard(&self, run: JobRun, reason: DiscardReason) -> JobOutcome {
+        self.dispose(run);
         self.totals.record_discard(reason);
         match reason {
             DiscardReason::Stale => JobOutcome::Stale,
@@ -353,15 +355,14 @@ impl Shared {
     }
 
     async fn run(&self, mut handle: JoinHandle<()>, deadline: Option<Instant>) -> JobOutcome {
-        let outcome = tokio::select! {
+        let stopped = tokio::select! {
             biased;
-            joined = &mut handle => return joined_outcome(self.name, joined.err()),
+            joined = &mut handle => return joined_outcome(self.name, joined, None),
             () = self.stop.cancelled() => JobOutcome::Shutdown,
             () = sleep_until_some(deadline) => JobOutcome::Timeout,
         };
         handle.abort();
-        drop(handle.await);
-        outcome
+        joined_outcome(self.name, handle.await, Some(stopped))
     }
 
     async fn acquire_finalizer(
@@ -425,14 +426,18 @@ impl Shared {
             }
         };
         drop(permit);
-        drop(paid_work);
+        self.dispose(paid_work);
+        if matches!(finalizer, Finalizer::Reserved) {
+            self.board().release_reservation();
+        }
         settled.send(result.combine(recorder.reported())).ok();
     }
 }
 
 fn report_failed_settle(settling: &Settling, error: tokio::task::JoinError) {
     if let Ok(panic) = error.try_into_panic() {
-        tracing::error!(kind = settling.kind, outcome = settling.outcome.as_str(), panic = %chatbot_inbox::panic_message(panic), "managed_worker_finalize_panicked");
+        let panic = chatbot_platform::background::panic_message(panic);
+        tracing::error!(kind = settling.kind, outcome = settling.outcome.as_str(), %panic, "managed_worker_finalize_panicked");
     } else {
         tracing::warn!(
             kind = settling.kind,
@@ -449,14 +454,23 @@ async fn sleep_until_some(deadline: Option<Instant>) {
     }
 }
 
-fn joined_outcome(lane: &str, error: Option<tokio::task::JoinError>) -> JobOutcome {
-    match error {
-        None => JobOutcome::Success,
-        Some(error) if error.is_panic() => {
-            tracing::error!(lane, panic = %chatbot_inbox::panic_message(error.into_panic()), "managed_worker_job_panicked");
-            JobOutcome::Panic
+fn report_job_panic(lane: &str, panic: Box<dyn std::any::Any + Send>) {
+    let panic = chatbot_platform::background::panic_message(panic);
+    tracing::error!(lane, %panic, "managed_worker_job_panicked");
+}
+
+fn joined_outcome(
+    lane: &str,
+    joined: Result<(), tokio::task::JoinError>,
+    stopped: Option<JobOutcome>,
+) -> JobOutcome {
+    match joined {
+        Ok(()) => JobOutcome::Success,
+        Err(error) if error.is_panic() => {
+            report_job_panic(lane, error.into_panic());
+            stopped.unwrap_or(JobOutcome::Panic)
         }
-        Some(_) => JobOutcome::Canceled,
+        Err(_) => stopped.unwrap_or(JobOutcome::Canceled),
     }
 }
 

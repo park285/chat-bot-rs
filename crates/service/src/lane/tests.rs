@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use chatbot_features::types::{ChildJob, Finalization, JobOutcome, JobRun, MessageContext};
 use chatbot_inbox::{Outcome, Processing};
+use chatbot_state::testsupport::logs::Logs;
 use tokio::sync::{Notify, mpsc};
 use tokio::time::{Instant, timeout};
 use tokio_util::sync::CancellationToken;
@@ -217,6 +218,47 @@ async fn job_past_its_timeout_is_dropped_and_settles_timeout() {
     assert_eq!(lane.totals().attempts.timeout, 1);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn a_completed_last_poll_wins_over_a_lane_abort() {
+    for (shutdown, yields, expected) in [
+        (false, true, JobOutcome::Timeout),
+        (true, true, JobOutcome::Shutdown),
+        (false, false, JobOutcome::Success),
+        (true, false, JobOutcome::Success),
+    ] {
+        let lane = lane(1, 1);
+        let (started, running) = tokio::sync::oneshot::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let handle = tokio::spawn(async move {
+            started.send(()).expect("last poll");
+            wait.recv_timeout(Duration::from_secs(5)).expect("release");
+            if yields {
+                tokio::task::yield_now().await;
+            }
+        });
+        running.await.expect("job running");
+        let deadline = if shutdown {
+            lane.shut();
+            None
+        } else {
+            Some(Instant::now() - SECOND)
+        };
+        let mut outcome = std::pin::pin!(lane.0.run(handle, deadline));
+        tokio::select! {
+            biased;
+            result = &mut outcome => panic!("job has not returned: {result:?}"),
+            () = std::future::ready(()) => {}
+        }
+        release.send(()).expect("finish last poll");
+        assert_eq!(
+            outcome.await,
+            expected,
+            "shutdown={shutdown}, yields={yields}"
+        );
+        lane.close(Instant::now() + SECOND).await.expect("drain");
+    }
+}
+
 #[tokio::test]
 async fn panicking_job_settles_panic() {
     let lane = lane(1, 4);
@@ -234,6 +276,225 @@ async fn panicking_job_settles_panic() {
         rx.recv().await.map(|(outcome, _)| outcome),
         Some(JobOutcome::Panic)
     );
+}
+
+struct PanicOnAbort;
+
+impl Drop for PanicOnAbort {
+    fn drop(&mut self) {
+        panic!("job cleanup exploded");
+    }
+}
+
+struct PanickingPayload;
+
+impl Drop for PanickingPayload {
+    fn drop(&mut self) {
+        std::panic::panic_any(PanicOnAbort);
+    }
+}
+
+struct SubmitOnWake {
+    lane: Lane,
+    settled: Settled,
+}
+
+impl std::task::Wake for SubmitOnWake {
+    fn wake(self: Arc<Self>) {
+        let parent = Processing::default();
+        let meta = MessageContext::default();
+        let child = job(instant(), &self.settled, SECOND);
+        let mut submit = std::pin::pin!(self.lane.submit(&parent, &meta, child));
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        let _ = submit.as_mut().poll(&mut cx);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_parent_can_reuse_the_only_reservation_on_its_first_wake() {
+    let lane = Lane::start(
+        "test",
+        LaneSettings {
+            finalize_concurrency: 1,
+            finalize_capacity: 1,
+            ..settings(1, 1)
+        },
+    )
+    .expect("lane");
+    let first = Processing::default();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    assert!(
+        lane.submit(
+            &first,
+            &MessageContext::default(),
+            job(instant(), &tx, SECOND)
+        )
+        .await
+    );
+    let wake = std::task::Waker::from(Arc::new(SubmitOnWake {
+        lane: lane.clone(),
+        settled: tx,
+    }));
+    let mut result = std::pin::pin!(first.settled());
+    assert!(
+        result
+            .as_mut()
+            .poll(&mut std::task::Context::from_waker(&wake))
+            .is_pending()
+    );
+    for _ in 0..2 {
+        let (outcome, _) = timeout(SECOND, rx.recv())
+            .await
+            .expect("settled")
+            .expect("callback");
+        assert_eq!(outcome, JobOutcome::Success);
+    }
+    assert_eq!(result.await, Outcome::Success);
+    lane.close(Instant::now() + SECOND).await.expect("drain");
+    assert!(rx.try_recv().is_err());
+}
+
+fn panicking_capture() -> JobRun {
+    let cleanup = PanicOnAbort;
+    Box::new(move |_| Box::pin(async move { drop(cleanup) }))
+}
+
+#[tokio::test(start_paused = true)]
+async fn discarded_capture_panic_preserves_shutdown_and_returns_the_only_reservation() {
+    let (logs, _guard) = Logs::capture();
+    let lane = Lane::start(
+        "test",
+        LaneSettings {
+            finalize_concurrency: 1,
+            finalize_capacity: 1,
+            ..settings(1, 1)
+        },
+    )
+    .expect("lane");
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    lane.quiesce();
+    for run in [panicking_capture(), instant()] {
+        let processing = Processing::default();
+        assert!(
+            lane.submit(
+                &processing,
+                &MessageContext::default(),
+                job(run, &tx, SECOND)
+            )
+            .await
+        );
+        assert_eq!(processing.settled().await, Outcome::Shutdown);
+        assert_eq!(rx.try_recv().unwrap().0, JobOutcome::Shutdown);
+    }
+    lane.close(Instant::now() + SECOND).await.expect("drain");
+    assert!(rx.try_recv().is_err());
+    assert_eq!(logs.count("managed_worker_job_panicked"), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn rejected_capture_panic_does_not_bypass_either_refusal_finalizer() {
+    let (logs, _guard) = Logs::capture();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let lane = saturated(&tx).await;
+    let release = CancellationToken::new();
+    let meta = MessageContext::default();
+    let reserved = Processing::default();
+    let mut refused = stalled(&release, &tx);
+    refused.run = panicking_capture();
+    assert!(!lane.submit(&reserved, &meta, refused).await);
+    let caller = Processing::default();
+    assert!(
+        !lane
+            .submit(&caller, &meta, job(panicking_capture(), &tx, SECOND))
+            .await
+    );
+    assert_eq!(caller.settled().await, Outcome::Rejected);
+    assert_eq!(rx.try_recv().unwrap().0, JobOutcome::Rejected);
+    release.cancel();
+    assert_eq!(reserved.settled().await, Outcome::Rejected);
+    assert_eq!(rx.try_recv().unwrap().0, JobOutcome::Rejected);
+    lane.close(Instant::now() + SECOND).await.expect("drain");
+    assert_eq!(logs.count("managed_worker_job_panicked"), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn stale_capture_panic_keeps_the_discard_reason() {
+    let (logs, _guard) = Logs::capture();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let lane = lane(1, 1);
+    let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let (processing, meta) = (Processing::default(), MessageContext::default());
+    let running = job(entered(&started, &release), &tx, LONG);
+    assert!(lane.submit(&Processing::default(), &meta, running).await);
+    started.notified().await;
+    let mut aged = job(panicking_capture(), &tx, SECOND);
+    aged.max_queue_age = Duration::from_millis(20);
+    assert!(lane.submit(&processing, &meta, aged).await);
+    assert_eq!(processing.settled().await, Outcome::Stale);
+    assert_eq!(rx.try_recv().unwrap().0, JobOutcome::Stale);
+    release.notify_one();
+    assert_eq!(rx.recv().await.unwrap().0, JobOutcome::Success);
+    lane.close(Instant::now() + SECOND).await.expect("drain");
+    assert_eq!(logs.count("managed_worker_job_panicked"), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn paid_slot_cleanup_panic_does_not_erase_a_finished_settlement() {
+    let (logs, _guard) = Logs::capture();
+    let lane = lane(1, 1);
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let processing = Processing::default();
+    let mut child = job(instant(), &tx, SECOND);
+    child.paid_work = Some(chatbot_features::types::PaidWork::new(PanickingPayload));
+    assert!(
+        lane.submit(&processing, &MessageContext::default(), child)
+            .await
+    );
+    assert_eq!(processing.settled().await, Outcome::Success);
+    assert_eq!(rx.try_recv().unwrap().0, JobOutcome::Success);
+    lane.close(Instant::now() + SECOND).await.expect("drain");
+    assert!(rx.try_recv().is_err());
+    assert_eq!(logs.count("managed_worker_job_panicked"), 1);
+    assert!(
+        logs.field("managed_worker_job_panicked", "panic")
+            .contains("panic dropping payload")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn abort_logs_cleanup_panic_once_without_replacing_timeout_or_shutdown() {
+    for expected in [JobOutcome::Timeout, JobOutcome::Shutdown] {
+        let (logs, _guard) = Logs::capture();
+        let lane = lane(1, 4);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (started, running) = tokio::sync::oneshot::channel();
+        let run: JobRun = Box::new(move |_| {
+            Box::pin(async move {
+                let _cleanup = PanicOnAbort;
+                started.send(()).expect("signal start");
+                std::future::pending::<()>().await;
+            })
+        });
+        assert!(
+            lane.submit(
+                &Processing::default(),
+                &MessageContext::default(),
+                job(run, &tx, SECOND)
+            )
+            .await
+        );
+        running.await.expect("job started");
+        if expected == JobOutcome::Shutdown {
+            lane.shut();
+        }
+        assert_eq!(rx.recv().await.map(|(outcome, _)| outcome), Some(expected));
+        assert_eq!(lane.close(Instant::now() + SECOND).await, Ok(()));
+        assert!(rx.try_recv().is_err());
+        let event = "managed_worker_job_panicked";
+        assert_eq!(logs.count(event), 1);
+        assert_eq!(logs.field(event, "lane"), "test");
+        assert_eq!(logs.field(event, "panic"), "job cleanup exploded");
+    }
 }
 
 #[tokio::test]

@@ -195,10 +195,47 @@ impl<P: Ports> answer::Runtime for Handle<P> {
             reply_text: staging.reply_text,
             content: staging.content,
         };
-        let stored = self
-            .questions
-            .stage_reply(context, draft, Attribution::reply_stage_started)
-            .await?;
+        let stored = if let Some((deadline, receipt)) =
+            Attribution::defer_notice(self.questions.write_deadline())
+        {
+            let questions = self.questions.clone();
+            let context = context.clone();
+            let stage = Attribution::stage();
+            let on_write = move || {
+                if let Some(stage) = stage {
+                    stage.mark_reply_stage();
+                }
+            };
+            let write = self.settlements.spawn(async move {
+                let result = questions
+                    .stage_reply_until(&context, draft, deadline, on_write)
+                    .await;
+                let staged = result.as_ref().is_ok_and(|stored| {
+                    !canceled_with_session(stored)
+                        && stored.reply.matches_claim(&context)
+                        && stored.reply.content.answer().is_some()
+                });
+                let _ = receipt.send(if staged {
+                    Outcome::Success
+                } else {
+                    Outcome::Unknown
+                });
+                result
+            });
+            match write.await {
+                Ok(result) => result?,
+                Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+                Err(error) => {
+                    return Err(question::Error::Usage(usage::Error::Publication(Box::new(
+                        error,
+                    ))));
+                }
+            }
+        } else {
+            self.questions
+                .stage_reply(context, draft, Attribution::reply_stage_started)
+                .await?
+        };
         if canceled_with_session(&stored) {
             return Err(question::Error::Usage(usage::Error::SessionDeleted));
         }

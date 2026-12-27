@@ -1,12 +1,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use chatbot_observability::health::Dependency;
 use chatbot_observability::{Metrics, Moment};
+use chatbot_platform::valkey::Settings;
 use chatbot_state::testsupport::valkey as disposable;
-use chatbot_valkey::{InfoSource, Retry, Settings, Target, connect, run_sampler};
+use chatbot_valkey::{InfoSource, Retry, Target, connect, run_sampler};
 use tokio_util::sync::CancellationToken;
-
-use crate::app::Dependency;
 
 #[tokio::test]
 async fn connects_pings_and_observes_a_real_valkey() {

@@ -58,19 +58,25 @@ async fn finalize_settles_before_a_queued_write() {
 
 #[tokio::test]
 async fn unattempted_outcomes_are_released_without_consuming_an_attempt() {
-    let fixture = Fixture::open().await;
-    let shared = fixture.shared(settings());
     for outcome in [Outcome::Rejected, Outcome::Shutdown] {
-        fixture.admit(outcome.as_str(), outcome.as_str()).await;
+        let fixture = Fixture::open().await;
+        let shared = fixture.shared(settings());
+        let id = outcome.as_str();
+        fixture.admit(id, id).await;
         let item = fixture.claim_one().await;
+        assert_eq!(item.message_id, format!("message:{id}"));
+        assert_eq!(item.attempts, 1);
         shared.finalize(&item, outcome, false).await;
-        assert_eq!(fixture.row(outcome.as_str()).await, Row::pending(0, ""));
+        assert_eq!(fixture.row(id).await, Row::pending(0, ""));
+        let diagnostics = shared.diagnostics();
+        assert_eq!(diagnostics.transition(TransitionLabel::Released), 1);
+        assert_eq!(diagnostics.transition(TransitionLabel::Retry), 0);
+        assert_eq!(
+            shared.totals.snapshot().discarded.shutdown,
+            u64::from(outcome == Outcome::Shutdown)
+        );
+        fixture.close().await;
     }
-    let diagnostics = shared.diagnostics();
-    assert_eq!(diagnostics.transition(TransitionLabel::Released), 2);
-    assert_eq!(diagnostics.transition(TransitionLabel::Retry), 0);
-    assert_eq!(shared.totals.snapshot().discarded.shutdown, 1);
-    fixture.close().await;
 }
 
 #[tokio::test]
@@ -115,7 +121,8 @@ async fn settle_stale(shared: &Arc<Shared>, mut item: Item, path: &str) {
     }
     item.created_at -= Duration::from_hours(1);
     let (handler, mut jobs) = super::recorder();
-    let slot = Slot::claim(shared, &item);
+    let generation = shared.dispatch_ready.ready_generation().unwrap();
+    let slot = Slot::claim(shared, &item, generation);
     item::run(Arc::clone(shared), Arc::new(handler), item, slot).await;
     assert!(
         jobs.try_recv().is_err(),
@@ -155,7 +162,7 @@ async fn stale_finalization_preserves_durable_draw_evidence() {
     }
 }
 
-async fn available_at(fixture: &Fixture, id: &str) -> i64 {
+pub(super) async fn available_at(fixture: &Fixture, id: &str) -> i64 {
     let message_id = format!("message:{id}");
     fixture
         .state
@@ -256,7 +263,8 @@ async fn discard_once(
 ) {
     match path {
         "claim" => {
-            let slot = Slot::claim(shared, item);
+            let generation = shared.dispatch_ready.ready_generation().unwrap();
+            let slot = Slot::claim(shared, item, generation);
             item::run(
                 Arc::clone(shared),
                 Arc::clone(dispatcher),

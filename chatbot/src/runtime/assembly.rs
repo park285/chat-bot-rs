@@ -77,14 +77,15 @@ impl Foundation {
         {
             Ok(clients) => clients,
             Err(error) => {
-                let _ = writer.close(tokio::time::Instant::now()).await;
-                return Err((
-                    base,
-                    StageError::wrap(
-                        "build bot service",
-                        StageError::wrap("build boundary clients", error),
-                    ),
-                ));
+                let mut error = StageError::wrap(
+                    "build bot service",
+                    StageError::wrap("build boundary clients", error),
+                );
+                let deadline = tokio::time::Instant::now() + base.config.workers.shutdown_timeout;
+                if let Err(close) = writer.close(deadline).await {
+                    error = error.with_note(Box::new(close));
+                }
+                return Err((base, error));
             }
         };
         let Base {

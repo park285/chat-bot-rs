@@ -4,14 +4,20 @@ use std::time::{Duration, SystemTime};
 use chatbot_features::types::{MessageContext, PolicyReplier, ReplyPolicy};
 use chatbot_observability::Metrics;
 use chatbot_observability::answermetrics::{FirstProgressObservation, FirstProgressOutcome};
-use chatbot_platform::digest::log_ref;
 use chatbot_session::messages::Catalog;
-use tokio::sync::watch;
-use tokio::time::{Instant, sleep, sleep_until, timeout_at};
+use tokio::time::{Instant, sleep, timeout_at};
 
 use super::{NoticeTimes, outcome, sent_observation};
 
 const FAILURE_LOG: &str = "send_stream_notify_failed";
+
+tokio::task_local! {
+    static NOTICE: ();
+}
+
+pub fn sending_notice() -> bool {
+    NOTICE.try_get().is_ok()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Notice {
@@ -40,6 +46,7 @@ pub struct Notices<'a, R> {
 
 struct FirstProgress<'a> {
     metrics: Option<&'a Metrics>,
+    triggered: bool,
 }
 
 impl FirstProgress<'_> {
@@ -58,42 +65,44 @@ impl Drop for FirstProgress<'_> {
 
 impl<R: PolicyReplier> Notices<'_, R> {
     pub async fn around<F: Future>(self, work: F) -> F::Output {
-        let (done_sender, done) = watch::channel(false);
-        let work = async move {
-            let output = work.await;
-            done_sender.send_replace(true);
-            output
-        };
-        let (output, ()) = tokio::join!(work, self.run(done));
-        output
-    }
-
-    async fn run(&self, mut done: watch::Receiver<bool>) {
+        tokio::pin!(work);
         let mut first = FirstProgress {
+            triggered: false,
             metrics: self
                 .context
                 .question_progress_eligible
                 .then_some(self.metrics),
         };
-        let observation = self.first_notice(&mut done).await;
-        first.finish(&observation);
-        if observation.outcome == FirstProgressOutcome::NotTriggered {
+        let result = tokio::select! {
+            biased;
+            output = &mut work => Some(output),
+            _ = timeout_at(self.deadline, self.run(&mut first)) => None,
+        };
+        if !first.triggered {
+            first.finish(&outcome(FirstProgressOutcome::NotTriggered));
+        }
+        drop(first);
+        match result {
+            Some(output) => output,
+            None => work.await,
+        }
+    }
+
+    async fn run(&self, first: &mut FirstProgress<'_>) {
+        let notifier_started = SystemTime::now();
+        sleep(self.first).await;
+        if Instant::now() >= self.deadline {
             return;
         }
-        if self
-            .wait(&mut done, self.second.saturating_sub(self.first))
-            .await
-            .is_none()
-        {
+        first.triggered = true;
+        first.finish(&self.first_notice(notifier_started).await);
+        sleep(self.second.saturating_sub(self.first)).await;
+        if Instant::now() < self.deadline {
             self.send(PROGRESS_EXTENDED).await;
         }
     }
 
-    async fn first_notice(&self, done: &mut watch::Receiver<bool>) -> FirstProgressObservation {
-        let notifier_started = SystemTime::now();
-        if self.wait(done, self.first).await.is_some() {
-            return outcome(FirstProgressOutcome::NotTriggered);
-        }
+    async fn first_notice(&self, notifier_started: SystemTime) -> FirstProgressObservation {
         let timer_fired = SystemTime::now();
         if self.send(PROGRESS).await {
             let times = NoticeTimes {
@@ -109,44 +118,24 @@ impl<R: PolicyReplier> Notices<'_, R> {
         }
     }
 
-    async fn wait(&self, done: &mut watch::Receiver<bool>, delay: Duration) -> Option<()> {
-        let stopped = tokio::select! {
-            biased;
-            _ = done.wait_for(|finished| *finished) => true,
-            () = sleep_until(self.deadline) => true,
-            () = sleep(delay) => false,
-        };
-        (stopped || *done.borrow()).then_some(())
-    }
-
     async fn send(&self, notice: Notice) -> bool {
-        if Instant::now() >= self.deadline {
-            self.log(notice, "skipped_ctx_done");
-            return false;
-        }
         let text = self.messages.get_in(&self.context.room_id, notice.key, &[]);
         let policy = ReplyPolicy {
             request_phase: notice.phase,
             ..ReplyPolicy::new(FAILURE_LOG)
         };
-        let sent = timeout_at(
-            self.deadline,
-            self.replier
-                .send_reply_with_policy(self.context, &text, policy),
-        )
-        .await
-        .unwrap_or(false);
-        self.log(notice, if sent { "sent" } else { "send_failed" });
-        sent
-    }
-
-    fn log(&self, notice: Notice, event: &'static str) {
+        let sent = NOTICE
+            .scope(
+                (),
+                self.replier
+                    .send_reply_with_policy(self.context, &text, policy),
+            )
+            .await;
         tracing::debug!(
-            room = %self.context.room_id,
-            user_id = %log_ref(&self.context.user_id),
             msg_key = notice.key,
-            event,
+            event = if sent { "sent" } else { "send_failed" },
             "stream_notify"
         );
+        sent
     }
 }

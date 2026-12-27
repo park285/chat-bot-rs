@@ -33,6 +33,10 @@ resolution. `retry_scheduled` distinguishes a scheduled retry from an unattempte
 it does not own claim eligibility. The core row owns status, identity, attempts, lease, and retention.
 
 Claim 수는 managed inbox queue의 실제 빈 slot로 제한하므로 local pool 포화가 실행 attempt를 소비하지 않습니다.
+Iris 준비 확인 결과가 없거나 만료됐거나 실패한 경우에도 새 행을 선점하지 않습니다. 최초 확인과 주기적인 갱신은 기존 준비 상태 검사기가 맡습니다.
+다른 의존성의 실패만으로는 이 보류가 적용되지 않습니다. 서명 검증과 영속 접수, 진행 중인 작업 정산, 임대 회수와 대기 만료 처리는 계속합니다.
+Iris 응답을 받은 시점부터 준비 결과를 사용합니다. 최초 성공이나 복구 시에는 다음 주기를 기다리지 않고 대기열을 깨웁니다.
+저장소 쓰기를 기다리는 동안이나 처리기 배정을 기다리는 동안 준비 상태가 바뀌면 아직 실행하지 않은 작업을 시도 횟수 차감 없이 보류합니다. 원래 대기 한도를 넘긴 명령은 자동 실행하지 않습니다.
 `ordering_key`는 `<room/thread digest>:<user/lane partition digest>`입니다.
 기존 두 digest의 입력과 encoding은 보존합니다.
 user identity가 없으면 기존 canonical builder의 room/thread partition을 사용합니다.
@@ -42,6 +46,8 @@ The overload notice says the command will be retried automatically; `queueFullNo
 이 해제마저 Valkey 오류로 실패하면 `queue_full_notice_release_failed` 경고 로그를 남기고, 창이 60초 TTL로 만료될 때까지 같은 방·안내 종류의 재알림이 억제될 수 있습니다.
 창 확인이 Valkey 오류로 실패하면 안내를 보내고(fail-open) `queue_full_notice_gate_failed` 경고 로그를 남기므로, 장애 중에는 재시도마다 안내가 중복될 수 있습니다.
 오류여도 `SET NX`가 서버에 적용됐을 수 있으므로, 그 뒤 안내 전송이 실패하면 같은 token으로 `DELIFEQ`를 보내 그 창을 닫습니다.
+예약 중 취소되면 응답을 기다린 뒤 자기 token만 해제합니다. 안내를 종료할 때는 새 예약을 받지 않고, 진행 중인 예약·전송·해제를 기존 작업자 종료 기한까지 기다립니다.
+기한을 넘기면 서비스는 `queue-full notice` 종료 실패를 반환합니다. 앱이 먼저 대기를 끝내면 CLI에는 `deadline exceeded`만 표시될 수 있습니다. 정리를 마치기 전에 프로세스가 종료되면 창이 만료될 때까지 안내가 억제될 수 있습니다.
 Command timeout은 cancellation-independent cleanup context로 실패 안내 전송에 성공하면 terminal 처리하고, 안내 전송도 실패한 경우에만 retry합니다.
 `command.ask_timeout_ms`는 항상 `AI_STREAM_TIMEOUT + command.cleanup_timeout_ms` 이상이어야 합니다.
 `command.image_timeout_ms`는 `30s cumulative referenced image download + IMAGE_VISION_TIMEOUT + 15s execution margin` 이상이어야 하며 cancellation-independent cleanup은 별도 processing lease 예산으로 계산합니다.
@@ -290,6 +296,9 @@ sudo podman exec chatbotrs-bot /app/chat-bot resolve-webhook-inbox-dead -ids=101
 
 수신 중지와 접수 종료를 요청한 뒤 유지 작업을 중단합니다.
 이어서 자식 작업의 신규 실행을 막고 수신함의 부모 처리, 명령·그림·요약, 세션 압축을 차례로 정리합니다.
+자식 작업 차단을 기한 안에 확인하지 못하면 새 선점은 멈추되 이미 실행 중인 부모와 작업자는 정리하지 않습니다. 다음 종료 요청에서 차단 완료를 먼저 확인합니다.
+기동 실패로 앱을 돌려줄 수 없을 때는 차단이나 정리 중 패닉이 나도 나머지 정리를 계속하고, 기동 오류와 정리 오류를 함께 보고합니다.
+기동이나 실행에 실패한 경우 CLI의 `app_run_failed` 한 건에서 최초 오류에 이어 각 정리 작업의 이름과 오류를 확인할 수 있습니다. 오류마다 민감한 값을 따로 가리므로 한 오류의 인용부호가 닫히지 않아도 다음 오류를 확인할 수 있습니다. 종료 코드는 1입니다.
 마지막으로 수신함 정산과 분석 기록을 비운 뒤 외부 클라이언트와 DB를 닫습니다.
 [실행 계약](../architecture/execution-partitions.md)과 [조립 순서](../../../chatbot/src/app/assemble.rs)를 참조하십시오.
 
@@ -307,6 +316,10 @@ HTTP/3의 유예 기한에 도달하면 남은 요청의 강제 종료를 시작
 전송 전 미실행이 확인되고 재시도 가능한 오류만 재처리합니다.
 접수 후 상태 조회 실패, 응답 단절과 전송 중 취소는 `outcome_unknown`으로 수동 검토하며, 영구 거절은 `permanent`로 보류합니다.
 이미 접수된 같은 요청은 동일 request ID로 확인합니다.
+
+질문 생성이 끝나면 진행 안내의 전송이나 확인을 더 기다리지 않습니다. 이미 Iris에 넘긴 안내는 뒤늦게 도착할 수 있습니다. `question_progress_unconfirmed`는 진행 안내만 가리킵니다. 답변을 발송함에 저장하면 이후 재처리 때 생성과 진행 안내를 반복하지 않으므로 안내의 불명 상태가 답변 결과를 바꾸지 않습니다. 저장하지 못한 채 안내 전송 여부가 불명으로 남으면 자동 재처리하지 않습니다.
+
+`send_answer_failed`의 `reply_ref`로 같은 조각의 `iris_reply_admitted`를 찾습니다. `part_index`는 0부터 시작합니다. `phase=iris_confirmation`, `failure_class=failed`, `delivery_outcome=not_sent`는 해당 조각의 미전송이 확인됐다는 뜻입니다. 앞 조각이 전달됐다면 답변 전체는 `question_answer_unconfirmed`의 `answer_outcome=unknown`으로 남기고 다시 보내지 않습니다. 상태 조회 오류나 확인 기한 초과도 미전송으로 보지 않습니다.
 
 `!관리자 세션리셋`, `!세션 새로`와 가드 위반을 센 차단 안내는 예외입니다.
 결과를 SQLite에 저장한 뒤 답장이 전송되지 않은 것이 확인되면 재시도하지 않고 바로 `permanent`로 보류합니다.
@@ -336,6 +349,7 @@ HTTP/3의 유예 기한에 도달하면 남은 요청의 강제 종료를 시작
 횟수를 돌려줬는지는 `message_id`가 같은 `draw_operations` 행의 `state`로 확인합니다.
 `failed`이면 돌려주지 않았고 `released`이면 돌려줬습니다.
 예약 전에 끝났으면 이 행이 없습니다.
+환불이나 결과 불명 상태를 원장에 반영했는지 확인하지 못한 경우에는 예약 당시의 남은 횟수를 안내하지 않습니다. 공급자 호출을 시작하지 않은 예약은 나중에 만료 정리로 환불될 수 있습니다.
 
 `send_safety_block_message_failed`는 가드 차단 안내뿐 아니라 공급자가 거절한 그림에서도 남으므로, 같은 방에 `draw_generation_refused`가 먼저 남았는지 보고 구분합니다.
 정산 기한이 지나 안내를 시도하지 못한 행에는 안내 미전송 로그가 없습니다.

@@ -56,7 +56,7 @@ impl CommentPicker {
 
     fn parse(raw: &str) -> Result<Self, yaml_serde::Error> {
         let config = first_document::<RawConfig>(raw)?.unwrap_or_default();
-        let ranges = config
+        let ranges: Vec<CommentRange> = config
             .ranges
             .unwrap_or_default()
             .into_iter()

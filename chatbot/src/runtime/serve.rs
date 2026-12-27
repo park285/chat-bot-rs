@@ -66,8 +66,8 @@ async fn start<A: Assembly>(
     match assembly.assemble(&foundation).await {
         Ok(core) => launch(foundation, core).await,
         Err(error) => {
-            release(&foundation).await;
-            Err(StageError::wrap_boxed("build bot service", error))
+            let error = StageError::wrap_boxed("build bot service", error);
+            Err(release(&foundation, error).await)
         }
     }
 }
@@ -91,10 +91,7 @@ async fn foundation(
     };
     match Foundation::build(base, assets, env).await {
         Ok(foundation) => Ok(foundation),
-        Err((base, error)) => {
-            let _ = base.db.close().await;
-            Err(error)
-        }
+        Err((base, error)) => Err(close_state(&base.db, error).await),
     }
 }
 
@@ -102,7 +99,7 @@ async fn bootstrap_valkey(
     config: &Config,
     shutdown: &CancellationToken,
 ) -> Result<chatbot_valkey::Valkey, StageError> {
-    let target = Target::parse(&chatbot_valkey::Settings::from(&config.valkey))
+    let target = Target::parse(&chatbot_platform::valkey::Settings::from(&config.valkey))
         .map_err(bootstrap_valkey_failed)?;
     chatbot_valkey::connect(&target, Retry::default(), shutdown)
         .await
@@ -126,25 +123,29 @@ async fn open_state(config: &Config) -> Result<Arc<StateDb>, StageError> {
             )
         })?;
     if let Err(error) = statedb::read_origin(&db).await {
-        return Err(match db.close().await {
-            Ok(()) => StageError::wrap(
-                "prepare bot init",
-                StageError::wrap("require state origin", error),
-            ),
-            Err(close) => StageError::wrap(
-                "prepare bot init",
-                StageError::with_note("require state origin", error, close),
-            ),
-        });
+        let error = StageError::wrap(
+            "prepare bot init",
+            StageError::wrap("require state origin", error),
+        );
+        return Err(close_state(&db, error).await);
     }
     Ok(Arc::new(db))
 }
 
-async fn release(foundation: &Foundation) {
+async fn close_state(db: &StateDb, error: StageError) -> StageError {
+    match db.close().await {
+        Ok(()) => error,
+        Err(close) => error.with_note(Box::new(StageError::wrap("close state database", close))),
+    }
+}
+
+async fn release(foundation: &Foundation, mut error: StageError) -> StageError {
     let deadline = Instant::now() + foundation.config.workers.shutdown_timeout;
-    let _ = foundation.writer.close(deadline).await;
+    if let Err(close) = foundation.writer.close(deadline).await {
+        error = error.with_note(Box::new(close));
+    }
     foundation.clients.iris.close().await;
-    let _ = foundation.db.close().await;
+    close_state(&foundation.db, error).await
 }
 
 async fn launch<D: chatbot_inbox::Dispatcher + 'static>(
@@ -162,9 +163,8 @@ async fn launch<D: chatbot_inbox::Dispatcher + 'static>(
     let prepared = match Prepared::build(&foundation, workers) {
         Ok(prepared) => prepared,
         Err(error) => {
-            close_drains(&foundation, &drains).await;
-            release(&foundation).await;
-            return Err(error);
+            let error = close_drains(&foundation, drains, error).await;
+            return Err(release(&foundation, error).await);
         }
     };
     let parts = Parts {
@@ -188,10 +188,7 @@ async fn launch<D: chatbot_inbox::Dispatcher + 'static>(
     };
     match App::start(parts, Settings::from(&*foundation.config)).await {
         Ok(app) => Ok(app),
-        Err(error) => {
-            release(&foundation).await;
-            Err(StageError::transparent(error))
-        }
+        Err(error) => Err(release(&foundation, StageError::transparent(error)).await),
     }
 }
 
@@ -249,16 +246,24 @@ pub(super) fn admission(foundation: &Foundation) -> Result<Option<Recorder>, Sta
     Ok(Some(Arc::new(recorder)))
 }
 
-async fn close_drains(foundation: &Foundation, drains: &[crate::app::Drain]) {
+async fn close_drains(
+    foundation: &Foundation,
+    drains: Vec<crate::app::Drain>,
+    mut failure: StageError,
+) -> StageError {
     let deadline = Instant::now() + foundation.config.workers.shutdown_timeout;
     for drain in drains {
-        if let Err(error) = drain.close(deadline).await {
+        let name = drain.name();
+        if let Err(error) = drain.close_after_start_failure(deadline).await {
             tracing::warn!(
                 error = &*error as &(dyn std::error::Error + 'static),
                 "app_close_step_failed"
             );
+            failure =
+                failure.with_note(Box::new(crate::app::CleanupFailure::Drain { name, error }));
         }
     }
+    failure
 }
 
 fn mention_prune(foundation: &Foundation) -> Result<MentionPrune, StageError> {

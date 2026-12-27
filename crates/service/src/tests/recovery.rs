@@ -8,7 +8,7 @@ mod receipts;
 
 use chatbot_commands::question::Draft;
 use chatbot_features::types::{IncomingMessage, MessageContext};
-use chatbot_inbox::{Inbox, Parts};
+use chatbot_inbox::{DispatchGate, Inbox, Parts};
 use chatbot_inbox::{Outcome, Processing};
 use chatbot_quota::usage::{Answer, Content, QuestionSettlement, ReplyState};
 use chatbot_state::storage::webhook_inbox::{InboxPolicy, Repository};
@@ -222,11 +222,14 @@ async fn admit_request(
 async fn consume(f: &Fixture, repo: Arc<Repository>) {
     let settings = settings();
     let cancel = CancellationToken::new();
+    let dispatch_ready = Arc::new(DispatchGate::default());
+    dispatch_ready.update(Some(Instant::now() + Duration::from_mins(1)));
     let inbox = Inbox::start(
         Parts {
             repo,
             dispatcher: Arc::new(f.service.clone()),
             analytics: Arc::new(Analytics),
+            dispatch_ready,
         },
         settings,
         &cancel,

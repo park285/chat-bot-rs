@@ -1,11 +1,13 @@
 use std::future::Future;
+use std::time::Duration;
 
 use chatbot_features::irisreply::{ReplyTransport, client_request_id, image_reply_command};
-use chatbot_features::questionhelp::{Card, LimitError, Limiter};
+use chatbot_features::questionhelp::Card;
 use chatbot_features::types::{MessageContext, ReplyPolicy};
 use chatbot_inbox::Outcome;
 use chatbot_observability::Event;
 use chatbot_platform::digest::log_ref;
+use chatbot_valkey::ttlwindow::{self, ValkeyStore};
 
 use crate::reply::{Replies, ReplyError, reply_command};
 
@@ -13,6 +15,7 @@ use super::preferences::StatusBoard;
 use crate::scope::ReplyGuard;
 
 const CARD_MIME_TYPE: &str = "image/png";
+const CARD_WINDOW: Duration = Duration::from_mins(1);
 
 pub trait CardGate: Sync {
     type Error: std::error::Error + Send + 'static;
@@ -24,11 +27,16 @@ pub trait CardGate: Sync {
     ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
 }
 
-impl CardGate for Limiter {
-    type Error = LimitError;
+impl CardGate for ValkeyStore {
+    type Error = ttlwindow::Error;
 
-    async fn allow(&self, room_id: &str, user_id: &str) -> Result<bool, LimitError> {
-        Self::allow(self, room_id, user_id).await
+    async fn allow(&self, room_id: &str, user_id: &str) -> Result<bool, ttlwindow::Error> {
+        let key = format!(
+            "chatbot:question-help-cards:{{{}}}:{}",
+            room_id.trim(),
+            user_id.trim()
+        );
+        self.reserve(&key, "1", CARD_WINDOW).await
     }
 }
 

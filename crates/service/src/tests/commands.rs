@@ -49,8 +49,14 @@ fn stock_candidates_are_bounded_and_replies_stay_in_the_room() {
         })
         .collect();
     let listed = format_candidates(&candidates);
-    assert_eq!(listed.lines().count(), 5);
-    assert!(listed.starts_with(&format!("종목0 · 000000 ({})", Market::Kospi.as_str())));
+    let market = Market::Kospi.as_str();
+    assert_eq!(
+        listed,
+        format!(
+            "종목0 · 000000 ({market})\n종목1 · 000001 ({market})\n종목2 · 000002 ({market})\n종목3 · 000003 ({market})\n종목4 · 000004 ({market})"
+        )
+    );
+    assert_eq!(format_candidates(&[]), "");
     assert_eq!(stock_context(&meta()).thread_replies, Some(false));
 }
 
@@ -76,6 +82,38 @@ async fn stock_admission_refuses_blank_and_disabled_requests() {
             replies.message("bot.stock.disabled", &[])
         ]
     );
+}
+
+pub(super) fn stock_notice_failures() -> [(Transport, Outcome); 3] {
+    use chatbot_features::irisreply::{FailureClass, TransportError};
+
+    let lost = Transport::default();
+    lost.script().responses.push_back(Err(TransportError::new(
+        FailureClass::default(),
+        "response lost",
+    )));
+    let refused = Transport::default();
+    refused
+        .script()
+        .responses
+        .push_back(Ok(iris_client::ReplyAcceptedResponse::default()));
+    [
+        (Transport::failing([true]), Outcome::Permanent),
+        (lost, Outcome::Unknown),
+        (refused, Outcome::Failed),
+    ]
+}
+
+#[tokio::test]
+async fn stock_refusal_preserves_the_notice_delivery_outcome() {
+    for (transport, expected) in stock_notice_failures() {
+        let replies = replies(transport);
+        assert_eq!(
+            admit_stock(&replies, true, &meta(), " ").await,
+            Err(expected)
+        );
+        assert_eq!(bodies(&replies), [replies.message("bot.stock.usage", &[])]);
+    }
 }
 
 #[test]

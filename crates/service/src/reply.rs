@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use chatbot_commands::answer::progress::sending_notice;
 use chatbot_features::irisreply::{
     DeliveryError, DeliveryOutcome, ReplyTransport, Sender, TextReply, Unconfirmed,
     client_request_id,
@@ -128,7 +129,27 @@ impl<T> Replies<T> {
             } else {
                 policy.failure_log
             };
-            tracing::error!(error = &error as &(dyn std::error::Error + 'static), room = %meta.room_id, "{failure_log}");
+            if sending_notice() {
+                let (phase, class, failure) = match &error {
+                    ReplyError::Delivery(error) => (
+                        error.phase().as_str(),
+                        error.failure_class(),
+                        Unconfirmed::from(error),
+                    ),
+                    ReplyError::Unconfirmed(_) => {
+                        ("iris_admission", "conflict", Unconfirmed::Conflict)
+                    }
+                };
+                tracing::warn!(
+                    notice = policy.request_phase,
+                    phase,
+                    failure_class = class,
+                    delivery_outcome = failure.as_str(),
+                    "{failure_log}"
+                );
+            } else {
+                tracing::error!(error = &error as &(dyn std::error::Error + 'static), room = %meta.room_id, "{failure_log}");
+            }
             if policy.effect_committed && error.outcome() == Outcome::Failed {
                 Attribution::report(Outcome::Permanent);
             }
