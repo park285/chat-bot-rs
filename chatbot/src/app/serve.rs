@@ -168,5 +168,10 @@ pub(super) async fn wait(
         }
     };
     let closed = app.close(app.close_deadline()).await.err();
+    let failure = failure.or_else(|| {
+        app.warmer_failed
+            .is_cancelled()
+            .then_some(RunFailure::WarmerStopped)
+    });
     RunError::check(failure, closed)
 }

@@ -96,6 +96,76 @@ async fn parent_cancellation_returns_buffered_claim_before_running_handler_finis
 }
 
 #[tokio::test]
+async fn failed_gate_refund_only_affects_an_overlapping_shutdown() {
+    for stopping in [false, true] {
+        let fixture = Fixture::open().await;
+        fixture.admit("waiting", "a").await;
+        let shared = fixture.shared(settings());
+        let mut item = fixture.claim_one().await;
+        item.claim_token.clear();
+        if stopping {
+            shared.loops.cancel();
+        }
+        shared
+            .finalize(&item, crate::Outcome::Rejected, false)
+            .await;
+        let result = shared.release_buffered(Instant::now() + PATIENCE).await;
+        if stopping {
+            assert_eq!(result, Err(crate::ReleaseError::Settlement));
+        } else {
+            result.unwrap();
+        }
+        fixture.close().await;
+    }
+}
+
+#[tokio::test]
+async fn forced_shutdown_cannot_confirm_buffered_refunds() {
+    let fixture = Fixture::open().await;
+    let shared = fixture.shared(settings());
+    let held = shared.tasks.token();
+    shared
+        .close(Instant::now())
+        .await
+        .expect_err("forced close");
+    drop(held);
+    assert_eq!(
+        shared.release_buffered(Instant::now() + PATIENCE).await,
+        Err(crate::ReleaseError::Settlement)
+    );
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn release_deadline_reports_a_blocked_refund_without_aborting_it() {
+    let fixture = Fixture::open().await;
+    fixture.admit("waiting", "a").await;
+    let (handler, mut jobs) = recorder();
+    let running = fixture.start(handler, settings());
+    let inbox = &running.inbox;
+    let worker = inbox.shared.workers.acquire().await.unwrap();
+    let finalizer = inbox.shared.finalizers.acquire().await.unwrap();
+    wait_until("buffered claim", || {
+        inbox.shared.dispatch_ready.waiters() == 1
+    })
+    .await;
+    assert!(matches!(
+        inbox.release_buffered(Instant::now()).await,
+        Err(crate::ReleaseError::Deadline { pending: 1.. })
+    ));
+    drop(worker);
+    drop(finalizer);
+    inbox
+        .release_buffered(Instant::now() + PATIENCE)
+        .await
+        .unwrap();
+    assert_eq!(fixture.row("waiting").await, Row::pending(0, ""));
+    assert!(jobs.try_recv().is_err());
+    running.close().await;
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn closing_dispatch_leaves_the_running_handler_in_charge() {
     let fixture = Fixture::open().await;
     fixture.admit("first", "a").await;

@@ -124,8 +124,12 @@ case "$1" in
   create)
     [[ $# == 3 && $2 == --pull=never && $3 == "sha256:$FAKE_BOT_ID" ]] || exit 95
     printf 'probe\n' ;;
-  cp) [[ "$3" == *:* ]] || printf 'fixture binary\n' >"$3" ;;
-  rm) [[ $# == 3 && $2 == -f && $3 == probe ]] || exit 95 ;;
+  cp)
+    [[ "$3" == *:* ]] || printf 'fixture binary\n' >"$3"
+    [[ ${FAKE_PROBE_FAILURE:-} != extract ]] || exit 1 ;;
+  rm)
+    [[ $# == 3 && $2 == -f && $3 == probe ]] || exit 95
+    [[ ${FAKE_PROBE_FAILURE:-} != remove ]] || exit 1 ;;
   *) exit 95 ;;
 esac
 "#;
@@ -153,6 +157,10 @@ exec /usr/bin/id "$@"
 
 pub const PROVENANCE: &str = r#"#!/usr/bin/env bash
 [[ $# == 5 && $1 == -I && $2 == */scripts/lib/chatbotrs-binary-provenance.py && $5 == */Cargo.lock ]] || exit 96
+if [[ ${FAKE_PROBE_FAILURE:-} == interrupt ]]; then
+  kill -TERM "$PPID"
+  exit 0
+fi
 for binary in "$3" "$4"; do
   [[ -s "$binary" ]] || exit 96
   printf 'provenance %s\n' "${binary##*/}" >>"$FAKE_STATE/events"

@@ -29,15 +29,39 @@ impl BackgroundLoop {
         F: FnOnce(CancellationToken) -> R,
         R: Future<Output = ()> + Send + 'static,
     {
+        Self::start_observed(parent, name, None, run)
+    }
+
+    pub(super) fn start_observed<F, R>(
+        parent: &CancellationToken,
+        name: &'static str,
+        failure: Option<CancellationToken>,
+        run: F,
+    ) -> Self
+    where
+        F: FnOnce(CancellationToken) -> R,
+        R: Future<Output = ()> + Send + 'static,
+    {
         let cancel = parent.child_token();
-        let inner = tokio::spawn(run(cancel.clone()));
+        let stopped = cancel.clone();
+        let future = run(cancel.clone());
+        let inner = tokio::spawn(async move {
+            future.await;
+            stopped.is_cancelled()
+        });
         let work = inner.abort_handle();
         let observer = Task::start(async move {
-            if let Err(error) = inner.await
-                && error.is_panic()
-            {
-                let panic = panic_message(error.into_panic());
-                tracing::error!(task = name, %panic, "task_panic_recovered");
+            match inner.await {
+                Ok(true) => return,
+                Err(error) if error.is_cancelled() => return,
+                Err(error) => {
+                    let panic = panic_message(error.into_panic());
+                    tracing::error!(task = name, %panic, "task_panic_recovered");
+                }
+                Ok(false) => {}
+            }
+            if let Some(failure) = failure {
+                failure.cancel();
             }
         });
         Self {

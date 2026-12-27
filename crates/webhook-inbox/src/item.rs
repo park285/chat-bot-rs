@@ -17,6 +17,7 @@ pub struct Slot {
     shared: Arc<Shared>,
     id: i64,
     generation: u64,
+    release: Option<tokio_util::task::task_tracker::TaskTrackerToken>,
     queued: bool,
     reserved: bool,
 }
@@ -30,6 +31,7 @@ impl Slot {
             shared: Arc::clone(shared),
             id: item.id,
             generation,
+            release: Some(shared.releases.token()),
             queued: true,
             reserved: true,
         }
@@ -89,6 +91,7 @@ pub async fn run<D: Dispatcher>(
         }
     };
     slot.dequeue();
+    drop(slot.release.take());
     let processing = Processing::for_claim(
         shared.repo.effect_claim(&item),
         shared.settings.cleanup_timeout,

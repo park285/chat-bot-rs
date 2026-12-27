@@ -33,6 +33,8 @@ pub struct Shared {
     pub(super) loops: CancellationToken,
     pub(super) jobs: CancellationToken,
     pub(super) forced: CancellationToken,
+    pub(super) releases: TaskTracker,
+    pub(super) release_failed: OnceLock<()>,
     pub(super) tasks: TaskTracker,
     pub(super) settlements: TaskTracker,
     pub(super) wake: Notify,
@@ -83,6 +85,8 @@ impl Shared {
             loops: parent.child_token(),
             jobs: CancellationToken::new(),
             forced: CancellationToken::new(),
+            releases: TaskTracker::new(),
+            release_failed: OnceLock::new(),
             tasks: TaskTracker::new(),
             settlements: TaskTracker::new(),
             wake: Notify::new(),
@@ -128,6 +132,20 @@ impl Shared {
             self.loops.cancel();
             self.failed.cancel();
         }
+    }
+
+    pub(super) async fn release_buffered(&self, deadline: Instant) -> Result<(), ReleaseError> {
+        self.loops.cancel();
+        self.releases.close();
+        tokio::time::timeout_at(deadline, self.releases.wait())
+            .await
+            .map_err(|_| ReleaseError::Deadline {
+                pending: self.releases.len(),
+            })?;
+        if self.forced.is_cancelled() || self.release_failed.get().is_some() {
+            return Err(ReleaseError::Settlement);
+        }
+        Ok(())
     }
 
     pub(super) async fn close(&self, deadline: Instant) -> Result<(), CloseError> {
@@ -186,6 +204,14 @@ fn ready_source(repo: &Arc<Repository>) -> ReadySource {
             })
         })
     })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, DeriveError)]
+pub enum ReleaseError {
+    #[error("deadline passed with {pending} buffered claims or polls still pending")]
+    Deadline { pending: usize },
+    #[error("failed to settle buffered webhook claims")]
+    Settlement,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, DeriveError)]
