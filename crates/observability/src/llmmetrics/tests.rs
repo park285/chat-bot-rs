@@ -6,7 +6,7 @@ use super::{
 fn failure_reason_labels_keep_the_metric_contract() {
     let labels: Vec<_> = FailureReason::ALL
         .into_iter()
-        .map(FailureReason::as_str)
+        .map(|value| value.into_str())
         .collect();
     assert_eq!(
         labels,
@@ -46,7 +46,7 @@ fn input_token_reasons_keep_registration_order() {
     );
     let outcomes: Vec<_> = InputTokenPreflightOutcome::ALL
         .into_iter()
-        .map(InputTokenPreflightOutcome::as_str)
+        .map(|value| value.into_str())
         .collect();
     assert_eq!(outcomes, ["counted", "skipped", "failed"]);
 }

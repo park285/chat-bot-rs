@@ -8,7 +8,7 @@ use crate::guardtext::{
 };
 
 use super::policy::View;
-use super::program::{DecodeProgram, Inst, is_word, ranges_contain};
+use super::program::{DecodeProgram, Inst, is_ascii_word, ranges_contain};
 
 #[derive(Debug)]
 pub struct Selection {
@@ -232,7 +232,8 @@ struct ViewKey {
 fn previous_class(value: char) -> char {
     match value {
         '\n' => '\n',
-        value if is_word(Some(value)) => 'a',
+        value if is_ascii_word(value) => 'a',
+        value if regex_syntax::is_word_character(value) => '가',
         _ => '!',
     }
 }

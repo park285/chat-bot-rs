@@ -6,25 +6,11 @@ use std::fmt;
 const SEPARATOR: char = '\u{1f}';
 const FALLBACK_PREFIX: &str = "room-thread";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, strum::Display, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum ExecutionLane {
     Standard,
     Draw,
-}
-
-impl ExecutionLane {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Standard => "standard",
-            Self::Draw => "draw",
-        }
-    }
-}
-
-impl fmt::Display for ExecutionLane {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

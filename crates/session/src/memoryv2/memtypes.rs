@@ -2,12 +2,11 @@ mod budget;
 mod patch;
 mod state;
 mod timestamp;
-mod wire;
 
 #[cfg(test)]
 mod tests;
 
-use chatbot_platform::jsonstrict::JsonObject;
+use chatbot_platform::jsonstrict::{JsonObject, nullable};
 use serde::{Deserialize, Deserializer};
 
 pub use budget::{BudgetPolicy, Thresholds};
@@ -20,14 +19,6 @@ pub use state::{
     RequestUsage, Role, Snapshot, StateMeta, Turn,
 };
 pub use timestamp::{Timestamp, TimestampError};
-
-fn nullable<'de, D, T>(deserializer: D) -> Result<T, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de> + Default,
-{
-    Option::<T>::deserialize(deserializer).map(Option::unwrap_or_default)
-}
 
 fn nullable_elements<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
 where

@@ -17,6 +17,8 @@
 
 `chatbot/src/app/serve.rs`는 `iris_h3` 요청 본문을 감싸지 않고 `Ingress::respond`에 넘깁니다. 본문 수신 시간 초과는 `iris-client`의 처리기가 408로 응답하며, 수락 트랜잭션을 시작하기 전이라 이 모델의 동작에 닿지 않습니다.
 
+`chatbot/src/app/routes.rs`는 등록한 경로와 글자까지 같은 요청만 웹훅 처리기로 보냅니다. 다른 표기의 경로는 수락 트랜잭션을 시작하기 전에 404로 끝나므로 이 모델의 동작에 닿지 않습니다.
+
 수신 프로필을 런타임 설정으로 변환하는 코드는 `chatbot/src/app/settings.rs`에 있습니다.
 `chatbot/src/app/tests/settings.rs`가 15개 필드를 대조합니다.
 `Repository`의 임대와 보존 기간, 영속 커밋 후 수락 응답, 파티션 순서 및 수락 기한은 동일합니다.

@@ -5,7 +5,7 @@ macro_rules! stage {
             thread_id = %$context.thread_id,
             session_thread_id = %$context.session_thread_key().unwrap_or_default(),
             user_id = %chatbot_platform::digest::log_ref(&$context.user_id),
-            command_kind = $kind.as_str(),
+            command_kind = $kind.into_str(),
             stage = $stage,
             $($($field)+,)?
             "answer_pipeline_stage"
@@ -51,7 +51,6 @@ use chatbot_features::promptcomposer::Composer;
 use chatbot_features::response::Renderer;
 use chatbot_features::types::{GuardReporter, MessageContext, PolicyReplier};
 use chatbot_provider::ai::{Generator, ResponseFormat};
-use chatbot_provider::websearch::Grounder;
 use chatbot_quota::usage::{Content, StoredReply};
 use chatbot_session::messages::Catalog;
 
@@ -141,14 +140,12 @@ pub struct Parts<M> {
     pub renderer: Arc<Renderer>,
     pub messages: Arc<Catalog>,
     pub metrics: Arc<Metrics>,
-    pub grounder: Option<Arc<dyn Grounder>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub generation_timeout: Duration,
     pub vision_timeout: Duration,
-    pub grounding_timeout: Duration,
     pub first_notice_delay: Duration,
     pub second_notice_delay: Duration,
     pub append_timeout: Duration,
@@ -184,9 +181,6 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
             if value.is_zero() {
                 return Err(SetupError::Timeout(name));
             }
-        }
-        if parts.grounder.is_some() && settings.grounding_timeout.is_zero() {
-            return Err(SetupError::Timeout("grounding timeout"));
         }
         if settings.response_schema.is_empty() {
             return Err(SetupError::ResponseSchemaRequired);

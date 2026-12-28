@@ -261,7 +261,7 @@ impl Active {
             reason = "input_oversize",
             size = input.bytes,
             max = self.max_input_bytes,
-            source = input.source.as_str(),
+            source = input.source.into_str(),
             "guard_input_oversize_blocked"
         );
         let policy = &self.engine.policy;
@@ -323,7 +323,7 @@ fn log_review(evaluation: &Evaluation, source: Source, cache_hit: bool) {
         cache_hit,
         families_truncated,
         rules_truncated,
-        source = source.as_str(),
+        source = source.into_str(),
         "guard_review_detected"
     );
 }

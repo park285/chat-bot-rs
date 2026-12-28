@@ -15,7 +15,8 @@ const VIDEO_MIME: &str = "video/mp4";
 const MEDIA_RESOLUTION_LOW: &str = "MEDIA_RESOLUTION_LOW";
 const AGENTIC: &str = "AGENTIC";
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "SCREAMING_SNAKE_CASE")]
 pub enum ThinkingLevel {
     #[default]
     Low,
@@ -30,14 +31,6 @@ impl ThinkingLevel {
             "medium" => Some(Self::Medium),
             "high" => Some(Self::High),
             _ => None,
-        }
-    }
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Low => "LOW",
-            Self::Medium => "MEDIUM",
-            Self::High => "HIGH",
         }
     }
 }
@@ -219,7 +212,7 @@ pub fn build(
     let mut generation = Map::new();
     generation.insert(
         "thinkingConfig".to_owned(),
-        json!({"thinkingLevel": thinking.as_str()}),
+        json!({"thinkingLevel": thinking.into_str()}),
     );
     if kind == Kind::Vertex && !videos.urls.is_empty() {
         generation.insert("mediaResolution".to_owned(), json!(MEDIA_RESOLUTION_LOW));

@@ -19,9 +19,8 @@ pub use self::access::{Access, Admin, AdminRole};
 pub use self::ai::{Ai, Anthropic, Breaker, Chat, ChatProvider, Gemini, Vertex};
 use self::reader::Reader;
 pub use self::runtime::{
-    AiUsage, AnthropicSearch, H3Server, Hangang, Image, ImageProvider, ImageQuota,
-    ImageThinkingLevel, Iris, IrisClient, MentionInbox, Session, StreamNotify, TossInvest,
-    WebSearch,
+    AiUsage, H3Server, Hangang, Image, ImageProvider, ImageQuota, ImageThinkingLevel, Iris,
+    IrisClient, MentionInbox, Session, StreamNotify, TossInvest, WebSearch,
 };
 pub use self::shared::{
     Assets, Guard, GuardEscalation, HttpTimeouts, Listener, Metrics, Ready, Valkey,
@@ -174,7 +173,6 @@ impl Config {
         problems.extend(self.ai.problems(self.requires_openai_client()));
         problems.extend(self.image.timeout_problems());
         problems.extend(self.stream.problems());
-        problems.extend(self.web_search.problems());
         problems.extend(self.toss_invest.iter().flat_map(TossInvest::problems));
         problems.extend(self.assets.problems());
         problems.extend(self.session.problems());
@@ -208,7 +206,6 @@ impl Config {
             command.ask_timeout,
             self.ai.stream_timeout,
             command.cleanup_timeout,
-            self.web_search.grounding_budget(),
         );
         let image = chatbot_platform::workerbudget::validate_image_timeout(
             command.image_timeout,

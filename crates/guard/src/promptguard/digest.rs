@@ -90,13 +90,13 @@ fn push_rule(document: &mut String, rule: &CompiledRule) {
     document.push_str("{\"id\":");
     push_string(document, &rule.id);
     push_field(document, "family", &rule.family);
-    push_field(document, "type", rule.rule_type.as_str());
-    push_field(document, "action", rule.action.as_str());
-    push_field(document, "view", rule.view.as_str());
+    push_field(document, "type", rule.rule_type.into_str());
+    push_field(document, "action", rule.action.into_str());
+    push_field(document, "view", rule.view.into_str());
     let mut segments: Vec<String> = super::policy::SegmentKind::ALL
         .into_iter()
         .filter(|kind| rule.segments.contains(*kind))
-        .map(|kind| kind.as_str().to_owned())
+        .map(|kind| kind.into_str().to_owned())
         .collect();
     segments.sort();
     document.push_str(",\"segments\":");

@@ -1,10 +1,6 @@
 use chatbot_features::types::MessageContext;
-use chatbot_media::json::{
-    Members, decode_bool, decode_integer_or_zero, decode_string, field, struct_members,
-};
 use chatbot_platform::key::escape_key_part;
-use serde::ser::SerializeStruct;
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use super::KEY_PREFIX;
@@ -13,7 +9,8 @@ use super::KEY_PREFIX;
 #[error("observed image anchor key unavailable")]
 pub struct AnchorKeyUnavailable;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct MessageSnapshot {
     pub room_id: String,
     pub thread_id: String,
@@ -26,35 +23,32 @@ pub struct MessageSnapshot {
     pub canonical_message_id: String,
     pub thread_from_chat_log_graft: bool,
     pub thread_identity_known: bool,
-    pub thread_replies: Option<bool>,
+    #[serde(flatten)]
+    pub thread_replies: ThreadReplies,
 }
 
-impl Serialize for MessageSnapshot {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut out = serializer.serialize_struct("MessageSnapshot", 13)?;
-        out.serialize_field("roomId", &self.room_id)?;
-        out.serialize_field("threadId", &self.thread_id)?;
-        out.serialize_field("threadScope", &self.thread_scope)?;
-        out.serialize_field("observedThreadId", &self.observed_thread_id)?;
-        out.serialize_field("chatLogId", &self.chat_log_id)?;
-        out.serialize_field("roomType", &self.room_type)?;
-        out.serialize_field("roomLinkId", &self.room_link_id)?;
-        out.serialize_field("userId", &self.user_id)?;
-        out.serialize_field("canonicalMessageId", &self.canonical_message_id)?;
-        out.serialize_field("threadFromChatLogGraft", &self.thread_from_chat_log_graft)?;
-        out.serialize_field("threadIdentityKnown", &self.thread_identity_known)?;
-        out.serialize_field("threadRepliesEnabled", &(self.thread_replies == Some(true)))?;
-        out.serialize_field("threadRepliesKnown", &self.thread_replies.is_some())?;
-        out.end()
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ThreadReplies {
+    thread_replies_enabled: bool,
+    thread_replies_known: bool,
+}
+
+impl From<Option<bool>> for ThreadReplies {
+    fn from(preference: Option<bool>) -> Self {
+        Self {
+            thread_replies_enabled: preference == Some(true),
+            thread_replies_known: preference.is_some(),
+        }
     }
 }
 
-fn text(members: &Members<'_>, key: &str) -> Option<String> {
-    field(members, key, decode_string)
-}
-
-fn flag(members: &Members<'_>, key: &str) -> Option<bool> {
-    field(members, key, decode_bool)
+impl From<ThreadReplies> for Option<bool> {
+    fn from(replies: ThreadReplies) -> Self {
+        replies
+            .thread_replies_known
+            .then_some(replies.thread_replies_enabled)
+    }
 }
 
 impl MessageSnapshot {
@@ -71,7 +65,7 @@ impl MessageSnapshot {
             canonical_message_id: meta.canonical_message_id.clone(),
             thread_from_chat_log_graft: meta.thread_from_chat_log_graft,
             thread_identity_known: true,
-            thread_replies: meta.thread_replies,
+            thread_replies: meta.thread_replies.into(),
         }
     }
 
@@ -85,30 +79,9 @@ impl MessageSnapshot {
             canonical_message_id: self.canonical_message_id.clone(),
             thread_from_chat_log_graft: self.thread_from_chat_log_graft
                 || !self.thread_identity_known,
-            thread_replies: self.thread_replies,
+            thread_replies: self.thread_replies.into(),
             ..MessageContext::with_scope(&self.room_id, &self.thread_id, &self.user_id)
         }
-    }
-
-    pub fn decode(raw: &str) -> Option<Self> {
-        let Some(members) = struct_members(raw).ok()? else {
-            return Some(Self::default());
-        };
-        Some(Self {
-            room_id: text(&members, "roomId")?,
-            thread_id: text(&members, "threadId")?,
-            thread_scope: field(&members, "threadScope", decode_integer_or_zero)?,
-            observed_thread_id: text(&members, "observedThreadId")?,
-            chat_log_id: text(&members, "chatLogId")?,
-            room_type: text(&members, "roomType")?,
-            room_link_id: text(&members, "roomLinkId")?,
-            user_id: text(&members, "userId")?,
-            canonical_message_id: text(&members, "canonicalMessageId")?,
-            thread_from_chat_log_graft: flag(&members, "threadFromChatLogGraft")?,
-            thread_identity_known: flag(&members, "threadIdentityKnown")?,
-            thread_replies: flag(&members, "threadRepliesKnown")?
-                .then_some(flag(&members, "threadRepliesEnabled")?),
-        })
     }
 }
 

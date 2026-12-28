@@ -47,7 +47,7 @@ pub fn answer_client_request_id(meta: &impl ReplyAddress) -> Option<String> {
 pub fn artifact_client_request_id(meta: &impl ReplyAddress, prepared: &Prepared) -> Option<String> {
     let seed = content_reply_identity(meta)?;
     let digest = digest_of(&[
-        prepared.format().as_str().as_bytes(),
+        prepared.format().into_str().as_bytes(),
         &[0],
         prepared.file_name().as_bytes(),
         &[0],

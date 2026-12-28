@@ -125,7 +125,7 @@ impl<'a> Meter<'a> {
             provider = observation.provider.as_str(),
             operation = observation.operation.as_str(),
             model = observation.model.as_str(),
-            outcome = outcome.as_str(),
+            outcome = outcome.into_str(),
             input_tokens = observation.usage.input,
             output_tokens = observation.usage.output,
             cached_input_tokens = observation.usage.cached_input,

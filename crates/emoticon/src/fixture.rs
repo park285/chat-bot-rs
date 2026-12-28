@@ -120,7 +120,7 @@ impl Recorder {
 
 impl crate::Observer for Recorder {
     fn observe_emoticon_lookup(&self, path: crate::CachePath, result: crate::Lookup) {
-        let key = format!("{}:{}", path.as_str(), result.as_str());
+        let key = format!("{}:{}", path.into_str(), result.into_str());
         *self
             .0
             .lock()
@@ -136,7 +136,7 @@ impl crate::Observer for Recorder {
             .lock()
             .expect("recorder lock")
             .evictions
-            .entry(reason.as_str())
+            .entry(reason.into_str())
             .or_default() += 1;
     }
 
@@ -150,7 +150,7 @@ impl crate::Observer for Recorder {
         outcome: crate::LoadOutcome,
         _elapsed: std::time::Duration,
     ) {
-        let key = format!("{}:{}", path.as_str(), outcome.as_str());
+        let key = format!("{}:{}", path.into_str(), outcome.into_str());
         *self
             .0
             .lock()

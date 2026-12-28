@@ -125,8 +125,8 @@ fn stored_record_decoding_follows_strict_json_rules() {
     let valid = r#"{"sources":[{"url":"https://example.com/a.png"}],"meta":{"roomId":"r","chatLogId":"l"},"storedAt":"2026-04-29T00:00:00Z","extra":1}"#;
     let record = Record::decode(valid).expect("unknown members are allowed");
     assert_eq!(record.meta.room_id, "r");
-    assert_eq!(Record::decode("null"), Some(Record::default()));
     for invalid in [
+        "null",
         r#"{"sources":[],"sources":[]}"#,
         r#"{"meta":{"roomId":1}}"#,
         r#"{"meta":{"threadScope":1.5}}"#,

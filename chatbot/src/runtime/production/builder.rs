@@ -16,8 +16,7 @@ use chatbot_media::ImageDownloader;
 use chatbot_media::profile::{NicknameProjection, Roster};
 use chatbot_mentioninbox::AccessPolicy;
 use chatbot_observability::health::{Dependencies, Probes};
-use chatbot_provider::config::Config;
-use chatbot_provider::websearch::Grounder;
+use chatbot_provider::config::{Config, WebSearch};
 use chatbot_quota::Enforcer;
 use chatbot_quota::usage;
 use chatbot_service::access::AccessLists;
@@ -34,7 +33,7 @@ use super::Bot;
 use super::loaded::Loaded;
 use crate::app::Origin;
 use crate::runtime::error::StageError;
-use crate::runtime::{Assets, Clients, WebSearch};
+use crate::runtime::{Assets, Clients};
 
 const GUARD_PERMIT_WAIT: Duration = Duration::from_secs(10);
 
@@ -128,10 +127,6 @@ impl<'a> Builder<'a> {
                 renderer: loaded.renderer,
                 messages: Arc::clone(&self.assets().messages),
                 metrics: Arc::clone(&self.foundation.metrics),
-                grounder: match &self.clients.web_search {
-                    WebSearch::Grounded(client) => Some(Arc::clone(client) as Arc<dyn Grounder>),
-                    WebSearch::Disabled | WebSearch::Native => None,
-                },
             },
             draw: loaded
                 .creator
@@ -192,7 +187,6 @@ impl<'a> Builder<'a> {
         answer::Settings {
             generation_timeout: config.ai.stream_timeout,
             vision_timeout: config.image.vision_timeout,
-            grounding_timeout: config.web_search.grounding_budget(),
             first_notice_delay: config.stream.first_delay,
             second_notice_delay: config.stream.second_delay,
             append_timeout: config.session.append_timeout,
@@ -205,7 +199,7 @@ impl<'a> Builder<'a> {
                 .map(str::trim)
                 .filter(|value| !value.is_empty())
                 .map(str::to_owned),
-            native_web_search: matches!(self.clients.web_search, WebSearch::Native),
+            native_web_search: self.clients.web_search == WebSearch::Native,
             response_schema: schema,
         }
     }

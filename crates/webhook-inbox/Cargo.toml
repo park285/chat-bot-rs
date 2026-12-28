@@ -18,6 +18,7 @@ chatbot-observability.workspace = true
 chatbot-platform.workspace = true
 chatbot-state.workspace = true
 iris-client.workspace = true
+strum.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 tokio-util = { workspace = true, features = ["rt"] }

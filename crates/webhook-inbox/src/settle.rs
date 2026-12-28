@@ -97,7 +97,7 @@ impl Shared {
             Err(error) => tracing::error!(
                 inbox_id = item.id,
                 outcome = outcome.as_str(),
-                transition = transition_of(error).as_str(),
+                transition = transition_of(error).into_str(),
                 error = error as &(dyn std::error::Error + 'static),
                 "webhook_inbox_finalize_failed"
             ),

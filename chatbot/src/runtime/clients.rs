@@ -11,8 +11,7 @@ use chatbot_observability::labels::{GuardDecision, GuardEvaluation, GuardSource}
 use chatbot_observability::{Event, Metrics};
 use chatbot_provider::ai::attempt::Policy;
 use chatbot_provider::ai::{Generator, transport};
-use chatbot_provider::config::{ChatProvider, Config, ImageProvider, WebSearch as SearchMode};
-use chatbot_provider::websearch::anthropicmessages;
+use chatbot_provider::config::{ChatProvider, Config, ImageProvider, WebSearch};
 use iris_client::{BaseUrlDialGuard, DialGuardOptions, TransportKind};
 
 use super::error::StageError;
@@ -29,14 +28,19 @@ pub(super) fn vertex_credentials(
     chatbot_vertexai::Credentials::read(&path).map_err(StageError::transparent)
 }
 
-pub type StockCards = CardGenerator<Resolver<Arc<tossinvest::Client>>, Arc<tossinvest::Client>>;
-
-#[derive(Clone)]
-pub enum WebSearch {
-    Disabled,
-    Native,
-    Grounded(Arc<anthropicmessages::Client>),
+pub(super) fn attempt_policy(
+    config: &Config,
+    metrics: &Arc<Metrics>,
+) -> Result<Policy, StageError> {
+    let policy = config
+        .ai
+        .attempt_policy()
+        .ok_or_else(|| StageError::leaf("AI_MAX_ATTEMPTS must be between 1 and 5"))?;
+    let observer: &'static Arc<Metrics> = Box::leak(Box::new(Arc::clone(metrics)));
+    Ok(policy.observed_by(&**observer))
 }
+
+pub type StockCards = CardGenerator<Resolver<Arc<tossinvest::Client>>, Arc<tossinvest::Client>>;
 
 #[derive(Clone)]
 pub struct Clients {
@@ -113,15 +117,10 @@ impl<'a> Ai<'a> {
         let max_idle = usize::try_from(settings.max_idle_conns_per_host).unwrap_or(usize::MAX);
         let http = transport::client(settings.dial_timeout, settings.idle_conn_timeout, max_idle)
             .map_err(|error| StageError::wrap("build AI transport", error))?;
-        let policy = settings
-            .attempt_policy()
-            .ok_or_else(|| StageError::leaf("AI_MAX_ATTEMPTS must be between 1 and 5"))?;
-        let observer: &'static Arc<Metrics> = Box::leak(Box::new(Arc::clone(metrics)));
-        let policy = policy.observed_by(&**observer);
         Ok(Self {
             config,
             http,
-            policy,
+            policy: attempt_policy(config, metrics)?,
             recorder,
         })
     }
@@ -298,24 +297,14 @@ impl<'a> Ai<'a> {
         &self,
         openai: Option<&chatbot_openaicompat::Client>,
     ) -> Result<WebSearch, StageError> {
-        let provider = self.config.chat.provider;
-        match &self.config.web_search {
-            SearchMode::Disabled => Ok(WebSearch::Disabled),
-            SearchMode::Native if provider.has_builtin_search_tool() => Ok(WebSearch::Native),
-            SearchMode::Native => openai
-                .map(|_| WebSearch::Native)
-                .ok_or_else(|| StageError::leaf("provider lacks native web search")),
-            SearchMode::AnthropicMessages(search) => {
-                let settings = anthropicmessages::Settings::from(search);
-                anthropicmessages::Client::new(settings, self.http.clone(), self.policy)
-                    .map(|client| {
-                        WebSearch::Grounded(Arc::new(
-                            client.with_recorder(Arc::clone(&self.recorder)),
-                        ))
-                    })
-                    .map_err(|error| StageError::wrap("create anthropic messages grounder", error))
-            }
+        let mode = self.config.web_search;
+        if mode == WebSearch::Native
+            && !self.config.chat.provider.has_builtin_search_tool()
+            && openai.is_none()
+        {
+            return Err(StageError::leaf("provider lacks native web search"));
         }
+        Ok(mode)
     }
 }
 

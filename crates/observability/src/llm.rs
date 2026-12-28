@@ -12,7 +12,7 @@ const GENERATION: Family = Family::histogram(
     "chat_bot_llm_generation_duration_seconds",
     concat!(
         "Latency of successful question answer generation (text and image), from generation start until the answer returns to the pipeline. ",
-        "Text questions include separate web search grounding (anthropic_messages mode), per-video length estimation for YouTube inputs, ",
+        "Text questions include per-video length estimation for YouTube inputs, ",
         "input-token preflight and pre-generation compaction, ",
         "the provider stream or completion, promise-only correction, missing input-token fill and waiting for an in-flight progress notice; ",
         "image questions include the provider completion and waiting for an in-flight progress notice, ",

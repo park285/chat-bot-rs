@@ -105,41 +105,31 @@ fn json(reply: &Reply) -> serde_json::Value {
 #[tokio::test]
 async fn admin_tree_is_mounted_behind_the_authorizer() {
     let console = Console::start(false, true).await;
-    let bare = console.get("/admin", None).await;
-    assert_eq!(bare.status, StatusCode::TEMPORARY_REDIRECT);
-    assert_eq!(bare.header("location"), Some("/admin/"));
     let anonymous = console.get("/admin/status", None).await;
     assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
     let status = console.get("/admin/status", Some(VIEWER)).await;
     assert_eq!(status.status, StatusCode::OK, "{}", status.text());
     assert_eq!(json(&status)["status"], "ready");
-    let escaped = console.get("/admin/%73tatus", Some(VIEWER)).await;
-    assert_eq!(escaped.status, StatusCode::OK, "{}", escaped.text());
-    for missing in ["/Admin", "/admin%2F"] {
+    for missing in ["/admin", "/Admin", "/admin%2F"] {
         let reply = console.get(missing, Some(VIEWER)).await;
         assert_eq!(reply.status, StatusCode::NOT_FOUND, "{missing}");
         assert_eq!(reply.text(), "404 page not found\n", "{missing}");
     }
-    let undecodable = console.get("/admin/%ff", Some(VIEWER)).await;
-    assert_eq!(
-        undecodable.status,
-        StatusCode::NOT_FOUND,
-        "{}",
-        undecodable.text()
-    );
+    for unknown in ["/admin/%73tatus", "/admin/%6detrics", "/admin/%ff"] {
+        let reply = console.get(unknown, Some(VIEWER)).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{unknown}");
+    }
     console.close().await;
 }
 
 #[tokio::test]
-async fn admin_metrics_require_a_viewer_even_when_escaped() {
+async fn admin_metrics_require_a_viewer() {
     let console = Console::start(false, true).await;
-    for path in ["/admin/metrics", "/admin/%6detrics"] {
-        let anonymous = console.get(path, None).await;
-        assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED, "{path}");
-        let viewer = console.get(path, Some(VIEWER)).await;
-        assert_eq!(viewer.status, StatusCode::OK, "{path}");
-        assert!(viewer.text().contains("chat_bot_webhook_requests_total"));
-    }
+    let anonymous = console.get("/admin/metrics", None).await;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+    let viewer = console.get("/admin/metrics", Some(VIEWER)).await;
+    assert_eq!(viewer.status, StatusCode::OK);
+    assert!(viewer.text().contains("chat_bot_webhook_requests_total"));
     console.close().await;
 }
 

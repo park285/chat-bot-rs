@@ -136,7 +136,7 @@ impl<B: Backend> Handler<B> {
             started_at: utc_seconds(system_seconds(self.started_at)),
             uptime_seconds: uptime.as_secs(),
             admin_user_id: principal.user_id,
-            admin_role: principal.role.as_str(),
+            admin_role: principal.role.into_str(),
             ..StatusResponse::new(&snapshot, runtime)
         };
         json(StatusCode::OK, &body)

@@ -3,8 +3,8 @@ use std::sync::Arc;
 use chatbot_guard::promptguard::{CheckRequest, Enforcement, Source};
 use chatbot_observability::analytics::{Observation, Recorder};
 use chatbot_observability::{Metrics, Moment, Scrape};
-use chatbot_provider::config::{Config, WebSearch as SearchMode};
-use chatbot_provider::websearch::Grounder;
+use chatbot_provider::ai::{CompletionRequest, Message, Role, transport};
+use chatbot_provider::config::{Config, WebSearch};
 use chatbot_state::testsupport::logs::Logs;
 use iris_client::webhook::SignatureVersionDiagnostics;
 use workercontract::{
@@ -12,7 +12,7 @@ use workercontract::{
     SampleTime, Totals, WorkerTotals,
 };
 
-use super::super::clients::{Clients, WebSearch};
+use super::super::clients::{Clients, attempt_policy};
 use super::super::workers;
 use super::support::Fixture;
 use crate::app::tests::cert;
@@ -126,22 +126,23 @@ async fn provider_attempts_reach_the_attempt_metrics() {
         }
     });
     let metrics = Arc::new(Metrics::default());
-    let mut environment = fixture();
-    environment
-        .set("WEB_SEARCH_MODE", "anthropic_messages")
-        .set("WEB_SEARCH_ANTHROPIC_BASE_URL", "https://search.example")
-        .set("WEB_SEARCH_ANTHROPIC_API_KEY", "search-fixture-value")
-        .set("WEB_SEARCH_ANTHROPIC_MODEL", "claude-sonnet-4-5");
-    let mut config = load(&environment);
-    if let SearchMode::AnthropicMessages(search) = &mut config.web_search {
-        search.base_url = format!("http://{address}");
-    }
-    let clients = build(&config, &metrics).await.expect("grounded");
-    let WebSearch::Grounded(grounder) = &clients.web_search else {
-        panic!("grounded web search expected");
+    let config = load(&fixture());
+    let base_url = format!("http://{address}");
+    let settings = chatbot_claude::Settings {
+        base_url: &base_url,
+        api_key: "anthropic-fixture-value",
+        ..chatbot_claude::Settings::new(&config.chat.anthropic, "claude-sonnet-4-5")
     };
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
-    assert!(grounder.ground("query", deadline).await.is_err());
+    let timeout = std::time::Duration::from_secs(5);
+    let http = transport::client(timeout, timeout, 1).expect("transport");
+    let policy = attempt_policy(&config, &metrics).expect("policy");
+    let client = chatbot_claude::Client::new(settings, http, policy).expect("client");
+    let request = CompletionRequest {
+        messages: vec![Message::new(Role::User, "query")],
+        ..CompletionRequest::default()
+    };
+    let deadline = tokio::time::Instant::now() + timeout;
+    assert!(client.complete(&request, deadline, None).await.is_err());
     let text = metrics_text(&metrics);
     assert!(
         text.lines()
@@ -157,25 +158,6 @@ async fn web_search_follows_the_configured_mode() {
     disabled.set("WEB_SEARCH_MODE", "disabled");
     let clients = build(&load(&disabled), &metrics).await.expect("disabled");
     assert!(matches!(clients.web_search, WebSearch::Disabled));
-    let mut grounded = fixture();
-    grounded
-        .set("WEB_SEARCH_MODE", "anthropic_messages")
-        .set("WEB_SEARCH_ANTHROPIC_BASE_URL", "https://search.example")
-        .set("WEB_SEARCH_ANTHROPIC_API_KEY", "search-fixture-value")
-        .set("WEB_SEARCH_ANTHROPIC_MODEL", "claude-sonnet-4-5");
-    let mut config = load(&grounded);
-    let clients = build(&config, &metrics).await.expect("grounded");
-    assert!(matches!(clients.web_search, WebSearch::Grounded(_)));
-    if let SearchMode::AnthropicMessages(search) = &mut config.web_search {
-        search.base_url = "http://[::1".to_owned();
-    }
-    let Err(error) = build(&config, &metrics).await else {
-        panic!("invalid grounding base URL accepted");
-    };
-    assert!(
-        error.starts_with("build web search: create anthropic messages grounder"),
-        "{error}"
-    );
 }
 
 #[tokio::test]

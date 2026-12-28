@@ -1,14 +1,12 @@
 use std::borrow::Cow;
 
-use chatbot_platform::jsonstrict::JsonObject;
+use chatbot_platform::jsonstrict::{JsonObject, nullable};
 use chatbot_platform::numeric::truncate_i64;
 use reqwest::Response;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 use serde_json::error::Category;
 use serde_json::{Map, Number, Value};
-
-use chatbot_provider::ai::exchange::nullable;
 
 const EVENT_BYTES: usize = 8 << 20;
 const TOTAL_BYTES: usize = 64 << 20;

@@ -125,13 +125,13 @@ fn responses_input(
         } else {
             Value::String(text)
         };
-        input.push(input_message(mode, message.role.as_str(), content));
+        input.push(input_message(mode, message.role.into_str(), content));
     }
     if standalone {
         let items: Vec<Value> = images.iter().filter_map(input_image).collect();
         input.push(input_message(
             mode,
-            Role::User.as_str(),
+            Role::User.into_str(),
             Value::Array(items),
         ));
     }

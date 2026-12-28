@@ -25,7 +25,8 @@ tokio::task_local! {
     pub static QUESTION_REPLY: ();
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum DeliveryOutcome {
     Fresh,
     Duplicate,
@@ -33,14 +34,6 @@ pub enum DeliveryOutcome {
 }
 
 impl DeliveryOutcome {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Fresh => "fresh",
-            Self::Duplicate => "duplicate",
-            Self::Conflict => "conflict",
-        }
-    }
-
     pub const fn is_confirmed(self) -> bool {
         matches!(self, Self::Fresh | Self::Duplicate)
     }
@@ -54,13 +47,15 @@ impl DeliveryOutcome {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum Confirmed {
     Fresh,
     Duplicate,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum Unconfirmed {
     Conflict,
     NotSent,
@@ -84,12 +79,6 @@ impl Confirmed {
         match (self, other) {
             (Self::Duplicate, Self::Duplicate) => Self::Duplicate,
             _ => Self::Fresh,
-        }
-    }
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Fresh => "fresh",
-            Self::Duplicate => "duplicate",
         }
     }
 }

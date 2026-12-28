@@ -94,7 +94,7 @@ fn log_incoming(incoming: &Incoming<'_>, meta: &MessageContext) {
                 thread_scope = meta.thread_scope,
                 user_id = %log_ref(&meta.user_id),
                 command_accepted = kind.is_some(),
-                command_kind = kind.map_or("", |kind| kind.as_str()),
+                command_kind = kind.map_or("", |kind| kind.into_str()),
                 question_received = asked,
                 incoming_length = incoming.message.text.trim().chars().count(),
                 question_length,

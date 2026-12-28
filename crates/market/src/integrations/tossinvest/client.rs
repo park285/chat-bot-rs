@@ -5,12 +5,12 @@ use reqwest::header::{
     ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE, HeaderValue, USER_AGENT,
 };
 use reqwest::{Method, StatusCode, Url, redirect};
-use std::fmt::Write as _;
 use std::sync::{MutexGuard, PoisonError};
 
 use chatbot_platform::jsonstrict::JsonObject;
 use chatbot_platform::useragent::KAKAOTALK_ANDROID;
 use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 use tokio_util::bytes::Bytes;
@@ -175,17 +175,21 @@ impl Client {
         if !(1..=MAX_CANDLE_COUNT).contains(&count) {
             return Err(Error::Invalid(InvalidRequest::CandleCount));
         }
+        let before = before
+            .map(|at| at.format(&Rfc3339))
+            .transpose()
+            .map_err(|_| Error::Invalid(InvalidRequest::Before))?;
         let query = Query::default()
             .with("symbol", symbol)
             .with("interval", "1d")
             .with("count", count.to_string())
             .with("adjusted", "true")
-            .with_optional("before", before.map(rfc3339_nano));
+            .with_optional("before", before);
         let JsonObject(page): JsonObject<WireCandlePage> =
             self.get(ReadOperation::Candles, Some(query)).await?;
         page.validate(usize::from(count))
             .map_err(|reason| Error::Validate {
-                operation: ReadOperation::Candles.name(),
+                operation: ReadOperation::Candles.into_str(),
                 reason,
             })
     }
@@ -208,7 +212,7 @@ impl Client {
         query: Option<Query>,
     ) -> Result<W, Error> {
         let query = query.map(Query::encode);
-        let name = operation.name();
+        let name = operation.into_str();
         let token = self.token(name).await?;
         let mut response = self.read(operation, query.as_deref(), &token).await?;
         if response.status == StatusCode::UNAUTHORIZED {
@@ -248,7 +252,7 @@ impl Client {
         self.execute(&exchange)
             .await
             .map_err(|source| Error::Transport {
-                operation: operation.name(),
+                operation: operation.into_str(),
                 source,
             })
     }
@@ -466,7 +470,7 @@ fn validate_all<W: Validate>(
 
 fn validate_one<W: Validate>(operation: ReadOperation, item: W) -> Result<W::Output, Error> {
     item.validate().map_err(|reason| Error::Validate {
-        operation: operation.name(),
+        operation: operation.into_str(),
         reason,
     })
 }
@@ -487,36 +491,4 @@ pub(super) fn valid_symbol(symbol: &str) -> bool {
         && symbol
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
-}
-
-pub(super) fn rfc3339_nano(value: OffsetDateTime) -> String {
-    let mut text = format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
-        value.year(),
-        u8::from(value.month()),
-        value.day(),
-        value.hour(),
-        value.minute(),
-        value.second()
-    );
-    let nanos = value.nanosecond();
-    if nanos != 0 {
-        let fraction = format!("{nanos:09}");
-        text.push('.');
-        text.push_str(fraction.trim_end_matches('0'));
-    }
-    let offset = value.offset();
-    if offset.is_utc() {
-        text.push('Z');
-        return text;
-    }
-    let (hours, minutes, _) = offset.as_hms();
-    let sign = if offset.is_negative() { '-' } else { '+' };
-    let _ = write!(
-        text,
-        "{sign}{:02}:{:02}",
-        hours.unsigned_abs(),
-        minutes.unsigned_abs()
-    );
-    text
 }

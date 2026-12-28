@@ -1,6 +1,5 @@
 mod budget;
 mod correction;
-pub mod grounding;
 mod media;
 
 use std::fmt;
@@ -181,44 +180,27 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
     pub async fn complete_question(
         &self,
         request: &mut CompletionRequest,
-        pinned: Vec<Message>,
         mut steps: Steps,
-        reusable_protection: Option<Arc<GenerationProtection>>,
+        protection: Arc<GenerationProtection>,
     ) -> Result<Generated, GenerationFailure> {
-        let (pinned, input_tokens, messages_changed) = self
-            .prepare_request(request, pinned, &mut steps.revision)
-            .await?;
-        let reusable = (!messages_changed).then_some(reusable_protection).flatten();
-        let prepared = self
-            .authorize(&request.messages, input_tokens, reusable)
-            .await?;
+        let (pinned, input_tokens, messages_changed) =
+            self.prepare_request(request, &mut steps.revision).await?;
+        let protection = if messages_changed {
+            self.protect(&request.messages).await?
+        } else {
+            protection
+        };
+        self.begin_generation().await?;
+        let prepared = Prepared {
+            protection,
+            input_tokens,
+        };
         match self.complete(request, steps, prepared).await {
             Err(GenerationFailure::Provider(error)) if agentic_rejected(request, &error) => {
                 self.retry_static(request, &pinned, steps).await
             }
             other => other,
         }
-    }
-
-    async fn authorize(
-        &self,
-        messages: &[Message],
-        input_tokens: Option<i64>,
-        reusable: Option<Arc<GenerationProtection>>,
-    ) -> Result<Prepared, GenerationFailure> {
-        let protection = match reusable {
-            Some(protection) => protection,
-            None => self.protect(messages).await?,
-        };
-        if self.question.kind == chatbot_emoticon::parse::CommandKind::AskImage
-            || self.controller.parts.grounder.is_none()
-        {
-            self.begin_generation().await?;
-        }
-        Ok(Prepared {
-            protection,
-            input_tokens,
-        })
     }
 
     async fn retry_static(
@@ -250,14 +232,14 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
     async fn prepare_request(
         &self,
         request: &mut CompletionRequest,
-        mut pinned: Vec<Message>,
         revision: &mut SessionRevision,
     ) -> Result<(Vec<Message>, Option<i64>, bool), GenerationFailure> {
         let inputs = self.video_inputs()?;
         if inputs.is_none() && self.question.kind == chatbot_emoticon::parse::CommandKind::AskImage
         {
-            return Ok((pinned, None, false));
+            return Ok((Vec::new(), None, false));
         }
+        let mut pinned = Vec::new();
         let changed = if let Some(inputs) = inputs {
             request.videos = inputs.videos;
             request.video_clip = inputs.clip;

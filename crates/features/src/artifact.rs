@@ -5,7 +5,6 @@ mod html;
 #[cfg(test)]
 mod tests;
 
-use std::fmt;
 use std::str::FromStr;
 
 pub use contract::FileNameError;
@@ -14,23 +13,13 @@ pub use csv::ParseError as CsvParseError;
 pub const MAX_SOURCE_BYTES: usize = 128 * 1024;
 pub const MAX_STORED_BYTES: usize = MAX_SOURCE_BYTES + 2048;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum Format {
     Html,
     Txt,
     Csv,
     Code,
-}
-
-impl Format {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Html => "html",
-            Self::Txt => "txt",
-            Self::Csv => "csv",
-            Self::Code => "code",
-        }
-    }
 }
 
 impl FromStr for Format {
@@ -44,12 +33,6 @@ impl FromStr for Format {
             "code" => Ok(Self::Code),
             _ => Err(Error::UnsupportedFormat(raw.to_owned())),
         }
-    }
-}
-
-impl fmt::Display for Format {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.as_str())
     }
 }
 

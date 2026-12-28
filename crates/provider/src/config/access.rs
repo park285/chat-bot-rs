@@ -5,7 +5,8 @@ use super::reader::Reader;
 use super::shared::MIN_TOKEN_BYTES;
 use super::{Secret, at_least_one, non_zero};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::EnumString)]
+#[strum(serialize_all = "snake_case")]
 pub enum AdminRole {
     Viewer,
     Operator,
@@ -14,12 +15,7 @@ pub enum AdminRole {
 
 impl AdminRole {
     fn parse(raw: &str) -> Option<Self> {
-        match raw.trim().to_lowercase().as_str() {
-            "viewer" => Some(Self::Viewer),
-            "operator" => Some(Self::Operator),
-            "admin" => Some(Self::Admin),
-            _ => None,
-        }
+        raw.trim().to_lowercase().parse().ok()
     }
 }
 

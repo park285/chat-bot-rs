@@ -100,7 +100,7 @@ impl<R: Runtime> Controller<R> {
             Err(failure) => {
                 tracing::warn!(
                     error = %failure.detail(),
-                    action = command.action.as_str(),
+                    action = command.action.into_str(),
                     room = %context.room_id,
                     user_id = %log_ref(&context.user_id),
                     "admin_chat_command_failed"

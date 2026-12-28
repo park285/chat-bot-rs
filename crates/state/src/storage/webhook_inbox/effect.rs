@@ -10,7 +10,8 @@ use super::store::{ClaimRef, fenced};
 use super::{Error, Item, Repository, SCOPE};
 use crate::storage::statedb::{StateDb, Tx};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum CommandEffect {
     Generation,
     Grounding,
@@ -18,19 +19,6 @@ pub enum CommandEffect {
     LongText,
     Image,
     Summary,
-}
-
-impl CommandEffect {
-    const fn name(self) -> &'static str {
-        match self {
-            Self::Generation => "generation",
-            Self::Grounding => "grounding",
-            Self::Answer => "answer",
-            Self::LongText => "long_text",
-            Self::Image => "image",
-            Self::Summary => "summary",
-        }
-    }
 }
 
 pub struct EffectClaim {
@@ -106,7 +94,7 @@ impl EffectClaim {
 
     pub fn begin_grounding(&self, tx: &Tx<'_>) -> Result<(), Error> {
         self.claim
-            .change(tx, Some(CommandEffect::Grounding.name()), None)
+            .change(tx, Some(CommandEffect::Grounding.into_str()), None)
     }
 
     pub async fn begin(
@@ -118,7 +106,7 @@ impl EffectClaim {
         if self.claim.message_id != id.trim() {
             return Err(Error::MissingIdentity);
         }
-        self.change(Some(effect.name()), None, deadline).await
+        self.change(Some(effect.into_str()), None, deadline).await
     }
 
     pub async fn not_sent(&self, effect: CommandEffect) -> Result<(), Error> {
@@ -169,7 +157,7 @@ impl ClaimRef {
                     self.token,
                     tx.now_ms(),
                     next,
-                    expected.map(CommandEffect::name)
+                    expected.map(|value| value.into_str())
                 ],
             )
             .map_err(Error::sql("change command effect"))?;

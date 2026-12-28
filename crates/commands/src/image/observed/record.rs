@@ -1,7 +1,7 @@
 use chatbot_features::types::{MessageContext, in_kst};
-use chatbot_media::json::{array_elements, decode_string, field, member, struct_members};
 use chatbot_media::{ImageSource, InvalidImageSource, validate_image_source_set};
-use serde::Serialize;
+use chatbot_platform::jsonstrict;
+use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -28,19 +28,12 @@ struct RecordOut<'a> {
     stored_at: String,
 }
 
-fn decode_sources(raw: &str) -> Option<Vec<ImageSource>> {
-    if raw == "null" {
-        return Some(Vec::new());
-    }
-    array_elements(raw)
-        .ok()?
-        .into_iter()
-        .map(|element| ImageSource::parse(element).ok())
-        .collect()
-}
-
-fn decode_time(raw: &str) -> Option<OffsetDateTime> {
-    stamp::parse(&decode_string(raw)?)
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct RecordIn {
+    sources: Vec<ImageSource>,
+    meta: MessageSnapshot,
+    stored_at: Option<String>,
 }
 
 const fn is_year_one(time: OffsetDateTime) -> bool {
@@ -77,16 +70,14 @@ impl Record {
     }
 
     pub fn decode(raw: &str) -> Option<Self> {
-        let Some(members) = struct_members(raw).ok()? else {
-            return Some(Self::default());
-        };
-        let stored_at = match member(&members, "storedAt") {
-            None | Some("null") => None,
-            Some(raw) => Some(decode_time(raw)?),
+        let record: RecordIn = jsonstrict::from_str(raw).ok()?;
+        let stored_at = match record.stored_at {
+            Some(text) => Some(stamp::parse(&text)?),
+            None => None,
         };
         Some(Self {
-            sources: field(&members, "sources", decode_sources)?,
-            meta: field(&members, "meta", MessageSnapshot::decode)?,
+            sources: record.sources,
+            meta: record.meta,
             stored_at,
         })
     }

@@ -12,7 +12,8 @@ use super::route::Sources;
 use super::{Controller, DOWNLOAD_FAILED, FILE_ANALYSIS_UNSUPPORTED_KEY, Runtime};
 use crate::answer::{ImagePreparation, PreparedImage};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum SourceKind {
     Url,
     IrisMedia,
@@ -23,13 +24,6 @@ impl SourceKind {
         match source {
             ImageSource::Url(_) => Self::Url,
             ImageSource::Capability(_) => Self::IrisMedia,
-        }
-    }
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Url => "url",
-            Self::IrisMedia => "iris_media",
         }
     }
 }
@@ -232,7 +226,7 @@ impl<R: Runtime, F: ChunkFetcher + Send + Sync + 'static> Controller<R, F> {
             Err(Failed { kind, failure }) => {
                 tracing::error!(
                     user_id = %user,
-                    source_kind = kind.as_str(),
+                    source_kind = kind.into_str(),
                     reason = failure.reason(),
                     "image_download_failed"
                 );

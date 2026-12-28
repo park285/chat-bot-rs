@@ -107,7 +107,7 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
             thread_id = %context.thread_id,
             session_thread_id = %context.session_thread_key().unwrap_or_default(),
             user_id = %log_ref(&context.user_id),
-            failure_class = reason.as_str(),
+            failure_class = reason.into_str(),
             generation_timeout = ?timeout,
             question_length = question.prompt.trim().chars().count(),
             request_timeout_remaining = ?inquiry.deadline.saturating_duration_since(now),

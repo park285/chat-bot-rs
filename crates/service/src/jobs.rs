@@ -15,8 +15,8 @@ use super::assembly::Service;
 use super::core::Handle;
 use super::ports::Ports;
 
-pub const ASK: &str = CommandKind::Ask.as_str();
-pub const STOCK: &str = CommandKind::Stock.as_str();
+pub const ASK: &str = CommandKind::Ask.into_str();
+pub const STOCK: &str = CommandKind::Stock.into_str();
 
 pub struct CommandJob<G, F> {
     pub kind: &'static str,

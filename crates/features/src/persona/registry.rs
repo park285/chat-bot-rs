@@ -84,7 +84,7 @@ pub fn validate_shared_developer(developer: &str) -> Result<&str, SharedDevelope
 }
 
 fn expected_keys() -> Vec<&'static str> {
-    let mut keys = PersonaId::ALL.map(PersonaId::config_key).to_vec();
+    let mut keys = PersonaId::ALL.map(|value| value.into_str()).to_vec();
     keys.sort_unstable();
     keys
 }
@@ -98,7 +98,7 @@ fn validate_keys(personas: &Store) -> Result<(), RegistryError> {
             actual.into_iter().map(str::to_owned).collect(),
         ));
     }
-    for persona in PersonaId::ALL.map(PersonaId::config_key) {
+    for persona in PersonaId::ALL.map(|value| value.into_str()) {
         let fields = personas
             .child_keys(&format!("{PERSONA_ROOT}.{persona}"))
             .map_err(RegistryError::Keys)?;
@@ -113,7 +113,7 @@ fn validate_keys(personas: &Store) -> Result<(), RegistryError> {
 }
 
 fn load_anchor(personas: &Store, persona: PersonaId) -> Result<String, RegistryError> {
-    let key = format!("{PERSONA_ROOT}.{}.{ANCHOR_FIELD}", persona.config_key());
+    let key = format!("{PERSONA_ROOT}.{}.{ANCHOR_FIELD}", persona.into_str());
     let anchor = personas.instruction(&key).map_err(RegistryError::Anchor)?;
     let anchor = anchor.trim();
     if anchor.is_empty() {

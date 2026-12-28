@@ -11,7 +11,19 @@ use super::response;
 pub const HEADER_ADMIN_TOKEN: &str = "X-Admin-Token";
 pub const HEADER_ADMIN_USER_ID: &str = "X-Admin-User-Id";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    strum::IntoStaticStr,
+    strum::EnumString,
+)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum Role {
     Viewer,
     Operator,
@@ -19,21 +31,8 @@ pub enum Role {
 }
 
 impl Role {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Viewer => "viewer",
-            Self::Operator => "operator",
-            Self::Admin => "admin",
-        }
-    }
-
     pub fn parse(raw: &str) -> Option<Self> {
-        match raw.trim().to_lowercase().as_str() {
-            "viewer" => Some(Self::Viewer),
-            "operator" => Some(Self::Operator),
-            "admin" => Some(Self::Admin),
-            _ => None,
-        }
+        raw.trim().to_lowercase().parse().ok()
     }
 
     pub fn allows(self, required: Self) -> bool {

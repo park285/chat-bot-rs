@@ -54,7 +54,7 @@ pub fn render_status_chat(
         "관리자 상태: {}\n권한: {} ({})\n의존성: valkey={} iris={} stateDB={}\n런타임: guard={} metrics={} transport={}\n문제: {problems}",
         snapshot.status_text(),
         principal.user_id,
-        principal.role.as_str(),
+        principal.role.into_str(),
         deps.valkey,
         deps.iris,
         deps.state_db,
@@ -98,7 +98,7 @@ pub fn render_session_chat_fields(
             "\n{}. {} {}: {}{ellipsis}",
             index + 1,
             turn_time(turn.created_at),
-            turn.role.as_str(),
+            turn.role.into_str(),
             preview.text,
         );
     }

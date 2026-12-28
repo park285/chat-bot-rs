@@ -1,27 +1,35 @@
+use chatbot_features::types::{IncomingMessage, event_cursor, event_limit};
+use chatbot_platform::jsonstrict::{self, nullable};
 use iris_client::{RoomEventRecord, RoomEventsQuery};
+use serde::Deserialize;
 
 use super::TEXT_MESSAGE_TYPE;
-use crate::json::{
-    decode_bool, decode_integer_or_zero, decode_nullable_integer, decode_string, field,
-    struct_members,
-};
-use chatbot_features::types::{IncomingMessage, event_cursor, event_limit};
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct SourcePayload {
+    #[serde(deserialize_with = "nullable")]
     pub source_log_id: i64,
     pub raw_source_log_id: Option<i64>,
     pub source_generation_id: Option<i64>,
+    #[serde(deserialize_with = "nullable")]
     pub chat_log_id: String,
+    #[serde(deserialize_with = "nullable")]
     pub text: String,
+    #[serde(rename = "type", deserialize_with = "nullable")]
     pub kind: String,
+    #[serde(deserialize_with = "nullable")]
     pub attachment: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
 pub struct Attachment {
+    #[serde(rename = "sd", deserialize_with = "nullable")]
     pub sliced: bool,
+    #[serde(deserialize_with = "nullable")]
     pub path: String,
+    #[serde(rename = "s", deserialize_with = "nullable")]
     pub size: i64,
 }
 
@@ -34,33 +42,11 @@ pub struct SourceIdentity {
     generation: i64,
 }
 
-impl SourcePayload {
-    pub fn parse(text: &str) -> Option<Self> {
-        let Some(members) = struct_members(text).ok()? else {
-            return Some(Self::default());
-        };
-        Some(Self {
-            source_log_id: field(&members, "sourceLogId", decode_integer_or_zero)?,
-            raw_source_log_id: field(&members, "rawSourceLogId", decode_nullable_integer)?,
-            source_generation_id: field(&members, "sourceGenerationId", decode_nullable_integer)?,
-            chat_log_id: field(&members, "chatLogId", decode_string)?,
-            text: field(&members, "text", decode_string)?,
-            kind: field(&members, "type", decode_string)?,
-            attachment: field(&members, "attachment", decode_string)?,
-        })
-    }
-}
-
 impl Attachment {
     pub fn parse(text: &str) -> Option<Self> {
-        let Some(members) = struct_members(text).ok()? else {
-            return Some(Self::default());
-        };
-        Some(Self {
-            sliced: field(&members, "sd", decode_bool)?,
-            path: field(&members, "path", decode_string)?,
-            size: field(&members, "s", decode_integer_or_zero)?,
-        })
+        jsonstrict::from_str::<Option<Self>>(text)
+            .ok()
+            .map(Option::unwrap_or_default)
     }
 }
 
@@ -108,7 +94,9 @@ impl SourceIdentity {
             && event.chat_id == self.room
             && event.user_id == self.user
             && event.event_type == TEXT_MESSAGE_TYPE;
-        let payload = SourcePayload::parse(&event.payload).filter(|_| owned)?;
+        let payload = jsonstrict::from_str::<SourcePayload>(&event.payload)
+            .ok()
+            .filter(|_| owned)?;
         let matches = payload.source_log_id == event.id
             && payload.raw_source_log_id == Some(self.raw_source_log)
             && payload.source_generation_id == Some(self.generation)

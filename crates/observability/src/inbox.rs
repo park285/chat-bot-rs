@@ -39,7 +39,7 @@ const DEAD_AGE: Family = Family::gauge(
 pub fn write(out: &mut String, diagnostics: &Diagnostics) {
     TRANSITIONS.header(out);
     for (transition, count) in diagnostics.transitions {
-        let labels = text::labels(&[("transition", transition.as_str())]);
+        let labels = text::labels(&[("transition", transition.into_str())]);
         text::sample(out, TRANSITIONS.name, &labels, &count.to_string());
     }
     DEAD.header(out);

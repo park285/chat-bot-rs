@@ -38,7 +38,8 @@ impl DeadReason {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum TransitionLabel {
     Succeeded,
     Retry,
@@ -59,18 +60,6 @@ impl TransitionLabel {
         Self::Failed,
         Self::Released,
     ];
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Succeeded => "succeeded",
-            Self::Retry => "retry",
-            Self::Dead => "dead",
-            Self::Stale => "stale",
-            Self::ClaimLost => "claim_lost",
-            Self::Failed => "failed",
-            Self::Released => "released",
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

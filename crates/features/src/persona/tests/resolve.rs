@@ -69,7 +69,7 @@ fn every_name_resolves_to_its_own_persona() {
     for persona in PersonaId::ALL {
         assert_eq!(PersonaId::from_stored(persona.stored()), Some(persona));
         assert_eq!(
-            PersonaId::from_config_key(persona.config_key()),
+            PersonaId::from_config_key(persona.into_str()),
             Some(persona)
         );
         assert_eq!(resolve(persona.display_name()), Some(persona));

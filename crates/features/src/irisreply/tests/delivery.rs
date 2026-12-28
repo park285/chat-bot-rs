@@ -236,7 +236,7 @@ async fn terminal_statuses_fail_without_retry() {
         assert_eq!(error.to_string(), expected);
         assert_eq!(error.phase(), DeliveryPhase::IrisConfirmation);
         assert_eq!(
-            crate::irisreply::Unconfirmed::from(&error).as_str(),
+            crate::irisreply::Unconfirmed::from(&error).into_str(),
             outcome
         );
         assert_eq!(

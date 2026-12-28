@@ -87,7 +87,7 @@ impl<R: Runtime> Controller<R> {
             .check_session_reply_allowed(&metadata.session_id)
             .await?;
         adopt(context, metadata);
-        tracing::info!(source = source.as_str(), "session_thread_resolved");
+        tracing::info!(source = source.into_str(), "session_thread_resolved");
         Ok(())
     }
 

@@ -1,4 +1,6 @@
+use chatbot_platform::jsonstrict;
 use iris_client::webhook::{MESSAGE_TYPE_FILE, MESSAGE_TYPE_MULTI_PHOTO, MESSAGE_TYPE_PHOTO};
+use serde::de::DeserializeOwned;
 
 use super::support::{GIF, parts, photo_ref};
 use crate::{
@@ -7,6 +9,10 @@ use crate::{
 };
 
 type Mutation = fn(&mut MediaRefParts);
+
+fn decode<T: DeserializeOwned>(raw: &str) -> Option<T> {
+    jsonstrict::from_str(raw).ok()
+}
 
 #[test]
 fn media_refs_require_every_identity_field() {
@@ -39,58 +45,32 @@ fn generation_zero_round_trips_but_must_be_present() {
         raw,
         r#"{"version":1,"messageId":"message-1","sourceGenerationId":0,"rawSourceLogId":2,"sourceLogId":9,"chatId":"11","chatLogId":"12","type":"2","mediaIndex":0,"mediaCount":1}"#
     );
-    assert_eq!(MediaRef::parse(&raw), Ok(legacy));
+    assert_eq!(decode::<MediaRef>(&raw), Some(legacy));
     let missing = raw.replace(r#""sourceGenerationId":0,"#, "");
-    assert_eq!(
-        MediaRef::parse(&missing),
-        Err(InvalidMediaRef::MissingIdentity)
-    );
+    assert_eq!(decode::<MediaRef>(&missing), None);
 }
 
 #[test]
 fn media_ref_json_follows_integer_null_and_member_rules() {
     let raw = serde_json::to_string(&photo_ref()).expect("encode");
     let negative_zero = raw.replace(r#""mediaIndex":0"#, r#""mediaIndex":-0"#);
-    assert_eq!(MediaRef::parse(&negative_zero), Ok(photo_ref()));
+    assert_eq!(decode(&negative_zero), Some(photo_ref()));
     let cases = [
-        (r#""version":1"#, r#""version":1.0"#, InvalidMediaRef::Json),
-        (
-            r#""mediaIndex":0"#,
-            r#""mediaIndex":0e0"#,
-            InvalidMediaRef::Json,
-        ),
-        (
-            r#""mediaIndex":0"#,
-            r#""mediaIndex":-0.0"#,
-            InvalidMediaRef::Json,
-        ),
-        (r#""chatId":"11""#, r#""chatId":11"#, InvalidMediaRef::Json),
-        (
-            r#""type":"2""#,
-            r#""type":"2","extra":1"#,
-            InvalidMediaRef::Json,
-        ),
-        (
-            r#""type":"2""#,
-            r#""type":"2","type":"2""#,
-            InvalidMediaRef::Json,
-        ),
-        (
-            r#""chatId":"11""#,
-            r#""chatId":null"#,
-            InvalidMediaRef::MissingIdentity,
-        ),
-        (
-            r#""mediaCount":1"#,
-            r#""mediaCount":null"#,
-            InvalidMediaRef::MissingIdentity,
-        ),
+        (r#""version":1"#, r#""version":1.0"#),
+        (r#""version":1"#, r#""version":2"#),
+        (r#""mediaIndex":0"#, r#""mediaIndex":0e0"#),
+        (r#""mediaIndex":0"#, r#""mediaIndex":-0.0"#),
+        (r#""chatId":"11""#, r#""chatId":11"#),
+        (r#""type":"2""#, r#""type":"2","extra":1"#),
+        (r#""type":"2""#, r#""type":"2","type":"2""#),
+        (r#""chatId":"11""#, r#""chatId":null"#),
+        (r#""mediaCount":1"#, r#""mediaCount":null"#),
     ];
-    for (from, to, want) in cases {
+    for (from, to) in cases {
         let mutated = raw.replace(from, to);
-        assert_eq!(MediaRef::parse(&mutated), Err(want), "{mutated}");
+        assert_eq!(decode::<MediaRef>(&mutated), None, "{mutated}");
     }
-    assert_eq!(MediaRef::parse("null"), Err(InvalidMediaRef::Json));
+    assert_eq!(decode::<MediaRef>("null"), None);
 }
 
 #[test]
@@ -143,17 +123,17 @@ fn image_source_json_requires_exactly_one_variant() {
         r#"{"url":"https://example.test/image.jpg","mediaRef":null}"#.to_owned(),
         "null".to_owned(),
     ] {
-        assert_eq!(ImageSource::parse(&raw), Err(InvalidImageSource), "{raw}");
+        assert_eq!(decode::<ImageSource>(&raw), None, "{raw}");
     }
     let blank_url = format!(r#"{{"url":" ","mediaRef":{media_ref}}}"#);
     assert_eq!(
-        ImageSource::parse(&blank_url),
-        Ok(ImageSource::Capability(photo_ref()))
+        decode(&blank_url),
+        Some(ImageSource::Capability(photo_ref()))
     );
     let null_url = format!(r#"{{"url":null,"mediaRef":{media_ref}}}"#);
     assert_eq!(
-        ImageSource::parse(&null_url),
-        Ok(ImageSource::Capability(photo_ref()))
+        decode(&null_url),
+        Some(ImageSource::Capability(photo_ref()))
     );
     let url = ImageSource::url(" https://example.com/a.png ").expect("url");
     assert_eq!(

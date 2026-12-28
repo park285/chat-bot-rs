@@ -36,7 +36,7 @@ impl MemoryGuard for MarkerGuard {
         self.calls
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(format!("{}:{}", source.as_str(), text.len()));
+            .push(format!("{}:{}", source.into_str(), text.len()));
         if text.contains("FAIL") {
             return Err(GuardUnavailable);
         }

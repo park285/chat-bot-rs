@@ -173,7 +173,7 @@ async fn retryable_failures_stop_at_the_delivery_attempt_limit() {
 
 async fn assert_failed_without_delivery(fixture: &Fixture, claim: &str) {
     let row = fixture.claim_row(claim).await.expect("claim");
-    assert_eq!(row.state, ClaimState::Failed.as_str());
+    assert_eq!(row.state, ClaimState::Failed.into_str());
     let states: HashSet<_> = fixture.item_states().await.into_iter().collect();
     assert!(
         !states.iter().any(|(state, _)| state == "claimed"),

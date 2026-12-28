@@ -175,7 +175,10 @@ draw의 `failed`는 기존대로 `done`입니다.
 이 시험은 외부 제공자의 과금이나 네트워크 단절 뒤 실제 인계 횟수를 보증하지 않습니다.
 
 `permanent`에 해당하는 공급자 거절은 `crates/provider/src/ai/attempt.rs`의 모든 시도와 응답 헤더, `crates/provider/src/ai/generator.rs`의 이전 작업 여부를 함께 봅니다.
-시간 초과 뒤 보조 요청만 거절되거나, 검색·보정 요청 전에 이미 외부 작업이 있었거나, HTTP 성공 뒤 스트림에 4xx가 실렸다면 `started`에 해당합니다.
+시간 초과 뒤 보조 요청만 거절되거나, 보정 요청 전에 이미 외부 작업이 있었거나, HTTP 성공 뒤 스트림에 4xx가 실렸다면 `started`에 해당합니다.
+답변 전에 따로 하던 유료 검색은 없어졌습니다.
+`crates/commands/src/answer/engine.rs`는 지시문 보호 검사를 마친 뒤 생성 요청 바로 앞에서만 생성 시작을 기록하므로, 검사에서 막힌 답변은 `none`에 남습니다.
+이 순서는 `instructions_that_cannot_be_protected_block_before_generation`에서 확인하며 모형의 전이는 그대로입니다.
 모형은 HTTP 응답을 해석하지 않습니다.
 이 구분은 제공자별 실제 응답 형식의 로컬 시험과 `crates/commands/src/answer/tests/generation.rs`에서 확인합니다.
 `crates/provider/src/ai/exchange.rs`의 `read_error_body`는 오류 본문을 5초까지만 기다립니다.

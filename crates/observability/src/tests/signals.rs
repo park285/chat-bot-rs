@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use super::{assert_lines, has_line, render};
+use super::{assert_lines, render};
 use crate::analytics::TokenUsage;
 use crate::answermetrics::{
     DeliveryPhase, FirstProgressObservation, FirstProgressOutcome, FirstProgressPhase,
@@ -8,8 +8,8 @@ use crate::answermetrics::{
 };
 use crate::deliverylatency::Observer;
 use crate::labels::{
-    ArtifactFormat, ArtifactStatus, EscalationStage, FeedDegraded, GroundingStatus, GuardDecision,
-    GuardEvaluation, GuardSource, ThreadBindingCode,
+    ArtifactFormat, ArtifactStatus, EscalationStage, FeedDegraded, GuardDecision, GuardEvaluation,
+    GuardSource, ThreadBindingCode,
 };
 use crate::llmmetrics::{
     FailureReason, InputTokenPreflight, InputTokenPreflightOutcome, InputTokenPreflightReason,
@@ -80,9 +80,9 @@ fn guard_metrics_expose_only_closed_labels() {
             "chat_bot_guard_evaluations_total_dropped_series_total 0",
         ],
     );
-    assert_eq!(GuardSource::parse("UNBOUNDED_SOURCE"), None);
-    assert_eq!(GuardDecision::parse("UNBOUNDED_DECISION"), None);
-    assert_eq!(EscalationStage::parse("UNBOUNDED_STAGE"), None);
+    assert!("UNBOUNDED_SOURCE".parse::<GuardSource>().is_err());
+    assert!("UNBOUNDED_DECISION".parse::<GuardDecision>().is_err());
+    assert!("UNBOUNDED_STAGE".parse::<EscalationStage>().is_err());
 }
 
 #[test]
@@ -98,7 +98,7 @@ fn kakao_feed_degraded_status_is_an_allow_list() {
         "",
         "garbage",
     ] {
-        if let Some(status) = FeedDegraded::parse(raw) {
+        if let Ok(status) = raw.parse::<FeedDegraded>() {
             metrics.observe_kakao_feed_degraded(status);
         }
     }
@@ -141,22 +141,13 @@ fn thread_binding_codes_fold_only_ascii_case() {
 }
 
 #[test]
-fn web_search_renders_calls_and_all_grounding_series() {
+fn web_search_counts_provider_tool_calls() {
     let metrics = Metrics::default();
-    let empty = render(&metrics);
-    for status in GroundingStatus::ALL {
-        let line = format!(r#"chat_bot_web_search_grounding_total{{status="{status}"}} 0"#);
-        assert!(has_line(&empty, &line), "{empty}");
-    }
     metrics.observe_web_search_calls(3);
     metrics.observe_web_search_calls(0);
-    metrics.observe_web_search_grounding(GroundingStatus::NoSearch);
     assert_lines(
         &render(&metrics),
-        &[
-            "chat_bot_web_search_tool_calls_total 3",
-            r#"chat_bot_web_search_grounding_total{status="no_search"} 1"#,
-        ],
+        &["chat_bot_web_search_tool_calls_total 3"],
     );
 }
 
@@ -192,9 +183,10 @@ fn artifact_and_delivery_phase_labels_stay_closed() {
         ("FORMAT_SENTINEL", "fresh"),
         ("html", "STATUS_SENTINEL"),
     ] {
-        if let (Some(format), Some(status)) =
-            (ArtifactFormat::parse(format), ArtifactStatus::parse(status))
-        {
+        if let (Ok(format), Ok(status)) = (
+            format.parse::<ArtifactFormat>(),
+            status.parse::<ArtifactStatus>(),
+        ) {
             metrics.observe_artifact_delivery(format, status);
         }
     }

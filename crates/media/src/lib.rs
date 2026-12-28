@@ -2,7 +2,6 @@ mod broker;
 mod chunk;
 mod download;
 mod error;
-pub mod json;
 pub mod longtext;
 mod marker;
 mod media_ref;

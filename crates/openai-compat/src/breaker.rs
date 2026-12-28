@@ -11,21 +11,12 @@ use chatbot_provider::config::Breaker as Settings;
 
 const RETAINED_PROBE_CYCLES: usize = 16;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum State {
     Closed,
     Open,
     HalfOpen,
-}
-
-impl State {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Closed => "closed",
-            Self::Open => "open",
-            Self::HalfOpen => "half_open",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -275,8 +266,8 @@ impl Inner {
         }
         tracing::warn!(
             breaker = breaker.name,
-            from = previous.as_str(),
-            to = next.as_str(),
+            from = previous.into_str(),
+            to = next.into_str(),
             "openaicompat_breaker_state_changed"
         );
     }

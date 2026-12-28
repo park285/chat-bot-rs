@@ -237,7 +237,7 @@ fn build_generation_config(request: &ImageRequest<'_>) -> Map<String, Value> {
     generation.insert(
         "thinkingConfig".to_owned(),
         json!({
-            "thinkingLevel": request.thinking_level.as_str(),
+            "thinkingLevel": request.thinking_level.into_str(),
             "includeThoughts": false,
         }),
     );

@@ -18,20 +18,14 @@ use super::Scope;
 
 const LOAD_SQL: &str = include_str!("queries/load_cursor.sql");
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum CursorWrite {
     Advance,
     Rebase,
 }
 
 impl CursorWrite {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Advance => "advance",
-            Self::Rebase => "rebase",
-        }
-    }
-
     const fn sql(self) -> &'static str {
         match self {
             Self::Advance => STORE_CURSOR,

@@ -97,7 +97,8 @@ pub struct Reply {
     pub content: Content,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::IntoStaticStr, strum::EnumString)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum ReplyState {
     Staged,
     Delivered,
@@ -107,29 +108,13 @@ pub enum ReplyState {
 }
 
 impl ReplyState {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Staged => "staged",
-            Self::Delivered => "delivered",
-            Self::Blocked => "blocked",
-            Self::Finalized => "finalized",
-            Self::Canceled => "canceled",
-        }
-    }
-
     pub const fn is_terminal(self) -> bool {
         matches!(self, Self::Blocked | Self::Finalized | Self::Canceled)
     }
 
     pub(super) fn parse(raw: &str) -> Result<Self, Error> {
-        match raw {
-            "staged" => Ok(Self::Staged),
-            "delivered" => Ok(Self::Delivered),
-            "blocked" => Ok(Self::Blocked),
-            "finalized" => Ok(Self::Finalized),
-            "canceled" => Ok(Self::Canceled),
-            _ => Err(Error::Corrupt("unknown reply state")),
-        }
+        raw.parse()
+            .map_err(|_| Error::Corrupt("unknown reply state"))
     }
 }
 
@@ -209,7 +194,7 @@ impl Reply {
         Ok(Columns {
             kind: self.content.kind(),
             storage_text: answer.map_or_else(String::new, |answer| answer.storage_text.clone()),
-            artifact_format: artifact.map_or("", |prepared| prepared.format().as_str()),
+            artifact_format: artifact.map_or("", |prepared| prepared.format().into_str()),
             artifact_file_name: artifact
                 .map_or_else(String::new, |prepared| prepared.file_name().to_owned()),
             artifact_content_type: artifact.map_or("", Prepared::content_type),

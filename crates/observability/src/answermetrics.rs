@@ -1,10 +1,10 @@
 #[cfg(test)]
 mod tests;
 
-use std::fmt;
 use std::time::Duration;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, strum::Display, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum PromiseCorrectionStatus {
     Success,
     Unavailable,
@@ -21,19 +21,12 @@ impl PromiseCorrectionStatus {
         Self::StillPromise,
         Self::Restricted,
     ];
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Success => "success",
-            Self::Unavailable => "unavailable",
-            Self::CallError => "call_error",
-            Self::StillPromise => "still_promise",
-            Self::Restricted => "restricted",
-        }
-    }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, strum::Display, strum::IntoStaticStr,
+)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum DeliveryPhase {
     OutputPrepare,
     OutboxStage,
@@ -51,22 +44,13 @@ impl DeliveryPhase {
         Self::OutboxMarkDelivered,
     ];
 
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::OutputPrepare => "output_prepare",
-            Self::OutboxStage => "outbox_stage",
-            Self::IrisAdmission => "iris_admission",
-            Self::IrisConfirmation => "iris_confirmation",
-            Self::OutboxMarkDelivered => "outbox_mark_delivered",
-        }
-    }
-
     pub const fn index(self) -> usize {
         self as usize
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, strum::Display, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum FirstProgressOutcome {
     Sent,
     NotTriggered,
@@ -83,19 +67,10 @@ impl FirstProgressOutcome {
         Self::Canceled,
         Self::InvalidSourceTime,
     ];
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Sent => "sent",
-            Self::NotTriggered => "not_triggered",
-            Self::SendFailed => "send_failed",
-            Self::Canceled => "canceled",
-            Self::InvalidSourceTime => "invalid_source_time",
-        }
-    }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, strum::Display, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum FirstProgressPhase {
     SourceToAdmission,
     InboxWait,
@@ -112,34 +87,7 @@ impl FirstProgressPhase {
         Self::TimerWait,
         Self::IrisConfirmation,
     ];
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::SourceToAdmission => "source_to_admission",
-            Self::InboxWait => "inbox_wait",
-            Self::PreGeneration => "pre_generation",
-            Self::TimerWait => "timer_wait",
-            Self::IrisConfirmation => "iris_confirmation",
-        }
-    }
 }
-
-macro_rules! display_label {
-    ($($label:ty),+) => {
-        $(impl fmt::Display for $label {
-            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str(self.as_str())
-            }
-        })+
-    };
-}
-
-display_label!(
-    PromiseCorrectionStatus,
-    DeliveryPhase,
-    FirstProgressOutcome,
-    FirstProgressPhase
-);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PromiseCorrectionObservation {

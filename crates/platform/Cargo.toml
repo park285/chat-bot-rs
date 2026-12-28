@@ -21,6 +21,7 @@ ryu = "1.0.23"
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 sqlitedb = { workspace = true, optional = true }
+strum.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
 tokio-util = { workspace = true, optional = true, features = ["rt"] }

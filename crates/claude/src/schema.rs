@@ -1,74 +1,153 @@
-mod decode;
-mod field;
-mod render;
-mod transform;
-
-use std::collections::BTreeMap;
+use std::mem;
 
 use serde_json::{Map, Value, json};
 use thiserror::Error;
 
-use field::Field;
-
 const ANNOTATIONS: [&str; 2] = ["description", "title"];
+const SUPPORTED: [&str; 17] = [
+    "$defs",
+    "$ref",
+    "additionalProperties",
+    "allOf",
+    "anyOf",
+    "const",
+    "description",
+    "enum",
+    "format",
+    "items",
+    "minItems",
+    "oneOf",
+    "pattern",
+    "properties",
+    "required",
+    "title",
+    "type",
+];
+const CONSTRAINING: [&str; 5] = ["type", "anyOf", "allOf", "enum", "const"];
+const STRING_FORMATS: [&str; 10] = [
+    "date-time",
+    "time",
+    "date",
+    "duration",
+    "email",
+    "hostname",
+    "uri",
+    "ipv4",
+    "ipv6",
+    "uuid",
+];
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum Node {
-    Bool(bool),
-    Object(Fields),
-}
-
-impl Node {
-    const fn is_zero(&self) -> bool {
-        match self {
-            Self::Bool(_) => false,
-            Self::Object(fields) => fields.is_empty(),
-        }
-    }
-}
-
-pub type Fields = BTreeMap<Field, Slot>;
-pub type Entry = (String, Option<Node>);
-pub type SubMap = BTreeMap<String, Option<Node>>;
-pub type StringLists = BTreeMap<String, Option<Vec<String>>>;
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Slot {
-    Str(String),
-    True,
-    Uint(u64),
-    Number(String),
-    Any(Value),
-    AnyList(Vec<Value>),
-    StrList(Vec<String>),
-    Sub(Node),
-    SubList(Vec<Option<Node>>),
-    SubMap(SubMap),
-    Ordered(Vec<Entry>),
-    StrListMap(StringLists),
-}
+type Members = Map<String, Value>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum SchemaError {
     #[error("claude response JSON schema is empty")]
     Empty,
-    #[error("claude response JSON schema transform failed")]
-    TransformFailed,
+    #[error("claude response JSON schema has no constraint")]
+    Unconstrained,
 }
 
-pub fn output_schema(schema: &Map<String, Value>) -> Result<Map<String, Value>, SchemaError> {
+pub fn output_schema(schema: &Members) -> Result<Members, SchemaError> {
     if schema.is_empty() {
         return Err(SchemaError::Empty);
     }
-    let normalized = split_type_union(schema);
-    let Ok(Some(mut root)) = decode::node(&normalized) else {
-        return Err(SchemaError::TransformFailed);
-    };
-    transform::apply(&mut root);
-    match serde_json::from_str(&render::encode(&root)) {
-        Ok(Value::Object(transformed)) if !transformed.is_empty() => Ok(transformed),
-        _ => Err(SchemaError::TransformFailed),
+    let mut root = split_type_union(schema);
+    restrict(&mut root);
+    match root {
+        Value::Object(members) if !members.is_empty() => Ok(members),
+        _ => Err(SchemaError::Unconstrained),
     }
+}
+
+fn restrict(schema: &mut Value) {
+    let Value::Object(members) = schema else {
+        return;
+    };
+    if let Some(reference) = members.remove("$ref") {
+        *members = Map::from_iter([("$ref".to_owned(), reference)]);
+        return;
+    }
+    let mut moved;
+    (*members, moved) = mem::take(members)
+        .into_iter()
+        .partition(|(key, _)| SUPPORTED.contains(&key.as_str()));
+    if let Some(variants) = members.remove("oneOf") {
+        members.entry("anyOf").or_insert(variants);
+    }
+    restrict_children(members);
+    if !CONSTRAINING.iter().any(|key| members.contains_key(*key)) {
+        members.clear();
+        return;
+    }
+    match members.get("type").and_then(Value::as_str) {
+        Some("object") => close_object(members),
+        Some("string") => move_if(members, &mut moved, "format", |format| {
+            format
+                .as_str()
+                .is_none_or(|format| !STRING_FORMATS.contains(&format))
+        }),
+        Some("array") => move_if(members, &mut moved, "minItems", |count| {
+            count.as_u64().is_none_or(|count| count > 1)
+        }),
+        _ => {}
+    }
+    describe(members, &moved);
+}
+
+fn restrict_children(members: &mut Members) {
+    for (key, child) in members {
+        match (key.as_str(), child) {
+            ("$defs" | "properties", Value::Object(children)) => {
+                children.values_mut().for_each(restrict);
+            }
+            ("allOf", Value::Array(children)) => children.iter_mut().for_each(restrict),
+            ("anyOf", Value::Array(children)) => {
+                children.iter_mut().for_each(restrict);
+                children.retain(|child| child.as_object().is_none_or(|child| !child.is_empty()));
+            }
+            ("items" | "additionalProperties", child) => restrict(child),
+            _ => {}
+        }
+    }
+}
+
+fn close_object(members: &mut Members) {
+    if members.contains_key("properties") || !members.contains_key("additionalProperties") {
+        members.entry("properties").or_insert_with(|| json!({}));
+        members.insert("additionalProperties".to_owned(), Value::Bool(false));
+    }
+}
+
+fn move_if(
+    members: &mut Members,
+    moved: &mut Members,
+    key: &str,
+    unsupported: impl FnOnce(&Value) -> bool,
+) {
+    if members.get(key).is_some_and(unsupported)
+        && let Some((key, value)) = members.remove_entry(key)
+    {
+        moved.insert(key, value);
+    }
+}
+
+fn describe(members: &mut Members, moved: &Members) {
+    if moved.is_empty() {
+        return;
+    }
+    let parts: Vec<String> = moved
+        .iter()
+        .map(|(key, value)| match value {
+            Value::String(text) => format!("{key}: {text}"),
+            other => format!("{key}: {other}"),
+        })
+        .collect();
+    let summary = format!("{{{}}}", parts.join(", "));
+    let text = match members.get("description").and_then(Value::as_str) {
+        Some(existing) => format!("{existing}\n\n{summary}"),
+        None => summary,
+    };
+    members.insert("description".to_owned(), Value::String(text));
 }
 
 pub fn type_unions_to_any_of(value: &Value) -> Value {
@@ -79,15 +158,15 @@ pub fn type_unions_to_any_of(value: &Value) -> Value {
     }
 }
 
-fn split_type_union(members: &Map<String, Value>) -> Value {
-    let converted: Map<String, Value> = members
+fn split_type_union(members: &Members) -> Value {
+    let converted: Members = members
         .iter()
         .map(|(key, child)| (key.clone(), type_unions_to_any_of(child)))
         .collect();
     let Some(Value::Array(types)) = converted.get("type") else {
         return Value::Object(converted);
     };
-    let mut outer: Map<String, Value> = converted
+    let mut outer: Members = converted
         .iter()
         .filter(|(key, _)| ANNOTATIONS.contains(&key.as_str()))
         .map(|(key, child)| (key.clone(), child.clone()))
@@ -100,11 +179,11 @@ fn split_type_union(members: &Map<String, Value>) -> Value {
     Value::Object(outer)
 }
 
-fn branch(converted: &Map<String, Value>, schema_type: &Value) -> Value {
+fn branch(converted: &Members, schema_type: &Value) -> Value {
     if schema_type == "null" {
         return json!({"type": "null"});
     }
-    let mut branch: Map<String, Value> = converted
+    let mut branch: Members = converted
         .iter()
         .filter(|(key, _)| *key != "type" && !ANNOTATIONS.contains(&key.as_str()))
         .map(|(key, child)| (key.clone(), child.clone()))

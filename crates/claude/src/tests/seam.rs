@@ -42,7 +42,7 @@ async fn stalled_attempt_is_hedged_and_canceled() {
     assert_eq!(result.text, r#"{"answer":"ok"}"#);
     assert_eq!(stub.captured().len(), 2);
     let mut outcomes = recorded.outcomes();
-    outcomes.sort_by_key(|outcome| outcome.as_str());
+    outcomes.sort_by_key(Outcome::into_str);
     assert_eq!(outcomes, [Outcome::Canceled, Outcome::Succeeded]);
     let succeeded = recorded
         .observations()

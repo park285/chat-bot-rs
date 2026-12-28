@@ -36,7 +36,7 @@ fn admin_actions_map_korean_words() {
         AdminAction::Session,
         AdminAction::SessionReset,
     ]
-    .map(AdminAction::as_str)
+    .map(|value| value.into_str())
     .to_vec();
     assert_eq!(
         names,

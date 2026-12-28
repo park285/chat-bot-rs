@@ -1,6 +1,18 @@
 use chatbot_platform::plaintext;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    strum::EnumString,
+    strum::IntoStaticStr,
+)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum SegmentKind {
     Plain,
     Quote,
@@ -11,18 +23,8 @@ pub enum SegmentKind {
 impl SegmentKind {
     pub const ALL: [Self; 4] = [Self::Plain, Self::Quote, Self::Code, Self::Config];
 
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Plain => "plain",
-            Self::Quote => "quote",
-            Self::Code => "code",
-            Self::Config => "config",
-        }
-    }
-
     pub fn parse(value: &str) -> Option<Self> {
-        let value = plaintext::lower(value.trim());
-        Self::ALL.into_iter().find(|kind| kind.as_str() == value)
+        plaintext::lower(value.trim()).parse().ok()
     }
 
     pub(super) const fn index(self) -> usize {
@@ -57,7 +59,19 @@ impl KindSet {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    strum::EnumString,
+    strum::IntoStaticStr,
+)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum View {
     Raw,
     Norm,
@@ -75,22 +89,12 @@ impl View {
         Self::AggregateJoined,
     ];
 
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Raw => "raw",
-            Self::Norm => "norm",
-            Self::Joined => "joined",
-            Self::AggregateNorm => "aggregate_norm",
-            Self::AggregateJoined => "aggregate_joined",
-        }
-    }
-
     pub fn parse(value: &str) -> Option<Self> {
         let value = plaintext::lower(value.trim());
         if value.is_empty() {
             return Some(Self::Norm);
         }
-        Self::ALL.into_iter().find(|view| view.as_str() == value)
+        value.parse().ok()
     }
 
     pub const fn is_joined(self) -> bool {
@@ -123,7 +127,7 @@ impl CompiledPolicy {
     pub fn segment_entries(&self) -> Vec<(&'static str, f64)> {
         let mut entries: Vec<_> = SegmentKind::ALL
             .into_iter()
-            .map(|kind| (kind.as_str(), self.segment_multipliers[kind.index()]))
+            .map(|kind| (kind.into_str(), self.segment_multipliers[kind.index()]))
             .collect();
         entries.sort_by_key(|entry| entry.0);
         entries
@@ -132,7 +136,7 @@ impl CompiledPolicy {
     pub fn view_entries(&self) -> Vec<(&'static str, f64)> {
         let mut entries: Vec<_> = View::ALL
             .into_iter()
-            .map(|view| (view.as_str(), self.view_multipliers[view.index()]))
+            .map(|view| (view.into_str(), self.view_multipliers[view.index()]))
             .collect();
         entries.sort_by_key(|entry| entry.0);
         entries

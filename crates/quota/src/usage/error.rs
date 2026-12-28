@@ -75,7 +75,7 @@ impl fmt::Display for Error {
             } => write!(
                 formatter,
                 "{action} question reply: reply is {}",
-                state.as_str()
+                state.into_str()
             ),
             Self::ReservationMissing => {
                 formatter.write_str("finalize staged AI usage: reservation is missing")

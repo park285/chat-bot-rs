@@ -100,7 +100,7 @@ pub(super) fn answer_text(text: &str, lineage: Option<&Lineage>) -> String {
 pub(super) fn context_line(message: &Message) -> String {
     format!(
         "- {}: {}",
-        message.role.as_str(),
+        message.role.into_str(),
         cut(&message.content, CONTEXT_LINE_CHARS)
     )
 }

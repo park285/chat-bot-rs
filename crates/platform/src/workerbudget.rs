@@ -24,13 +24,9 @@ pub enum BudgetError {
     #[error("{key} must be positive; actual=0")]
     NonPositiveActual { key: &'static str },
     #[error(
-        "command ask timeout budget exceeds the maximum duration: AI_STREAM_TIMEOUT={stream} command.cleanup_timeout_ms={cleanup} WEB_SEARCH_GROUNDING_TIMEOUT={grounding}"
+        "command ask timeout budget exceeds the maximum duration: AI_STREAM_TIMEOUT={stream} command.cleanup_timeout_ms={cleanup}"
     )]
-    AskBudgetOverflow {
-        stream: u128,
-        cleanup: u128,
-        grounding: u128,
-    },
+    AskBudgetOverflow { stream: u128, cleanup: u128 },
     #[error(
         "command image timeout budget exceeds the maximum duration: download_budget={download_budget} IMAGE_VISION_TIMEOUT={vision} execution_margin={margin}"
     )]
@@ -47,16 +43,6 @@ pub enum BudgetError {
         required: u128,
         stream: u128,
         cleanup: u128,
-    },
-    #[error(
-        "command.ask_timeout_ms must be >= AI_STREAM_TIMEOUT + command.cleanup_timeout_ms + WEB_SEARCH_GROUNDING_TIMEOUT; actual={actual} required={required} (AI_STREAM_TIMEOUT={stream} + command.cleanup_timeout_ms={cleanup} + WEB_SEARCH_GROUNDING_TIMEOUT={grounding})"
-    )]
-    AskGroundedBelowMinimum {
-        actual: u128,
-        required: u128,
-        stream: u128,
-        cleanup: u128,
-        grounding: u128,
     },
     #[error(
         "command.image_timeout_ms must be >= cumulative_image_download_budget + IMAGE_VISION_TIMEOUT + execution_margin; actual={actual} required={required} (cumulative_image_download_budget={download_budget} + IMAGE_VISION_TIMEOUT={vision} + execution_margin={margin})"
@@ -80,16 +66,11 @@ pub enum BudgetError {
 pub struct AskTimeoutBudget {
     pub stream: Duration,
     pub cleanup: Duration,
-    pub grounding: Duration,
     pub minimum: Duration,
 }
 
 impl AskTimeoutBudget {
-    pub fn new(
-        stream: Duration,
-        cleanup: Duration,
-        grounding: Duration,
-    ) -> Result<Self, BudgetError> {
+    pub fn new(stream: Duration, cleanup: Duration) -> Result<Self, BudgetError> {
         if stream.is_zero() {
             return Err(BudgetError::NonPositiveTerm {
                 key: "AI_STREAM_TIMEOUT",
@@ -100,17 +81,14 @@ impl AskTimeoutBudget {
                 key: "command.cleanup_timeout_ms",
             });
         }
-        let minimum = bounded_sum(&[stream, cleanup, grounding]).ok_or_else(|| {
-            BudgetError::AskBudgetOverflow {
+        let minimum =
+            bounded_sum(&[stream, cleanup]).ok_or_else(|| BudgetError::AskBudgetOverflow {
                 stream: millis_ceil(stream),
                 cleanup: millis_ceil(cleanup),
-                grounding: millis_ceil(grounding),
-            }
-        })?;
+            })?;
         Ok(Self {
             stream,
             cleanup,
-            grounding,
             minimum,
         })
     }
@@ -124,22 +102,11 @@ impl AskTimeoutBudget {
         if ask >= self.minimum {
             return Ok(());
         }
-        let (actual, required) = (millis_ceil(ask), millis_ceil(self.minimum));
-        let (stream, cleanup) = (millis_ceil(self.stream), millis_ceil(self.cleanup));
-        if self.grounding.is_zero() {
-            return Err(BudgetError::AskBelowMinimum {
-                actual,
-                required,
-                stream,
-                cleanup,
-            });
-        }
-        Err(BudgetError::AskGroundedBelowMinimum {
-            actual,
-            required,
-            stream,
-            cleanup,
-            grounding: millis_ceil(self.grounding),
+        Err(BudgetError::AskBelowMinimum {
+            actual: millis_ceil(ask),
+            required: millis_ceil(self.minimum),
+            stream: millis_ceil(self.stream),
+            cleanup: millis_ceil(self.cleanup),
         })
     }
 }
@@ -148,9 +115,8 @@ pub fn validate_ask_timeout(
     ask: Duration,
     stream: Duration,
     cleanup: Duration,
-    grounding: Duration,
 ) -> Result<(), BudgetError> {
-    AskTimeoutBudget::new(stream, cleanup, grounding)
+    AskTimeoutBudget::new(stream, cleanup)
         .map_err(|error| BudgetError::Calculate {
             kind: "ask",
             source: Box::new(error),

@@ -5,21 +5,12 @@ use chatbot_observability::answermetrics::DeliveryPhase;
 use super::Unconfirmed;
 use super::transport::TransportError;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum ReplyKind {
     Message,
     Image,
     File,
-}
-
-impl ReplyKind {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Message => "message",
-            Self::Image => "image",
-            Self::File => "file",
-        }
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -116,7 +107,7 @@ fn write_settled(
     write!(
         formatter,
         "iris {} delivery {verdict}: state={state} detail={detail}",
-        kind.as_str()
+        kind.into_str()
     )
 }
 
@@ -148,13 +139,13 @@ impl fmt::Display for DeliveryError {
             Self::RoomNotJoined { kind, .. } => write!(
                 formatter,
                 "iris {} delivery failed: bot account is not in the room",
-                kind.as_str()
+                kind.into_str()
             ),
             Self::Status(_) => formatter.write_str("get iris reply status"),
             Self::StatusTimeout(kind) => write!(
                 formatter,
                 "wait for iris {} delivery: confirmation deadline exceeded",
-                kind.as_str()
+                kind.into_str()
             ),
         }
     }
@@ -168,17 +159,6 @@ impl std::error::Error for DeliveryError {
             | Self::ReissueExhausted(error)
             | Self::Status(error) => Some(error),
             _ => None,
-        }
-    }
-}
-
-impl Unconfirmed {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::NotSent => "not_sent",
-            Self::Permanent => "permanent",
-            Self::Unknown => "unknown",
-            Self::Conflict => "conflict",
         }
     }
 }

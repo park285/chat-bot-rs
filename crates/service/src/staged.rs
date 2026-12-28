@@ -60,7 +60,7 @@ fn classify(
         }
         Err(error) => (
             Unconfirmed::from(error),
-            error.phase().as_str(),
+            error.phase().into_str(),
             error.failure_class(),
         ),
     };
@@ -68,7 +68,7 @@ fn classify(
         reply_ref = %log_ref(request_id.trim()),
         phase,
         failure_class = class,
-        delivery_outcome = failure.as_str(),
+        delivery_outcome = failure.into_str(),
         part_index,
         "{event}"
     );

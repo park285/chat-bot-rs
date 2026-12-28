@@ -78,7 +78,7 @@ impl<T: ReplyTransport, L: ReplyLedger> FailureNotice<'_, T, L> {
         }
         tracing::warn!(
             command_kind,
-            outcome = outcome.as_str(),
+            outcome = outcome.into_str(),
             room = %meta.room_id,
             user_id = %log_ref(&meta.user_id),
             "command_timeout_finalized"

@@ -1,17 +1,10 @@
-pub mod anthropicmessages;
 mod source;
 #[cfg(test)]
 mod tests;
 
 use std::borrow::Cow;
-use std::error::Error;
-use std::future::Future;
-use std::pin::Pin;
-
-use thiserror::Error as DeriveError;
 
 use chatbot_platform::plaintext;
-use tokio::time::Instant;
 
 use crate::ai::Citation;
 
@@ -23,59 +16,6 @@ pub const MAX_SOURCE_TITLE_BYTES: usize = 256;
 
 const FALLBACK_TITLE: &str = "Source";
 const LAST_TITLE_SEPARATOR: char = '\u{3000}';
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum GroundingStatus {
-    Succeeded,
-    NoSearch,
-    Failed,
-}
-
-impl GroundingStatus {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Succeeded => "succeeded",
-            Self::NoSearch => "no_search",
-            Self::Failed => "failed",
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Grounding {
-    pub brief: String,
-    pub sources: Vec<Citation>,
-    pub search_requests: i64,
-}
-
-impl Grounding {
-    pub fn searched(&self) -> bool {
-        self.search_requests > 0 && !self.brief.trim().is_empty()
-    }
-
-    #[must_use]
-    pub fn normalized(&self) -> Self {
-        Self {
-            brief: self.brief.trim().to_owned(),
-            sources: normalize_sources(&self.sources),
-            search_requests: self.search_requests.max(0),
-        }
-    }
-}
-
-#[derive(Debug, DeriveError)]
-#[error("ground web search")]
-pub struct GroundingError {
-    #[source]
-    pub source: Box<dyn Error + Send + Sync>,
-}
-
-pub type GroundingFuture<'a> =
-    Pin<Box<dyn Future<Output = Result<Grounding, GroundingError>> + Send + 'a>>;
-
-pub trait Grounder: Send + Sync {
-    fn ground<'a>(&'a self, query: &'a str, deadline: Instant) -> GroundingFuture<'a>;
-}
 
 pub fn normalize_sources(sources: &[Citation]) -> Vec<Citation> {
     let mut normalized: Vec<Citation> = Vec::with_capacity(sources.len().min(MAX_SOURCES));

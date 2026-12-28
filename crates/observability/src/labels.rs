@@ -1,5 +1,3 @@
-use std::fmt;
-
 use super::answermetrics::{
     DeliveryPhase, FirstProgressOutcome, FirstProgressPhase, PromiseCorrectionStatus,
 };
@@ -10,31 +8,19 @@ use chatbot_platform::mention_digest::{
 };
 
 macro_rules! closed {
-    ($($label:ident { $($variant:ident => $value:literal),+ $(,)? })+) => {
+    ($($label:ident { $($variant:ident),+ $(,)? })+) => {
         $(
-            #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+            #[derive(
+                Clone, Copy, Debug, PartialEq, Eq, Hash,
+                strum::Display, strum::EnumString, strum::IntoStaticStr,
+            )]
+            #[strum(const_into_str, serialize_all = "snake_case")]
             pub enum $label {
                 $($variant),+
             }
 
             impl $label {
                 pub const ALL: &'static [Self] = &[$(Self::$variant),+];
-
-                pub const fn as_str(self) -> &'static str {
-                    match self {
-                        $(Self::$variant => $value),+
-                    }
-                }
-
-                pub fn parse(raw: &str) -> Option<Self> {
-                    Self::ALL.iter().copied().find(|label| label.as_str() == raw)
-                }
-            }
-
-            impl fmt::Display for $label {
-                fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                    formatter.write_str(self.as_str())
-                }
             }
         )+
     };
@@ -42,75 +28,70 @@ macro_rules! closed {
 
 closed! {
     CachePath {
-        Request => "request",
-        Prewarm => "prewarm",
+        Request,
+        Prewarm,
     }
     Lookup {
-        Hit => "hit",
-        Miss => "miss",
+        Hit,
+        Miss,
     }
     Eviction {
-        Count => "count",
-        Bytes => "bytes",
+        Count,
+        Bytes,
     }
     LoadOutcome {
-        Hit => "hit",
-        Loaded => "loaded",
-        Coalesced => "coalesced",
-        Error => "error",
+        Hit,
+        Loaded,
+        Coalesced,
+        Error,
     }
     GuardSource {
-        UserPrompt => "user_prompt",
-        PromptBundle => "prompt_bundle",
-        SessionPatch => "session_patch",
-        SessionContext => "session_context",
-        ChatLog => "chat_log",
-        WebSearchResult => "web_search_result",
-        ImagePrompt => "image_prompt",
+        UserPrompt,
+        PromptBundle,
+        SessionPatch,
+        SessionContext,
+        ChatLog,
+        WebSearchResult,
+        ImagePrompt,
     }
     GuardDecision {
-        Allow => "allow",
-        Review => "review",
-        Block => "block",
+        Allow,
+        Review,
+        Block,
     }
     EscalationStage {
-        MutedCheck => "muted_check",
-        Record => "record",
+        MutedCheck,
+        Record,
     }
     FeedDegraded {
-        Unknown => "unknown",
-        SchemaError => "schema_error",
-        DecodeError => "decode_error",
-    }
-    GroundingStatus {
-        Succeeded => "succeeded",
-        NoSearch => "no_search",
-        Failed => "failed",
+        Unknown,
+        SchemaError,
+        DecodeError,
     }
     ArtifactFormat {
-        Html => "html",
-        Txt => "txt",
-        Csv => "csv",
-        Code => "code",
+        Html,
+        Txt,
+        Csv,
+        Code,
     }
     ArtifactStatus {
-        Fresh => "fresh",
-        Duplicate => "duplicate",
-        Conflict => "conflict",
-        Error => "error",
-        Unknown => "unknown",
-        Unavailable => "unavailable",
+        Fresh,
+        Duplicate,
+        Conflict,
+        Error,
+        Unknown,
+        Unavailable,
     }
     ThreadBindingCode {
-        Ptb01 => "ptb01",
-        Ptb02 => "ptb02",
-        Other => "other",
+        Ptb01,
+        Ptb02,
+        Other,
     }
     AttemptOutcome {
-        Succeeded => "succeeded",
-        Failed => "failed",
-        HeaderTimeout => "header_timeout",
-        Canceled => "canceled",
+        Succeeded,
+        Failed,
+        HeaderTimeout,
+        Canceled,
     }
 }
 
@@ -118,7 +99,7 @@ impl ThreadBindingCode {
     pub fn classify(sqlstate: &str) -> Self {
         [Self::Ptb01, Self::Ptb02]
             .into_iter()
-            .find(|code| sqlstate.eq_ignore_ascii_case(code.as_str()))
+            .find(|code| sqlstate.eq_ignore_ascii_case(code.into_str()))
             .unwrap_or(Self::Other)
     }
 }
@@ -158,7 +139,7 @@ macro_rules! label {
                 }
 
                 fn value(index: usize) -> &'static str {
-                    <$label>::ALL[index].as_str()
+                    <$label>::ALL[index].into_str()
                 }
             }
         )+

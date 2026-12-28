@@ -190,7 +190,7 @@ fn log_guard_block(meta: &MessageContext, blocked: &BlockedError) {
     tracing::warn!(
         room = %meta.room_id,
         user_id = %log_ref(&meta.user_id),
-        source = blocked.source.as_str(),
+        source = blocked.source.into_str(),
         score = blocked.score,
         threshold = blocked.threshold,
         families.count = blocked.families.len(),

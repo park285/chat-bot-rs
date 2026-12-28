@@ -3,22 +3,11 @@ use chatbot_platform::errorchain::Chain;
 use std::path::Path;
 
 use super::super::{Error, LabelCatalog, Renderer, SearchStatus};
-use super::{CONFIG, LABELS, answer, catalog, context, rendered, renderer, renderer_with};
+use super::{LABELS, answer, catalog, rendered, renderer, renderer_with};
 
 const GOLDEN_KO: &str = include_str!("../testdata/render_ko_full.golden.txt");
 const GOLDEN_EN: &str = include_str!("../testdata/render_en_no_results.golden.txt");
 const GOLDEN_JA: &str = include_str!("../testdata/render_ja_no_results.golden.txt");
-
-fn render_error(
-    renderer: &Renderer,
-    response: &super::super::AssistantResponse,
-    locale: &str,
-) -> String {
-    renderer
-        .render(response, &context(locale))
-        .err()
-        .map_or_default(|error| error.to_string())
-}
 
 #[test]
 fn matches_golden_files() {
@@ -575,42 +564,6 @@ fn label_catalog_rejects_empty_and_duplicate_locales() {
             .ok(),
         Some("출처".to_owned())
     );
-}
-
-#[test]
-fn unavailable_status_cannot_be_silently_lost() {
-    let missing_label = LABELS.replace(
-        "    web_search_unavailable: \"웹 검색을 완료하지 못해 외부 근거를 확인하지 못했습니다.\"\n",
-        "",
-    );
-    let renderers = [
-        renderer_with(CONFIG, &missing_label),
-        renderer_with(
-            "fallback_locale: en\nsearch_status:\n  omit_when: [web_search_unavailable]\n",
-            LABELS,
-        ),
-        renderer_with(
-            "fallback_locale: en\nsection_order: [answer_body, sources]\n",
-            LABELS,
-        ),
-    ];
-    let unavailable = answer(
-        "Answer without web verification.",
-        Some(SearchStatus::Unavailable),
-        &[],
-    );
-    let unrelated = answer(
-        "Answer without web verification.",
-        Some(SearchStatus::NotApplicable),
-        &[],
-    );
-    for renderer in &renderers {
-        assert_eq!(
-            render_error(renderer, &unavailable, "ko"),
-            "render response: unavailable search status must have a visible localized label"
-        );
-        assert!(renderer.render(&unrelated, &context("ko")).is_ok());
-    }
 }
 
 #[test]

@@ -1,11 +1,11 @@
-use std::fmt::{self, Write as _};
+use std::fmt;
 use std::time::SystemTime;
 
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use thiserror::Error;
 use time::format_description::well_known::Rfc3339;
-use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
+use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time};
 
 const NANOS_PER_MILLI: u32 = 1_000_000;
 const ZERO_DATE: Date = match Date::from_calendar_date(1, Month::January, 1) {
@@ -21,8 +21,6 @@ pub struct Timestamp(OffsetDateTime);
 pub enum TimestampError {
     #[error("year outside of range [0,9999]")]
     YearOutOfRange,
-    #[error("timezone hour outside of range [0,23]")]
-    OffsetOutOfRange,
     #[error("timestamp is not RFC 3339")]
     Syntax,
 }
@@ -78,24 +76,9 @@ impl Timestamp {
     }
 
     pub fn format(self) -> Result<String, TimestampError> {
-        let value = self.0;
-        if !(0..=9999).contains(&value.year()) {
-            return Err(TimestampError::YearOutOfRange);
-        }
-        let mut text = String::with_capacity(35);
-        let _ = write!(
-            text,
-            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
-            value.year(),
-            u8::from(value.month()),
-            value.day(),
-            value.hour(),
-            value.minute(),
-            value.second()
-        );
-        push_fraction(&mut text, value.nanosecond());
-        push_offset(&mut text, value.offset())?;
-        Ok(text)
+        self.0
+            .format(&Rfc3339)
+            .map_err(|_| TimestampError::YearOutOfRange)
     }
 
     pub fn parse(text: &str) -> Result<Self, TimestampError> {
@@ -123,30 +106,6 @@ const fn layout_matches(bytes: &[u8]) -> bool {
         && bytes[10] == b'T'
         && bytes[13] == b':'
         && bytes[16] == b':'
-}
-
-fn push_fraction(text: &mut String, nanos: u32) {
-    if nanos == 0 {
-        return;
-    }
-    let digits = format!("{nanos:09}");
-    text.push('.');
-    text.push_str(digits.trim_end_matches('0'));
-}
-
-fn push_offset(text: &mut String, offset: UtcOffset) -> Result<(), TimestampError> {
-    let seconds = offset.whole_seconds();
-    if seconds == 0 {
-        text.push('Z');
-        return Ok(());
-    }
-    let minutes = seconds.unsigned_abs() / 60;
-    if minutes / 60 >= 24 {
-        return Err(TimestampError::OffsetOutOfRange);
-    }
-    let sign = if seconds < 0 { '-' } else { '+' };
-    let _ = write!(text, "{sign}{:02}:{:02}", minutes / 60, minutes % 60);
-    Ok(())
 }
 
 impl Serialize for Timestamp {

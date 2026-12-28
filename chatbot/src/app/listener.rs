@@ -20,7 +20,7 @@ use tokio_util::task::TaskTracker;
 
 use super::auth::BearerToken;
 use super::metrics::Exposition;
-use super::routes::{Route, Table, Target};
+use super::routes::{Route, Table};
 use super::{address, response};
 
 const ACCEPT_BACKOFF_FLOOR: Duration = Duration::from_millis(5);
@@ -34,13 +34,10 @@ pub(super) struct Diagnostics {
 
 impl Diagnostics {
     async fn respond(&self, request: &Parts) -> Response<Bytes> {
-        match self.table.resolve(&request.method, &request.uri) {
-            Target::Route(Route::Metrics) => {
-                self.exposition.metrics(&self.token, &request.headers).await
-            }
-            Target::Route(Route::Workers) => self.exposition.workers(&self.token, &request.headers),
-            Target::Redirect(location) => response::redirect(&request.method, &location),
-            Target::Route(_) | Target::Missing => response::not_found(),
+        match self.table.resolve(request.uri.path()) {
+            Some(Route::Metrics) => self.exposition.metrics(&self.token, &request.headers).await,
+            Some(Route::Workers) => self.exposition.workers(&self.token, &request.headers),
+            _ => response::not_found(),
         }
     }
 }

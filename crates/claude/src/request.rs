@@ -161,7 +161,7 @@ fn messages(request: &CompletionRequest) -> Result<Rendered, BuildError> {
     let mut rendered = Vec::with_capacity(conversation.turns.len());
     for (index, turn) in conversation.turns.iter().enumerate() {
         let text = text_block(turn);
-        let role = turn.role.as_str();
+        let role = turn.role.into_str();
         if index + 1 == conversation.turns.len() && !request.input_images.is_empty() {
             let mut blocks = Vec::with_capacity(1 + request.input_images.len());
             blocks.push(text);

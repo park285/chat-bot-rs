@@ -1,6 +1,7 @@
 use super::Command;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum CommandKind {
     AskUsage,
     AskUsageText,
@@ -41,47 +42,6 @@ pub enum CommandKind {
 }
 
 impl CommandKind {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::AskUsage => "ask_usage",
-            Self::AskUsageText => "ask_usage_text",
-            Self::Ask => "ask",
-            Self::RoomId => "room_id",
-            Self::UserId => "user_id",
-            Self::ThreadRepliesOn => "thread_replies_on",
-            Self::ThreadRepliesOff => "thread_replies_off",
-            Self::AskImage => "ask_image",
-            Self::AskImageTip => "ask_image_tip",
-            Self::DrawImage => "draw_image",
-            Self::DrawImageTip => "draw_image_tip",
-            Self::Profile => "profile",
-            Self::ProfileTip => "profile_tip",
-            Self::Who => "who",
-            Self::WhoTip => "who_tip",
-            Self::NickSearch => "nick_search",
-            Self::NickSearchTip => "nick_search_tip",
-            Self::DesignatedList => "designated_list",
-            Self::DesignatedSearch => "designated_search",
-            Self::Reset => "reset",
-            Self::Admin => "admin",
-            Self::Hangang => "hangang",
-            Self::Emoticon => "emoticon",
-            Self::Stock => "stock",
-            Self::StockTip => "stock_tip",
-            Self::ChatSummary => "chat_summary",
-            Self::ChatVolume => "chat_volume",
-            Self::ChatStats => "chat_stats",
-            Self::SessionList => "session_list",
-            Self::SessionLoad => "session_load",
-            Self::SessionNew => "session_new",
-            Self::SessionDelete => "session_delete",
-            Self::SessionPin => "session_pin",
-            Self::SessionUnpin => "session_unpin",
-            Self::PersonaStatus => "persona_status",
-            Self::PersonaSet => "persona_set",
-        }
-    }
-
     pub const fn is_question(self) -> bool {
         matches!(self, Self::Ask | Self::AskImage)
     }

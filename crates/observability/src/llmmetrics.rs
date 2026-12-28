@@ -1,15 +1,16 @@
 #[cfg(test)]
 mod tests;
 
-use std::fmt;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, strum::Display, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum FailureReason {
     InsufficientGenerationBudget,
     DeadlineExceeded,
     Canceled,
     RateLimited,
+    #[strum(serialize = "provider_4xx")]
     Provider4xx,
+    #[strum(serialize = "provider_5xx")]
     Provider5xx,
     TransportError,
     GeneratorError,
@@ -26,22 +27,10 @@ impl FailureReason {
         Self::TransportError,
         Self::GeneratorError,
     ];
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::InsufficientGenerationBudget => "insufficient_generation_budget",
-            Self::DeadlineExceeded => "deadline_exceeded",
-            Self::Canceled => "canceled",
-            Self::RateLimited => "rate_limited",
-            Self::Provider4xx => "provider_4xx",
-            Self::Provider5xx => "provider_5xx",
-            Self::TransportError => "transport_error",
-            Self::GeneratorError => "generator_error",
-        }
-    }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, strum::Display, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum InputTokenPreflightOutcome {
     Counted,
     Skipped,
@@ -50,22 +39,17 @@ pub enum InputTokenPreflightOutcome {
 
 impl InputTokenPreflightOutcome {
     pub const ALL: [Self; 3] = [Self::Counted, Self::Skipped, Self::Failed];
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Counted => "counted",
-            Self::Skipped => "skipped",
-            Self::Failed => "failed",
-        }
-    }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, strum::Display, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum InputTokenPreflightReason {
     None,
     InvalidRequest,
     NotFound,
+    #[strum(serialize = "provider_4xx")]
     Provider4xx,
+    #[strum(serialize = "provider_5xx")]
     Provider5xx,
     RateLimited,
     Unsupported,
@@ -87,21 +71,6 @@ impl InputTokenPreflightReason {
         Self::Canceled,
         Self::Unknown,
     ];
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::InvalidRequest => "invalid_request",
-            Self::NotFound => "not_found",
-            Self::Provider4xx => "provider_4xx",
-            Self::Provider5xx => "provider_5xx",
-            Self::RateLimited => "rate_limited",
-            Self::Unsupported => "unsupported",
-            Self::DeadlineExceeded => "deadline_exceeded",
-            Self::Canceled => "canceled",
-            Self::Unknown => "unknown",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -133,19 +102,3 @@ impl InputTokenPreflight {
         self.reason
     }
 }
-
-macro_rules! display_label {
-    ($($label:ty),+) => {
-        $(impl fmt::Display for $label {
-            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str(self.as_str())
-            }
-        })+
-    };
-}
-
-display_label!(
-    FailureReason,
-    InputTokenPreflightOutcome,
-    InputTokenPreflightReason
-);

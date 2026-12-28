@@ -56,7 +56,7 @@ fn unsupported_keywords_move_into_the_description() {
     let transformed = Value::Object(output_schema(&schema).expect("transform"));
     assert_eq!(
         transformed["properties"]["name"],
-        json!({"description": "<name>\n\n{default: 1e+06, format: regex, maxLength: 5}", "type": "string"})
+        json!({"description": "<name>\n\n{default: 1000000.0, format: regex, maxLength: 5}", "type": "string"})
     );
     assert_eq!(
         transformed["properties"]["tags"]["description"],
@@ -66,23 +66,16 @@ fn unsupported_keywords_move_into_the_description() {
 }
 
 #[test]
-fn degenerate_schemas_fail_like_the_sdk() {
+fn schemas_without_a_constraint_are_rejected() {
     assert_eq!(output_schema(&object(json!({}))), Err(SchemaError::Empty));
-    for schema in [
-        json!({"description": "only"}),
-        json!({"type": 5}),
-        json!({"type": "array", "items": [{"type": "string"}]}),
-        json!({"type": "string", "maxLength": -1}),
-    ] {
-        assert_eq!(
-            output_schema(&object(schema)),
-            Err(SchemaError::TransformFailed)
-        );
-    }
+    assert_eq!(
+        output_schema(&object(json!({"description": "only"}))),
+        Err(SchemaError::Unconstrained)
+    );
 }
 
 #[test]
-fn references_and_unions_follow_the_sdk_rules() {
+fn references_stand_alone_and_one_of_becomes_any_of() {
     let schema = object(json!({
         "$defs": {"item": {"type": "object"}},
         "oneOf": [{"$ref": "#/$defs/item", "description": "dropped"}, {"description": "zeroed"}]

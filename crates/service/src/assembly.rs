@@ -61,9 +61,8 @@ pub struct Parts<P: Ports> {
 }
 
 impl<P: Ports> Parts<P> {
-    fn attached(&self) -> Attached {
+    const fn attached(&self) -> Attached {
         Attached {
-            grounder: self.answer.grounder.is_some(),
             draw: self.draw.is_some(),
         }
     }

@@ -305,7 +305,7 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
                 .unwrap_or_default();
         let persona = PersonaId::from_stored(context.persona_id.as_deref().unwrap_or_default())
             .unwrap_or_default()
-            .config_key();
+            .into_str();
         Staging {
             reply_text: output.reply_text,
             content: Content::Answer(Box::new(Answer {

@@ -1,9 +1,8 @@
 use iris_client::MediaChunkRequest;
 use iris_client::webhook::{MESSAGE_TYPE_FILE, MESSAGE_TYPE_MULTI_PHOTO, MESSAGE_TYPE_PHOTO};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use super::json::{self, Members};
 use super::{MAX_CHUNK_BYTES, MAX_MEDIA_COUNT, MEDIA_REF_VERSION};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -43,10 +42,6 @@ impl MediaKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum InvalidMediaRef {
-    #[error("invalid media ref: ref JSON is invalid")]
-    Json,
-    #[error("invalid media ref: ref JSON is missing identity")]
-    MissingIdentity,
     #[error("invalid media ref: unsupported version")]
     Version,
     #[error("invalid media ref: source identity is incomplete")]
@@ -59,8 +54,8 @@ pub enum InvalidMediaRef {
     Kind,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MediaRefParts {
     pub version: i64,
     pub message_id: String,
@@ -75,8 +70,8 @@ pub struct MediaRefParts {
     pub media_count: i64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
-#[serde(into = "MediaRefParts")]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(try_from = "MediaRefParts", into = "MediaRefParts")]
 pub struct MediaRef {
     message_id: String,
     source_generation_id: i64,
@@ -87,50 +82,6 @@ pub struct MediaRef {
     kind: MediaKind,
     media_index: usize,
     media_count: usize,
-}
-
-fn well_typed(name: &str, raw: &str) -> bool {
-    let decodes = match name {
-        "messageId" | "chatId" | "chatLogId" | "type" => json::decode_string(raw).is_some(),
-        "version" | "sourceGenerationId" | "rawSourceLogId" | "sourceLogId" | "mediaIndex"
-        | "mediaCount" => json::decode_integer(raw).is_some(),
-        _ => return false,
-    };
-    decodes || raw == "null"
-}
-
-fn required<T>(
-    members: &Members<'_>,
-    key: &str,
-    decode: impl Fn(&str) -> Option<T>,
-) -> Result<T, InvalidMediaRef> {
-    json::member(members, key)
-        .filter(|raw| *raw != "null")
-        .and_then(decode)
-        .ok_or(InvalidMediaRef::MissingIdentity)
-}
-
-impl MediaRefParts {
-    pub fn parse(text: &str) -> Result<Self, InvalidMediaRef> {
-        let members = json::object_members(text).map_err(|_| InvalidMediaRef::Json)?;
-        if !members.iter().all(|(name, raw)| well_typed(name, raw)) {
-            return Err(InvalidMediaRef::Json);
-        }
-        let integer = |key| required(&members, key, json::decode_integer);
-        let string = |key| required(&members, key, json::decode_string);
-        Ok(Self {
-            version: integer("version")?,
-            message_id: string("messageId")?,
-            source_generation_id: integer("sourceGenerationId")?,
-            raw_source_log_id: integer("rawSourceLogId")?,
-            source_log_id: integer("sourceLogId")?,
-            chat_id: string("chatId")?,
-            chat_log_id: string("chatLogId")?,
-            kind: string("type")?,
-            media_index: integer("mediaIndex")?,
-            media_count: integer("mediaCount")?,
-        })
-    }
 }
 
 pub fn canonical_positive_decimal(value: &str) -> bool {
@@ -184,10 +135,6 @@ impl MediaRef {
             media_index,
             media_count,
         })
-    }
-
-    pub fn parse(text: &str) -> Result<Self, InvalidMediaRef> {
-        Self::new(MediaRefParts::parse(text)?)
     }
 
     pub fn message_id(&self) -> &str {
@@ -247,6 +194,14 @@ impl MediaRef {
             .length(i64::try_from(MAX_CHUNK_BYTES).unwrap_or(i64::MAX))
             .build()
             .expect("validated MediaRef produces a valid MediaChunkRequest")
+    }
+}
+
+impl TryFrom<MediaRefParts> for MediaRef {
+    type Error = InvalidMediaRef;
+
+    fn try_from(parts: MediaRefParts) -> Result<Self, InvalidMediaRef> {
+        Self::new(parts)
     }
 }
 

@@ -1,4 +1,5 @@
 use regex_syntax::hir::{Class, Hir, HirKind, Look, Repetition};
+use regex_syntax::is_word_character;
 
 use super::pattern::{Pattern, max_match_chars};
 
@@ -10,6 +11,8 @@ pub enum Assertion {
     EndText,
     BeginLine,
     EndLine,
+    AsciiWordBoundary,
+    NotAsciiWordBoundary,
     WordBoundary,
     NotWordBoundary,
 }
@@ -21,8 +24,10 @@ impl Assertion {
             Look::End => Ok(Self::EndText),
             Look::StartLF => Ok(Self::BeginLine),
             Look::EndLF => Ok(Self::EndLine),
-            Look::WordAscii => Ok(Self::WordBoundary),
-            Look::WordAsciiNegate => Ok(Self::NotWordBoundary),
+            Look::WordAscii => Ok(Self::AsciiWordBoundary),
+            Look::WordAsciiNegate => Ok(Self::NotAsciiWordBoundary),
+            Look::WordUnicode => Ok(Self::WordBoundary),
+            Look::WordUnicodeNegate => Ok(Self::NotWordBoundary),
             other => Err(format!("unsupported decode assertion {other:?}")),
         }
     }
@@ -33,14 +38,24 @@ impl Assertion {
             Self::EndText => value.is_none(),
             Self::BeginLine => previous.is_none_or(|previous| previous == '\n'),
             Self::EndLine => value.is_none_or(|value| value == '\n'),
-            Self::WordBoundary => is_word(previous) != is_word(value),
-            Self::NotWordBoundary => is_word(previous) == is_word(value),
+            Self::AsciiWordBoundary => {
+                previous.is_some_and(is_ascii_word) != value.is_some_and(is_ascii_word)
+            }
+            Self::NotAsciiWordBoundary => {
+                previous.is_some_and(is_ascii_word) == value.is_some_and(is_ascii_word)
+            }
+            Self::WordBoundary => {
+                previous.is_some_and(is_word_character) != value.is_some_and(is_word_character)
+            }
+            Self::NotWordBoundary => {
+                previous.is_some_and(is_word_character) == value.is_some_and(is_word_character)
+            }
         }
     }
 }
 
-pub fn is_word(value: Option<char>) -> bool {
-    value.is_some_and(|value| value.is_ascii_alphanumeric() || value == '_')
+pub const fn is_ascii_word(value: char) -> bool {
+    value.is_ascii_alphanumeric() || value == '_'
 }
 
 pub type Ranges = Box<[(char, char)]>;
@@ -290,7 +305,7 @@ impl DecodeProgram {
             first: Box::default(),
             first_ascii: 0,
             match_empty: false,
-            max_chars: max_match_chars(regex.root()),
+            max_chars: max_match_chars(regex.hir()),
         };
         program.collect_first();
         Ok(program)
