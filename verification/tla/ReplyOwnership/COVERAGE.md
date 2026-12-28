@@ -35,8 +35,8 @@
 | `Authorize`, `Dispatch` | `crates/service/src/scope.rs::ReplyGuard`가 발송 시도와 취소 결과를 추적합니다. `crates/features/src/irisreply/delivery.rs::handoff`가 첫 전송, 429 뒤의 재전송, 요청 ID 재발급마다 전송 직전에 승인을 확인합니다. 거절되면 다시 시도하지 않고 끝납니다. 표식 저장과 승인은 별개입니다. 모델도 확인과 전송 사이의 만료를 허용합니다. |
 | `Reissue` | `delivery.rs::admit`이 부르는 SDK의 `send_with_reissue`가 인계 전 거절을 받으면 접수 시도 하나 안에서 요청 ID를 최대 두 번 재발급합니다. 새 접수 시도는 처음 요청 ID로 돌아갑니다. |
 | `RefuseAdmission` | `failure.rs::DeliveryError::is_retryable`이 참인 접수 거절입니다. 미전송이 확인된 오류(인증 세대 조회에서 받은 429 포함)는 `unsent`, Iris가 접수를 거절한 429는 `limited`입니다. `policy.rs::RetryPolicy::backoff`가 남은 횟수를 확인합니다. |
-| `EndAdmission` | 다시 보내지 않는 접수 오류입니다. 429를 뺀 4xx 거절과 재발급 소진은 `permanent`, 5xx와 연결 단절, 결과 불명 충돌, 다시 시도할 수 없는 미전송 오류는 `ambiguous`입니다. |
-| `Admit` | Iris가 응답 본문을 돌려준 경우입니다. `delivery.rs::confirmation`이 바로 끝내거나 상태 조회로 넘깁니다. `failed`는 `state=failed`와 `success=false`를 함께 나타냅니다. |
+| `EndAdmission` | 다시 보내지 않는 접수 오류입니다. 방 미참여와 명시적 영구 거절, 재발급 소진은 `permanent`입니다. 5xx와 연결 단절, 잘못된 접수 응답, 결과 불명·미인식 충돌, 다시 시도할 수 없는 미전송 오류는 `ambiguous`입니다. |
+| `Admit` | SDK가 202와 접수 필드를 검증한 뒤 `delivery.rs::attempt`가 상태 조회로 넘깁니다. 중복을 포함해 접수만으로 바로 정산하는 전이는 없습니다. `success=false`도 `EndAdmission`의 `ambiguous`입니다. |
 | `SettleStatus`, `FailStatus` | `delivery.rs::poll_until_settled`의 최종 상태와 재시도할 수 있는 조회 오류입니다. 재시도할 수 없는 조회 오류와 알 수 없는 상태는 `ambiguous`, 봇이 방에 없다는 실패는 `permanent`입니다. |
 | `Elapse`, `TimeOut` | 접수 시점부터 35초인 확인 기한입니다. 시각 대신 언제든 일어날 수 있는 전이로 나타냅니다. |
 | `Resume` | `delivery.rs::run`의 대기가 끝난 시점입니다. 접수 전이면 `sends`를 올려 승인부터 다시 받고, 접수 뒤면 `queries`를 올려 상태만 다시 조회합니다. |
@@ -69,7 +69,7 @@
 | `AdmittedStopsHandoff` | 접수된 뒤에는 승인을 받거나 보내지 않습니다. |
 | `WindowStopsRetry` | 확인 기한에 닿으면 조회를 다시 시도하지 않습니다. |
 | `LimitedNotUnsent` | 접수 429를 받은 답장은 미전송으로 끝나지 않습니다. |
-| `AdmittedUnsentOnlyFailed` | 접수된 답장이 미전송으로 끝나는 경우는 Iris가 `failed`나 `success=false`로 답했을 때뿐입니다. 그전에 429를 받았다면 결과 불명입니다. |
+| `AdmittedUnsentOnlyFailed` | 접수 뒤 상태 조회에서 별도 사유 없는 `failed`를 확인해야 미전송으로 끝납니다. 그전에 429를 받았다면 결과 불명입니다. |
 | `PermanentKept` | 영구 실패는 429를 받은 뒤에도 영구 실패로 남습니다. |
 
 `TypeOK`는 자료형을 확인합니다.
@@ -88,7 +88,7 @@
 SDK는 인증 세대가 맞지 않으면 `send` 한 번 안에서 한 차례 다시 서명해 보내며, 이때 승인을 다시 확인하지 않습니다.
 재발급 한도는 SDK의 `REPLY_REISSUE_MAX_GENERATIONS`입니다.
 봉인은 SDK의 버전만 확인하므로 버전이 같은 채 고정 커밋만 바뀌면 드러나지 않습니다.
-`iris-client-rs` 0.3.6(`c2edc833baba87dc41b702885a9bac5879980946`)과 `iris-shared-h3` 0.3.5의 조합에서도 인계 전 충돌이 확인된 경우에만 ID를 재발급하고 매번 인계 승인을 다시 확인합니다. 원래 본문과 기한을 유지하는 인증 갱신은 재발급으로 세지 않습니다.
+`iris-client-rs` `ee40b17e24ae99cd7d1cc9755d0357ea7f6bbb6d`에서 별도 사유 없는 인계 전 충돌에만 ID를 재발급하고 매번 인계 승인을 다시 확인합니다. 원래 본문과 기한을 유지하는 인증 갱신은 재발급으로 세지 않습니다. 202 영수증을 받더라도 인계 확인 전에는 성공이 아닙니다. 방 미참여는 영구 실패, 잘못된 영수증과 미확인 충돌은 결과 불명으로 남깁니다. `irisreply/tests/delivery.rs`가 이 분기를 검사하며 소유권과 승인 전이는 바뀌지 않습니다.
 `iris-shared-sqlitedb` 0.3.3의 문장 캐시 확장은 영수증 저장 시점이나 처리권 확인 조건을 바꾸지 않습니다.
 이 한도는 `crates/features/src/irisreply/tests/delivery.rs::exhausted_pre_handoff_reissues_remain_distinct_from_unconfirmed_conflicts`가 확인합니다.
 
@@ -107,8 +107,7 @@ cargo test -p chatbot-features --locked irisreply
 TLC_WORKERS=2 bash scripts/ci/verify-tools.sh formal --require tla/DrawQuota --require tla/WebhookInbox --require tla/WebhookInboxRecovery --require tla/EmoticonReceipt --require tla/ReplyOwnership
 ```
 
-TLC 2026.12.16(tla2tools 1.8.0)은 1,857,644개 상태를 생성하고 고유 상태 1,083,602개를 깊이 90까지 탐색했습니다.
-남은 상태는 0개이고 작업자 2개로 약 5초가 걸렸으며 종료 코드는 0입니다.
+접수 직후 정산을 제거한 모델에서 TLC가 1,847,168개 상태를 생성하고 고유 상태 1,083,602개를 깊이 90까지 탐색했습니다. 대기 상태는 0개였습니다.
 전송 횟수, 상태 조회와 결과 분류를 넣기 전에는 생성 상태 300개, 고유 상태 164개, 깊이 13이었습니다.
 다음 변이 15개는 각각 예상한 불변식에서 종료 코드 12를 반환했습니다.
 표는 처음 발견한 위반을 기준으로 합니다.

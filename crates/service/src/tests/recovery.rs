@@ -19,9 +19,9 @@ use std::time::Duration;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+use super::ScriptedReply;
 use super::fixture::{Fixture, ROOM, Setup, USER, message};
 use crate::scope::Attribution;
-use iris_client::ReplyAcceptedResponse;
 
 pub(super) async fn run(f: &Fixture, message: IncomingMessage) -> Outcome {
     let processing = Processing::default();
@@ -116,12 +116,7 @@ async fn shutdown_during_stock_receipt_polling_is_unknown() {
         ..Setup::default()
     })
     .await;
-    let mut accepted = ReplyAcceptedResponse::default();
-    accepted.success = true;
-    accepted.delivery = "queued".into();
-    accepted.kind = "image".into();
-    accepted.request_id = "stock-pending".into();
-    accepted.room = ROOM.into();
+    let accepted = ScriptedReply::new("queued");
     f.iris
         .0
         .transport
@@ -253,14 +248,8 @@ async fn consume(f: &Fixture, repo: Arc<Repository>) {
     inbox.settled(deadline).await.expect("fixture");
 }
 
-fn receipt(delivery: &str) -> ReplyAcceptedResponse {
-    let mut reply = ReplyAcceptedResponse::default();
-    reply.success = true;
-    reply.delivery = delivery.to_owned();
-    reply.request_id = "first".to_owned();
-    reply.kind = "message".to_owned();
-    reply.room = ROOM.to_owned();
-    reply
+fn receipt(state: &str) -> ScriptedReply {
+    ScriptedReply::new(state)
 }
 
 #[tokio::test]

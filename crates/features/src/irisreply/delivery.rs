@@ -1,18 +1,16 @@
-use std::time::Duration;
-
 use chatbot_observability::answermetrics::DeliveryPhase;
 use chatbot_observability::deliverylatency::Tracker;
 use chatbot_platform::digest::log_ref;
 use iris_client::{
-    ReissueFailure, ReplyAcceptedResponse, ReplyMeta, ReplyPayload, ReplyState, ReplyStatusClass,
-    ReplyStatusSnapshot, classify_reply_status, reissued_client_request_id,
+    ClientRequestId, ReissueFailure, ReplyConflict, ReplyMeta, ReplyPayload, ReplyReceipt,
+    ReplyStatusClass, ReplyStatusSnapshot, classify_reply_status, reissued_client_request_id,
     reply_status_room_not_joined, send_with_reissue,
 };
 use tokio::time::Instant;
 
 use super::failure::{DeliveryError, ReplyKind};
 use super::policy::{PollPolicy, RetryPolicy};
-use super::transport::{ConflictCode, ReplyTransport, TransportError};
+use super::transport::{ReplyTransport, TransportError};
 use super::{DeliveryOutcome, FailureClass, QUESTION_REPLY, Unconfirmed};
 
 struct PhaseTimer<'a> {
@@ -39,12 +37,6 @@ impl Drop for PhaseTimer<'_> {
     }
 }
 
-enum Confirmation<'r> {
-    Immediate(Result<(), DeliveryError>),
-    Rejected(DeliveryError),
-    Poll(&'r str),
-}
-
 pub(super) struct Delivery<'a, T> {
     pub(super) transport: &'a T,
     pub(super) guard: Option<&'a dyn crate::types::HandoffGuard>,
@@ -62,8 +54,6 @@ impl<T: ReplyTransport> Delivery<'_, T> {
             .meta
             .client_request_id
             .as_deref()
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
             .ok_or(DeliveryError::MissingClientRequestId)?;
         let mut cached = None;
         let mut rate_limited = None;
@@ -132,7 +122,7 @@ impl<T: ReplyTransport> Delivery<'_, T> {
     async fn attempt(
         &self,
         base: &str,
-        cached: &mut Option<(ReplyAcceptedResponse, Instant)>,
+        cached: &mut Option<(ReplyReceipt, Instant)>,
         rate_limited: bool,
     ) -> Result<DeliveryOutcome, DeliveryError> {
         let (accepted, admitted_at) = match cached.take() {
@@ -150,51 +140,63 @@ impl<T: ReplyTransport> Delivery<'_, T> {
                 .admit(base, rate_limited)
                 .await
                 .map(|accepted| (accepted, Instant::now()))
-                .map_err(|error| match error.conflict() {
-                    Some(ConflictCode::OutcomeUnknown) => DeliveryError::OutcomeUnknown {
-                        phase: DeliveryPhase::IrisAdmission,
-                        kind: self.kind,
-                        state: "outcome_unknown".to_owned(),
-                        detail: ConflictCode::OutcomeUnknown.as_str().to_owned(),
-                    },
-                    Some(ConflictCode::PreHandoffFailed) => DeliveryError::ReissueExhausted(error),
-                    Some(_) => DeliveryError::Conflict(error),
-                    None => DeliveryError::Admission(error),
-                })?,
+                .map_err(|error| self.admission_error(error))?,
         };
         let outcome = DeliveryOutcome::of(&accepted);
-        let confirmed = self.confirm(&accepted, admitted_at).await;
-        if !accepted.request_id.trim().is_empty() {
-            *cached = Some((accepted, admitted_at));
-        }
+        let _timer = PhaseTimer::start(self.tracker, DeliveryPhase::IrisConfirmation);
+        let confirmed = tokio::time::timeout_at(
+            admitted_at + self.poll.timeout(),
+            self.poll_until_settled(accepted.request_id().as_str(), admitted_at),
+        )
+        .await
+        .unwrap_or(Err(DeliveryError::StatusTimeout(self.kind)));
+        *cached = Some((accepted, admitted_at));
         confirmed.map(|()| outcome)
     }
 
-    async fn handoff(
-        &self,
-        client_request_id: String,
-    ) -> Result<ReplyAcceptedResponse, TransportError> {
-        let mut meta = self.meta.clone();
-        meta.client_request_id = Some(client_request_id);
-        let payload = self.payload.clone();
+    fn admission_error(&self, error: TransportError) -> DeliveryError {
+        match error.conflict() {
+            Some(ReplyConflict::FailedBeforeHandoff) => DeliveryError::ReissueExhausted(error),
+            Some(ReplyConflict::RoomNotJoined) => DeliveryError::RoomNotJoined {
+                phase: DeliveryPhase::IrisAdmission,
+                kind: self.kind,
+            },
+            Some(ReplyConflict::PayloadMismatch | ReplyConflict::AlreadyExists) => {
+                DeliveryError::Conflict(error)
+            }
+            None if !error.invalid_receipt() => DeliveryError::Admission(error),
+            _ => DeliveryError::OutcomeUnknown {
+                phase: DeliveryPhase::IrisAdmission,
+                kind: self.kind,
+                state: "outcome_unknown".to_owned(),
+                detail: error.to_string(),
+            },
+        }
+    }
+
+    async fn handoff(&self, client_request_id: String) -> Result<ReplyReceipt, TransportError> {
+        let meta =
+            ReplyMeta::new().with_client_request_id(ClientRequestId::new(client_request_id)?);
+        let meta = match &self.meta.thread_id {
+            Some(thread) => meta.with_thread_id(thread),
+            None => meta,
+        };
         if let Some(guard) = self.guard
             && !guard.permits().await
         {
             return Err(TransportError::handoff_denied());
         }
-        self.transport.send(self.room, payload, &meta).await
+        self.transport
+            .send(self.room, self.payload.clone(), &meta)
+            .await
     }
 
-    async fn admit(
-        &self,
-        base: &str,
-        rate_limited: bool,
-    ) -> Result<ReplyAcceptedResponse, TransportError> {
+    async fn admit(&self, base: &str, rate_limited: bool) -> Result<ReplyReceipt, TransportError> {
         let _timer = PhaseTimer::start(self.tracker, DeliveryPhase::IrisAdmission);
         send_with_reissue(
             base,
             reissued_client_request_id,
-            TransportError::is_pre_handoff_conflict,
+            TransportError::is_reissuable,
             |client_request_id, generation| {
                 if generation > 0
                     && !rate_limited
@@ -207,11 +209,11 @@ impl<T: ReplyTransport> Delivery<'_, T> {
         )
         .await
         .inspect(|accepted| {
-            if accepted.success && QUESTION_REPLY.try_get().is_ok() {
+            if QUESTION_REPLY.try_get().is_ok() {
                 tracing::info!(
                     reply_ref = %log_ref(base),
                     kind = self.kind.as_str(),
-                    duplicate = accepted.duplicate,
+                    duplicate = accepted.duplicate(),
                     "iris_reply_admitted"
                 );
             }
@@ -221,74 +223,6 @@ impl<T: ReplyTransport> Delivery<'_, T> {
             ReissueFailure::Underivable { conflict, .. } => conflict,
             other => TransportError::new(FailureClass::default(), other.to_string()),
         })
-    }
-
-    async fn confirm(
-        &self,
-        accepted: &ReplyAcceptedResponse,
-        admitted_at: Instant,
-    ) -> Result<(), DeliveryError> {
-        match self.confirmation(accepted) {
-            Confirmation::Poll(request_id) => {
-                let _timer = PhaseTimer::start(self.tracker, DeliveryPhase::IrisConfirmation);
-                tokio::time::timeout_at(
-                    admitted_at + self.poll.timeout(),
-                    self.poll_until_settled(request_id, admitted_at),
-                )
-                .await
-                .unwrap_or(Err(DeliveryError::StatusTimeout(self.kind)))
-            }
-            Confirmation::Immediate(settled) => {
-                if let Some(tracker) = self.tracker {
-                    tracker.add(DeliveryPhase::IrisConfirmation, Duration::ZERO);
-                }
-                settled
-            }
-            Confirmation::Rejected(error) => Err(error),
-        }
-    }
-
-    fn confirmation<'r>(&self, accepted: &'r ReplyAcceptedResponse) -> Confirmation<'r> {
-        let kind = self.kind;
-        if !accepted.success {
-            return Confirmation::Immediate(Err(DeliveryError::NotAccepted {
-                kind,
-                delivery: accepted.delivery.clone(),
-                request_id: accepted.request_id.clone(),
-            }));
-        }
-        let state = || accepted.delivery.clone();
-        match classify_reply_status(&ReplyState::from(accepted.delivery.as_str())) {
-            ReplyStatusClass::HandoffCompleted => Confirmation::Immediate(Ok(())),
-            ReplyStatusClass::Failed => Confirmation::Rejected(DeliveryError::Failed {
-                kind,
-                state: state(),
-                detail: String::new(),
-            }),
-            ReplyStatusClass::Pending => match accepted.request_id.trim() {
-                "" => {
-                    if kind == ReplyKind::Image {
-                        tracing::warn!(
-                            reason = "missing_request_id",
-                            "draw_image_status_unavailable"
-                        );
-                    }
-                    Confirmation::Immediate(Err(DeliveryError::MissingRequestId {
-                        kind,
-                        delivery: accepted.delivery.trim().to_owned(),
-                    }))
-                }
-                request_id => Confirmation::Poll(request_id),
-            },
-            ReplyStatusClass::Unknown | _ => {
-                Confirmation::Rejected(DeliveryError::OutcomeUnknown {
-                    phase: DeliveryPhase::IrisConfirmation,
-                    kind,
-                    state: state(),
-                    detail: String::new(),
-                })
-            }
-        }
     }
 
     async fn poll_until_settled(
@@ -323,14 +257,17 @@ fn settle(kind: ReplyKind, status: &ReplyStatusSnapshot) -> Option<Result<(), De
         ReplyStatusClass::Pending => None,
         ReplyStatusClass::HandoffCompleted => Some(Ok(())),
         ReplyStatusClass::Failed if reply_status_room_not_joined(status) => {
-            Some(Err(DeliveryError::RoomNotJoined(kind)))
+            Some(Err(DeliveryError::RoomNotJoined {
+                kind,
+                phase: DeliveryPhase::IrisConfirmation,
+            }))
         }
-        ReplyStatusClass::Failed => Some(Err(DeliveryError::Failed {
+        ReplyStatusClass::Failed if status.is_reissuable() => Some(Err(DeliveryError::Failed {
             kind,
             detail: detail(),
             state: status.state.as_str().to_owned(),
         })),
-        ReplyStatusClass::Unknown | _ => Some(Err(DeliveryError::OutcomeUnknown {
+        _ => Some(Err(DeliveryError::OutcomeUnknown {
             phase: DeliveryPhase::IrisConfirmation,
             kind,
             detail: detail(),

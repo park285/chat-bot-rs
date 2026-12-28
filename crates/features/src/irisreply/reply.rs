@@ -1,6 +1,7 @@
 use chatbot_platform::plaintext::render_plain_after_mention;
 use iris_client::{
-    ImageOptions, MediaContentType, MentionUserId, ReplyMention, ReplyMeta, TextOptions,
+    ClientRequestId, ImageOptions, MediaContentType, MentionUserId, ReplyMention, ReplyMeta,
+    TextOptions,
 };
 use thiserror::Error;
 
@@ -96,9 +97,7 @@ pub(super) fn reply_options(
     mention: Option<&MentionTarget>,
 ) -> TextOptions {
     let mut meta = ReplyMeta::new();
-    if let Some(id) = non_empty(client_request_id) {
-        meta = meta.with_client_request_id(id);
-    }
+    meta.client_request_id = ClientRequestId::new(client_request_id.trim()).ok();
     if let Some(thread) = Some(thread_id.trim()).filter(|thread| valid_reply_thread_id(thread)) {
         meta = meta.with_thread_id(thread);
     }
@@ -121,9 +120,7 @@ pub(super) fn image_options(
     mime_type: &str,
 ) -> Result<ImageOptions, iris_client::Error> {
     let mut meta = ReplyMeta::new();
-    if let Some(id) = non_empty(client_request_id) {
-        meta = meta.with_client_request_id(id);
-    }
+    meta.client_request_id = ClientRequestId::new(client_request_id.trim()).ok();
     if let Some(thread) = non_empty(thread_id) {
         meta = meta.with_thread_id(thread);
     }

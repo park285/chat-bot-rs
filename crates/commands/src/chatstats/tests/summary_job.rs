@@ -508,7 +508,7 @@ async fn regressed_source_cursor_is_rebased_after_the_final_reply() {
     assert_eq!(stored(&state, &scope).await, Some(90));
     let requests = locked(&controller.sources.analytics.recent_requests).clone();
     assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].after_id, None);
+    assert_eq!(requests[0].cursor, None);
 }
 
 #[tokio::test]

@@ -409,7 +409,7 @@ async fn recovered_generation_cannot_publish_a_summary_or_create_an_answer_sessi
 
 #[tokio::test]
 async fn an_exhausted_reissue_is_repaired_from_inbox_proof_before_the_next_summary() {
-    use chatbot_features::irisreply::{ConflictCode, FailureClass, TransportError};
+    use chatbot_features::irisreply::{FailureClass, TransportError};
     let f = Fixture::start(Setup::default()).await;
     summary_source(&f);
     f.state.exec("CREATE TRIGGER fail_negative_receipt BEFORE UPDATE OF state ON chat_summary_deliveries WHEN NEW.state='rejected' BEGIN SELECT RAISE(ABORT,'receipt failed'); END",vec![]).await.expect("fault");
@@ -421,7 +421,7 @@ async fn an_exhausted_reissue_is_repaired_from_inbox_proof_before_the_next_summa
         script.responses.extend((0..3).map(|_| {
             Err(TransportError::new(
                 FailureClass {
-                    conflict: Some(ConflictCode::PreHandoffFailed),
+                    conflict: Some(iris_client::ReplyConflict::FailedBeforeHandoff),
                     permanent: true,
                     ..FailureClass::default()
                 },

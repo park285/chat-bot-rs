@@ -3,7 +3,6 @@ use iris_client::ReplyAcceptedResponse;
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub const RECEIPT: &str = "c1-receipt";
-pub const HANDOFF_COMPLETED: &str = "handoff_completed";
 
 #[derive(Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default)]
@@ -94,7 +93,7 @@ pub fn decode(body: &[u8]) -> Option<ReplyWire> {
 pub fn accepted(reply: &ReplyWire) -> ReplyAcceptedResponse {
     let mut response = ReplyAcceptedResponse::default();
     response.success = true;
-    response.delivery = String::from(HANDOFF_COMPLETED);
+    response.delivery = String::from("queued");
     response.request_id = String::from(RECEIPT);
     response.room.clone_from(&reply.room);
     response.kind.clone_from(&reply.kind);

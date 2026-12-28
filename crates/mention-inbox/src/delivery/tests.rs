@@ -16,7 +16,10 @@ use chatbot_media::profile::{HistoryEntry, Lookup, LookupError, Member, Nickname
 use chatbot_state::testsupport::TempState;
 use chatbot_state::testsupport::logs::Logs;
 use iris_client::webhook::{Message, MessageJson, WebhookMention};
-use iris_client::{ReplyAcceptedResponse, ReplyMeta, ReplyPayload, ReplyStatusSnapshot};
+use iris_client::{
+    ReplyAcceptedResponse, ReplyConflict, ReplyMeta, ReplyPayload, ReplyReceipt,
+    ReplyStatusSnapshot,
+};
 use sqlitedb::WriteOptions;
 use sqlitedb::rusqlite::OptionalExtension;
 use tokio::time::Instant;
@@ -27,9 +30,7 @@ use crate::{
     ItemState, Policy, PolicyPhase, PolicyScope, RecordResult, RepositoryMetrics, Resolution,
     SendResult, StateRepository, claim_id, markdown_sha256,
 };
-use chatbot_features::irisreply::{
-    ConflictCode, FailureClass, ReplyTransport, Sender, TransportError,
-};
+use chatbot_features::irisreply::{FailureClass, ReplyTransport, Sender, TransportError};
 use chatbot_features::types::IncomingMessage;
 
 const ROOM: &str = "100";
@@ -139,7 +140,7 @@ impl FakeIris {
         room: &str,
         payload: &ReplyPayload<'_>,
         meta: &ReplyMeta,
-    ) -> Result<ReplyAcceptedResponse, TransportError> {
+    ) -> Result<ReplyReceipt, TransportError> {
         let mut state = guard(&self.0);
         state.attempts.push(Instant::now());
         if let Some(failure) = state.failures.pop_front() {
@@ -152,7 +153,7 @@ impl FakeIris {
                 return Err(permanent());
             }
         };
-        let request_id = meta.client_request_id.clone().unwrap_or_default();
+        let request_id = meta.client_request_id.as_deref().unwrap().to_owned();
         let duplicate = match state
             .visible
             .iter()
@@ -172,12 +173,13 @@ impl FakeIris {
         };
         let mut accepted = ReplyAcceptedResponse::default();
         accepted.success = true;
-        accepted.delivery = "handoff_completed".to_owned();
+        accepted.delivery = "queued".to_owned();
         accepted.request_id = format!("iris-{request_id}");
         accepted.room = room.to_owned();
-        accepted.kind = "message".to_owned();
+        accepted.kind = payload.kind_str().to_owned();
         accepted.duplicate = duplicate.then_some(true);
-        Ok(accepted)
+        ReplyReceipt::from_response(202, accepted, room, payload.kind_str())
+            .map_err(TransportError::from)
     }
 }
 
@@ -187,15 +189,18 @@ impl ReplyTransport for FakeIris {
         room: &str,
         payload: ReplyPayload<'_>,
         meta: &ReplyMeta,
-    ) -> impl Future<Output = Result<ReplyAcceptedResponse, TransportError>> + Send {
+    ) -> impl Future<Output = Result<ReplyReceipt, TransportError>> + Send {
         ready(self.accept(room, &payload, meta))
     }
 
     fn reply_status(
         &self,
-        _: &str,
+        request_id: &str,
     ) -> impl Future<Output = Result<ReplyStatusSnapshot, TransportError>> + Send {
-        ready(Err(permanent()))
+        let mut snapshot = ReplyStatusSnapshot::default();
+        snapshot.request_id = request_id.to_owned();
+        snapshot.state = "handoff_completed".into();
+        ready(Ok(snapshot))
     }
 }
 
@@ -221,10 +226,10 @@ fn conflict() -> TransportError {
     TransportError::new(
         FailureClass {
             permanent: true,
-            conflict: Some(ConflictCode::PayloadMismatch),
+            conflict: Some(ReplyConflict::PayloadMismatch),
             ..FailureClass::default()
         },
-        ConflictCode::PayloadMismatch.as_str(),
+        iris_client::HTTP_ERROR_CODE_CLIENT_REQUEST_ID_PAYLOAD_MISMATCH,
     )
 }
 

@@ -1,11 +1,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::ScriptedReply;
 use chatbot_admin::{Authorizer, Role, RuntimeSummary};
 use chatbot_commands::adminchat::Chat;
 use chatbot_features::types::LockScope;
 use chatbot_state::storage::webhook_inbox::{DeadResolution, ResolveDeadError, resolve_dead};
-use iris_client::ReplyAcceptedResponse;
 use iris_client::webhook::WebhookRequest;
 
 use super::{Fixture, ROOM, Setup, USER, admit, admit_request, consume, receipt, request, scalar};
@@ -76,7 +76,7 @@ async fn settle(
     f: &Fixture,
     text: &str,
     effect: &'static str,
-    first: Option<ReplyAcceptedResponse>,
+    first: Option<ScriptedReply>,
 ) -> Settled {
     settle_request(f, &request(text), effect, first).await
 }
@@ -85,7 +85,7 @@ async fn settle_request(
     f: &Fixture,
     request: &WebhookRequest,
     effect: &'static str,
-    first: Option<ReplyAcceptedResponse>,
+    first: Option<ScriptedReply>,
 ) -> Settled {
     let (repo, _) = admit_request(f, request).await;
     f.iris.0.transport.script().responses.extend(first.map(Ok));

@@ -96,7 +96,7 @@ pub(super) fn stock_notice_failures() -> [(Transport, Outcome); 3] {
     refused
         .script()
         .responses
-        .push_back(Ok(iris_client::ReplyAcceptedResponse::default()));
+        .push_back(Ok(super::ScriptedReply::new("failed")));
     [
         (Transport::failing([true]), Outcome::Permanent),
         (lost, Outcome::Unknown),
@@ -245,10 +245,8 @@ async fn duplicate_hangang_delivery_completes_and_an_interrupted_send_is_unknown
 
     use crate::scope::Attribution;
     let transport = Transport::default();
-    let mut accepted = iris_client::ReplyAcceptedResponse::default();
-    accepted.success = true;
-    accepted.delivery = "handoff_completed".into();
-    accepted.duplicate = Some(true);
+    let mut accepted = super::ScriptedReply::new("handoff_completed");
+    accepted.duplicate = true;
     transport.script().responses.push_back(Ok(accepted));
     let replies = replies(transport);
     let processing = Processing::default();

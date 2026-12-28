@@ -60,13 +60,13 @@ retention 안에 다시 ON으로 전환하면 남아 있는 pending 항목은 �
 
 Claim ID는 `room_id`, target user ID, return message ID의 canonical 조합을 SHA-256한 값입니다.
 Markdown 본문은 최초 prepare에서 한 번만 저장하며, 전송 재시도는 저장된 body, reply thread, `clientRequestId`를 그대로 재사용합니다.
-Iris가 성공을 확인한 뒤 claim과 item은 한 transaction에서 delivered로 전이됩니다.
+Iris의 `202 queued`는 접수만 뜻합니다. 중복 접수도 영수증 ID로 상태를 조회해 `handoff_completed`를 확인한 뒤 claim과 item을 한 트랜잭션에서 `delivered`로 바꿉니다.
 
 재시도 가능한 digest 발송 실패는 carrier webhook row의 durable 재시도 예산을 소모하지 않습니다.
 발송 직전 첫 delivery attempt 시각을 내구적으로 고정하고, 실패한 발송 1회는 별도 repository transaction에서 claim `attempts` 증가, 3회 상한 판정, terminal 전이까지 원자적으로 기록됩니다.
 `attempts`가 3회 미만이면 claim은 `ready`로 남아 대상 사용자의 다음 활동 트리거에서 재시도하고, 3회째 실패는 같은 transaction에서 claim과 item을 terminal 처리합니다.
 프로세스 안에서는 claim별 lock이 발송부터 결과 기록까지 직렬화하고, 상태 DB의 단일 writer transaction은 여러 실패 기록이 경쟁해도 `attempts` 상한과 단일 terminal 전이를 보장합니다.
-Iris `409 Conflict`는 confirmed sender가 동일 `clientRequestId`로 bounded retry하고, 계속 충돌하면 claim을 terminal 처리합니다.
+`409 CLIENT_REQUEST_ID_FAILED`에 실패 사유가 없을 때만 기존 ID에서 `:r1`, `:r2`를 파생합니다. 방 미참여나 본문 불일치는 영구 실패입니다. 알 수 없는 사유나 잘못된 영수증은 결과 불명으로 처리하고 새 ID를 발급하지 않습니다.
 첫 delivery attempt 후 144시간이 지난 claim도 Iris의 168시간 admission retention을 넘겨 중복 재수락되지 않도록 발송 없이 terminal 처리합니다.
 success, 적용된 실패 전이, 실패 기록 오류는 각각 결과 metric으로 관측하며 `Applied=false` 경쟁 결과는 중복 계상하지 않습니다.
 기록 transaction이 오류로 끝나면 ERROR 로그 후 원래 pipeline을 계속하고, 다음 트리거가 저장된 claim 상태를 다시 읽어 재시도 여부를 결정합니다.

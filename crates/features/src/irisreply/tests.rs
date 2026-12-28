@@ -11,9 +11,12 @@ use std::time::Duration;
 
 use chatbot_observability::answermetrics::DeliveryPhase;
 use chatbot_observability::deliverylatency::{Observer, Tracker};
-use iris_client::{ReplyAcceptedResponse, ReplyMeta, ReplyPayload, ReplyStatusSnapshot};
+use iris_client::{
+    ReplyAcceptedResponse, ReplyConflict, ReplyMeta, ReplyPayload, ReplyReceipt,
+    ReplyStatusSnapshot,
+};
 
-use super::{ConflictCode, FailureClass, ReplyTransport, TransportError};
+use super::{FailureClass, ReplyTransport, TransportError};
 
 const BASE_ID: &str = "chatbotrs:v1:42:answer:0";
 
@@ -65,7 +68,7 @@ impl FakeTransport {
     fn sent_ids(&self) -> Vec<String> {
         self.sent()
             .into_iter()
-            .map(|sent| sent.meta.client_request_id.unwrap_or_default())
+            .map(|sent| sent.meta.client_request_id.unwrap().into_string())
             .collect()
     }
 
@@ -95,7 +98,7 @@ impl ReplyTransport for FakeTransport {
         room: &str,
         payload: ReplyPayload<'_>,
         meta: &ReplyMeta,
-    ) -> impl Future<Output = Result<ReplyAcceptedResponse, TransportError>> + Send {
+    ) -> impl Future<Output = Result<ReplyReceipt, TransportError>> + Send {
         let (body, images, image_content_type) = describe(&payload);
         let kind = match payload.kind_str() {
             "text" => "message",
@@ -115,7 +118,12 @@ impl ReplyTransport for FakeTransport {
             script
                 .sends
                 .pop_front()
-                .unwrap_or_else(|| Err(failure(FailureClass::default(), "unscripted send"))),
+                .unwrap_or_else(|| Err(failure(FailureClass::default(), "unscripted send")))
+                .and_then(|mut response| {
+                    response.kind = payload.kind_str().to_owned();
+                    ReplyReceipt::from_response(202, response, room, payload.kind_str())
+                        .map_err(TransportError::from)
+                }),
         )
     }
 
@@ -158,14 +166,14 @@ fn permanent() -> TransportError {
     )
 }
 
-fn conflict(code: ConflictCode) -> TransportError {
-    failure(
+fn conflict(code: ReplyConflict) -> TransportError {
+    TransportError::new(
         FailureClass {
             permanent: true,
             conflict: Some(code),
             ..FailureClass::default()
         },
-        code.as_str(),
+        format!("{code:?}"),
     )
 }
 
@@ -175,7 +183,6 @@ fn accepted(delivery: &str, request_id: &str) -> ReplyAcceptedResponse {
     response.delivery = delivery.to_owned();
     response.request_id = request_id.to_owned();
     response.room = "100".to_owned();
-    response.kind = "message".to_owned();
     response
 }
 

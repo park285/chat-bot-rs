@@ -3,7 +3,7 @@ use std::pin::Pin;
 use std::time::Duration;
 
 use chatbot_commands::answer::progress::Notices;
-use chatbot_features::irisreply::{ConflictCode, FailureClass, TransportError};
+use chatbot_features::irisreply::{FailureClass, TransportError};
 use chatbot_features::types::{Handoff, HandoffGuard, MessageContext, PolicyReplier, ReplyPolicy};
 use chatbot_inbox::{Outcome, Processing};
 use chatbot_provider::ai::{CompletionRequest, Generator};
@@ -57,7 +57,7 @@ impl PolicyReplier for PendingRetry<'_> {
 fn reissue() -> TransportError {
     TransportError::new(
         FailureClass {
-            conflict: Some(ConflictCode::PreHandoffFailed),
+            conflict: Some(iris_client::ReplyConflict::FailedBeforeHandoff),
             permanent: true,
             ..FailureClass::default()
         },

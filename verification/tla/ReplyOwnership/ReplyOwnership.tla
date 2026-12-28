@@ -113,8 +113,8 @@ EndAdmission ==
 Admit ==
     /\ phase = "flight"
     /\ admitted' = TRUE
-    /\ \/ phase' = "status" /\ UNCHANGED result
-       \/ \E last \in {"confirmed", "failed", "ambiguous"} : Settle(last)
+    /\ phase' = "status"
+    /\ UNCHANGED result
     /\ UNCHANGED <<lease, kind, grants, settlement, counters, limited, remembered, elapsed>>
 
 SettleStatus ==

@@ -48,8 +48,8 @@ use iris_client::webhook::ROOM_TYPE_DIRECT_CHAT;
 use iris_client::{
     MediaChunkRequest, MediaChunkResponse, MemberInfo, MemberListResponse,
     NicknameHistorySearchResponse, QueryMemberStatsRequest, QueryRecentMessagesRequest,
-    RecentMessage, ReplyAcceptedResponse, ReplyMeta, ReplyPayload, ReplyStatusSnapshot,
-    RoomEventRecord, RoomEventsQuery, StatsResponse,
+    RecentMessage, ReplyMeta, ReplyPayload, ReplyReceipt, ReplyStatusSnapshot, RoomEventRecord,
+    RoomEventsQuery, StatsResponse,
 };
 use serde_json::{Map, Value, json};
 use tokio::time::Instant;
@@ -156,7 +156,7 @@ impl ReplyTransport for FakeIris {
         room: &str,
         payload: ReplyPayload<'_>,
         meta: &ReplyMeta,
-    ) -> impl Future<Output = Result<ReplyAcceptedResponse, TransportError>> + Send {
+    ) -> impl Future<Output = Result<ReplyReceipt, TransportError>> + Send {
         self.0.transport.send(room, payload, meta)
     }
 

@@ -15,7 +15,8 @@ use super::record;
 const ADDRESS: &str = "127.0.0.1:3001";
 const BODY_READ_TIMEOUT: Duration = Duration::from_secs(10);
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
-const ROUTES: [(&str, &str); 5] = [
+const ROUTES: [(&str, &str); 6] = [
+    ("GET", "/reply-status/c1-receipt"),
     ("GET", "/auth/epoch"),
     ("GET", "/ready"),
     ("POST", "/reply"),
@@ -60,6 +61,12 @@ async fn handle(request: Request<RequestBody>) -> Response<Bytes> {
             fixture::fixed(&parts.method, path, JSON, r#"{"status":"ready"}"#)
         }
         (&Method::POST, "/reply") => reply(body).await,
+        (&Method::GET, "/reply-status/c1-receipt") => fixture::fixed(
+            &parts.method,
+            path,
+            JSON,
+            r#"{"requestId":"c1-receipt","state":"handoff_completed"}"#,
+        ),
         (&Method::POST, "/query/recent-messages") => {
             fixture::fixed(&parts.method, path, JSON, r#"{"chatId":81,"messages":[]}"#)
         }
@@ -97,5 +104,5 @@ async fn reply(body: RequestBody) -> Response<Bytes> {
     if writeln!(out, "{line}").and_then(|()| out.flush()).is_err() {
         return fixture::error(StatusCode::INTERNAL_SERVER_ERROR, "cannot record evidence");
     }
-    fixture::respond(StatusCode::OK, JSON, Bytes::from(response))
+    fixture::respond(StatusCode::ACCEPTED, JSON, Bytes::from(response))
 }

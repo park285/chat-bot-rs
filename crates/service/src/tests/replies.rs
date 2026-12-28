@@ -1,12 +1,11 @@
 use chatbot_features::irisreply::{
-    Confirmed, ConflictCode, FailureClass, QUESTION_REPLY, TransportError, Unconfirmed,
-    client_request_id,
+    Confirmed, FailureClass, QUESTION_REPLY, TransportError, Unconfirmed, client_request_id,
 };
 use chatbot_features::types::{MessageContext, PolicyReplier, ReplyPolicy};
 use chatbot_platform::digest::log_ref;
 use chatbot_quota::usage::{Answer, Content, Reply, Tokens};
 use chatbot_state::testsupport::logs::Logs;
-use iris_client::ReplyAcceptedResponse;
+use iris_client::ReplyConflict;
 
 use crate::staged::Outgoing;
 
@@ -153,12 +152,15 @@ async fn failed_part_stops_delivery_and_counts_one_failure() {
     logs.assert_absent(&[id, "rejected by fake transport"]);
 }
 
-fn accepted(state: &str) -> ReplyAcceptedResponse {
-    let mut response = ReplyAcceptedResponse::default();
-    response.success = true;
-    response.delivery = state.to_owned();
-    response.request_id = "opaque-iris-request".to_owned();
-    response
+fn accepted(state: &str) -> super::ScriptedReply {
+    if state == "queued" {
+        super::ScriptedReply {
+            status: Err(super::rejection()),
+            duplicate: false,
+        }
+    } else {
+        super::ScriptedReply::new(state)
+    }
 }
 
 #[tokio::test]
@@ -206,7 +208,7 @@ async fn an_identity_conflict_is_distinct_from_an_ambiguous_admission() {
         .responses
         .push_back(Err(TransportError::new(
             FailureClass {
-                conflict: Some(ConflictCode::PayloadMismatch),
+                conflict: Some(ReplyConflict::PayloadMismatch),
                 permanent: true,
                 ..FailureClass::default()
             },

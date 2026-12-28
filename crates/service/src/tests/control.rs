@@ -22,8 +22,8 @@ use chatbot_quota::usage::Content;
 use chatbot_state::storage::webhook_inbox::AdmissionRecorder;
 use chatbot_state::testsupport::guard;
 use chatbot_state::testsupport::logs::Logs;
+use iris_client::EVENT_TYPE_MEMBER_NICKNAME_UPDATED;
 use iris_client::webhook::{Message, MessageJson, WebhookMention};
-use iris_client::{EVENT_TYPE_MEMBER_NICKNAME_UPDATED, ReplyAcceptedResponse};
 use sqlitedb::WriteOptions;
 
 use crate::access::{AccessLists, Banned};
@@ -595,9 +595,7 @@ async fn nickname_updates_are_announced_unless_the_user_is_banned() {
 #[tokio::test]
 async fn an_unsent_nickname_announcement_is_repeated_when_the_inbox_redelivers_it() {
     let fixture = Fixture::start(Setup::default()).await;
-    let mut refused = ReplyAcceptedResponse::default();
-    refused.success = true;
-    refused.delivery = "failed".to_owned();
+    let refused = super::ScriptedReply::new("failed");
     fixture
         .iris
         .0

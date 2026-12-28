@@ -1,5 +1,5 @@
 use chatbot_commands::answer::{Outgoing, Runtime};
-use chatbot_features::irisreply::{ConflictCode, FailureClass, TransportError, Unconfirmed};
+use chatbot_features::irisreply::{FailureClass, TransportError, Unconfirmed};
 use chatbot_quota::usage::{Content, StoredReply};
 
 use super::{
@@ -477,7 +477,7 @@ fn reject_before_handoff(f: &Fixture) {
         .responses
         .push_back(Err(TransportError::new(
             FailureClass {
-                conflict: Some(ConflictCode::PreHandoffFailed),
+                conflict: Some(iris_client::ReplyConflict::FailedBeforeHandoff),
                 permanent: true,
                 ..FailureClass::default()
             },

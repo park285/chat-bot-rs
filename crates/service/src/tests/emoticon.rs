@@ -477,12 +477,7 @@ async fn retryable_image_failure_keeps_retry_outcome_even_when_notice_fails_perm
     use chatbot_features::irisreply::{FailureClass, TransportError};
     let (state, emoticons) = seeded().await;
     let transport = Transport::default();
-    let mut failed_image = iris_client::ReplyAcceptedResponse::default();
-    failed_image.success = true;
-    failed_image.delivery = "failed".to_owned();
-    failed_image.request_id = "req-img".to_owned();
-    failed_image.room = "505".to_owned();
-    failed_image.kind = "image".to_owned();
+    let failed_image = super::ScriptedReply::new("failed");
     transport.script().responses.push_back(Ok(failed_image));
     transport
         .script()
