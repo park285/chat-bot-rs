@@ -78,10 +78,10 @@ chatbot-inbox = { workspace = true, features = ["test-support"] }
 chatbot-provider = { workspace = true, features = ["test-support"] }
 chatbot-session = { workspace = true, features = ["test-support"] }
 chatbot-state = { workspace = true, features = ["test-support"] }
-proc-macro2 = "1.0.107"
+proc-macro2 = "1.0.113"
 redis = { workspace = true, features = ["connection-manager", "tokio-rustls-comp"] }
 socket2 = "0.6.7"
-syn = { version = "3.0.10", features = ["full", "visit"] }
+syn = { version = "3.0.12", features = ["full", "visit"] }
 tempfile.workspace = true
 time = { workspace = true, features = ["macros"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "test-util"] }

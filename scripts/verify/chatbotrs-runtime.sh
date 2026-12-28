@@ -48,8 +48,8 @@ evidence=$(mktemp -d /tmp/c1-chatbotrs-evidence.XXXXXXXX)
 work=$(mktemp -d /tmp/c1-chatbotrs-work.XXXXXXXX)
 prefix="c1-chatbotrs-$(openssl rand -hex 10)"
 network=''
-vk_image='docker.io/valkey/valkey:9.2.2-alpine3.25@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a'
-rust_image='docker.io/library/rust:1.100.1-alpine3.25@sha256:f587195ee282d37eb3c3e28484e447e299e2ff1d397b88c97aa9aa69b2f79910'
+vk_image='docker.io/valkey/valkey:9.2.2-alpine3.25@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c'
+rust_image='docker.io/library/rust:1.100.1-alpine3.25@sha256:1906bb6dd3d6de828a5b0707f06fb35c1f1de4e79c3bceb0193df54e7caa6d32'
 cleanup() {
   local rc=$? cleanup_rc=0 id kind file
   trap - EXIT INT TERM
