@@ -114,6 +114,29 @@ async fn missing_origin_and_in_flight_work_fail_before_any_migration() {
 }
 
 #[tokio::test]
+async fn a_backup_with_unconverted_draw_images_names_the_release_that_converts_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).expect("private fixture");
+    let backup = dir.path().join("backup.db");
+    let db = Db::open(DbPath::try_from(backup.as_path()).expect("path"), options())
+        .await
+        .expect("old database");
+    db.migrate(&migrations()[..3]).await.expect("0003");
+    db.close().await.expect("close");
+    let original = fs::read(&backup).expect("before");
+
+    let result = run(&backup, &dir.path().join("run")).await;
+
+    assert_eq!(result.code, 1);
+    assert!(
+        result.stderr.contains("ChatBotRs 1.0.63"),
+        "{}",
+        result.stderr
+    );
+    assert_eq!(fs::read(&backup).expect("source"), original);
+}
+
+#[tokio::test]
 async fn refuse_ambiguous_paths_and_databases_with_sidecars() {
     let f = Fixture::new();
     let root = f.directory.path();

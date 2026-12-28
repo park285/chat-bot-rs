@@ -356,55 +356,70 @@ async fn migration_0003_renames_inbox_scope_without_data_loss() {
     upgraded.close().await.expect("close upgraded database");
 }
 
-#[tokio::test]
-async fn a_database_with_unconverted_draw_images_is_refused_untouched() {
+async fn refused_draws(level: usize, setup: &'static str, table: &'static str) {
     let directory = tempfile::tempdir().expect("create temporary directory");
     let path = directory.path().join("state").join("chatbotrs-state.db");
-    let pre_0004: Vec<_> = migrations()
-        .into_iter()
-        .take_while(|migration| migration.name != "0004_normalize_draw_image_context.sql")
-        .collect();
-    assert_eq!(pre_0004.len(), 3);
-
     let db_path = sqlitedb::DbPath::try_from(path.as_path()).expect("valid db path");
-    let db = sqlitedb::Db::open(db_path, super::options())
+    let old = sqlitedb::Db::open(db_path.clone(), super::options())
         .await
-        .expect("open pre-0004 database");
-    db.migrate(&pre_0004)
+        .expect("open old database");
+    old.migrate(&migrations()[..level])
         .await
-        .expect("apply migrations through 0003");
-    db.close().await.expect("close pre-0004 database");
+        .expect("apply old migrations");
+    old.write(sqlitedb::WriteOptions::default(), move |tx| {
+        tx.execute_batch(setup)
+    })
+    .await
+    .expect("store an unconverted draw");
+    old.close().await.expect("close old database");
 
-    let failure = super::open(path.clone())
+    let failure = super::open(path)
         .await
         .err()
-        .expect("a pre-0004 database must be refused");
+        .expect("unconverted draws must be refused");
     assert!(
         failure.to_string().contains("ChatBotRs 1.0.63"),
         "{failure}"
     );
 
-    let db_path = sqlitedb::DbPath::try_from(path).expect("valid db path");
     let refused = sqlitedb::Db::open(db_path, super::options())
         .await
         .expect("reopen refused database");
     let counts = refused
-        .read(|connection| {
-            let legacy: i64 = connection.query_row(
-                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'draw_image_context'",
-                [],
-                |row| row.get(0),
-            )?;
-            let applied: i64 =
-                connection.query_row("SELECT count(*) FROM sqlitedb_migrations", [], |row| {
-                    row.get(0)
-                })?;
-            Ok::<_, sqlitedb::Error>((legacy, applied))
+        .read(move |connection| {
+            let count = |table: &str| {
+                connection.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                    row.get::<_, i64>(0)
+                })
+            };
+            Ok::<_, sqlitedb::Error>((count(table)?, count("sqlitedb_migrations")?))
         })
         .await
         .expect("inspect refused database");
-    assert_eq!(counts, (1, 3));
+    assert_eq!(counts, (1, i64::try_from(level).expect("small level")));
     refused.close().await.expect("close refused database");
+}
+
+#[tokio::test]
+async fn draws_stored_before_migration_0004_are_refused_and_kept() {
+    refused_draws(
+        3,
+        "INSERT INTO draw_image_context (scope_id, owner_id, payload, stored_at, valid_until)
+         VALUES (zeroblob(32), zeroblob(32), x'01', 0, 1)",
+        "draw_image_context",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn an_unfinished_draw_restore_is_refused_and_kept() {
+    refused_draws(
+        migrations().len(),
+        "CREATE TABLE chatbot_draw_context_0004 (payload BLOB NOT NULL) STRICT;
+         INSERT INTO chatbot_draw_context_0004 (payload) VALUES (x'01')",
+        "chatbot_draw_context_0004",
+    )
+    .await;
 }
 
 async fn assert_emoticon_query_plans(upgraded: &super::StateDb) {

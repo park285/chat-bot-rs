@@ -85,6 +85,8 @@ const RECORD_FRESH_ORIGIN_SQL: &str = include_str!("statedb/queries/record_fresh
 const READ_ORIGIN_SQL: &str = include_str!("statedb/queries/read_origin.sql");
 const PREDATES_DRAW_SCOPES_SQL: &str = include_str!("statedb/queries/predates_draw_scopes.sql");
 
+const UNCONVERTED_DRAWS: &str = "draw images are not converted by migration 0004; open this database once with ChatBotRs 1.0.63";
+
 pub const fn options() -> Options {
     Options {
         read_connections: READ_CONNECTIONS,
@@ -114,18 +116,16 @@ pub async fn open(path: PathBuf) -> Result<StateDb, sqlitedb::Error> {
         .await
 }
 
+fn has_unconverted_draws(connection: &rusqlite::Connection) -> rusqlite::Result<bool> {
+    connection.query_row(PREDATES_DRAW_SCOPES_SQL, [], |row| row.get(0))
+}
+
 async fn refuse_unconverted_draws(state: &StateDb) -> Result<(), sqlitedb::Error> {
-    let unconverted: bool = state
-        .read(|connection| {
-            Ok::<_, sqlitedb::Error>(
-                connection.query_row(PREDATES_DRAW_SCOPES_SQL, [], |row| row.get(0))?,
-            )
-        })
+    let unconverted = state
+        .read(|connection| Ok::<_, sqlitedb::Error>(has_unconverted_draws(connection)?))
         .await?;
     if unconverted {
-        return Err(sqlitedb::Error::Migrations(
-            "draw images are not converted by migration 0004; open this database once with ChatBotRs 1.0.63".into(),
-        ));
+        return Err(sqlitedb::Error::Migrations(UNCONVERTED_DRAWS.into()));
     }
     Ok(())
 }
