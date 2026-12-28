@@ -64,7 +64,7 @@ aws-lc-rs = { version = "1.20.0", default-features = false }
 base64ct = "1.8.3"
 cache = { package = "iris-shared-cache", version = "0.1.3" }
 envutil = { package = "iris-shared-envutil", version = "0.2.2" }
-flate2 = "1.1.11"
+flate2 = "1.2.0"
 html5ever = "0.40.1"
 http = "1.6.0"
 http-body-util = "0.1.5"
@@ -75,7 +75,7 @@ iris-client = { package = "iris-client-rs", git = "https://github.com/park285/ir
 iris-h3 = { package = "iris-shared-h3", version = "0.3.5" }
 kakaoformat = { package = "iris-shared-kakaoformat", version = "0.2.3" }
 logging = { package = "iris-shared-logging", version = "0.2.4" }
-redis = { version = "1.8.5", default-features = false }
+redis = { version = "1.8.6", default-features = false }
 regex = "1.13.2"
 reqwest = { version = "0.13.5", default-features = false }
 rustls = { version = "0.23.49", default-features = false }
@@ -85,10 +85,10 @@ sqlitedb = { package = "iris-shared-sqlitedb", version = "0.3.3" }
 templates = { package = "iris-shared-templates", version = "0.1.1" }
 templates-sqlite = { package = "iris-shared-templates-sqlite", version = "0.1.1" }
 tempfile = "3.27.0"
-thiserror = "2.0.21"
+thiserror = "2.0.27"
 time = "0.3.55"
 tiny-skia = { version = "0.12.0", default-features = false }
-tokio = "1.54.2"
+tokio = "1.55.1"
 tokio-util = "0.7.20"
 tracing = "0.1.45"
 url = { version = "2.5.9", default-features = false }

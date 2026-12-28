@@ -39,7 +39,7 @@ case "$mode" in
 esac
 
 read_evaluation_yaml() {
-  if command -v js-yaml >/dev/null && [[ "$(js-yaml --version)" == 5.6.0 ]]; then
+  if command -v js-yaml >/dev/null && [[ "$(js-yaml --version)" == 5.6.1 ]]; then
     js-yaml "$DIR/$config"
   else
     npx --offline --ignore-scripts --yes --package="$PACKAGE" -- js-yaml "$DIR/$config"
