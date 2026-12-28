@@ -259,7 +259,7 @@ CHATBOTRS_LOAD_DOTENV=true cargo run --locked -p chat-bot --bin chat-bot
 | HTTP·breaker 설정 | 기존 해당 suffix의 `AI_*` 키 |
 | 모델 한도 | `AI_MODEL_CONTEXT_WINDOWS`, `AI_MODEL_CONTEXT_WINDOW_FALLBACK` |
 
-OpenAI endpoint는 `https://api.openai.com/v1`로 고정하며 별도 base URL 설정이 없습니다. temperature는 기존처럼 1로 고정합니다. 일반 답변 client로 가는 `CHAT_MODEL`·`IMAGE_VISION_MODEL`은 공급자 계열과 맞아야 합니다. `CHAT_PROVIDER=openai`에서 `claude-*` 모델이거나 `CHAT_PROVIDER=anthropic`에서 `claude-*`가 아닌 모델이면 기동을 거절합니다. Anthropic Messages 호환 endpoint로 가는 `WEB_SEARCH_ANTHROPIC_MODEL`과 OpenAI draw 모델은 이 검사 대상이 아닙니다.
+OpenAI endpoint는 `https://api.openai.com/v1`로 고정하며 별도 base URL 설정이 없습니다. temperature는 기존처럼 1로 고정합니다. 일반 답변 client로 가는 `CHAT_MODEL`·`IMAGE_VISION_MODEL`은 공급자 계열과 맞아야 합니다. `CHAT_PROVIDER=openai`에서 `claude-*` 모델이거나 `CHAT_PROVIDER=anthropic`에서 `claude-*`가 아닌 모델이면 기동을 거절합니다. OpenAI draw 모델은 이 검사 대상이 아닙니다.
 
 재배포 사전 검사는 bot 중지 전에 immutable 후보 이미지의 `--check-ai-providers`를 실행합니다. bot과 같은 unit 설정(env-file·고정 env·secret mount)을 정본 설정 로더로 읽고, worker profile의 draw 활성 상태와 선택한 일반 답변 공급자로 필요한 공식 API만 검사합니다. 호스트에서 소스를 컴파일하지 않으므로 `--no-build`가 호스트 Cargo 캐시에 의존하지 않습니다. podman `--env-file`은 따옴표·인라인 주석·변수 보간을 해석하지 않으므로 `bot.env`에 그런 줄이 있으면 helper가 변경 전에 거부합니다. OpenAI 키와 해당 readiness는 `CHAT_PROVIDER=openai`이거나 draw 활성 + `IMAGE_PROVIDER=openai`일 때만 요구합니다.
 

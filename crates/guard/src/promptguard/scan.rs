@@ -402,7 +402,15 @@ fn overlaps_literal(text: &str, literal: &str) -> bool {
 
 fn run_overlaps_literal(run: &str, literal: &str) -> bool {
     let minimum = if run.is_ascii() { 3 } else { 2 };
-    run.chars().count() >= minimum && (literal.starts_with(run) || literal.ends_with(run))
+    if run.chars().count() < minimum {
+        return false;
+    }
+    literal.contains(run)
+        || run.char_indices().skip(1).any(|(at, _)| {
+            let (head, tail) = run.split_at(at);
+            (tail.chars().count() >= minimum && literal.starts_with(tail))
+                || (head.chars().count() >= minimum && literal.ends_with(head))
+        })
 }
 
 pub fn required_literal_context_chars(rules: &[CompiledRule]) -> usize {
