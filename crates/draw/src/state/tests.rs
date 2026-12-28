@@ -1,5 +1,4 @@
 mod golden;
-mod migration;
 mod store;
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};

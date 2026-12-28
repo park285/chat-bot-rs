@@ -305,7 +305,14 @@ async fn migration_0003_renames_inbox_scope_without_data_loss() {
     let path = directory.path().join("state").join("chatbotrs-state.db");
     seed_legacy_chatbotgo_state(&path).await;
 
-    let upgraded = super::open(path).await.expect("apply 0003 migration");
+    let db_path = sqlitedb::DbPath::try_from(path).expect("valid db path");
+    let db = sqlitedb::Db::open(db_path, super::options())
+        .await
+        .expect("reopen pre-rename database");
+    db.migrate(&migrations())
+        .await
+        .expect("apply 0003 migration");
+    let upgraded = super::StateDb::tracking(db);
     let summary = inspect_migrated_chatbotrs_state(&upgraded).await;
     assert_eq!(
         summary.0,
@@ -350,7 +357,7 @@ async fn migration_0003_renames_inbox_scope_without_data_loss() {
 }
 
 #[tokio::test]
-async fn migration_0004_normalizes_draw_image_context_tables() {
+async fn a_database_with_unconverted_draw_images_is_refused_untouched() {
     let directory = tempfile::tempdir().expect("create temporary directory");
     let path = directory.path().join("state").join("chatbotrs-state.db");
     let pre_0004: Vec<_> = migrations()
@@ -368,25 +375,36 @@ async fn migration_0004_normalizes_draw_image_context_tables() {
         .expect("apply migrations through 0003");
     db.close().await.expect("close pre-0004 database");
 
-    let upgraded = super::open(path).await.expect("apply 0004 migration");
-    let counts = upgraded
+    let failure = super::open(path.clone())
+        .await
+        .err()
+        .expect("a pre-0004 database must be refused");
+    assert!(
+        failure.to_string().contains("ChatBotRs 1.0.63"),
+        "{failure}"
+    );
+
+    let db_path = sqlitedb::DbPath::try_from(path).expect("valid db path");
+    let refused = sqlitedb::Db::open(db_path, super::options())
+        .await
+        .expect("reopen refused database");
+    let counts = refused
         .read(|connection| {
             let legacy: i64 = connection.query_row(
                 "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'draw_image_context'",
                 [],
                 |row| row.get(0),
             )?;
-            let normalized: i64 = connection.query_row(
-                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('draw_image_blobs', 'draw_image_scopes')",
-                [],
-                |row| row.get(0),
-            )?;
-            Ok::<_, sqlitedb::Error>((legacy, normalized))
+            let applied: i64 =
+                connection.query_row("SELECT count(*) FROM sqlitedb_migrations", [], |row| {
+                    row.get(0)
+                })?;
+            Ok::<_, sqlitedb::Error>((legacy, applied))
         })
         .await
-        .expect("inspect migrated tables");
-    assert_eq!(counts, (0, 2));
-    upgraded.close().await.expect("close upgraded database");
+        .expect("inspect refused database");
+    assert_eq!(counts, (1, 3));
+    refused.close().await.expect("close refused database");
 }
 
 async fn assert_emoticon_query_plans(upgraded: &super::StateDb) {
@@ -555,5 +573,3 @@ async fn migration_0006_adds_outbox_persona_column_preserving_existing_rows() {
     assert_eq!(stored, "miku");
     upgraded.close().await.expect("close upgraded database");
 }
-
-mod draw_migration;

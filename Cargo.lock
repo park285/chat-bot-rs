@@ -785,7 +785,6 @@ name = "chatbot-state"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
- "base64ct",
  "chatbot-guard",
  "chatbot-platform",
  "iris-client-rs",
