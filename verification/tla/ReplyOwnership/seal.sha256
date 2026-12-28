@@ -1,4 +1,4 @@
-2e483236a65d298a5fa0b2c774a59bc24fb6bf9b2ddaa39e60565d68124f9961  cargo-lock:iris-client-rs
+f3c6cc4236fb1a3e6125a1add6b777f96740738e292c77b5f8a96bba37238d36  cargo-lock:iris-client-rs
 ed0050961a08d25c8a0af7da5fade3b681b8156eeba522ed844fc42e725b139e  cargo-lock:iris-shared-sqlitedb
 de875c6aec2c627b4cf4b19a8485f62f76f290e20fd25e4daca32ae9af5515ee  crates/features/src/irisreply/delivery.rs
 aed4b14188e060fa3c7759a8406991223fabf5dd1aa1bc698628ea5fc3662798  crates/features/src/irisreply/failure.rs
