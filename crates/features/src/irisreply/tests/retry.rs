@@ -99,9 +99,9 @@ async fn transient_error_without_proof_of_non_delivery_is_not_retried() {
     let sender = Sender::new(FakeTransport::with(
         [
             Err(retryable(Duration::from_secs(4))),
-            Ok(accepted("handoff_completed", "req-1")),
+            Ok(accepted("queued", "req-1")),
         ],
-        [],
+        [Ok(status("req-1", "handoff_completed"))],
     ));
     let error = sender.send_text(&reply(), None).await.expect_err("unknown");
     assert!(!error.is_retryable());
@@ -113,9 +113,9 @@ async fn rate_limited_admission_is_resent_with_the_same_request_id() {
     let sender = Sender::new(FakeTransport::with(
         [
             Err(refused(429, Some(Duration::from_secs(2)))),
-            Ok(accepted("handoff_completed", "req-1")),
+            Ok(accepted("queued", "req-1")),
         ],
-        [],
+        [Ok(status("req-1", "handoff_completed"))],
     ));
     let started = Instant::now();
     let sent = sender.send_text(&reply(), None).await;
@@ -196,8 +196,6 @@ async fn a_rate_limited_reply_stays_unknown_when_a_later_send_proves_non_deliver
         sends.extend((0..7).map(|_| Err(not_sent())));
         sends
     };
-    let mut declined = accepted("queued", "req-1");
-    declined.success = false;
     let cases = [
         (then_unsent(vec![limited()]), 7, "admission"),
         (
@@ -211,15 +209,14 @@ async fn a_rate_limited_reply_stays_unknown_when_a_later_send_proves_non_deliver
             "admission",
         ),
         (
-            vec![limited(), Ok(accepted("failed", "req-1"))],
+            vec![limited(), Ok(accepted("queued", "req-1"))],
             2,
             "failed",
         ),
-        (vec![limited(), Ok(declined)], 2, "not_accepted"),
     ];
     for (sends, sent, cause) in cases {
         let (logs, _guard) = Logs::capture();
-        let sender = Sender::new(FakeTransport::with(sends, []));
+        let sender = Sender::new(FakeTransport::with(sends, [Ok(status("req-1", "failed"))]));
         let error = sender.send_text(&reply(), None).await.expect_err(cause);
         assert_eq!(Unconfirmed::from(&error), Unconfirmed::Unknown, "{cause}");
         assert_eq!(sender.transport().sent_ids(), vec![BASE_ID; sent]);
@@ -310,11 +307,8 @@ async fn a_rate_limited_image_stays_unknown_when_its_next_handoff_is_denied() {
 #[tokio::test(start_paused = true)]
 async fn a_server_error_on_admission_stays_unknown_after_one_send() {
     let sender = Sender::new(FakeTransport::with(
-        [
-            Err(refused(503, None)),
-            Ok(accepted("handoff_completed", "req-1")),
-        ],
-        [],
+        [Err(refused(503, None)), Ok(accepted("queued", "req-1"))],
+        [Ok(status("req-1", "handoff_completed"))],
     ));
     let error = sender.send_text(&reply(), None).await.expect_err("unknown");
     assert_eq!(Unconfirmed::from(&error), Unconfirmed::Unknown);
@@ -326,9 +320,9 @@ async fn single_attempt_policy_never_retries() {
     let sender = Sender::new(FakeTransport::with(
         [
             Err(retryable(Duration::ZERO)),
-            Ok(accepted("handoff_completed", "req-1")),
+            Ok(accepted("queued", "req-1")),
         ],
-        [],
+        [Ok(status("req-1", "handoff_completed"))],
     ))
     .with_retry(RetryPolicy::new(1, Duration::ZERO, Duration::ZERO));
     assert!(sender.send_text(&reply(), None).await.is_err());

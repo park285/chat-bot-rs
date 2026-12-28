@@ -1,4 +1,4 @@
-e37d1aec171db9f5642d998183deb27c760311f4a8f4ff73391cb55b04a1accd  cargo-lock:iris-client-rs
+f3c6cc4236fb1a3e6125a1add6b777f96740738e292c77b5f8a96bba37238d36  cargo-lock:iris-client-rs
 ed0050961a08d25c8a0af7da5fade3b681b8156eeba522ed844fc42e725b139e  cargo-lock:iris-shared-sqlitedb
 886b69dba0548fbaa45045a50b826580c6e92fd965b48386d6b29d650b35b030  chatbot/src/app/assemble.rs
 27666e7ab6aa6920feec39f1556eb388478cc20958f72109483b1d45735537ad  chatbot/src/app/background.rs

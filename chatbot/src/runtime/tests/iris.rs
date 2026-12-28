@@ -49,18 +49,32 @@ impl Recorded {
             .ok()
             .or_else(|| metadata(body))
             .unwrap_or(Value::Null);
+        let mut replies = self.replies.lock().unwrap_or_else(PoisonError::into_inner);
         let accepted = json!({
             "success": true,
-            "delivery": "handoff_completed",
-            "requestId": format!("boot-{}", self.replies().len()),
+            "delivery": "queued",
+            "requestId": format!("boot-{}", replies.len()),
             "room": reply["room"],
             "type": reply["type"],
         });
-        self.replies
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(reply);
-        respond(StatusCode::OK, &accepted)
+        replies.push(reply);
+        respond(StatusCode::ACCEPTED, &accepted)
+    }
+
+    fn status(&self, id: &str) -> Response<Bytes> {
+        let replies = self.replies.lock().unwrap_or_else(PoisonError::into_inner);
+        if id
+            .strip_prefix("boot-")
+            .and_then(|i| i.parse::<usize>().ok())
+            .is_some_and(|i| i < replies.len())
+        {
+            respond(
+                StatusCode::OK,
+                &json!({"requestId":id,"state":"handoff_completed"}),
+            )
+        } else {
+            respond(StatusCode::NOT_FOUND, &json!({"error":"unknown receipt"}))
+        }
     }
 
     fn chunk(&self, body: &[u8]) -> Response<Bytes> {
@@ -114,6 +128,9 @@ async fn handle(recorded: Arc<Recorded>, request: Request<RequestBody>) -> Respo
             &json!({"epoch": "0123456789abcdef0123456789abcdef"}),
         ),
         (&Method::POST, "/reply") => recorded.reply(&body),
+        (&Method::GET, path) if let Some(id) = path.strip_prefix("/reply-status/") => {
+            recorded.status(id)
+        }
         (&Method::POST, "/media/chunk") => recorded.chunk(&body),
         (&Method::POST, "/query/recent-messages") => {
             respond(StatusCode::OK, &json!({"chatId": 81, "messages": []}))

@@ -52,7 +52,7 @@ fn request_bounds_the_history_window() {
         Some(1_800_000_000 - MAX_LOOKBACK_SECONDS)
     );
     assert_eq!(MAX_LOOKBACK_SECONDS, 604_800);
-    assert_eq!((request.after_id, request.thread_id), (None, None));
+    assert_eq!((request.cursor, request.thread_id), (None, None));
     let threaded = recent_messages_request(1, &Scope::new("1", "7", " 42 "), 1);
     assert_eq!(threaded.thread_id.as_deref(), Some("42"));
 }

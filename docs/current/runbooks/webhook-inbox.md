@@ -125,7 +125,9 @@ type 2 참조 답장은 양수 `srcLogId`가 있으면 `src_media`를, 없으면
 복원에 실패한 행은 재시도 없이 `manual_review`로 가고, 이때 본문이 `{}`로 지워져 되살릴 수 없습니다.
 본문 형식이 다른 릴리스로 바꿀 때는 상위 전달을 멈추고 `pending`·`processing` 행을 먼저 0건으로 비웁니다.
 
-같은 `clientRequestId`로 다른 본문을 보내면 Iris가 `CLIENT_REQUEST_ID_PAYLOAD_MISMATCH`를 반환하고 ChatBotRs는 이를 종단 실패로 확정합니다.
+`202 queued`는 중복을 포함해 접수만 확인합니다. ChatBotRs는 해당 영수증의 상태가 `handoff_completed`일 때만 인계가 끝났다고 판단합니다. 영수증 형식이나 방·종류가 맞지 않으면 미발신으로 단정하지 않습니다.
+`409 CLIENT_REQUEST_ID_FAILED`는 별도 사유가 없을 때만 두 세대까지 재발급합니다. `room_not_joined`면 영구 실패이고 미인식 사유는 결과 불명입니다.
+같은 `clientRequestId`로 다른 본문을 보내면 Iris가 `CLIENT_REQUEST_ID_PAYLOAD_MISMATCH`를 반환합니다. 이 충돌은 재발급 사유가 아닙니다. 저장한 답변은 차단 기록을 남긴 뒤 종결하며, 차단 기록을 확인할 수 없으면 결과 불명으로 남깁니다.
 `webhook_inbox_dead_letter`의 `reason=decode_failure`가 늘면 상위 전달을 중지하고 원인을 확인합니다.
 
 ## Markdown renderer retirement

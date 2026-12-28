@@ -4,10 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use iris_client::{
-    Client, HTTP_ERROR_CODE_CLIENT_REQUEST_ID_ALREADY_EXISTS,
-    HTTP_ERROR_CODE_CLIENT_REQUEST_ID_FAILED, HTTP_ERROR_CODE_CLIENT_REQUEST_ID_OUTCOME_UNKNOWN,
-    HTTP_ERROR_CODE_CLIENT_REQUEST_ID_PAYLOAD_MISMATCH, HttpError, ReplyAcceptedResponse,
-    ReplyMeta, ReplyPayload, ReplyStatusSnapshot,
+    Client, HttpError, ReplyConflict, ReplyMeta, ReplyPayload, ReplyReceipt, ReplyStatusSnapshot,
 };
 
 pub trait ReplyTransport: Sync {
@@ -16,7 +13,7 @@ pub trait ReplyTransport: Sync {
         room: &str,
         payload: ReplyPayload<'_>,
         meta: &ReplyMeta,
-    ) -> impl Future<Output = Result<ReplyAcceptedResponse, TransportError>> + Send;
+    ) -> impl Future<Output = Result<ReplyReceipt, TransportError>> + Send;
 
     fn reply_status(
         &self,
@@ -30,7 +27,7 @@ impl ReplyTransport for Client {
         room: &str,
         payload: ReplyPayload<'_>,
         meta: &ReplyMeta,
-    ) -> Result<ReplyAcceptedResponse, TransportError> {
+    ) -> Result<ReplyReceipt, TransportError> {
         self.send_reply(room, payload, meta)
             .await
             .map_err(TransportError::from)
@@ -43,41 +40,11 @@ impl ReplyTransport for Client {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ConflictCode {
-    PayloadMismatch,
-    PreHandoffFailed,
-    OutcomeUnknown,
-    AlreadyExists,
-}
-
-impl ConflictCode {
-    pub const ALL: [Self; 4] = [
-        Self::PayloadMismatch,
-        Self::PreHandoffFailed,
-        Self::OutcomeUnknown,
-        Self::AlreadyExists,
-    ];
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::PayloadMismatch => HTTP_ERROR_CODE_CLIENT_REQUEST_ID_PAYLOAD_MISMATCH,
-            Self::PreHandoffFailed => HTTP_ERROR_CODE_CLIENT_REQUEST_ID_FAILED,
-            Self::OutcomeUnknown => HTTP_ERROR_CODE_CLIENT_REQUEST_ID_OUTCOME_UNKNOWN,
-            Self::AlreadyExists => HTTP_ERROR_CODE_CLIENT_REQUEST_ID_ALREADY_EXISTS,
-        }
-    }
-
-    fn parse(code: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|known| known.as_str() == code)
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FailureClass {
     pub retryable: bool,
     pub permanent: bool,
-    pub conflict: Option<ConflictCode>,
+    pub conflict: Option<ReplyConflict>,
     pub retry_after: Duration,
 }
 
@@ -125,7 +92,7 @@ impl TransportError {
         self.class.permanent
     }
 
-    pub const fn conflict(&self) -> Option<ConflictCode> {
+    pub const fn conflict(&self) -> Option<ReplyConflict> {
         self.class.conflict
     }
 
@@ -145,8 +112,14 @@ impl TransportError {
         self.is_not_sent() || self.is_rate_limited()
     }
 
-    pub fn is_pre_handoff_conflict(&self) -> bool {
-        self.class.conflict == Some(ConflictCode::PreHandoffFailed)
+    pub(super) fn is_reissuable(&self) -> bool {
+        self.class
+            .conflict
+            .is_some_and(ReplyConflict::is_reissuable)
+    }
+
+    pub(super) fn invalid_receipt(&self) -> bool {
+        matches!(&self.cause, TransportCause::Client(error) if error.is_invalid_reply_receipt())
     }
 }
 
@@ -155,9 +128,7 @@ impl From<iris_client::Error> for TransportError {
         let class = FailureClass {
             retryable: error.is_retryable(),
             permanent: error.is_permanent(),
-            conflict: error
-                .client_request_id_conflict_code()
-                .and_then(ConflictCode::parse),
+            conflict: error.reply_conflict(),
             retry_after: error
                 .http_error()
                 .and_then(HttpError::retry_after)

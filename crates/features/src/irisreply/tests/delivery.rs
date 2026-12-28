@@ -4,12 +4,14 @@ use std::time::Duration;
 use chatbot_observability::answermetrics::DeliveryPhase;
 use chatbot_platform::digest::log_ref;
 use chatbot_state::testsupport::logs::Logs;
-use iris_client::{REPLY_FAILURE_REASON_ROOM_NOT_JOINED, reissued_client_request_id};
+use iris_client::{
+    REPLY_FAILURE_REASON_ROOM_NOT_JOINED, ReplyConflict, reissued_client_request_id,
+};
 use tokio::time::Instant;
 
-use super::{BASE_ID, FakeTransport, Phases, accepted, conflict, permanent, retryable, status};
+use super::{BASE_ID, FakeTransport, Phases, accepted, conflict, retryable, status};
 use crate::irisreply::{
-    ConflictCode, DeliveryError, DeliveryOutcome, QUESTION_REPLY, ReplyKind, Sender, TextReply,
+    DeliveryError, DeliveryOutcome, QUESTION_REPLY, ReplyKind, Sender, TextReply,
 };
 use crate::types::{FileReplyCommand, ReplyCommand};
 
@@ -35,10 +37,10 @@ async fn send(
 }
 
 #[tokio::test(start_paused = true)]
-async fn immediate_handoff_is_fresh_without_polling() {
+async fn fresh_admission_requires_a_handoff_check() {
     let (result, sender) = send(FakeTransport::with(
-        [Ok(accepted("handoff_completed", "req-1"))],
-        [],
+        [Ok(accepted("queued", "req-1"))],
+        [Ok(status("req-1", "handoff_completed"))],
     ))
     .await;
     assert_eq!(result.expect("delivered"), DeliveryOutcome::Fresh);
@@ -50,14 +52,19 @@ async fn immediate_handoff_is_fresh_without_polling() {
     );
     assert_eq!(sent[0].meta.client_request_id.as_deref(), Some(BASE_ID));
     assert_eq!(sent[0].meta.thread_id.as_deref(), Some("200"));
-    assert_eq!(sender.transport().polled(), 0);
+    assert_eq!(sender.transport().script().polled, ["req-1"]);
 }
 
 #[tokio::test(start_paused = true)]
 async fn duplicate_admission_reports_duplicate() {
-    let mut duplicate = accepted("handoff_completed", "req-1");
+    let mut duplicate = accepted("queued", "req-1");
     duplicate.duplicate = Some(true);
-    let (result, _) = send(FakeTransport::with([Ok(duplicate)], [])).await;
+    let (result, sender) = send(FakeTransport::with(
+        [Ok(duplicate)],
+        [Ok(status("req-1", "handoff_completed"))],
+    ))
+    .await;
+    assert_eq!(sender.transport().script().polled, ["req-1"]);
     assert_eq!(result.expect("delivered"), DeliveryOutcome::Duplicate);
 }
 
@@ -65,10 +72,10 @@ async fn duplicate_admission_reports_duplicate() {
 async fn pending_admission_polls_until_handoff_and_records_phases() {
     let phases = Arc::new(Phases::default());
     let transport = FakeTransport::with(
-        [Ok(accepted("queued", " req-1 "))],
+        [Ok(accepted("queued", "req-1"))],
         [
-            Ok(status("req-1", "sending")),
-            Ok(status("req-1", "sending")),
+            Ok(status("req-1", "preparing")),
+            Ok(status("req-1", "prepared")),
             Ok(status("req-1", "handoff_completed")),
         ],
     );
@@ -119,10 +126,10 @@ async fn retryable_status_failure_repolls_without_resending() {
 async fn pre_handoff_conflict_reissues_with_derived_identity() {
     let transport = FakeTransport::with(
         [
-            Err(conflict(ConflictCode::PreHandoffFailed)),
-            Ok(accepted("handoff_completed", "req-2")),
+            Err(conflict(ReplyConflict::FailedBeforeHandoff)),
+            Ok(accepted("queued", "req-2")),
         ],
-        [],
+        [Ok(status("req-2", "handoff_completed"))],
     );
     let (result, sender) = send(transport).await;
     assert_eq!(result.expect("delivered"), DeliveryOutcome::Fresh);
@@ -138,7 +145,7 @@ async fn pre_handoff_conflict_reissues_with_derived_identity() {
 #[tokio::test(start_paused = true)]
 async fn exhausted_pre_handoff_reissues_remain_distinct_from_unconfirmed_conflicts() {
     let exhausted = FakeTransport::with(
-        (0..3).map(|_| Err(conflict(ConflictCode::PreHandoffFailed))),
+        (0..3).map(|_| Err(conflict(ReplyConflict::FailedBeforeHandoff))),
         [],
     );
     let (result, sender) = send(exhausted).await;
@@ -149,7 +156,7 @@ async fn exhausted_pre_handoff_reissues_remain_distinct_from_unconfirmed_conflic
         crate::irisreply::Unconfirmed::Permanent
     );
     assert_eq!(sender.transport().sent().len(), 3);
-    for code in [ConflictCode::PayloadMismatch, ConflictCode::AlreadyExists] {
+    for code in [ReplyConflict::PayloadMismatch, ReplyConflict::AlreadyExists] {
         let (result, sender) = send(FakeTransport::with([Err(conflict(code))], [])).await;
         assert_eq!(result.expect("settled"), DeliveryOutcome::Conflict);
         assert_eq!(sender.transport().sent().len(), 1);
@@ -159,10 +166,14 @@ async fn exhausted_pre_handoff_reissues_remain_distinct_from_unconfirmed_conflic
 
 #[tokio::test(start_paused = true)]
 async fn unknown_conflict_preserves_ambiguous_delivery_for_review() {
-    let transport = FakeTransport::with([Err(conflict(ConflictCode::OutcomeUnknown))], []);
+    let transport = FakeTransport::with([Err(conflict(ReplyConflict::OutcomeUnknown))], []);
     let (result, sender) = send(transport).await;
     let error = result.expect_err("not a permanent conflict");
     assert!(matches!(error, DeliveryError::OutcomeUnknown { .. }));
+    assert_eq!(
+        error.to_string(),
+        "iris message delivery outcome_unknown: state=outcome_unknown detail=OutcomeUnknown"
+    );
     assert_eq!(error.phase(), DeliveryPhase::IrisAdmission);
     assert_eq!(
         crate::irisreply::Unconfirmed::from(&error),
@@ -173,12 +184,26 @@ async fn unknown_conflict_preserves_ambiguous_delivery_for_review() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn codeless_conflict_fails_without_retry() {
-    let (result, sender) = send(FakeTransport::with([Err(permanent())], [])).await;
-    let error = result.expect_err("rejected");
-    assert!(matches!(error, DeliveryError::Admission(_)));
-    assert!(error.is_permanent());
-    assert_eq!(sender.transport().sent().len(), 1);
+async fn a_lost_admission_preserves_room_failure_and_never_reissues_unknown_conflicts() {
+    for (code, permanent) in [
+        (ReplyConflict::RoomNotJoined, true),
+        (ReplyConflict::Unknown, false),
+    ] {
+        let (result, sender) = send(FakeTransport::with([Err(conflict(code))], [])).await;
+        let error = result.expect_err("rejected");
+        assert_eq!(error.phase(), DeliveryPhase::IrisAdmission);
+        assert_eq!(error.is_permanent(), permanent);
+        assert_eq!(
+            error.failure_class(),
+            if permanent {
+                "room_not_joined"
+            } else {
+                "outcome_unknown"
+            }
+        );
+        assert_eq!(sender.transport().sent_ids(), [BASE_ID]);
+        assert_eq!(sender.transport().polled(), 0);
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -230,7 +255,10 @@ async fn room_not_joined_is_permanent() {
     let error = result.expect_err("not joined");
     assert!(matches!(
         error,
-        DeliveryError::RoomNotJoined(ReplyKind::Message)
+        DeliveryError::RoomNotJoined {
+            kind: ReplyKind::Message,
+            phase: DeliveryPhase::IrisConfirmation
+        }
     ));
     assert!(error.is_permanent());
 }
@@ -305,26 +333,22 @@ async fn status_retry_backoff_does_not_outlive_the_confirmation_deadline() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn admission_level_rejections_do_not_poll() {
+async fn malformed_admissions_do_not_poll_or_authorize_a_new_send() {
     let mut refused = accepted("queued", "req-1");
     refused.success = false;
-    let cases = [
-        (
-            refused,
-            "send iris message reply not accepted: delivery=queued request_id=req-1",
-        ),
-        (
-            accepted("queued", " "),
-            "confirm iris message delivery: missing request_id for queued delivery",
-        ),
-        (
-            accepted("failed", "req-1"),
-            "iris message delivery failed: state=failed detail=",
-        ),
-    ];
-    for (response, expected) in cases {
+    for response in [
+        refused,
+        accepted("queued", " "),
+        accepted("failed", "req-1"),
+        accepted("handoff_completed", "req-1"),
+    ] {
         let (result, sender) = send(FakeTransport::with([Ok(response)], [])).await;
-        assert_eq!(result.expect_err("rejected").to_string(), expected);
+        let error = result.expect_err("invalid receipt");
+        assert_eq!(
+            crate::irisreply::Unconfirmed::from(&error),
+            crate::irisreply::Unconfirmed::Unknown
+        );
+        assert_eq!(error.phase(), DeliveryPhase::IrisAdmission);
         assert_eq!(
             (sender.transport().sent().len(), sender.transport().polled()),
             (1, 0)
@@ -358,10 +382,10 @@ async fn missing_client_request_id_never_sends() {
 async fn file_reply_validates_thread_and_settles_conflicts() {
     let transport = FakeTransport::with(
         [
-            Ok(accepted("handoff_completed", "req-1")),
-            Err(conflict(ConflictCode::PayloadMismatch)),
+            Ok(accepted("queued", "req-1")),
+            Err(conflict(ReplyConflict::PayloadMismatch)),
         ],
-        [],
+        [Ok(status("req-1", "handoff_completed"))],
     );
     let sender = Sender::new(transport);
     let command = FileReplyCommand {
@@ -384,11 +408,8 @@ async fn file_reply_validates_thread_and_settles_conflicts() {
 #[tokio::test(start_paused = true)]
 async fn cancelled_delivery_stops_and_resends_with_the_same_identity() {
     let sender = Sender::new(FakeTransport::with(
-        [
-            Err(super::not_sent()),
-            Ok(accepted("handoff_completed", "req-1")),
-        ],
-        [],
+        [Err(super::not_sent()), Ok(accepted("queued", "req-1"))],
+        [Ok(status("req-1", "handoff_completed"))],
     ));
     let cancelled =
         tokio::time::timeout(Duration::from_millis(100), sender.send_text(&reply(), None)).await;

@@ -3,9 +3,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use super::{FakeTransport, accepted, conflict, status};
-use crate::irisreply::{
-    ConflictCode, DeliveryError, PollPolicy, ReplyKind, Sender, batch_client_request_id,
-};
+use crate::irisreply::{DeliveryError, PollPolicy, ReplyKind, Sender, batch_client_request_id};
 use crate::types::ImageReplyCommand;
 
 fn image(id: &str, data: &str) -> ImageReplyCommand {
@@ -21,8 +19,8 @@ fn image(id: &str, data: &str) -> ImageReplyCommand {
 #[tokio::test(start_paused = true)]
 async fn single_image_sends_mime_and_raw_thread() {
     let sender = Sender::new(FakeTransport::with(
-        [Ok(accepted("handoff_completed", "req-1"))],
-        [],
+        [Ok(accepted("queued", "req-1"))],
+        [Ok(status("req-1", "handoff_completed"))],
     ));
     sender
         .send_images(&[image("chatbotrs:img:0001", "png")], None)
@@ -37,8 +35,8 @@ async fn single_image_sends_mime_and_raw_thread() {
 #[tokio::test(start_paused = true)]
 async fn batch_uses_a_derived_identity_and_no_mime() {
     let sender = Sender::new(FakeTransport::with(
-        [Ok(accepted("handoff_completed", "req-1"))],
-        [],
+        [Ok(accepted("queued", "req-1"))],
+        [Ok(status("req-1", "handoff_completed"))],
     ));
     let commands = vec![
         image("chatbotrs:img:0001", "a"),
@@ -51,7 +49,10 @@ async fn batch_uses_a_derived_identity_and_no_mime() {
         .expect("delivered");
     let sent = sender.transport().sent();
     assert_eq!(sent[0].images, 2);
-    assert_eq!(sent[0].meta.client_request_id, Some(expected));
+    assert_eq!(
+        sent[0].meta.client_request_id.as_deref(),
+        Some(expected.as_str())
+    );
     assert_eq!(sent[0].image_content_type, None);
 }
 
@@ -96,7 +97,7 @@ async fn missing_image_receipt_stops_after_admission() {
         .send_image(&image("chatbotrs:img:0001", "a"), None)
         .await
         .expect_err("ambiguous handoff");
-    assert!(matches!(error, DeliveryError::MissingRequestId { .. }));
+    assert!(matches!(error, DeliveryError::OutcomeUnknown { .. }));
     assert_eq!(sender.transport().sent().len(), 1);
     assert_eq!(sender.transport().polled(), 0);
 }
@@ -130,7 +131,7 @@ async fn image_admission_requires_a_canonical_receipt() {
 #[tokio::test(start_paused = true)]
 async fn image_conflicts_remain_errors() {
     let sender = Sender::new(FakeTransport::with(
-        [Err(conflict(ConflictCode::PayloadMismatch))],
+        [Err(conflict(iris_client::ReplyConflict::PayloadMismatch))],
         [],
     ));
     let error = sender

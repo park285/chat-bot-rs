@@ -213,7 +213,7 @@ drive_step() {
     tail -n "+$((lines+1))" "$work/replies.jsonl" >"$dir/replies.jsonl"
     if jq -es --slurpfile want "$dir/expected.json" --slurpfile event "$dir/webhook.json" '
       if $want[0]==null then length==0 else
-        any(.[]; .request.room==$event[0].room and (.request.data|contains($want[0])) and .response.delivery=="handoff_completed")
+        any(.[]; .request.room==$event[0].room and (.request.data|contains($want[0])) and .response.delivery=="queued" and .response.requestId=="c1-receipt")
       end' "$dir/replies.jsonl" >/dev/null; then break; fi
     if [[ $(<"$dir/expected.json") == null ]] || (( SECONDS >= deadline )); then echo "Step $step: unexpected Iris replies" >&2; exit 1; fi
     sleep .25

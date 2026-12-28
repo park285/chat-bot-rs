@@ -8,7 +8,7 @@ mod sender;
 mod tests;
 mod transport;
 
-use iris_client::ReplyAcceptedResponse;
+use iris_client::ReplyReceipt;
 
 pub use failure::{DeliveryError, ReplyKind};
 pub use identity::{
@@ -19,7 +19,7 @@ pub use identity::{
 pub use policy::{PollPolicy, RetryPolicy};
 pub use reply::{MAX_MARKDOWN_BYTES, MarkdownTooLarge, TextReply};
 pub use sender::Sender;
-pub use transport::{ConflictCode, FailureClass, ReplyTransport, TransportError};
+pub use transport::{FailureClass, ReplyTransport, TransportError};
 
 tokio::task_local! {
     pub static QUESTION_REPLY: ();
@@ -45,8 +45,8 @@ impl DeliveryOutcome {
         matches!(self, Self::Fresh | Self::Duplicate)
     }
 
-    fn of(accepted: &ReplyAcceptedResponse) -> Self {
-        if accepted.duplicate == Some(true) {
+    const fn of(accepted: &ReplyReceipt) -> Self {
+        if accepted.duplicate() {
             Self::Duplicate
         } else {
             Self::Fresh

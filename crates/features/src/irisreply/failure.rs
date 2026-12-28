@@ -29,26 +29,20 @@ pub enum DeliveryError {
     Admission(TransportError),
     Conflict(TransportError),
     ReissueExhausted(TransportError),
-    NotAccepted {
-        kind: ReplyKind,
-        delivery: String,
-        request_id: String,
-    },
     Failed {
         kind: ReplyKind,
         state: String,
         detail: String,
     },
-    RoomNotJoined(ReplyKind),
+    RoomNotJoined {
+        kind: ReplyKind,
+        phase: DeliveryPhase,
+    },
     OutcomeUnknown {
         kind: ReplyKind,
         phase: DeliveryPhase,
         state: String,
         detail: String,
-    },
-    MissingRequestId {
-        kind: ReplyKind,
-        delivery: String,
     },
     Status(TransportError),
     StatusTimeout(ReplyKind),
@@ -58,16 +52,13 @@ impl DeliveryError {
     pub const fn phase(&self) -> DeliveryPhase {
         match self {
             Self::MissingClientRequestId | Self::MixedImageBatch => DeliveryPhase::OutputPrepare,
-            Self::Admission(_)
-            | Self::Conflict(_)
-            | Self::ReissueExhausted(_)
-            | Self::NotAccepted { .. } => DeliveryPhase::IrisAdmission,
-            Self::Failed { .. }
-            | Self::RoomNotJoined(_)
-            | Self::MissingRequestId { .. }
-            | Self::Status(_)
-            | Self::StatusTimeout(_) => DeliveryPhase::IrisConfirmation,
-            Self::OutcomeUnknown { phase, .. } => *phase,
+            Self::Admission(_) | Self::Conflict(_) | Self::ReissueExhausted(_) => {
+                DeliveryPhase::IrisAdmission
+            }
+            Self::Failed { .. } | Self::Status(_) | Self::StatusTimeout(_) => {
+                DeliveryPhase::IrisConfirmation
+            }
+            Self::RoomNotJoined { phase, .. } | Self::OutcomeUnknown { phase, .. } => *phase,
         }
     }
 
@@ -78,11 +69,9 @@ impl DeliveryError {
             Self::Admission(_) => "admission",
             Self::Conflict(_) => "conflict",
             Self::ReissueExhausted(_) => "reissue_exhausted",
-            Self::NotAccepted { .. } => "not_accepted",
             Self::Failed { .. } => "failed",
-            Self::RoomNotJoined(_) => "room_not_joined",
+            Self::RoomNotJoined { .. } => "room_not_joined",
             Self::OutcomeUnknown { .. } => "outcome_unknown",
-            Self::MissingRequestId { .. } => "missing_request_id",
             Self::Status(_) => "status",
             Self::StatusTimeout(_) => "status_timeout",
         }
@@ -101,7 +90,7 @@ impl DeliveryError {
             Self::Admission(error) | Self::Status(error) | Self::Conflict(error) => {
                 error.is_permanent()
             }
-            Self::RoomNotJoined(_)
+            Self::RoomNotJoined { .. }
             | Self::MissingClientRequestId
             | Self::MixedImageBatch
             | Self::ReissueExhausted(_) => true,
@@ -134,9 +123,9 @@ fn write_settled(
 impl fmt::Display for DeliveryError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::MissingClientRequestId => formatter.write_str(
-                "iris reply clientRequestId is required; canonical message identity is missing",
-            ),
+            Self::MissingClientRequestId => {
+                formatter.write_str("iris reply requires a valid clientRequestId")
+            }
             Self::MixedImageBatch => {
                 formatter.write_str("iris image batch must target a single room and thread")
             }
@@ -145,15 +134,6 @@ impl fmt::Display for DeliveryError {
             Self::ReissueExhausted(_) => {
                 formatter.write_str("send iris reply: pre-handoff retries exhausted")
             }
-            Self::NotAccepted {
-                kind,
-                delivery,
-                request_id,
-            } => write!(
-                formatter,
-                "send iris {} reply not accepted: delivery={delivery} request_id={request_id}",
-                kind.as_str()
-            ),
             Self::Failed {
                 kind,
                 state,
@@ -165,14 +145,9 @@ impl fmt::Display for DeliveryError {
                 detail,
                 ..
             } => write_settled(formatter, *kind, "outcome_unknown", state, detail),
-            Self::RoomNotJoined(kind) => write!(
+            Self::RoomNotJoined { kind, .. } => write!(
                 formatter,
                 "iris {} delivery failed: bot account is not in the room",
-                kind.as_str()
-            ),
-            Self::MissingRequestId { kind, delivery } => write!(
-                formatter,
-                "confirm iris {} delivery: missing request_id for {delivery} delivery",
                 kind.as_str()
             ),
             Self::Status(_) => formatter.write_str("get iris reply status"),
@@ -216,14 +191,14 @@ impl From<&DeliveryError> for Unconfirmed {
             {
                 Self::NotSent
             }
-            DeliveryError::Failed { .. } | DeliveryError::NotAccepted { .. } => Self::NotSent,
+            DeliveryError::Failed { .. } => Self::NotSent,
             DeliveryError::Admission(error) | DeliveryError::Conflict(error)
                 if error.is_permanent() =>
             {
                 Self::Permanent
             }
             DeliveryError::ReissueExhausted(_)
-            | DeliveryError::RoomNotJoined(_)
+            | DeliveryError::RoomNotJoined { .. }
             | DeliveryError::MissingClientRequestId
             | DeliveryError::MixedImageBatch => Self::Permanent,
             _ => Self::Unknown,

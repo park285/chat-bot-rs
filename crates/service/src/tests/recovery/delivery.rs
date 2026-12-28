@@ -1,7 +1,7 @@
 use super::{
     Fixture, Setup, admit, assert_value, consume, pending_answer, receipt, reply_state, scalar,
 };
-use chatbot_features::irisreply::{ConflictCode, FailureClass, TransportError};
+use chatbot_features::irisreply::{FailureClass, TransportError};
 use chatbot_features::types::MessageContext;
 use chatbot_quota::usage::ReplyState;
 use chatbot_state::storage::webhook_inbox::Settlement;
@@ -71,11 +71,11 @@ fn queue_result(f: &Fixture, case: DeliveryCase) {
         DeliveryCase::OutcomeUnknown => Ok(receipt("outcome_unknown")),
         DeliveryCase::UnknownConflict => Err(TransportError::new(
             FailureClass {
-                conflict: Some(ConflictCode::OutcomeUnknown),
+                conflict: Some(iris_client::ReplyConflict::OutcomeUnknown),
                 permanent: true,
                 ..FailureClass::default()
             },
-            ConflictCode::OutcomeUnknown.as_str(),
+            iris_client::HTTP_ERROR_CODE_CLIENT_REQUEST_ID_OUTCOME_UNKNOWN,
         )),
         DeliveryCase::Permanent => Err(super::super::rejection()),
         DeliveryCase::NotSent => Ok(receipt("failed")),

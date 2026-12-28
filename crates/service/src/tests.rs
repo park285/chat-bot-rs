@@ -13,7 +13,7 @@ mod split;
 mod threads;
 mod wiring;
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::future::{Future, pending};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -22,7 +22,9 @@ use chatbot_features::types::MessageContext;
 use chatbot_observability::{Metrics, Moment, Scrape};
 use chatbot_session::messages::Catalog;
 use iris_client::webhook::SignatureVersionDiagnostics;
-use iris_client::{ReplyAcceptedResponse, ReplyMeta, ReplyPayload, ReplyStatusSnapshot};
+use iris_client::{
+    ReplyAcceptedResponse, ReplyMeta, ReplyPayload, ReplyReceipt, ReplyState, ReplyStatusSnapshot,
+};
 
 use super::reply::Replies;
 
@@ -43,10 +45,26 @@ struct PausedSend {
     resume: tokio::sync::oneshot::Receiver<()>,
 }
 
+#[derive(Clone)]
+struct ScriptedReply {
+    status: Result<ReplyState, TransportError>,
+    duplicate: bool,
+}
+
+impl ScriptedReply {
+    fn new(state: &str) -> Self {
+        Self {
+            status: Ok(state.into()),
+            duplicate: false,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Script {
     failures: VecDeque<bool>,
-    responses: VecDeque<Result<ReplyAcceptedResponse, TransportError>>,
+    responses: VecDeque<Result<ScriptedReply, TransportError>>,
+    statuses: HashMap<String, Result<ReplyState, TransportError>>,
     sent: Vec<Sent>,
     hang: bool,
     pause: Option<PausedSend>,
@@ -106,7 +124,7 @@ impl ReplyTransport for Transport {
         room: &str,
         payload: ReplyPayload<'_>,
         meta: &ReplyMeta,
-    ) -> impl Future<Output = Result<ReplyAcceptedResponse, TransportError>> + Send {
+    ) -> impl Future<Output = Result<ReplyReceipt, TransportError>> + Send {
         let (kind, body, mentions) = match &payload {
             ReplyPayload::Text { text, mentions } => {
                 ("message", (*text).to_owned(), mentions.len())
@@ -125,7 +143,7 @@ impl ReplyTransport for Transport {
             room: room.to_owned(),
             kind,
             body,
-            request_id: meta.client_request_id.clone().unwrap_or_default(),
+            request_id: meta.client_request_id.as_deref().unwrap().to_owned(),
             thread_id: meta.thread_id.clone().unwrap_or_default(),
             mentions,
         });
@@ -133,19 +151,30 @@ impl ReplyTransport for Transport {
         let hang = script.hang;
         let ordinal = script.sent.len();
         let pause = script.pause.take_if(|pause| pause.ordinal == ordinal);
-        let result = script.responses.pop_front().unwrap_or_else(|| {
-            if failed {
-                Err(rejection())
-            } else {
+        let result = script
+            .responses
+            .pop_front()
+            .unwrap_or_else(|| {
+                if failed {
+                    Err(rejection())
+                } else {
+                    Ok(ScriptedReply::new("handoff_completed"))
+                }
+            })
+            .and_then(|reply| {
                 let mut accepted = ReplyAcceptedResponse::default();
                 accepted.success = true;
-                accepted.delivery = "handoff_completed".to_owned();
-                accepted.request_id = meta.client_request_id.clone().unwrap_or_default();
+                accepted.delivery = "queued".to_owned();
+                accepted.request_id = format!("opaque-iris-request-{ordinal}");
                 accepted.room = room.to_owned();
-                accepted.kind = kind.to_owned();
-                Ok(accepted)
-            }
-        });
+                accepted.kind = payload.kind_str().to_owned();
+                accepted.duplicate = reply.duplicate.then_some(true);
+                script
+                    .statuses
+                    .insert(accepted.request_id.clone(), reply.status);
+                ReplyReceipt::from_response(202, accepted, room, payload.kind_str())
+                    .map_err(TransportError::from)
+            });
         async move {
             if let Some(pause) = pause {
                 pause.resume.await.expect("paused send released");
@@ -157,16 +186,19 @@ impl ReplyTransport for Transport {
         }
     }
 
-    async fn reply_status(&self, _request_id: &str) -> Result<ReplyStatusSnapshot, TransportError> {
-        let wait = {
+    async fn reply_status(&self, request_id: &str) -> Result<ReplyStatusSnapshot, TransportError> {
+        let (wait, state) = {
             let mut script = self.script();
             script.status_started = true;
-            script.wait_for_status
+            (script.wait_for_status, script.statuses[request_id].clone())
         };
         if wait {
             pending::<()>().await;
         }
-        Err(rejection())
+        let mut snapshot = ReplyStatusSnapshot::default();
+        snapshot.request_id = request_id.to_owned();
+        snapshot.state = state?;
+        Ok(snapshot)
     }
 }
 
