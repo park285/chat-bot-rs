@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use sqlitedb::rusqlite::{Connection, OpenFlags};
 
-use super::{MIGRATIONS, Origin, open, query_origin};
+use super::{MIGRATIONS, Origin, UNCONVERTED_DRAWS, has_unconverted_draws, open, query_origin};
 
 const CHECK: &str = include_str!("queries/check_restored_state.sql");
 
@@ -16,6 +16,9 @@ struct Snapshot {
 }
 
 fn inspect(db: &Connection) -> Result<Snapshot, &'static str> {
+    if has_unconverted_draws(db).map_err(|_| "could not check restored state")? {
+        return Err(UNCONVERTED_DRAWS);
+    }
     let origin = query_origin(db).map_err(|_| "missing or invalid state origin")?;
     let (migrations, inbox, active, intact): (i64, i64, bool, bool) = db
         .query_row(CHECK, [], |row| {

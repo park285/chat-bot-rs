@@ -188,7 +188,7 @@ output guard와 안전 재검사는 이 선택 정책과 별개이며 우회하�
 [그림 저장 형식](../../../crates/state/src/storage/draw_context/record.rs)은 좌표와 기록 시각을 검증합니다.
 [편집 상태 조회](../../../crates/draw/src/state/store.rs)는 한 SQLite 읽기 트랜잭션 안에서 스레드·앵커 후보의 메타데이터와 길이를 확인한 뒤 선택한 본문 하나만 가져옵니다.
 다른 쓰기가 같은 스레드의 그림을 바꿔도 이미 고른 메타데이터와 본문은 같은 시점에 속합니다.
-과거 저장 형식의 변환은 [0004 이행 코드](../../../crates/state/src/storage/statedb/draw_migration/legacy.rs)가 담당합니다.
+0004 이전 저장 형식은 변환하지 않으며, 그런 DB는 [상태 DB를 열 때](../../../crates/state/src/storage/statedb.rs) 거절합니다.
 
 ## Provider envelope and breaker accounting
 
