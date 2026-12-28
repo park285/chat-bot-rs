@@ -25,7 +25,6 @@ pub struct Options {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Attached {
-    pub grounder: bool,
     pub draw: bool,
 }
 
@@ -86,7 +85,7 @@ pub struct Lanes {
 impl Options {
     pub fn validate(&self, attached: Attached) -> Result<Lanes, OptionsError> {
         if let Some((name, _)) = self
-            .durations(attached.grounder)
+            .durations()
             .into_iter()
             .find(|(_, value)| value.is_zero())
         {
@@ -100,7 +99,7 @@ impl Options {
         if max_count == 0 || max_list == 0 || max_pinned == 0 {
             return Err(OptionsError::SessionLimits);
         }
-        self.budgets(attached.grounder)?;
+        self.budgets()?;
         if self.draw.enabled && !attached.draw {
             return Err(OptionsError::DrawPartsRequired);
         }
@@ -110,7 +109,7 @@ impl Options {
         self.lanes()
     }
 
-    fn durations(&self, grounder: bool) -> Vec<(&'static str, Duration)> {
+    fn durations(&self) -> Vec<(&'static str, Duration)> {
         let answer = &self.answer;
         let mut durations = vec![
             ("generation timeout", answer.generation_timeout),
@@ -127,9 +126,6 @@ impl Options {
             ("summary max queue age", self.summary.max_queue_age),
             ("summary cleanup timeout", self.summary.cleanup_timeout),
         ];
-        if grounder {
-            durations.push(("web search grounding timeout", answer.grounding_timeout));
-        }
         if self.draw.enabled {
             durations.extend([
                 ("draw job timeout", self.draw.pool.attempt_timeout),
@@ -140,16 +136,11 @@ impl Options {
         durations
     }
 
-    fn budgets(&self, grounder: bool) -> Result<(), OptionsError> {
+    fn budgets(&self) -> Result<(), OptionsError> {
         validate_ask_timeout(
             self.command.ask_timeout,
             self.answer.generation_timeout,
             self.command.cleanup_timeout,
-            if grounder {
-                self.answer.grounding_timeout
-            } else {
-                Duration::ZERO
-            },
         )
         .map_err(OptionsError::AskBudget)?;
         validate_image_timeout(self.command.image_timeout, self.answer.vision_timeout)

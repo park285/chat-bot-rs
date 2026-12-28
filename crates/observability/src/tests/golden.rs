@@ -15,8 +15,8 @@ use crate::answermetrics::{
 use crate::deliverylatency::Observer as _;
 use crate::emoticon::Observer as _;
 use crate::labels::{
-    ArtifactFormat, ArtifactStatus, EscalationStage, FeedDegraded, GroundingStatus, GuardDecision,
-    GuardEvaluation, GuardSource, ThreadBindingCode,
+    ArtifactFormat, ArtifactStatus, EscalationStage, FeedDegraded, GuardDecision, GuardEvaluation,
+    GuardSource, ThreadBindingCode,
 };
 use crate::labels::{CachePath, Eviction, LoadOutcome, Lookup};
 use crate::llmmetrics::{FailureReason, InputTokenPreflight};
@@ -72,7 +72,6 @@ fn observe_answer_and_guards(metrics: &Metrics) {
     });
     metrics.observe_guard_escalation_fail_open(EscalationStage::Record);
     metrics.observe_web_search_calls(2);
-    metrics.observe_web_search_grounding(GroundingStatus::Succeeded);
     metrics.observe_promise_correction(&PromiseCorrectionObservation {
         status: PromiseCorrectionStatus::Success,
         called: true,
@@ -188,7 +187,6 @@ const EXPECTED_FAMILIES: &[&str] = &[
     "chat_bot_bot_generation_failures_total",
     "chat_bot_webhook_signature_v3_validated_total",
     "chat_bot_guard_evaluations_total",
-    "chat_bot_web_search_grounding_total",
     "chat_bot_answer_promise_correction_calls_total",
     "chat_bot_question_first_progress_total",
     "chat_bot_answer_artifact_delivery_total",

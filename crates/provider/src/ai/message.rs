@@ -2,23 +2,13 @@ use thiserror::Error;
 
 use super::llm::{InstructionProfile, SequenceError, adapt_with_history};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum Role {
     System,
     Developer,
     User,
     Assistant,
-}
-
-impl Role {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::System => "system",
-            Self::Developer => "developer",
-            Self::User => "user",
-            Self::Assistant => "assistant",
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

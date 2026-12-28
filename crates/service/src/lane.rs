@@ -196,7 +196,7 @@ impl Lane {
         tracing::warn!(
             kind = child.kind,
             lane = self.0.name,
-            reason = refusal.as_str(),
+            reason = refusal.into_str(),
             "managed_worker_job_rejected"
         );
         self.0.totals.record_admission(AdmissionResult::Rejected);
@@ -377,7 +377,7 @@ impl Shared {
         } else {
             tracing::warn!(
                 kind = settling.kind,
-                outcome = settling.outcome.as_str(),
+                outcome = settling.outcome.into_str(),
                 "managed_worker_finalize_queue_timed_out"
             );
             request.await
@@ -415,7 +415,7 @@ impl Shared {
             Ok(None) => {
                 tracing::warn!(
                     kind,
-                    outcome = outcome.as_str(),
+                    outcome = outcome.into_str(),
                     "managed_worker_finalize_timed_out"
                 );
                 Outcome::Unknown
@@ -437,11 +437,11 @@ impl Shared {
 fn report_failed_settle(settling: &Settling, error: tokio::task::JoinError) {
     if let Ok(panic) = error.try_into_panic() {
         let panic = chatbot_platform::background::panic_message(panic);
-        tracing::error!(kind = settling.kind, outcome = settling.outcome.as_str(), %panic, "managed_worker_finalize_panicked");
+        tracing::error!(kind = settling.kind, outcome = settling.outcome.into_str(), %panic, "managed_worker_finalize_panicked");
     } else {
         tracing::warn!(
             kind = settling.kind,
-            outcome = settling.outcome.as_str(),
+            outcome = settling.outcome.into_str(),
             "managed_worker_finalize_canceled"
         );
     }

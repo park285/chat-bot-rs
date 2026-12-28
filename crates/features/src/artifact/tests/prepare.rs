@@ -210,7 +210,10 @@ fn unsafe_content_and_formats_are_rejected() {
         "pdf".parse::<Format>(),
         Err(Error::UnsupportedFormat("pdf".to_owned()))
     );
-    assert_eq!("code".parse::<Format>().map(Format::as_str), Ok("code"));
+    assert_eq!(
+        "code".parse::<Format>().map(|value| value.into_str()),
+        Ok("code")
+    );
 }
 
 #[test]

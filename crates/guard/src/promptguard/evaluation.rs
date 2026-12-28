@@ -17,7 +17,7 @@ impl EvaluationState {
     pub fn apply_hits(&mut self, matched: impl IntoIterator<Item = Match>) {
         for hit in matched {
             self.positive_total += hit.weight;
-            self.hard_block |= hit.action == Action::Block.as_str();
+            self.hard_block |= hit.action == Action::Block.into_str();
             self.hits.push(hit);
         }
     }

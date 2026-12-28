@@ -43,7 +43,8 @@ impl LaneSettings {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum Refusal {
     Closed,
     FinalizerCapacity,
@@ -51,14 +52,6 @@ pub enum Refusal {
 }
 
 impl Refusal {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Closed => "closed",
-            Self::FinalizerCapacity => "finalizer_capacity",
-            Self::QueueFull => "queue_full",
-        }
-    }
-
     pub const fn holds_reservation(self) -> bool {
         matches!(self, Self::QueueFull)
     }

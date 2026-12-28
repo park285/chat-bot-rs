@@ -43,7 +43,7 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
             question.context,
             question.kind,
             "reply_ready",
-            reply_state = stored.state.as_str(),
+            reply_state = stored.state.into_str(),
             billable_tokens = stored
                 .reply
                 .content
@@ -128,14 +128,14 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
                     context,
                     question.kind,
                     "iris_confirmed",
-                    delivery_outcome = outcome.as_str()
+                    delivery_outcome = outcome.into_str()
                 );
                 true
             }
             Err(failure) => {
                 tracing::warn!(
                     answer_ref = %log_ref(stored.reply.client_request_id.trim()),
-                    answer_outcome = failure.as_str(),
+                    answer_outcome = failure.into_str(),
                     "question_answer_unconfirmed"
                 );
                 self.runtime.report_unconfirmed(context, failure).await;

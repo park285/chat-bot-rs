@@ -16,7 +16,8 @@ pub(super) const PROVIDER_CHECK_FAILED: &str = "ai_provider_check_failed";
 
 #[derive(Serialize)]
 struct Line<'a> {
-    time: String,
+    #[serde(with = "time::serde::rfc3339")]
+    time: OffsetDateTime,
     level: &'static str,
     msg: &'a str,
     error: &'a str,
@@ -85,7 +86,7 @@ pub(super) fn render(at: OffsetDateTime, event: &str, error: &str) -> String {
 
 fn encode(at: OffsetDateTime, event: &str, error: &str) -> String {
     let line = Line {
-        time: timestamp(at),
+        time: at.truncate_to_millisecond(),
         level: "ERROR",
         msg: event,
         error,
@@ -96,18 +97,4 @@ fn encode(at: OffsetDateTime, event: &str, error: &str) -> String {
         .replace('\u{2029}', "\\u2029");
     text.push('\n');
     text
-}
-
-fn timestamp(at: OffsetDateTime) -> String {
-    let fraction = format!(".{:03}", at.millisecond());
-    let fraction = fraction.trim_end_matches('0').trim_end_matches('.');
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}{fraction}Z",
-        at.year(),
-        u8::from(at.month()),
-        at.day(),
-        at.hour(),
-        at.minute(),
-        at.second()
-    )
 }

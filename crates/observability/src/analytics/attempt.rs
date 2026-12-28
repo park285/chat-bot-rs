@@ -24,23 +24,12 @@ pub struct Label {
     pub operation: &'static str,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum Ended {
     Succeeded,
     Failed,
     HeaderTimeout,
     Deadline,
     Canceled,
-}
-
-impl Ended {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Succeeded => "succeeded",
-            Self::Failed => "failed",
-            Self::HeaderTimeout => "header_timeout",
-            Self::Deadline => "deadline",
-            Self::Canceled => "canceled",
-        }
-    }
 }

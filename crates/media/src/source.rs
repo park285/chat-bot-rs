@@ -1,15 +1,16 @@
-use serde::{Serialize, Serializer};
+use chatbot_platform::jsonstrict::nullable;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use thiserror::Error;
 
 use super::MAX_MEDIA_COUNT;
-use super::json;
 use super::media_ref::MediaRef;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 #[error("invalid image source")]
 pub struct InvalidImageSource;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "SourceIn")]
 pub enum ImageSource {
     Url(String),
     Capability(MediaRef),
@@ -22,26 +23,6 @@ impl ImageSource {
             return Err(InvalidImageSource);
         }
         Ok(Self::Url(url.to_owned()))
-    }
-
-    pub fn parse(text: &str) -> Result<Self, InvalidImageSource> {
-        let members = json::object_members(text).map_err(|_| InvalidImageSource)?;
-        if !members
-            .iter()
-            .all(|(name, _)| matches!(name.as_ref(), "url" | "mediaRef"))
-        {
-            return Err(InvalidImageSource);
-        }
-        let url = json::field(&members, "url", json::decode_string).ok_or(InvalidImageSource)?;
-        let media_ref = json::member(&members, "mediaRef")
-            .map(MediaRef::parse)
-            .transpose()
-            .map_err(|_| InvalidImageSource)?;
-        match (url.trim(), media_ref) {
-            (url, None) if !url.is_empty() => Ok(Self::Url(url.to_owned())),
-            ("", Some(media_ref)) => Ok(Self::Capability(media_ref)),
-            _ => Err(InvalidImageSource),
-        }
     }
 
     pub const fn capability(media_ref: MediaRef) -> Self {
@@ -82,6 +63,31 @@ pub fn validate_image_source_set(sources: &[ImageSource]) -> Result<(), InvalidI
             })
         });
     batch_complete.then_some(()).ok_or(InvalidImageSource)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SourceIn {
+    #[serde(default, deserialize_with = "nullable")]
+    url: String,
+    #[serde(default, deserialize_with = "present")]
+    media_ref: Option<MediaRef>,
+}
+
+fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<MediaRef>, D::Error> {
+    MediaRef::deserialize(deserializer).map(Some)
+}
+
+impl TryFrom<SourceIn> for ImageSource {
+    type Error = InvalidImageSource;
+
+    fn try_from(source: SourceIn) -> Result<Self, InvalidImageSource> {
+        match (source.url.trim(), source.media_ref) {
+            ("", Some(media_ref)) => Ok(Self::Capability(media_ref)),
+            (url, None) => Self::url(url),
+            _ => Err(InvalidImageSource),
+        }
+    }
 }
 
 #[derive(Serialize)]

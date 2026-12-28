@@ -295,6 +295,30 @@ fn credentials_reject_invalid_json_missing_fields_and_unsupported_types() {
     );
 }
 
+#[test]
+fn credentials_are_read_only_from_a_bounded_regular_file() {
+    let dir = tempfile::tempdir().expect("directory");
+    let path = dir.path().join("adc.json");
+    let user =
+        r#"{"type":"authorized_user","client_id":"a","client_secret":"b","refresh_token":"c"}"#;
+    let padded = |size: usize| format!("{user}{}", " ".repeat(size - user.len()));
+    let read = |text: &str| {
+        std::fs::write(&path, text).expect("write");
+        Credentials::read(&path).err()
+    };
+    assert_eq!(read(user), None);
+    assert_eq!(read(&padded(64 * 1024)), None);
+    assert_eq!(read(&padded(64 * 1024 + 1)), Some(CredentialsError::File));
+    assert_eq!(
+        Credentials::read(dir.path()).err(),
+        Some(CredentialsError::File)
+    );
+    assert_eq!(
+        Credentials::read(&dir.path().join("missing")).err(),
+        Some(CredentialsError::Read)
+    );
+}
+
 #[tokio::test]
 async fn a_hanging_token_fetch_times_out_and_leaves_subsequent_calls_usable() {
     let stub = Stub::start(vec![events(&[OK_CHUNK])]).await;

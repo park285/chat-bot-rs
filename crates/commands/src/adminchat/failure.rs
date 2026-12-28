@@ -23,7 +23,7 @@ impl Failure {
             Self::Forbidden => messages.get_in(room, "bot.admin.errors.forbidden", &[]),
             _ => self.detail(),
         };
-        format!("admin {} command: {detail}", action.as_str())
+        format!("admin {} command: {detail}", action.into_str())
     }
 
     pub(super) fn detail(&self) -> String {

@@ -1,7 +1,4 @@
-use super::{
-    Grounding, GroundingStatus, MAX_SOURCE_TITLE_BYTES, MAX_SOURCES, normalize_sources,
-    valid_source_url,
-};
+use super::{MAX_SOURCE_TITLE_BYTES, MAX_SOURCES, normalize_sources, valid_source_url};
 use crate::ai::Citation;
 
 fn citation(title: &str, url: &str) -> Citation {
@@ -13,27 +10,16 @@ fn citation(title: &str, url: &str) -> Citation {
 
 #[test]
 fn normalized_keeps_https_unique_bounded_sources() {
-    let grounding = Grounding {
-        brief: "  근거  ".to_owned(),
-        search_requests: 2,
-        sources: vec![
-            citation("a", "https://a.example/1"),
-            citation("dup", "HTTPS://a.example/1"),
-            citation("http", "http://insecure.example"),
-            citation("", "  https://b.example/2 "),
-            citation("c", "https://c.example/3"),
-            citation("d", "https://d.example/4"),
-            citation("e", "https://e.example/5"),
-        ],
-    }
-    .normalized();
-    assert_eq!(grounding.brief, "근거");
-    assert!(grounding.searched());
-    let urls: Vec<&str> = grounding
-        .sources
-        .iter()
-        .map(|source| source.url.as_str())
-        .collect();
+    let sources = normalize_sources(&[
+        citation("a", "https://a.example/1"),
+        citation("dup", "HTTPS://a.example/1"),
+        citation("http", "http://insecure.example"),
+        citation("", "  https://b.example/2 "),
+        citation("c", "https://c.example/3"),
+        citation("d", "https://d.example/4"),
+        citation("e", "https://e.example/5"),
+    ]);
+    let urls: Vec<&str> = sources.iter().map(|source| source.url.as_str()).collect();
     assert_eq!(urls.len(), MAX_SOURCES);
     assert_eq!(
         urls,
@@ -44,7 +30,7 @@ fn normalized_keeps_https_unique_bounded_sources() {
             "https://d.example/4"
         ]
     );
-    assert_eq!(grounding.sources[1].title, "b.example");
+    assert_eq!(sources[1].title, "b.example");
 }
 
 #[test]
@@ -154,21 +140,6 @@ fn title_boundary_allows_trailing_separators_but_not_an_extra_scalar() {
     assert_eq!(sources[0].title, full);
     assert_eq!(sources[1].title, "b.example");
     assert_eq!(sources[2].title, "c.example");
-}
-
-#[test]
-fn searched_requires_brief_and_requests() {
-    let brief_only = Grounding {
-        brief: "x".to_owned(),
-        ..Grounding::default()
-    };
-    let requests_only = Grounding {
-        search_requests: 1,
-        ..Grounding::default()
-    };
-    assert!(!brief_only.searched());
-    assert!(!requests_only.searched());
-    assert_eq!(GroundingStatus::NoSearch.as_str(), "no_search");
 }
 
 #[test]

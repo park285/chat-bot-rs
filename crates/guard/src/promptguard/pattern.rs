@@ -1,18 +1,12 @@
 use std::ops::Range;
 
 use regex_automata::Input;
-use regex_automata::meta::Regex;
+use regex_automata::meta::{BuildError, Regex};
 use regex_automata::util::captures::Captures;
 use regex_syntax::hir::Hir;
 use thiserror::Error;
 
-mod class;
-mod factor;
 mod literals;
-mod names;
-mod node;
-mod stack;
-mod translate;
 
 #[cfg(test)]
 mod tests;
@@ -20,21 +14,16 @@ mod tests;
 pub use literals::{
     best_literal_group, literal_branches, literal_groups, max_match_chars, normalize_literal_groups,
 };
-pub use node::Node;
 
-use chatbot_platform::errorchain::Chain;
-
-const NEST_LIMIT: u32 = 1000;
 const NFA_SIZE_LIMIT: usize = 64 << 20;
+const FOLD_CASE: &str = "(?i)";
 
-#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[derive(Debug, Error)]
 pub enum PatternError {
-    #[error("invalid regular expression: {0}")]
-    Syntax(String),
-    #[error("unsupported regular expression construct: {0}")]
-    Unsupported(String),
-    #[error("pattern cannot be compiled: {0}")]
-    Build(String),
+    #[error("invalid regular expression")]
+    Syntax(#[from] Box<regex_syntax::Error>),
+    #[error("pattern cannot be compiled")]
+    Build(#[from] Box<BuildError>),
 }
 
 #[derive(Debug)]
@@ -42,28 +31,34 @@ pub struct Pattern {
     source: String,
     regex: Regex,
     hir: Hir,
-    root: Node,
+    unfolded: Hir,
+}
+
+fn parse(pattern: &str, fold_case: bool) -> Result<Hir, PatternError> {
+    regex_syntax::ParserBuilder::new()
+        .case_insensitive(fold_case)
+        .build()
+        .parse(pattern)
+        .map_err(|error| Box::new(error).into())
 }
 
 impl Pattern {
     pub fn new(pattern: &str) -> Result<Self, PatternError> {
-        let parsed = translate::parse(pattern)?;
-        let hir = regex_syntax::ParserBuilder::new()
-            .utf8(false)
-            .octal(true)
-            .nest_limit(NEST_LIMIT)
-            .build()
-            .parse(&parsed.canonical)
-            .map_err(|error| PatternError::Build(Chain(&error).to_string()))?;
+        let folded = pattern.strip_prefix(FOLD_CASE);
+        let unfolded = parse(folded.unwrap_or(pattern), false)?;
+        let hir = match folded {
+            Some(body) => parse(body, true)?,
+            None => unfolded.clone(),
+        };
         let regex = Regex::builder()
             .configure(Regex::config().nfa_size_limit(Some(NFA_SIZE_LIMIT)))
             .build_from_hir(&hir)
-            .map_err(|error| PatternError::Build(Chain(&error).to_string()))?;
+            .map_err(Box::new)?;
         Ok(Self {
             source: pattern.to_owned(),
             regex,
             hir,
-            root: parsed.root,
+            unfolded,
         })
     }
 
@@ -75,8 +70,8 @@ impl Pattern {
         &self.hir
     }
 
-    pub const fn root(&self) -> &Node {
-        &self.root
+    pub const fn unfolded(&self) -> &Hir {
+        &self.unfolded
     }
 
     pub fn is_match(&self, text: &str) -> bool {

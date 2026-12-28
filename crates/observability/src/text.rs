@@ -1,18 +1,9 @@
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum Kind {
     Counter,
     Gauge,
     Histogram,
-}
-
-impl Kind {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Counter => "counter",
-            Self::Gauge => "gauge",
-            Self::Histogram => "histogram",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,7 +52,7 @@ pub fn header(out: &mut String, name: &str, help: &str, kind: Kind) {
         "\n# TYPE ",
         name,
         " ",
-        kind.as_str(),
+        kind.into_str(),
         "\n",
     ] {
         out.push_str(part);

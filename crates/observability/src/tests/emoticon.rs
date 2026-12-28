@@ -58,7 +58,7 @@ fn emoticon_observations_render_all_label_combinations_and_gauges() {
     for eviction in Eviction::ALL {
         let line = format!(
             r#"chat_bot_emoticon_cache_evictions_total{{reason="{}"}} 1"#,
-            eviction.as_str()
+            eviction.into_str()
         );
         assert!(text.lines().any(|candidate| candidate == line), "{line}");
     }

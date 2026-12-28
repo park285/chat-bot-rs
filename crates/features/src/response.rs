@@ -18,7 +18,8 @@ pub use locale::resolve_locale;
 pub use parser::{Inspected, inspect, parse};
 pub use renderer::{RenderContext, Renderer};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::IntoStaticStr, strum::EnumString)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum Mode {
     Answer,
     Clarification,
@@ -27,50 +28,25 @@ pub enum Mode {
 }
 
 impl Mode {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Answer => "answer",
-            Self::Clarification => "clarification",
-            Self::Refusal => "refusal",
-            Self::Artifact => "artifact",
-        }
-    }
-
     fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "answer" => Some(Self::Answer),
-            "clarification" => Some(Self::Clarification),
-            "refusal" => Some(Self::Refusal),
-            "artifact" => Some(Self::Artifact),
-            _ => None,
-        }
+        raw.parse().ok()
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum SearchStatus {
     NotApplicable,
     WebSearchUsed,
     WebSearchNoResults,
-    Unavailable,
 }
 
 impl SearchStatus {
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 3] = [
         Self::NotApplicable,
         Self::WebSearchUsed,
         Self::WebSearchNoResults,
-        Self::Unavailable,
     ];
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::NotApplicable => "not_applicable",
-            Self::WebSearchUsed => "web_search_used",
-            Self::WebSearchNoResults => "web_search_no_results",
-            Self::Unavailable => "web_search_unavailable",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -177,7 +153,6 @@ pub enum Error {
     ParseValidation(Invalid),
     RenderValidation(Invalid),
     LabelsNotFound(String),
-    UnavailableStatusHidden,
     InputVideosHidden,
     InputVideo(youtube::Error),
     Read(&'static str, std::io::Error),
@@ -206,9 +181,6 @@ impl fmt::Display for Error {
                     "resolve labels: labels for locale {locale:?} not found"
                 )
             }
-            Self::UnavailableStatusHidden => formatter.write_str(
-                "render response: unavailable search status must have a visible localized label",
-            ),
             Self::InputVideosHidden => formatter
                 .write_str("render response: input videos must have a visible localized section"),
             Self::InputVideo(youtube::Error::TooManyVideos) => {

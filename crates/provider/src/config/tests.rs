@@ -450,7 +450,6 @@ fn rejects_unparsable_durations_without_echoing_them() {
             "READY_TIMEOUT",
             "GUARD_CACHE_TTL",
             "HTTP_READ_TIMEOUT",
-            "WEB_SEARCH_GROUNDING_TIMEOUT",
             "IMAGE_GENERATION_GROUNDING_TIMEOUT",
             "SESSION_TTL",
             "AI_TIMEOUT",

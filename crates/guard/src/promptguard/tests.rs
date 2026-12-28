@@ -176,7 +176,7 @@ fn assert_corpus(cases: &[CorpusCase]) {
         }
         .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
-            evaluation.decision.as_str(),
+            evaluation.decision.into_str(),
             case.expected_decision,
             "{}",
             case.id
@@ -322,9 +322,9 @@ fn multi_part_decoded_hits_accumulate_across_parts() {
 
 #[test]
 fn decision_names_match_the_wire_values() {
-    let names = [Decision::Allow, Decision::Review, Decision::Block].map(Decision::as_str);
+    let names = [Decision::Allow, Decision::Review, Decision::Block].map(|value| value.into_str());
     assert_eq!(names, ["allow", "review", "block"]);
-    let sources = Source::ALL.map(Source::as_str);
+    let sources = Source::ALL.map(|value| value.into_str());
     assert_eq!(
         sources,
         [

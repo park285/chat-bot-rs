@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum AdminAction {
     Usage,
     Status,
@@ -10,16 +11,6 @@ pub enum AdminAction {
 }
 
 impl AdminAction {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Usage => "usage",
-            Self::Status => "status",
-            Self::Audit => "audit",
-            Self::Session => "session",
-            Self::SessionReset => "session_reset",
-        }
-    }
-
     fn from_word(word: &str) -> Self {
         match word {
             "상태" => Self::Status,

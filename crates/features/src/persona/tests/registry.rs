@@ -29,7 +29,7 @@ fn repository_personas_expose_their_trimmed_anchors() {
     let store = repository_store("personas.yml");
     let registry = Registry::new(&store, &developer).expect("repository registry");
     for persona in PersonaId::ALL {
-        let key = format!("persona.{}.anchor", persona.config_key());
+        let key = format!("persona.{}.anchor", persona.into_str());
         let anchor = store.instruction(&key).expect("anchor");
         let identity = registry.identity(persona);
         assert_eq!(identity, anchor.trim(), "{key}");

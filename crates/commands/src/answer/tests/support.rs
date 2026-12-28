@@ -539,7 +539,6 @@ pub fn settings() -> Settings {
     Settings {
         generation_timeout: Duration::from_secs(30),
         vision_timeout: Duration::from_secs(20),
-        grounding_timeout: Duration::from_secs(5),
         first_notice_delay: Duration::from_hours(1),
         second_notice_delay: Duration::from_hours(2),
         append_timeout: Duration::from_secs(5),
@@ -572,7 +571,6 @@ pub struct Harness {
 pub struct Build {
     pub generator: FakeGenerator,
     pub settings: Settings,
-    pub grounder: Option<Arc<dyn chatbot_provider::websearch::Grounder>>,
     pub composer_clock: fn() -> SystemTime,
     pub skill: &'static str,
 }
@@ -582,7 +580,6 @@ impl Default for Build {
         Self {
             generator: FakeGenerator::default(),
             settings: settings(),
-            grounder: None,
             composer_clock: fixed_clock,
             skill: "",
         }
@@ -600,7 +597,6 @@ pub fn parts<M>(generator: &Arc<FakeGenerator>, memory: M, metrics: &Arc<Metrics
         renderer: Arc::new(renderer),
         messages: Arc::new(Catalog::from_yaml(MESSAGES).expect("messages")),
         metrics: Arc::clone(metrics),
-        grounder: None,
     }
 }
 
@@ -611,7 +607,6 @@ impl Build {
         let metrics = Arc::new(Metrics::default());
         let parts = Parts {
             composer: composer(self.composer_clock, self.skill),
-            grounder: self.grounder,
             ..parts(&generator, Arc::clone(&memory), &metrics)
         };
         let controller =

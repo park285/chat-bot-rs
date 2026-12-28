@@ -85,7 +85,7 @@ fn unknown_models_use_the_fallback_window() {
         let want = window(54_321, ContextWindowSource::Fallback);
         assert_eq!(resolver.lookup(model), want, "{model:?}");
     }
-    assert_eq!(ContextWindowSource::Fallback.as_str(), "fallback");
+    assert_eq!(ContextWindowSource::Fallback.into_str(), "fallback");
 }
 
 #[test]

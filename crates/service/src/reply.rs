@@ -56,7 +56,7 @@ pub fn mention_reply_command(
 pub enum ReplyError {
     #[error("send iris reply")]
     Delivery(#[source] DeliveryError),
-    #[error("confirm reply delivery: iris reported {}", .0.as_str())]
+    #[error("confirm reply delivery: iris reported {}", .0.into_str())]
     Unconfirmed(DeliveryOutcome),
 }
 
@@ -132,7 +132,7 @@ impl<T> Replies<T> {
             if sending_notice() {
                 let (phase, class, failure) = match &error {
                     ReplyError::Delivery(error) => (
-                        error.phase().as_str(),
+                        error.phase().into_str(),
                         error.failure_class(),
                         Unconfirmed::from(error),
                     ),
@@ -144,7 +144,7 @@ impl<T> Replies<T> {
                     notice = policy.request_phase,
                     phase,
                     failure_class = class,
-                    delivery_outcome = failure.as_str(),
+                    delivery_outcome = failure.into_str(),
                     "{failure_log}"
                 );
             } else {

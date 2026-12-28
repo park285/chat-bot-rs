@@ -12,7 +12,7 @@ use chatbot_observability::analytics::{Observation, Outcome, Recorder, Usage};
 use chatbot_platform::jsonstrict::{self, JsonObject};
 use chatbot_platform::sse::{self, Decoder, Event, Limits};
 use reqwest::Response;
-use serde::{Deserialize, Deserializer};
+use serde::Deserialize;
 use thiserror::Error;
 
 use crate::ai::attempt::{Abandonment, Probe, retry_after};
@@ -37,14 +37,6 @@ pub fn transport_error(operation: &str, error: &reqwest::Error) -> TransportErro
     } else {
         TransportError::new(operation, error.is_timeout())
     }
-}
-
-pub fn nullable<'de, D, T>(deserializer: D) -> Result<T, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Default + Deserialize<'de>,
-{
-    Option::<T>::deserialize(deserializer).map(Option::unwrap_or_default)
 }
 
 pub fn strict_json<'de, T: Deserialize<'de>>(

@@ -134,6 +134,7 @@ pub enum InvalidRequest {
     SymbolCount,
     Symbol,
     CandleCount,
+    Before,
 }
 
 impl fmt::Display for InvalidRequest {
@@ -142,6 +143,7 @@ impl fmt::Display for InvalidRequest {
             Self::SymbolCount => "symbol count is outside 1..200",
             Self::Symbol => "symbol is invalid",
             Self::CandleCount => "candle count is outside 1..200",
+            Self::Before => "candle cursor is not an RFC 3339 instant",
         })
     }
 }

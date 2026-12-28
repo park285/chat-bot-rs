@@ -34,7 +34,6 @@ pub struct CompletionResult {
     pub web_search_calls: i64,
     pub citations: Vec<Citation>,
     pub input_video_urls: Vec<String>,
-    pub web_search_grounding_failed: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

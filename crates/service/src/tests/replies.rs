@@ -186,7 +186,7 @@ async fn answer_failures_correlate_with_admission_without_exposing_ids_or_detail
         let event = "send_answer_failed";
         assert_eq!(logs.field(event, "phase"), "iris_confirmation");
         assert_eq!(logs.field(event, "failure_class"), cause);
-        assert_eq!(logs.field(event, "delivery_outcome"), expected.as_str());
+        assert_eq!(logs.field(event, "delivery_outcome"), expected.into_str());
         let reference = logs.field(event, "reply_ref");
         assert_eq!(reference, log_ref("staged-id"));
         assert_eq!(reference, logs.field("iris_reply_admitted", "reply_ref"));

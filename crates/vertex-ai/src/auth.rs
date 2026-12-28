@@ -1,4 +1,5 @@
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -19,6 +20,7 @@ use chatbot_provider::ai::TransportError;
 
 const SCOPE: &str = "https://www.googleapis.com/auth/cloud-platform";
 const TOKEN_OPERATION: &str = "vertex ai token";
+const MAX_FILE_BYTES: u64 = 64 * 1024;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(15);
 const BEGIN_PKCS8: &str = "-----BEGIN PRIVATE KEY-----";
 const END_PKCS8: &str = "-----END PRIVATE KEY-----";
@@ -27,6 +29,8 @@ const END_PKCS8: &str = "-----END PRIVATE KEY-----";
 pub enum CredentialsError {
     #[error("read vertex ai credentials")]
     Read,
+    #[error("vertex ai credentials must be a regular file of at most 64 KiB")]
+    File,
     #[error("parse vertex ai credentials")]
     Json,
     #[error("vertex ai credentials must be a service account or an authorized user")]
@@ -54,8 +58,7 @@ pub struct Credentials {
 
 impl Credentials {
     pub fn read(path: &Path) -> Result<Self, CredentialsError> {
-        let raw = Zeroizing::new(fs::read(path).map_err(|_| CredentialsError::Read)?);
-        Self::from_json(&raw)
+        Self::from_json(&read_bounded(path)?)
     }
 
     pub fn from_json(raw: &[u8]) -> Result<Self, CredentialsError> {
@@ -74,6 +77,23 @@ impl Credentials {
     fn into_sdk(self) -> SdkCredentials {
         self.inner
     }
+}
+
+fn read_bounded(path: &Path) -> Result<Zeroizing<Vec<u8>>, CredentialsError> {
+    let metadata = fs::metadata(path).map_err(|_| CredentialsError::Read)?;
+    if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
+        return Err(CredentialsError::File);
+    }
+    let limit = MAX_FILE_BYTES + 1;
+    let capacity = usize::try_from(limit).map_err(|_| CredentialsError::File)?;
+    let mut raw = Zeroizing::new(Vec::with_capacity(capacity));
+    File::open(path)
+        .and_then(|file| file.take(limit).read_to_end(&mut raw))
+        .map_err(|_| CredentialsError::Read)?;
+    if raw.len() == capacity {
+        return Err(CredentialsError::File);
+    }
+    Ok(raw)
 }
 
 fn build_service_account(value: Value) -> Result<Credentials, CredentialsError> {

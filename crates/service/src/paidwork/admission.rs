@@ -33,7 +33,7 @@ impl Limiter {
             Err(error) => {
                 tracing::error!(
                     user_id = %log_ref(meta.user_id.trim()),
-                    lane = lane.as_str(),
+                    lane = lane.into_str(),
                     error = &error as &(dyn std::error::Error + 'static),
                     "bot_paid_work_partition_failed"
                 );
@@ -51,7 +51,7 @@ async fn contention<T: ReplyTransport>(
 ) -> Refusal {
     tracing::info!(
         user_id = %log_ref(meta.user_id.trim()),
-        lane = lane.as_str(),
+        lane = lane.into_str(),
         error = &error as &(dyn std::error::Error + 'static),
         "bot_paid_work_admission_rejected"
     );

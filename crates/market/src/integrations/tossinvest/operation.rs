@@ -2,7 +2,8 @@ use http::Method;
 
 pub const TOKEN_PATH: &str = "/oauth2/token";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum ReadOperation {
     Stocks,
     StocksAll,
@@ -30,17 +31,6 @@ impl ReadOperation {
             Self::Candles => "/api/v1/candles",
             Self::MarketCalendarKr => "/api/v1/market-calendar/KR",
             Self::MarketCalendarUs => "/api/v1/market-calendar/US",
-        }
-    }
-
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Stocks => "stocks",
-            Self::StocksAll => "stocks_all",
-            Self::Prices => "prices",
-            Self::Candles => "candles",
-            Self::MarketCalendarKr => "market_calendar_kr",
-            Self::MarketCalendarUs => "market_calendar_us",
         }
     }
 

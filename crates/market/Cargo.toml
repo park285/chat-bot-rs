@@ -19,6 +19,7 @@ reqwest = { workspace = true, features = ["rustls"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 skrifa = { version = "0.50.0", default-features = false, features = ["std"] }
+strum.workspace = true
 thiserror.workspace = true
 time = { workspace = true, features = ["formatting", "parsing"] }
 tiny-skia = { workspace = true, features = ["png-format", "simd", "std"] }

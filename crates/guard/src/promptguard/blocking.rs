@@ -89,7 +89,10 @@ impl BlockingGuard {
         let Ok(Ok(permit)) =
             timeout(self.permit_wait, Arc::clone(&self.permits).acquire_owned()).await
         else {
-            tracing::warn!(source = source.as_str(), "prompt_guard_permit_unavailable");
+            tracing::warn!(
+                source = source.into_str(),
+                "prompt_guard_permit_unavailable"
+            );
             return Err(CheckError::GuardUnavailable);
         };
         let guard = Arc::clone(&self.guard);

@@ -442,8 +442,7 @@ fn refused() -> GenerationError {
 }
 
 #[tokio::test]
-async fn rejection_is_not_proof_of_no_work_after_correction_or_grounding() {
-    use super::grounding::{FakeGrounder, Script, evidence, grounded};
+async fn rejection_is_not_proof_of_no_work_after_correction() {
     let plain_rejection = plain(FakeGenerator::answering(vec![Err(refused())]));
     assert!(rejection_after_work(&plain_rejection).await.rejected());
     let first = CompletionResult {
@@ -454,11 +453,4 @@ async fn rejection_is_not_proof_of_no_work_after_correction_or_grounding() {
     let failure = rejection_after_work(&corrected).await;
     assert_eq!(corrected.generator.requests().len(), 2);
     assert!(!failure.rejected());
-    for script in [Script::Found(evidence()), Script::Failed] {
-        let source = FakeGrounder::new(script);
-        let run = grounded(FakeGenerator::answering(vec![Err(refused())]), &source);
-        let failure = rejection_after_work(&run).await;
-        assert!(!failure.rejected());
-        assert!(failure.result.web_search_grounding_failed || failure.result.web_search_calls == 2);
-    }
 }

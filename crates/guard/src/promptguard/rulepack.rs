@@ -21,20 +21,14 @@ pub const RULEPACK_VERSION: i64 = 3;
 pub const MAX_RULE_OCCURRENCES: usize = 64;
 pub const MAX_SENTENCE_BREAK_CHARS: usize = 64;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum Action {
     Score,
     Block,
 }
 
 impl Action {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Score => "score",
-            Self::Block => "block",
-        }
-    }
-
     pub fn parse(value: &str) -> Option<Self> {
         match chatbot_platform::plaintext::lower(value.trim()).as_str() {
             "" | "score" => Some(Self::Score),
@@ -44,19 +38,11 @@ impl Action {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum RuleType {
     Regex,
     Phrases,
-}
-
-impl RuleType {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Regex => "regex",
-            Self::Phrases => "phrases",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,7 +84,6 @@ pub struct CompiledRule {
     pub raw_case_stable_prefilter: LiteralGroups,
     pub aggregate_prefilter: Vec<String>,
     pub exclude: Vec<Pattern>,
-    pub exclude_literal_groups: Vec<LiteralGroups>,
     pub sentence_break: usize,
     pub max_match_chars: Option<usize>,
     pub mask_key: String,

@@ -6,21 +6,12 @@ use tokio::time::{Instant, MissedTickBehavior, interval_at};
 use super::shared::Shared;
 use chatbot_state::storage::webhook_inbox::{Error, ExpiredClaims};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum Cleaner {
     LeaseRecovery,
     StaleSweep,
     TerminalPrune,
-}
-
-impl Cleaner {
-    const fn name(self) -> &'static str {
-        match self {
-            Self::LeaseRecovery => "lease_recovery",
-            Self::StaleSweep => "stale_sweep",
-            Self::TerminalPrune => "terminal_prune",
-        }
-    }
 }
 
 struct Batch {
@@ -79,7 +70,7 @@ impl Shared {
         self.report(cleaner, sweep);
         if !self.loops.is_cancelled() && Instant::now() >= deadline {
             tracing::warn!(
-                cleaner = cleaner.name(),
+                cleaner = cleaner.into_str(),
                 "webhook_inbox_maintenance_cleaner_deadline_exceeded"
             );
         }
@@ -136,7 +127,7 @@ impl Shared {
                 });
             }
         };
-        self.record_recovery(recovery, cleaner.name());
+        self.record_recovery(recovery, cleaner.into_str());
         if recovery.count() > 0 {
             self.wake.notify_one();
         }

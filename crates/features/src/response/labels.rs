@@ -54,7 +54,7 @@ impl LocaleLabels {
         let without_sources = SearchStatus::ALL.map(|status| {
             labels
                 .search_status
-                .get(status.as_str())
+                .get(status.into_str())
                 .map_or_else(Box::default, |line| {
                     line.trim().replace("{sourceCount}", "0").into_boxed_str()
                 })

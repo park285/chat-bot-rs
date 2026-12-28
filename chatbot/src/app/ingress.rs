@@ -7,8 +7,7 @@ use chatbot_inbox::Inbox;
 use chatbot_observability::{Metrics, WebhookObserver};
 use chatbot_state::storage::statedb::StateDb;
 use chatbot_state::storage::webhook_inbox::ReplayStore;
-use http::uri::PathAndQuery;
-use http::{Method, Request, Response, StatusCode, Uri};
+use http::{Method, Request, Response, StatusCode};
 use http_body_util::BodyExt;
 use hyper::body::Body;
 use iris_client::webhook::{BoxError, Handler};
@@ -19,7 +18,7 @@ use super::auth::BearerToken;
 use super::console::Mounted;
 use super::metrics::Exposition;
 use super::readiness::{self, Readiness};
-use super::routes::{Route, Table, Target, decoded_path};
+use super::routes::{Route, Table};
 use super::settings::Settings;
 use super::{BindError, address, response};
 
@@ -74,24 +73,19 @@ impl Ingress {
         B: Body,
         B::Error: Into<BoxError>,
     {
-        let target = self.table.resolve(request.method(), request.uri());
-        match (target, self.admin.as_ref()) {
-            (Target::Route(Route::Webhook), _) => {
-                response::status_only(self.handler.handle(request).await)
-            }
-            (Target::Route(Route::Health), _) => response::json(StatusCode::OK, HEALTH),
-            (Target::Route(Route::Ready), _) => readiness::respond(&self.readiness.public()),
-            (Target::Route(Route::ReadyRuntime), _) => {
-                readiness::respond(&self.readiness.cached().await)
-            }
-            (Target::Route(Route::Metrics), _) => {
+        let route = self.table.resolve(request.uri().path());
+        match (route, self.admin.as_ref()) {
+            (Some(Route::Webhook), _) => response::status_only(self.handler.handle(request).await),
+            (Some(Route::Health), _) => response::json(StatusCode::OK, HEALTH),
+            (Some(Route::Ready), _) => readiness::respond(&self.readiness.public()),
+            (Some(Route::ReadyRuntime), _) => readiness::respond(&self.readiness.cached().await),
+            (Some(Route::Metrics), _) => {
                 self.exposition
                     .metrics(&self.token, request.headers())
                     .await
             }
-            (Target::Route(route), Some(admin)) => self.respond_admin(route, admin, request).await,
-            (Target::Redirect(location), _) => response::redirect(request.method(), &location),
-            (Target::Route(_) | Target::Missing, _) => response::not_found(),
+            (Some(route), Some(admin)) => self.respond_admin(route, admin, request).await,
+            _ => response::not_found(),
         }
     }
 
@@ -133,28 +127,13 @@ where
     B: Body,
     B::Error: Into<BoxError>,
 {
-    let (mut parts, body) = request.into_parts();
-    if let Some(path) = decoded_path(parts.uri.path()) {
-        parts.uri = with_path(&parts.uri, &path);
-    }
+    let (parts, body) = request.into_parts();
     let body = if parts.method == Method::POST {
         bounded(body).await?
     } else {
         Bytes::new()
     };
     Ok(Request::from_parts(parts, body))
-}
-
-fn with_path(uri: &Uri, path: &str) -> Uri {
-    let joined = uri
-        .query()
-        .map_or_else(|| path.to_owned(), |query| format!("{path}?{query}"));
-    let Ok(path_and_query) = joined.parse::<PathAndQuery>() else {
-        return uri.clone();
-    };
-    let mut parts = uri.clone().into_parts();
-    parts.path_and_query = Some(path_and_query);
-    Uri::from_parts(parts).unwrap_or_else(|_| uri.clone())
 }
 
 async fn bounded<B>(body: B) -> Result<Bytes, Response<Bytes>>

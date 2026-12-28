@@ -15,7 +15,10 @@ const RULE_EXCLUSION_MASK: char = '\u{E101}';
 const MAX_SPAN_BYTES: usize = 120;
 
 static SENTENCE_BOUNDARY: LazyLock<Option<Pattern>> = LazyLock::new(|| {
-    Pattern::new("[^\\s.!?。．！？]\\s+[^\\s.!?。．！？]+([.!?。．！？]\\s+)").ok()
+    Pattern::new(
+        r"[^\t\n\f\r .!?。．！？][\t\n\f\r ]+[^\t\n\f\r .!?。．！？]+([.!?。．！？][\t\n\f\r ]+)",
+    )
+    .ok()
 });
 
 #[derive(Clone, Copy)]
@@ -112,14 +115,12 @@ impl CompiledRule {
 
     fn mask_spans(&self, raw: &str) -> Vec<MaskSpan> {
         let mut spans = Vec::new();
-        for (exclusion, groups) in self.exclude.iter().zip(&self.exclude_literal_groups) {
-            if contains_all_literal_groups_ascii_fold(raw, groups) {
-                spans.extend(exclusion.exclusion_ranges(raw).map(|range| MaskSpan {
-                    start: range.start,
-                    end: range.end,
-                    chars: None,
-                }));
-            }
+        for exclusion in &self.exclude {
+            spans.extend(exclusion.exclusion_ranges(raw).map(|range| MaskSpan {
+                start: range.start,
+                end: range.end,
+                chars: None,
+            }));
         }
         if self.sentence_break > 0
             && let Some(pattern) = SENTENCE_BOUNDARY.as_ref()
@@ -408,9 +409,9 @@ impl CompiledRule {
         Match {
             id: self.id.clone(),
             family: self.family.clone(),
-            action: self.action.as_str().to_owned(),
-            view: self.view.as_str().to_owned(),
-            segment: segment.kind.as_str().to_owned(),
+            action: self.action.into_str().to_owned(),
+            view: self.view.into_str().to_owned(),
+            segment: segment.kind.into_str().to_owned(),
             span: trimmed[..trimmed.len().min(MAX_SPAN_BYTES)].to_vec(),
             weight,
         }

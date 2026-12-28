@@ -34,11 +34,11 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
         let persona = if answer.persona.is_empty() {
             PersonaId::from_stored(context.persona_id.as_deref().unwrap_or_default())
                 .unwrap_or_default()
-                .config_key()
+                .into_str()
         } else {
             PersonaId::from_config_key(&answer.persona)
                 .unwrap_or_default()
-                .config_key()
+                .into_str()
         };
         let exchange = Exchange {
             session_id: &answer.active_session_id,

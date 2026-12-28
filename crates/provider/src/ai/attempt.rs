@@ -303,7 +303,7 @@ impl<Fut> Running<Fut> {
 fn log(attempt: &Attempt) {
     let provider = attempt.label.provider.as_str();
     let operation = attempt.label.operation;
-    let outcome = attempt.ended.as_str();
+    let outcome = attempt.ended.into_str();
     let headers_ms = attempt.headers.map(millis);
     let first_event_ms = attempt.first_event.map(millis);
     let elapsed_ms = millis(attempt.total);

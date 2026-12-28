@@ -1,6 +1,11 @@
+use std::collections::{HashMap, HashSet};
+use std::fmt;
+
+use chatbot_platform::jsonstrict::{self, RawJson};
+use serde::Deserialize;
+use serde::de::{Deserializer as _, Error as _, IgnoredAny, MapAccess, Visitor};
 use thiserror::Error;
 
-use super::json::{self, Members, member};
 use super::media_ref::{MediaKind, MediaRef, MediaRefParts, canonical_positive_decimal};
 use super::source::ImageSource;
 use super::{MAX_MEDIA_COUNT, MEDIA_REF_VERSION};
@@ -10,8 +15,6 @@ const DIRECT_KEY: &str = "media";
 const REFERENCED_KEY: &str = "src_media";
 const SELECTOR_KEY: &str = "srcLogId";
 const SOURCE_TYPE_KEY: &str = "src_type";
-const MARKER_FIELDS: [&str; 4] = ["version", "type", "count", "items"];
-const ITEM_INDEX_KEY: &str = "index";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CapabilityIdentity {
@@ -73,14 +76,70 @@ const DECLARED_INVALID: InvalidMediaMarker = InvalidMediaMarker { declared: true
 
 pub type MarkerResult = Result<Option<Vec<ImageSource>>, InvalidMediaMarker>;
 
+type Members = HashMap<String, RawJson>;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Marker {
     kind: MediaKind,
     count: usize,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireMarker {
+    version: i64,
+    #[serde(rename = "type")]
+    kind: String,
+    count: usize,
+    items: Vec<WireItem>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireItem {
+    index: usize,
+}
+
+struct MemberSearch<'a> {
+    wanted: &'a str,
+    reached: &'a mut bool,
+}
+
+impl<'de> Visitor<'de> for MemberSearch<'_> {
+    type Value = ();
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a JSON object")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut members: A) -> Result<(), A::Error> {
+        let mut seen = HashSet::new();
+        while let Some(name) = members.next_key::<String>()? {
+            if name == self.wanted {
+                *self.reached = true;
+                return Ok(());
+            }
+            if !seen.insert(name) {
+                return Err(A::Error::custom("duplicate member"));
+            }
+            members.next_value::<IgnoredAny>()?;
+        }
+        Ok(())
+    }
+}
+
 pub fn attachment_declares(attachment: &str, key: &str) -> bool {
-    json::declares_member(attachment.trim(), key)
+    let mut reached = false;
+    let search = MemberSearch {
+        wanted: key,
+        reached: &mut reached,
+    };
+    let _ = serde_json::Deserializer::from_str(attachment.trim()).deserialize_map(search);
+    reached
+}
+
+fn string(members: &Members, key: &str) -> Option<String> {
+    jsonstrict::from_str(members.get(key)?.as_str()).ok()
 }
 
 pub fn parse_direct_sources(
@@ -89,10 +148,10 @@ pub fn parse_direct_sources(
     identity: &CapabilityIdentity,
 ) -> MarkerResult {
     let members = outer_members(attachment, DIRECT_KEY)?;
-    let Some(raw) = member(&members, DIRECT_KEY) else {
+    let Some(raw) = members.get(DIRECT_KEY) else {
         return Ok(None);
     };
-    if member(&members, REFERENCED_KEY).is_some() || member(&members, SELECTOR_KEY).is_some() {
+    if members.contains_key(REFERENCED_KEY) || members.contains_key(SELECTOR_KEY) {
         return Err(DECLARED_INVALID);
     }
     let marker = parse_marker(raw)
@@ -103,18 +162,17 @@ pub fn parse_direct_sources(
 
 pub fn parse_referenced_sources(attachment: &str, identity: &CapabilityIdentity) -> MarkerResult {
     let members = outer_members(attachment, REFERENCED_KEY)?;
-    let Some(raw) = member(&members, REFERENCED_KEY) else {
+    let Some(raw) = members.get(REFERENCED_KEY) else {
         return Ok(None);
     };
-    let selector = member(&members, SELECTOR_KEY).and_then(json::decode_string);
-    if member(&members, DIRECT_KEY).is_some()
+    let selector = string(&members, SELECTOR_KEY);
+    if members.contains_key(DIRECT_KEY)
         || !selector.as_deref().is_some_and(positive_decimal_identity)
     {
         return Err(DECLARED_INVALID);
     }
     let marker = parse_marker(raw).ok_or(DECLARED_INVALID)?;
-    let source_type = member(&members, SOURCE_TYPE_KEY)
-        .and_then(json::decode_string)
+    let source_type = string(&members, SOURCE_TYPE_KEY)
         .filter(|value| value == value.trim())
         .and_then(|value| MediaKind::from_code(&value));
     if source_type != Some(marker.kind) {
@@ -123,13 +181,13 @@ pub fn parse_referenced_sources(attachment: &str, identity: &CapabilityIdentity)
     bind(marker, identity).map(Some).ok_or(DECLARED_INVALID)
 }
 
-fn outer_members<'a>(attachment: &'a str, key: &str) -> Result<Members<'a>, InvalidMediaMarker> {
+fn outer_members(attachment: &str, key: &str) -> Result<Members, InvalidMediaMarker> {
     let trimmed = attachment.trim();
     if trimmed.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Members::new());
     }
-    json::object_members(trimmed).map_err(|_| InvalidMediaMarker {
-        declared: json::declares_member(trimmed, key),
+    jsonstrict::from_str(trimmed).map_err(|_| InvalidMediaMarker {
+        declared: attachment_declares(trimmed, key),
     })
 }
 
@@ -140,40 +198,18 @@ fn positive_decimal_identity(value: &str) -> bool {
         && value.parse::<u64>().is_ok_and(|parsed| parsed > 0)
 }
 
-fn parse_marker(raw: &str) -> Option<Marker> {
-    let members = json::object_members(raw).ok()?;
-    let known = members
-        .iter()
-        .all(|(name, _)| MARKER_FIELDS.contains(&name.as_ref()));
-    if !known || members.len() != MARKER_FIELDS.len() {
-        return None;
-    }
-    let version = member(&members, "version").and_then(json::decode_integer)?;
-    let kind_code = member(&members, "type").and_then(json::decode_string)?;
-    let count = member(&members, "count")
-        .and_then(json::decode_integer)
-        .and_then(|count| usize::try_from(count).ok())
-        .filter(|count| (1..=MAX_MEDIA_COUNT).contains(count))?;
-    if version != MEDIA_REF_VERSION || kind_code != kind_code.trim() {
-        return None;
-    }
-    let kind = MediaKind::from_code(&kind_code).filter(|kind| !kind.is_single() || count == 1)?;
-    let items = json::array_elements(member(&members, "items")?).ok()?;
-    let ordered = items.len() == count
-        && items
+fn parse_marker(raw: &RawJson) -> Option<Marker> {
+    let wire: WireMarker = jsonstrict::from_str(raw.as_str()).ok()?;
+    let count = wire.count;
+    let kind = MediaKind::from_code(&wire.kind).filter(|kind| !kind.is_single() || count == 1)?;
+    let ordered = wire.items.len() == count
+        && wire
+            .items
             .iter()
             .enumerate()
-            .all(|(position, item)| item_index(item) == Some(position));
-    ordered.then_some(Marker { kind, count })
-}
-
-fn item_index(item: &str) -> Option<usize> {
-    match json::object_members(item).ok()?.as_slice() {
-        [(name, raw)] if name == ITEM_INDEX_KEY => {
-            json::decode_integer(raw).and_then(|index| usize::try_from(index).ok())
-        }
-        _ => None,
-    }
+            .all(|(position, item)| item.index == position);
+    (wire.version == MEDIA_REF_VERSION && (1..=MAX_MEDIA_COUNT).contains(&count) && ordered)
+        .then_some(Marker { kind, count })
 }
 
 fn bind(marker: Marker, identity: &CapabilityIdentity) -> Option<Vec<ImageSource>> {

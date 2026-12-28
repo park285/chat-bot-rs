@@ -241,92 +241,6 @@ fn image_provider_rejects_mismatched_model_families() {
     );
 }
 
-fn anthropic_search() -> Fixture {
-    let mut fixture = Fixture::new();
-    fixture
-        .set("WEB_SEARCH_MODE", "ANTHROPIC_MESSAGES")
-        .set("WEB_SEARCH_ANTHROPIC_BASE_URL", "https://search.example/v1")
-        .set("WEB_SEARCH_ANTHROPIC_API_KEY", "search-key")
-        .set("WEB_SEARCH_ANTHROPIC_MODEL", "claude-haiku-5-5")
-        .set("AI_STREAM_TIMEOUT", "210s");
-    fixture
-}
-
-#[test]
-fn anthropic_web_search_loads_and_charges_grounding_budget() {
-    let config = anthropic_search().config();
-    let WebSearch::AnthropicMessages(search) = &config.web_search else {
-        panic!("{:?}", config.web_search);
-    };
-    assert_eq!(search.max_uses, 3);
-    assert_eq!(config.web_search.grounding_budget().as_secs(), 30);
-    let over = anthropic_search()
-        .set("AI_STREAM_TIMEOUT", "211s")
-        .problems();
-    assert_contains(
-        &over,
-        "AI_STREAM_TIMEOUT + command.cleanup_timeout_ms + WEB_SEARCH_GROUNDING_TIMEOUT",
-    );
-    assert_eq!(
-        Fixture::new()
-            .config()
-            .web_search
-            .grounding_budget()
-            .as_secs(),
-        0
-    );
-}
-
-#[test]
-fn anthropic_web_search_requires_complete_settings() {
-    let problems = Fixture::new()
-        .set("WEB_SEARCH_MODE", "anthropic_messages")
-        .set("WEB_SEARCH_ANTHROPIC_MAX_USES", "0")
-        .set("WEB_SEARCH_GROUNDING_TIMEOUT", "0s")
-        .problems();
-    for wanted in [
-        "WEB_SEARCH_ANTHROPIC_BASE_URL is required when WEB_SEARCH_MODE=anthropic_messages",
-        "WEB_SEARCH_ANTHROPIC_API_KEY or WEB_SEARCH_ANTHROPIC_API_KEY_FILE is required when WEB_SEARCH_MODE=anthropic_messages",
-        "WEB_SEARCH_ANTHROPIC_MODEL is required when WEB_SEARCH_MODE=anthropic_messages",
-        "WEB_SEARCH_ANTHROPIC_MAX_USES must be >= 1",
-        "WEB_SEARCH_GROUNDING_TIMEOUT must be > 0 when WEB_SEARCH_MODE=anthropic_messages",
-    ] {
-        assert_contains(&problems, wanted);
-    }
-    for url in [
-        "search.example",
-        "ftp://search.example",
-        "https://",
-        "https://search.example:99999/v1",
-    ] {
-        let problems = anthropic_search()
-            .set("WEB_SEARCH_ANTHROPIC_BASE_URL", url)
-            .problems();
-        assert_eq!(
-            problems,
-            ["WEB_SEARCH_ANTHROPIC_BASE_URL must be a valid http(s) URL"],
-            "{url}"
-        );
-    }
-}
-
-#[test]
-fn anthropic_base_url_accepts_http_urls_with_unicode_paths_mixed_case_and_ipv6_hosts() {
-    for url in [
-        "https://search.example/검색",
-        "HTTPS://Search.Example/v1",
-        "https://[::1]:8443/v1",
-    ] {
-        let config = anthropic_search()
-            .set("WEB_SEARCH_ANTHROPIC_BASE_URL", url)
-            .config();
-        let WebSearch::AnthropicMessages(search) = &config.web_search else {
-            panic!("{url}: {:?}", config.web_search);
-        };
-        assert_eq!(search.base_url, url);
-    }
-}
-
 #[test]
 fn web_search_modes() {
     assert_eq!(
@@ -336,13 +250,14 @@ fn web_search_modes() {
             .web_search,
         WebSearch::Disabled
     );
-    let problems = Fixture::new()
-        .set("WEB_SEARCH_MODE", "selective_isolated")
-        .problems();
-    assert_eq!(
-        problems,
-        ["WEB_SEARCH_MODE must be disabled, native, or anthropic_messages"]
-    );
+    for removed in ["selective_isolated", "anthropic_messages"] {
+        let problems = Fixture::new().set("WEB_SEARCH_MODE", removed).problems();
+        assert_eq!(
+            problems,
+            ["WEB_SEARCH_MODE must be disabled or native"],
+            "{removed}"
+        );
+    }
 }
 
 #[test]

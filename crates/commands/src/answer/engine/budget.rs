@@ -222,7 +222,7 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
     }
 
     pub fn log_count_outcome(&self, stage: &'static str, started: Instant, error: &CountError) {
-        let reason = error.reason().as_str();
+        let reason = error.reason().into_str();
         stage!(
             info,
             self.question.context,

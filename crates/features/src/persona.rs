@@ -11,7 +11,10 @@ pub use registry::{Registry, RegistryError, SharedDeveloperError, validate_share
 
 const MAX_NAME_BYTES: usize = 256;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, strum::EnumString, strum::IntoStaticStr,
+)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum PersonaId {
     #[default]
     Default,
@@ -26,7 +29,7 @@ impl PersonaId {
     pub const fn stored(self) -> &'static str {
         match self {
             Self::Default => "",
-            _ => self.config_key(),
+            _ => self.into_str(),
         }
     }
 
@@ -35,9 +38,7 @@ impl PersonaId {
     }
 
     pub fn from_config_key(key: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|persona| persona.config_key() == key)
+        key.parse().ok()
     }
 
     pub const fn display_name(self) -> &'static str {
@@ -69,15 +70,6 @@ impl PersonaId {
                 "miku",
             ],
             Self::Mesugaki => &["メスガキ", "mesugaki"],
-        }
-    }
-
-    pub const fn config_key(self) -> &'static str {
-        match self {
-            Self::Default => "default",
-            Self::Sosuke => "sosuke",
-            Self::Miku => "miku",
-            Self::Mesugaki => "mesugaki",
         }
     }
 

@@ -268,7 +268,7 @@ impl InsertRow {
                 observation.operation,
                 unix_ms(observation.started_at),
                 duration_ms(observation.duration),
-                observation.outcome.map(super::observation::Outcome::as_str),
+                observation.outcome.map(|value| value.into_str()),
                 usage.reported,
                 usage.input,
                 usage.output,

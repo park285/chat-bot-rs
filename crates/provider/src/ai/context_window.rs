@@ -41,21 +41,12 @@ const KNOWN_INPUT_LIMITS: [(&str, u64); 3] = [
     ),
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum ContextWindowSource {
     Known,
     Override,
     Fallback,
-}
-
-impl ContextWindowSource {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Known => "known",
-            Self::Override => "override",
-            Self::Fallback => "fallback",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

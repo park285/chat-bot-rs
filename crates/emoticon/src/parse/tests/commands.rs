@@ -242,7 +242,7 @@ fn command_kinds_keep_their_logged_names() {
         ("!질문 페르소나", "persona_status"),
         ("!질문 페르소나 미쿠", "persona_set"),
     ] {
-        let parsed = Command::parse(raw).map(|command| command.kind().as_str());
+        let parsed = Command::parse(raw).map(|command| command.kind().into_str());
         assert_eq!(parsed, Some(kind), "{raw:?}");
     }
 }

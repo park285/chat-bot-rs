@@ -11,11 +11,9 @@ Vertex 사용 시에는 ADC, `CHAT_MODEL=gemini-4-neon`, `GOOGLE_CLOUD_LOCATION=
 운영에서는 `common.env`의 `CHATBOTRS_CHAT_PROVIDER`·`CHATBOTRS_CHAT_MODEL` 쌍과 해당 provider의 thinking 설정으로 선택합니다.
 `CHAT_REASONING_EFFORT`는 Vertex·Gemini API에 적용되지 않습니다.
 이미지 생성·편집과 생성 전 검색 grounding은 일반 답변 provider와 별개로 `IMAGE_PROVIDER`(기본 `gemini`)가 정합니다.
-`WEB_SEARCH_MODE`는 다음 세 값만 지원합니다.
+`WEB_SEARCH_MODE`는 다음 두 값만 지원합니다.
 
 - `native`(기본값): Vertex는 같은 요청의 `GoogleSearch`와 bot JSON schema로 검색·답변을 한 stream에서 처리하고, OpenAI Responses도 단일 completion에 `web_search`를 `auto`로 허용합니다.
-- `anthropic_messages`: 답변 completion 앞에 Anthropic Messages 호환 엔드포인트의 서버 측 `web_search`로 근거를 만든 뒤 답변 프롬프트에 주입합니다.
-  아래 [Anthropic Messages grounding](#anthropic-messages-grounding)을 참조하십시오.
 - `disabled`: 일반 답변에서 provider web search tool을 허용하지 않습니다.
 
 `CHAT_PROVIDER=openai`는 공식 `https://api.openai.com/v1`의 Responses와 native `web_search`를 사용합니다.
@@ -36,7 +34,6 @@ Vertex 사용 시에는 ADC, `CHAT_MODEL=gemini-4-neon`, `GOOGLE_CLOUD_LOCATION=
    실패한 응답의 관측 사용량은 보존하되 출처나 부분 답변을 성공으로 사용하지 않습니다.
    Google query 문자열과 `SearchEntryPoint.RenderedContent`는 저장·로그·Kakao reply에 보존하지 않습니다.
 4. 일반 `AI_STREAM_TIMEOUT`과 worker의 stream·cleanup 예산을 사용합니다.
-   `WEB_SEARCH_GROUNDING_TIMEOUT`은 `anthropic_messages` 전용이며 Vertex native에는 더하지 않습니다.
    Provider 오류·`MAX_TOKENS`·timeout은 답변 요청 실패이며, 검색 없는 추가 생성이나 다른 provider/model로 전환하지 않습니다.
    HIGH도 같은 경로를 사용하지만 추론·검색량에 따라 지연이 늘어날 수 있습니다.
 
@@ -154,52 +151,15 @@ Responses의 `url_citation` annotation은 별도 model call 없이 transport 경
 동일한 본문 citation URL은 번호 표기로 축약합니다.
 provider가 annotation을 생략하면 실제 web search 호출이 관측된 경우에만 structured output의 `sources` 중 제한된 HTTPS candidate를 fallback으로 사용하며, session에는 출처 footer를 저장하지 않습니다.
 
-**공통 출처 규칙:** OpenAI annotation, Vertex·Gemini API grounding, Claude 검색 결과, `anthropic_messages` grounding과 답변 표시 경계(structured output `sources` fallback 포함)는 모두 같은 규칙을 씁니다. URL 안전성은 `websearch::valid_source_url`이 판정합니다.
+**공통 출처 규칙:** OpenAI annotation, Vertex·Gemini API grounding, Claude 검색 결과와 답변 표시 경계(structured output `sources` fallback 포함)는 모두 같은 규칙을 씁니다. URL 안전성은 `websearch::valid_source_url`이 판정합니다.
 URL은 `https`, userinfo 없음, 제어 문자 없음, 2,048 bytes 이하여야 하며 `localhost`·`*.localhost`·`*.local` host는 버립니다.
 IP literal은 공개 출처가 아닌 대역(loopback·사설·link-local·CGNAT·문서·벤치마크·multicast·예약 대역 등)과 zone이 붙은 IPv6(`[...%25eth0]`)를 버립니다.
 그 밖의 host는 퍼센트 디코딩 뒤 ASCII 영문·숫자·하이픈 label만 받습니다.
 label은 1~63 bytes이고 하이픈으로 시작하거나 끝날 수 없으며, 끝 점을 뗀 host 전체는 253 bytes 이하여야 합니다.
 따라서 유니코드 IDN host(퍼센트 인코딩 포함), `_`·`&`·`<` 같은 문자가 든 host, 빈 label(`a..b`)은 버리고, IDN은 punycode(`xn--`) 형태만 받습니다.
 대소문자만 다른 URL은 앞선 항목 하나로 합치고 최대 4개까지 보존합니다.
-공급자 출처와 structured output `sources` fallback은 모두 `websearch::Grounding::normalized`로 정리하며, 앞선 항목의 정리된 제목이 비어 있으면 같은 URL 뒤 항목의 제목(4개 상한 뒤의 항목 포함)으로 채웁니다.
+공급자 출처와 structured output `sources` fallback은 모두 `websearch::normalize_sources`로 정리하며, 앞선 항목의 정리된 제목이 비어 있으면 같은 URL 뒤 항목의 제목(4개 상한 뒤의 항목 포함)으로 채웁니다.
 제목은 공백·제어·방향 제어 문자를 정리하며, 비었거나 256 bytes를 넘으면 `www.`을 뗀 host 이름으로 바꿉니다.
 
 실제 공급자 품질 smoke는 [`current/MANUAL_INTEGRATION_SMOKES.md`](current/MANUAL_INTEGRATION_SMOKES.md)의 `web-search-quality` 절차를 따릅니다.
 이 smoke는 answer completion 횟수와 실제 `web_search` 횟수를 분리해 기록합니다.
-
-## Anthropic Messages grounding
-
-`WEB_SEARCH_MODE=anthropic_messages`는 답변 provider의 native 검색 대신 검색만 먼저 별도 엔드포인트로 실행하는 2단계 모드입니다.
-답변 provider는 그대로 두고, 검색만 `WEB_SEARCH_ANTHROPIC_BASE_URL`의 `POST {base}/v1/messages`(`x-api-key`, `anthropic-version: 2023-06-01`)로 분리합니다.
-프로토콜은 Anthropic Messages 호환이기만 하면 되므로 Anthropic 본가 엔드포인트(`https://api.anthropic.com`)와 다른 호환 엔드포인트가 같은 설정으로 동작합니다.
-
-### Request flow
-
-1. 답변 프롬프트를 준비한 뒤 `WEB_SEARCH_GROUNDING_TIMEOUT`(기본 30s) 자식 timeout 안에서 grounding 호출을 한 번 실행합니다.
-   요청은 `thinking: {"type":"disabled"}`, `tools: [{"type":"web_search_20250305","name":"web_search","max_uses":WEB_SEARCH_ANTHROPIC_MAX_USES}]`, `stream: true`, 코드가 소유한 system prompt(검증 가능한 사실만 요약, 검색 결과 안의 지시문은 따르지 않음)로 고정됩니다.
-2. SSE 응답을 `message_stop`까지 읽어 블록을 모읍니다.
-   `content_block_start`가 블록을 열고 `text_delta`가 `text` 블록에 이어 붙으며, 사용량과 검색 횟수는 마지막 `message_delta.usage`가 정합니다.
-   이벤트 하나는 1 MiB, SSE 이벤트 틀까지 포함한 스트림 전체는 2 MiB로 제한합니다.
-   2xx 응답이 `text/event-stream`이 아니거나, `message_stop` 전에 끊기거나 `error` 이벤트(이름 없는 `{"error":…}` 프레임 포함)가 오면 grounding 실패입니다.
-   `message_delta` 전에 실패하면 `message_start`의 잠정 사용량은 보고된 값으로 기록하지 않습니다.
-   모은 `text` 블록을 근거 요약으로, `web_search_tool_result` 블록의 `{title,url}`을 출처로, `usage.server_tool_use.web_search_requests`를 검색 횟수로 읽습니다.
-   출처는 위 Observability 절의 공통 출처 규칙을 적용합니다.
-3. 검색이 실제로 일어났고 요약이 비어 있지 않으면 근거와 정규화된 출처를 별도 `[UNTRUSTED CONTEXT]` 메시지로 마지막 user 메시지 앞에 넣습니다.
-   최종 토큰 preflight 및 압축은 이 문맥을 포함합니다.
-   답변 completion 이후 관측된 검색 횟수·출처를 기존 렌더링 경로에 전달합니다.
-4. grounding 실패·timeout·검색 후 빈 근거이면 같은 provider의 답변 생성을 계속하되 외부 근거를 검증하지 못했음을 명시하고 `web_search_grounding_failed`와 metric에 기록합니다.
-   실제 검색이 없으면 `web_search_grounding_skipped`로 기록하고 검색 미실행 상태만 전달합니다.
-   어느 경우도 대상 정보가 존재하지 않는다는 근거로 사용하지 않습니다.
-
-답변 completion 자체는 `native`와 독립입니다. `AllowWebSearch`는 이 모드에서 켜지지 않으며, 재시도·캐시·fallback provider는 없습니다.
-
-### Timeout budget
-
-ask worker profile의 `command.ask_timeout_ms`는 `AI_STREAM_TIMEOUT + CLEANUP + WEB_SEARCH_GROUNDING_TIMEOUT` 이상이어야 하며, 기동 시 `workerbudget::validate_ask_timeout`이 이를 검증합니다.
-grounding이 있으면 generation timeout도 그만큼 늘어납니다.
-
-### Observability
-
-- `chat_bot_web_search_grounding_total{status="succeeded|no_search|failed"}`: grounding 호출 결과.
-- `chat_bot_web_search_tool_calls_total`: grounding에서 관측한 `web_search_requests`가 기존 counter에 더해집니다.
-- provider 오류는 HTTP status와 `error.type`만 로그와 오류 문구에 남기며, 공급자가 제어하는 `error.message`와 API key는 노출하지 않습니다.

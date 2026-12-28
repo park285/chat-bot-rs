@@ -1,43 +1,25 @@
-use std::fmt;
-use std::str::FromStr;
-
 #[cfg(feature = "sqlite")]
 use sqlitedb::rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use thiserror::Error;
 
 macro_rules! labels {
-    ($name:ident { $($variant:ident => $label:literal),+ $(,)? }) => {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    ($name:ident { $($variant:ident),+ $(,)? }) => {
+        #[derive(
+            Clone, Copy, Debug, PartialEq, Eq, Hash,
+            strum::Display, strum::EnumString, strum::IntoStaticStr,
+        )]
+        #[strum(
+            const_into_str,
+            serialize_all = "snake_case",
+            parse_err_ty = UnknownLabel,
+            parse_err_fn = UnknownLabel::new
+        )]
         pub enum $name {
             $($variant),+
         }
 
         impl $name {
             pub const ALL: &[Self] = &[$(Self::$variant),+];
-
-            pub const fn as_str(self) -> &'static str {
-                match self {
-                    $(Self::$variant => $label),+
-                }
-            }
-        }
-
-        impl fmt::Display for $name {
-            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str(self.as_str())
-            }
-        }
-
-        impl FromStr for $name {
-            type Err = UnknownLabel;
-
-            fn from_str(raw: &str) -> Result<Self, UnknownLabel> {
-                Self::ALL
-                    .iter()
-                    .copied()
-                    .find(|label| label.as_str() == raw)
-                    .ok_or_else(|| UnknownLabel(raw.to_owned()))
-            }
         }
 
         #[cfg(feature = "sqlite")]
@@ -56,55 +38,57 @@ macro_rules! labels {
 #[error("unknown mention inbox label {0:?}")]
 pub struct UnknownLabel(pub String);
 
+impl UnknownLabel {
+    fn new(raw: &str) -> Self {
+        Self(raw.to_owned())
+    }
+}
+
 labels!(ItemState {
-    Pending => "pending",
-    Claimed => "claimed",
-    Delivered => "delivered",
-    Ignored => "ignored",
+    Pending,
+    Claimed,
+    Delivered,
+    Ignored,
 });
 
 labels!(ClaimState {
-    Preparing => "preparing",
-    Ready => "ready",
-    Delivered => "delivered",
-    Failed => "failed",
+    Preparing,
+    Ready,
+    Delivered,
+    Failed,
 });
 
 labels!(Resolution {
-    RecentReturn => "recent_return",
-    Expired => "expired",
-    Delivered => "delivered",
-    PermanentFailure => "permanent_failure",
+    RecentReturn,
+    Expired,
+    Delivered,
+    PermanentFailure,
 });
 
 labels!(RecordResult {
-    Stored => "stored",
-    Duplicate => "duplicate",
-    Skipped => "skipped",
+    Stored,
+    Duplicate,
+    Skipped,
 });
 
 labels!(ClaimResult {
-    Created => "created",
-    ActiveExists => "active_exists",
-    Empty => "empty",
+    Created,
+    ActiveExists,
+    Empty,
 });
 
 labels!(SendResult {
-    Success => "success",
-    Retryable => "retryable",
-    Permanent => "permanent",
+    Success,
+    Retryable,
+    Permanent,
 });
 
 labels!(PolicyPhase {
-    Admission => "admission",
-    Delivery => "delivery",
+    Admission,
+    Delivery,
 });
 
-labels!(PolicyScope {
-    Global => "global",
-    Room => "room",
-    User => "user",
-});
+labels!(PolicyScope { Global, Room, User });
 
 pub const MAX_CLAIM_ITEMS: usize = 50;
 

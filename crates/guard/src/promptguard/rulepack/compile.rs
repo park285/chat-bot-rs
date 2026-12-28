@@ -86,7 +86,6 @@ fn base_rule(raw: &RawRule, selectors: &Selectors) -> Result<CompiledRule, Strin
         raw_case_stable_prefilter: Vec::new(),
         aggregate_prefilter: Vec::new(),
         exclude: Vec::new(),
-        exclude_literal_groups: Vec::new(),
         sentence_break: 0,
         max_match_chars: None,
         mask_key: String::new(),
@@ -143,8 +142,8 @@ fn compile_matcher(rule: &mut CompiledRule, raw: &RawRule) -> Result<(), String>
                     error = Chain(&error)
                 )
             })?;
-            rule.required_literal_groups = pattern::literal_groups(regex.root());
-            rule.required_literal_branches = pattern::literal_branches(regex.root());
+            rule.required_literal_groups = pattern::literal_groups(regex.unfolded());
+            rule.required_literal_branches = pattern::literal_branches(regex.unfolded());
             rule.pattern = Some(regex);
         }
         RuleType::Phrases => {
@@ -195,8 +194,6 @@ fn compile_masking(rule: &mut CompiledRule, raw: &RawRule) -> Result<(), String>
                 raw.id
             ));
         }
-        rule.exclude_literal_groups
-            .push(pattern::literal_groups(exclusion.root()));
         rule.exclude.push(exclusion);
     }
     rule.sentence_break = usize::try_from(raw.sentence_break).unwrap_or(usize::MAX);
@@ -217,7 +214,7 @@ fn compile_masking(rule: &mut CompiledRule, raw: &RawRule) -> Result<(), String>
     rule.max_match_chars = rule
         .pattern
         .as_ref()
-        .and_then(|regex| pattern::max_match_chars(regex.root()));
+        .and_then(|regex| pattern::max_match_chars(regex.unfolded()));
     Ok(())
 }
 
@@ -308,17 +305,6 @@ fn validate_masking(rule: &CompiledRule, raw: &RawRule) -> Result<(), String> {
     Ok(())
 }
 
-fn quote_meta(text: &str) -> String {
-    let mut quoted = String::with_capacity(text.len());
-    for value in text.chars() {
-        if r"\.+*?()|[]{}^$".contains(value) {
-            quoted.push('\\');
-        }
-        quoted.push(value);
-    }
-    quoted
-}
-
 fn compile_decode_programs(rule: &CompiledRule) -> Result<Vec<DecodeProgram>, String> {
     if let Some(regex) = &rule.pattern {
         return DecodeProgram::new(regex)
@@ -328,7 +314,7 @@ fn compile_decode_programs(rule: &CompiledRule) -> Result<Vec<DecodeProgram>, St
     rule.phrases
         .iter()
         .map(|phrase| {
-            let quoted = quote_meta(phrase);
+            let quoted = regex_syntax::escape(phrase);
             let source = if rule.match_mode == MatchMode::Token {
                 format!("(?:^|[^\\p{{L}}\\p{{N}}]){quoted}(?:$|[^\\p{{L}}\\p{{N}}])")
             } else {

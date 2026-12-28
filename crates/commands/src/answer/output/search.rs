@@ -6,11 +6,6 @@ pub fn apply_search_metadata(response: &mut AssistantResponse, completion: &Comp
     response
         .input_video_urls
         .clone_from(&completion.input_video_urls);
-    if completion.web_search_grounding_failed {
-        response.search_status = Some(SearchStatus::Unavailable);
-        response.sources.clear();
-        return;
-    }
     if completion.web_search_calls < 1 {
         response.search_status = Some(SearchStatus::NotApplicable);
         response.sources.clear();

@@ -32,6 +32,7 @@ chatbot-valkey.workspace = true
 iris-client.workspace = true
 serde = { workspace = true, features = ["derive"] }
 sqlitedb.workspace = true
+strum.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 tokio-util = { workspace = true, features = ["rt"] }

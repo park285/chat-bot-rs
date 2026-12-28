@@ -1,6 +1,6 @@
 use chatbot_platform::errorchain::Chain;
-use chatbot_platform::jsonstrict::{self, JsonObject};
-use serde::{Deserialize, Deserializer};
+use chatbot_platform::jsonstrict::{self, JsonObject, nullable};
+use serde::Deserialize;
 
 use super::{Error, MAX_MANIFEST_CATEGORIES, MAX_MANIFEST_ITEMS};
 
@@ -38,14 +38,6 @@ pub struct ItemSpec {
     pub file: String,
     #[serde(default, deserialize_with = "nullable", rename = "text")]
     _text: String,
-}
-
-fn nullable<'de, D, T>(deserializer: D) -> Result<T, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de> + Default,
-{
-    Option::<T>::deserialize(deserializer).map(Option::unwrap_or_default)
 }
 
 impl Manifest {

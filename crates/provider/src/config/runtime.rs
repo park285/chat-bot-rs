@@ -1,11 +1,6 @@
-#[cfg(test)]
-mod tests;
-
-use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use chatbot_platform::weburl;
 use iris_client::TransportKind;
 
 use super::ai::Chat;
@@ -31,7 +26,10 @@ const GEMINI_CUSTOM_MIN_SIDE: u64 = 16;
 const GEMINI_CUSTOM_MAX_SIDE: u64 = 4_096;
 const GEMINI_CUSTOM_MAX_RATIO: u64 = 8;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, strum::Display, strum::IntoStaticStr, strum::EnumString,
+)]
+#[strum(const_into_str, serialize_all = "lowercase")]
 pub enum ImageProvider {
     Gemini,
     Vertex,
@@ -40,26 +38,7 @@ pub enum ImageProvider {
 
 impl ImageProvider {
     fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "gemini" => Some(Self::Gemini),
-            "vertex" => Some(Self::Vertex),
-            "openai" => Some(Self::OpenAi),
-            _ => None,
-        }
-    }
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Gemini => "gemini",
-            Self::Vertex => "vertex",
-            Self::OpenAi => "openai",
-        }
-    }
-}
-
-impl fmt::Display for ImageProvider {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.as_str())
+        raw.parse().ok()
     }
 }
 
@@ -183,7 +162,8 @@ pub struct Image {
     pub vision_min_budget: Duration,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "SCREAMING_SNAKE_CASE")]
 pub enum ImageThinkingLevel {
     Minimal,
     #[default]
@@ -198,14 +178,6 @@ impl ImageThinkingLevel {
             "" | "medium" => Some(Self::Medium),
             "high" => Some(Self::High),
             _ => None,
-        }
-    }
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Minimal => "MINIMAL",
-            Self::Medium => "MEDIUM",
-            Self::High => "HIGH",
         }
     }
 }
@@ -530,88 +502,22 @@ impl AiUsage {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AnthropicSearch {
-    pub base_url: String,
-    pub api_key: Secret,
-    pub model: String,
-    pub max_uses: u64,
-    pub grounding_timeout: Duration,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WebSearch {
     Disabled,
     Native,
-    AnthropicMessages(AnthropicSearch),
 }
 
 impl WebSearch {
     pub(super) fn read(reader: &mut Reader<'_>) -> Self {
-        let mode = reader.lowercase("WEB_SEARCH_MODE", "native");
-        let search = AnthropicSearch {
-            base_url: reader.string("WEB_SEARCH_ANTHROPIC_BASE_URL", ""),
-            api_key: reader.secret("WEB_SEARCH_ANTHROPIC_API_KEY"),
-            model: reader.string("WEB_SEARCH_ANTHROPIC_MODEL", ""),
-            max_uses: reader.count("WEB_SEARCH_ANTHROPIC_MAX_USES", 3),
-            grounding_timeout: reader
-                .duration("WEB_SEARCH_GROUNDING_TIMEOUT", Duration::from_secs(30)),
-        };
-        match mode.as_str() {
+        match reader.lowercase("WEB_SEARCH_MODE", "native").as_str() {
             "disabled" => Self::Disabled,
             "native" => Self::Native,
-            "anthropic_messages" => Self::AnthropicMessages(search),
             _ => {
-                reader.problem("WEB_SEARCH_MODE must be disabled, native, or anthropic_messages");
+                reader.problem("WEB_SEARCH_MODE must be disabled or native");
                 Self::Disabled
             }
         }
-    }
-
-    pub const fn grounding_budget(&self) -> Duration {
-        match self {
-            Self::AnthropicMessages(search) => search.grounding_timeout,
-            Self::Disabled | Self::Native => Duration::ZERO,
-        }
-    }
-
-    pub(super) fn problems(&self) -> Vec<String> {
-        match self {
-            Self::Disabled | Self::Native => Vec::new(),
-            Self::AnthropicMessages(search) => search.problems(),
-        }
-    }
-}
-
-impl AnthropicSearch {
-    fn problems(&self) -> Vec<String> {
-        let mut problems = failed(&[
-            (
-                !self.base_url.is_empty(),
-                "WEB_SEARCH_ANTHROPIC_BASE_URL is required when WEB_SEARCH_MODE=anthropic_messages",
-            ),
-            (
-                self.base_url.is_empty() || weburl::http_endpoint(&self.base_url).is_ok(),
-                "WEB_SEARCH_ANTHROPIC_BASE_URL must be a valid http(s) URL",
-            ),
-            (
-                !self.api_key.is_empty(),
-                "WEB_SEARCH_ANTHROPIC_API_KEY or WEB_SEARCH_ANTHROPIC_API_KEY_FILE is required when WEB_SEARCH_MODE=anthropic_messages",
-            ),
-            (
-                !self.model.is_empty(),
-                "WEB_SEARCH_ANTHROPIC_MODEL is required when WEB_SEARCH_MODE=anthropic_messages",
-            ),
-            (
-                !self.grounding_timeout.is_zero(),
-                "WEB_SEARCH_GROUNDING_TIMEOUT must be > 0 when WEB_SEARCH_MODE=anthropic_messages",
-            ),
-        ]);
-        problems.extend(at_least_one(&[(
-            "WEB_SEARCH_ANTHROPIC_MAX_USES",
-            self.max_uses,
-        )]));
-        problems
     }
 }
 

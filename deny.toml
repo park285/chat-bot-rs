@@ -19,7 +19,11 @@ allow = [
 ]
 exceptions = [
     { crate = "arrayref", allow = ["BSD-2-Clause"] },
+    { crate = "cssparser", allow = ["MPL-2.0"] },
+    { crate = "cssparser-macros", allow = ["MPL-2.0"] },
+    { crate = "dtoa-short", allow = ["MPL-2.0"] },
     { crate = "jpeg-encoder", allow = ["IJG"] },
+    { crate = "selectors", allow = ["MPL-2.0"] },
     { crate = "xxhash-rust", allow = ["BSL-1.0"] },
 ]
 confidence-threshold = 0.8

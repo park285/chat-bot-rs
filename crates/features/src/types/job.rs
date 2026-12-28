@@ -15,7 +15,8 @@ pub type JobFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
 pub type JobRun = Box<dyn FnOnce(MessageContext) -> JobFuture<()> + Send>;
 pub type JobSettle = Box<dyn FnOnce(MessageContext, JobOutcome) -> JobFuture<Outcome> + Send>;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum JobOutcome {
     Success,
     Rejected,
@@ -24,20 +25,6 @@ pub enum JobOutcome {
     Shutdown,
     Timeout,
     Canceled,
-}
-
-impl JobOutcome {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Success => "success",
-            Self::Rejected => "rejected",
-            Self::Stale => "stale",
-            Self::Panic => "panic",
-            Self::Shutdown => "shutdown",
-            Self::Timeout => "timeout",
-            Self::Canceled => "canceled",
-        }
-    }
 }
 
 impl From<JobOutcome> for Outcome {

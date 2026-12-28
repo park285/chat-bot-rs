@@ -313,7 +313,7 @@ async fn thread_binding_outbox_errors_send_the_failure_reply_and_count_the_code(
         let scrape = super::exposition(replies.metrics());
         let line = format!(
             "chat_bot_session_thread_binding_failures_total{{code=\"{}\"}} 1",
-            code.as_str()
+            code.into_str()
         );
         assert!(scrape.lines().any(|entry| entry == line), "{line}");
     }

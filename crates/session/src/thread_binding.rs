@@ -49,31 +49,12 @@ impl ThreadBinding {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::EnumString, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum ThreadResolutionSource {
     ExactMetadata,
     DurableBinding,
     ImplicitReply,
-}
-
-impl ThreadResolutionSource {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::ExactMetadata => "exact_metadata",
-            Self::DurableBinding => "durable_binding",
-            Self::ImplicitReply => "implicit_reply",
-        }
-    }
-
-    fn parse(text: &str) -> Option<Self> {
-        [
-            Self::ExactMetadata,
-            Self::DurableBinding,
-            Self::ImplicitReply,
-        ]
-        .into_iter()
-        .find(|source| source.as_str() == text)
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -135,8 +116,9 @@ pub fn resolve_thread(
         .optional()
         .map_err(|source| SessionError::sql(&source))?
         .ok_or(SessionError::MetadataNotFound)?;
-    let source =
-        ThreadResolutionSource::parse(&source).ok_or(SessionError::UnknownResolutionSource)?;
+    let source = source
+        .parse()
+        .map_err(|_| SessionError::UnknownResolutionSource)?;
     Ok(ThreadResolution { metadata, source })
 }
 

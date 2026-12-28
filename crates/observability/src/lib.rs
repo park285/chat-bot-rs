@@ -31,8 +31,8 @@ use workercontract::{Registry, SampleTime};
 use self::answermetrics::{FirstProgressObservation, PromiseCorrectionObservation};
 use self::family::CounterVec;
 use self::labels::{
-    ArtifactFormat, ArtifactStatus, EscalationStage, FeedDegraded, GroundingStatus,
-    GuardEvaluation, ThreadBindingCode,
+    ArtifactFormat, ArtifactStatus, EscalationStage, FeedDegraded, GuardEvaluation,
+    ThreadBindingCode,
 };
 use self::llmmetrics::{FailureReason, InputTokenPreflight};
 use crate::analytics::{TokenUsage, attempt};
@@ -115,10 +115,6 @@ impl Metrics {
 
     pub fn observe_web_search_calls(&self, calls: u64) {
         self.web_search.calls(calls);
-    }
-
-    pub fn observe_web_search_grounding(&self, status: GroundingStatus) {
-        self.web_search.grounding(status);
     }
 
     pub fn observe_promise_correction(&self, observation: &PromiseCorrectionObservation) {

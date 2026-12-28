@@ -84,7 +84,7 @@ impl Composer {
 }
 
 fn session_messages(session: &Session, persona: PersonaId) -> Vec<Message> {
-    let mut messages = context_messages_for_persona(session, SESSION_MEMORY, persona.config_key());
+    let mut messages = context_messages_for_persona(session, SESSION_MEMORY, persona.into_str());
     if let Some(last) = messages
         .iter_mut()
         .rev()

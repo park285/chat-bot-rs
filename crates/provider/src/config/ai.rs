@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::fmt;
 use std::num::NonZeroU32;
 use std::ops::RangeInclusive;
 use std::time::Duration;
@@ -15,7 +14,10 @@ use crate::ai::{is_claude_family, is_gpt56_family};
 const MAX_ATTEMPTS: RangeInclusive<u64> = 1..=5;
 const DEFAULT_HEDGE_AFTER: Duration = Duration::ZERO;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, strum::Display, strum::IntoStaticStr, strum::EnumString,
+)]
+#[strum(const_into_str, serialize_all = "lowercase")]
 pub enum ChatProvider {
     OpenAi,
     Vertex,
@@ -25,22 +27,7 @@ pub enum ChatProvider {
 
 impl ChatProvider {
     fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "openai" => Some(Self::OpenAi),
-            "vertex" => Some(Self::Vertex),
-            "anthropic" => Some(Self::Anthropic),
-            "gemini" => Some(Self::Gemini),
-            _ => None,
-        }
-    }
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::OpenAi => "openai",
-            Self::Vertex => "vertex",
-            Self::Anthropic => "anthropic",
-            Self::Gemini => "gemini",
-        }
+        raw.parse().ok()
     }
 
     pub const fn has_builtin_search_tool(self) -> bool {
@@ -81,12 +68,6 @@ impl ChatProvider {
                 }
             })
             .collect()
-    }
-}
-
-impl fmt::Display for ChatProvider {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.as_str())
     }
 }
 

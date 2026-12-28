@@ -35,7 +35,7 @@ impl<'a> AuditBody<'a> {
         Self {
             status: "ok",
             admin_user_id: &principal.user_id,
-            admin_role: principal.role.as_str(),
+            admin_role: principal.role.into_str(),
             total_count: page.total_count,
             returned_count: page.items.len(),
             offset,
@@ -141,7 +141,7 @@ impl<'a> TurnPreview<'a> {
     fn new(turn: &'a Turn) -> Self {
         let preview = preview_text(&turn.content, PREVIEW_CHARS);
         Self {
-            role: turn.role.as_str(),
+            role: turn.role.into_str(),
             content_preview: preview.text,
             content_length: turn.content.chars().count(),
             created_at: turn_time(turn.created_at),

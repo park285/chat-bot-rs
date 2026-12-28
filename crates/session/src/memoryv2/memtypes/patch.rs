@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-use super::wire;
 use super::{nullable, nullable_elements, nullable_objects, optional_object};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,26 +73,32 @@ pub struct PatchItem {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "wire::PatchDecisionWire", into = "wire::PatchDecisionWire")]
 pub struct PatchDecision {
+    #[serde(flatten)]
     pub item: PatchItem,
+    #[serde(default, deserialize_with = "nullable")]
     pub topic: String,
+    #[serde(default, deserialize_with = "nullable")]
     pub decision: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "wire::PatchOpenWire", into = "wire::PatchOpenWire")]
 pub struct PatchOpenItem {
+    #[serde(flatten)]
     pub item: PatchItem,
+    #[serde(default, deserialize_with = "nullable")]
     pub owner: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "wire::PatchArtifactWire", into = "wire::PatchArtifactWire")]
 pub struct PatchArtifact {
+    #[serde(flatten)]
     pub item: PatchItem,
+    #[serde(default, deserialize_with = "nullable")]
     pub name: String,
+    #[serde(default, deserialize_with = "nullable")]
     pub kind: String,
+    #[serde(default, deserialize_with = "nullable")]
     pub value: String,
 }
 

@@ -204,7 +204,7 @@ fn lock_scopes_keep_their_wire_names() {
         LockScope::Summary,
         LockScope::Session,
     ]
-    .map(LockScope::as_str);
+    .map(|value| value.into_str());
     assert_eq!(names, ["ask", "image", "draw", "summary", "session"]);
 }
 
@@ -222,7 +222,7 @@ fn every_pool_outcome_settles_the_inbox_under_the_same_stored_detail() {
     for outcome in outcomes {
         assert_eq!(
             chatbot_inbox::Outcome::from(outcome).as_str(),
-            outcome.as_str()
+            outcome.into_str()
         );
     }
 }

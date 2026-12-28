@@ -196,13 +196,10 @@ async fn health_ready_and_unknown_routes_answer_with_fixed_bodies() {
         (StatusCode::NOT_FOUND, "404 page not found\n".to_owned())
     );
     assert_eq!(missing.header("x-content-type-options"), Some("nosniff"));
-    let encoded = send(&client, get(addresses.h3, "/%68ealth", &[])).await;
-    assert_eq!(encoded.status, StatusCode::OK);
     let unclean = send(&client, get(addresses.h3, "//health?a=b", &[])).await;
-    assert_eq!(
-        (unclean.status, unclean.header("location")),
-        (StatusCode::TEMPORARY_REDIRECT, Some("/health?a=b"))
-    );
+    assert_eq!(unclean.status, StatusCode::NOT_FOUND);
+    let queried = send(&client, get(addresses.h3, "/health?a=b", &[])).await;
+    assert_eq!(queried.status, StatusCode::OK);
     let deadline = Instant::now() + PATIENCE;
     let mut ready = send(&client, get(addresses.h3, "/ready", &[])).await;
     while ready.status != StatusCode::OK && Instant::now() < deadline {

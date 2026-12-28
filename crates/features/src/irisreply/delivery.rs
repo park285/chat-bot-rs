@@ -107,8 +107,8 @@ impl<T: ReplyTransport> Delivery<'_, T> {
             Some(refusal) if Unconfirmed::from(&last) == Unconfirmed::NotSent => {
                 tracing::warn!(
                     reply_ref = %log_ref(base),
-                    kind = self.kind.as_str(),
-                    phase = last.phase().as_str(),
+                    kind = self.kind.into_str(),
+                    phase = last.phase().into_str(),
                     failure_class = last.failure_class(),
                     delivery_outcome = "unknown",
                     "iris_reply_unsent_after_rate_limit"
@@ -130,7 +130,7 @@ impl<T: ReplyTransport> Delivery<'_, T> {
                 if QUESTION_REPLY.try_get().is_ok() {
                     tracing::info!(
                         reply_ref = %log_ref(base),
-                        kind = self.kind.as_str(),
+                        kind = self.kind.into_str(),
                         "iris_reply_confirmation_retry"
                     );
                 }
@@ -212,7 +212,7 @@ impl<T: ReplyTransport> Delivery<'_, T> {
             if QUESTION_REPLY.try_get().is_ok() {
                 tracing::info!(
                     reply_ref = %log_ref(base),
-                    kind = self.kind.as_str(),
+                    kind = self.kind.into_str(),
                     duplicate = accepted.duplicate(),
                     "iris_reply_admitted"
                 );

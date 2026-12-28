@@ -189,8 +189,8 @@ fn closed_label_keys_round_trip_every_combination() {
         let (source, decision, CacheHit(hit)) = key;
         let pairs = <GuardKey as Key>::pairs(key.index());
         let expected = [
-            ("source", source.as_str()),
-            ("decision", decision.as_str()),
+            ("source", source.into_str()),
+            ("decision", decision.into_str()),
             ("cache_hit", if hit { "true" } else { "false" }),
         ];
         assert_eq!(pairs, expected);

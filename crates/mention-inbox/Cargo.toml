@@ -22,7 +22,6 @@ sqlitedb.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 tracing.workspace = true
-url.workspace = true
 
 [dev-dependencies]
 chatbot-features = { workspace = true, features = ["test-support"] }

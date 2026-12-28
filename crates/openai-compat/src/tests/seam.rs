@@ -93,7 +93,7 @@ async fn hedge_replaces_silent_attempt() {
     assert_eq!(result.text, "hi there");
     assert_eq!(fixture.server.requests().len(), 2);
     let mut outcomes = fixture.observed.outcomes();
-    outcomes.sort_by_key(|outcome| outcome.as_str());
+    outcomes.sort_by_key(Outcome::into_str);
     assert_eq!(outcomes, [Outcome::Canceled, Outcome::Succeeded]);
 }
 

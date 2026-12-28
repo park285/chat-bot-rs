@@ -184,7 +184,7 @@ fn attempt_series(operation: &str, index: usize) -> (String, String) {
     series(&[
         ("hedge", if hedge { "true" } else { "false" }),
         ("operation", operation),
-        ("outcome", outcome.as_str()),
+        ("outcome", outcome.into_str()),
         ("provider", provider.as_str()),
     ])
 }

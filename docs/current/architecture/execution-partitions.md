@@ -115,15 +115,13 @@ canonical builder 외부에서 separator나 persisted key를 직접 만들지 �
 
 ## 실행 시간 예산
 
-외부 검색을 별도로 호출하는 경우에만 `grounding` 시간을 더합니다. [서비스 옵션](../../../crates/service/src/options.rs)과 [공통 계산](../../../crates/platform/src/workerbudget.rs)을 사용합니다.
+[서비스 옵션](../../../crates/service/src/options.rs)과 [공통 계산](../../../crates/platform/src/workerbudget.rs)을 사용합니다.
 
 ```text
-grounding = WEB_SEARCH_GROUNDING_TIMEOUT (별도 검색을 사용하는 경우), 그 외 0
-command.ask_timeout_ms >= AI_STREAM_TIMEOUT + command.cleanup_timeout_ms + grounding
+command.ask_timeout_ms >= AI_STREAM_TIMEOUT + command.cleanup_timeout_ms
 ```
 
-예를 들어 스트림 900초와 정리 15초에 검색을 사용하지 않으면 최소 915초입니다.
-검색 예산이 30초면 최소 945초입니다.
+예를 들어 스트림 900초와 정리 15초면 최소 915초입니다.
 명시한 값이 부족하면 기동을 거절합니다.
 Toss 주식 명령은 인증, 검색, 거래시간·시세·차트 조회와 카드 렌더링을 포함해 `command.stock_timeout_ms`를 최소 240000ms로 설정해야 합니다.
 

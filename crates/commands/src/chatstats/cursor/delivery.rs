@@ -56,7 +56,8 @@ pub(in crate::chatstats) enum Resume {
     Rejected,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub(in crate::chatstats) enum Receipt {
     Confirmed,
     Rejected,
@@ -65,15 +66,6 @@ pub(in crate::chatstats) enum Receipt {
 pub(in crate::chatstats) enum DeliveryChange {
     Record(String, Receipt),
     Apply(String),
-}
-
-impl Receipt {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Confirmed => "confirmed",
-            Self::Rejected => "rejected",
-        }
-    }
 }
 
 const fn changed(count: usize) -> rusqlite::Result<()> {
@@ -184,7 +176,7 @@ impl SummaryCursors {
                         key.2,
                         update.cursor,
                         revision,
-                        update.kind.as_str(),
+                        update.kind.into_str(),
                         tx.now_ms(),
                         inbox_id,
                     ],
@@ -207,7 +199,7 @@ impl SummaryCursors {
                 owner.current_inbox_id(tx)?;
                 match change {
                     DeliveryChange::Record(id, receipt) => {
-                        changed(tx.execute(RECORD, params![id, tx.now_ms(), receipt.as_str()])?)
+                        changed(tx.execute(RECORD, params![id, tx.now_ms(), receipt.into_str()])?)
                     }
                     DeliveryChange::Apply(id) => {
                         chatbot_state::storage::delivery::apply_summary(tx, &id)

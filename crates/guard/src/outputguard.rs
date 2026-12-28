@@ -16,46 +16,21 @@ use self::protected::ProtectedIndex;
 
 const MAX_OUTPUT_BYTES: usize = 1 << 20;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum Decision {
     Allow,
     Block,
 }
 
-impl Decision {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Allow => "allow",
-            Self::Block => "block",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, strum::Display, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum ReasonCode {
     RoleBlock,
     SecretPattern,
     ProtectedTextOverlap,
     DecodeIncomplete,
     OutputOversize,
-}
-
-impl ReasonCode {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::RoleBlock => "role_block",
-            Self::SecretPattern => "secret_pattern",
-            Self::ProtectedTextOverlap => "protected_text_overlap",
-            Self::DecodeIncomplete => "decode_incomplete",
-            Self::OutputOversize => "output_oversize",
-        }
-    }
-}
-
-impl fmt::Display for ReasonCode {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.as_str())
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,7 +93,7 @@ impl fmt::Display for Restricted {
             .0
             .reason_codes
             .iter()
-            .map(|reason| reason.as_str())
+            .map(ReasonCode::into_str)
             .collect();
         write!(
             formatter,

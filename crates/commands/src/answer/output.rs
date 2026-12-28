@@ -12,7 +12,7 @@ use thiserror::Error;
 use chatbot_emoticon::parse::CommandKind;
 use chatbot_features::artifact::{self, Format, Prepared};
 use chatbot_features::response::{
-    self, AssistantResponse, Mode, RenderContext, Renderer, SearchStatus, resolve_locale,
+    self, AssistantResponse, Mode, RenderContext, Renderer, resolve_locale,
 };
 use chatbot_features::types::MessageContext;
 use chatbot_provider::ai::CompletionResult;
@@ -31,8 +31,6 @@ pub enum OutputError {
     Parse(#[source] response::Error),
     #[error("prepare generated artifact")]
     Artifact(#[source] artifact::Error),
-    #[error("render unavailable search status")]
-    UnavailableSearch(#[source] response::Error),
     #[error("render input video evidence")]
     InputVideos(#[source] response::Error),
     #[error("reply or storage text contains NUL")]
@@ -47,19 +45,11 @@ pub enum OutputError {
     Canceled,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum Fallback {
     ParseFailed,
     RenderFailed,
-}
-
-impl Fallback {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::ParseFailed => "parse_failed",
-            Self::RenderFailed => "render_failed",
-        }
-    }
 }
 
 pub struct Presenter<'a> {
@@ -104,9 +94,7 @@ impl Presenter<'_> {
             content: &requested.content,
         })
         .map_err(OutputError::Artifact)?;
-        if parsed.search_status == Some(SearchStatus::Unavailable)
-            || !parsed.input_video_urls.is_empty()
-        {
+        if !parsed.input_video_urls.is_empty() {
             let mut output = self.parsed(parsed)?;
             output.artifact = Some(prepared);
             return Ok(output);
@@ -125,9 +113,7 @@ impl Presenter<'_> {
             && is_casual_prompt(self.prompt)
         {
             parsed.answer_body = compact_casual_text(&parsed.answer_body);
-            if parsed.search_status != Some(SearchStatus::Unavailable)
-                && parsed.input_video_urls.is_empty()
-            {
+            if parsed.input_video_urls.is_empty() {
                 return Ok(Output {
                     reply_text: render_math_markdown(&parsed.answer_body),
                     storage_text: parsed.answer_body,
@@ -142,9 +128,6 @@ impl Presenter<'_> {
             Ok(rendered) => render_math_markdown(&rendered),
             Err(error) => {
                 self.fallback(Fallback::RenderFailed, &error);
-                if parsed.search_status == Some(SearchStatus::Unavailable) {
-                    return Err(OutputError::UnavailableSearch(error));
-                }
                 if !parsed.input_video_urls.is_empty() {
                     return Err(OutputError::InputVideos(error));
                 }
@@ -164,13 +147,13 @@ impl Presenter<'_> {
             self.context,
             self.kind,
             "structured_output_fallback",
-            reason = reason.as_str(),
+            reason = reason.into_str(),
             error = error as &(dyn std::error::Error + 'static)
         );
         tracing::warn!(
             room = %self.context.room_id,
             user_id = %log_ref(&self.context.user_id),
-            reason = reason.as_str(),
+            reason = reason.into_str(),
             error = error as &(dyn std::error::Error + 'static),
             "structured_output_fallback"
         );

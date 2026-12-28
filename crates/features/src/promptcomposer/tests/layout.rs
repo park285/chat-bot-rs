@@ -22,7 +22,7 @@ fn rendered(messages: &[Message]) -> Value {
         .iter()
         .map(|message| {
             json!({
-                "role": message.role.as_str(),
+                "role": message.role.into_str(),
                 "content": message.content,
                 "cache_breakpoint": message.cache_breakpoint,
             })

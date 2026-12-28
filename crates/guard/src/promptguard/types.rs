@@ -4,7 +4,8 @@ use std::sync::Arc;
 use serde::Serialize;
 use thiserror::Error;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
 pub enum Decision {
     #[default]
@@ -13,17 +14,8 @@ pub enum Decision {
     Block,
 }
 
-impl Decision {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Allow => "allow",
-            Self::Review => "review",
-            Self::Block => "block",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
 pub enum Source {
     UserPrompt,
@@ -45,18 +37,6 @@ impl Source {
         Self::WebSearchResult,
         Self::ImagePrompt,
     ];
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::UserPrompt => "user_prompt",
-            Self::PromptBundle => "prompt_bundle",
-            Self::SessionPatch => "session_patch",
-            Self::SessionContext => "session_context",
-            Self::ChatLog => "chat_log",
-            Self::WebSearchResult => "web_search_result",
-            Self::ImagePrompt => "image_prompt",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

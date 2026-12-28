@@ -1,13 +1,14 @@
 use chatbot_features::types::IncomingMessage;
-use chatbot_media::json::{self, Members};
 use chatbot_media::{
     CapabilityIdentity, ImageSource, MAX_MEDIA_COUNT, MediaKind, attachment_declares,
     parse_referenced_sources,
 };
+use chatbot_platform::jsonstrict::{self, RawJson, nullable};
 use iris_client::webhook::{
     MAX_REFERENCED_IMAGE_URL_BYTES, MESSAGE_TYPE_FILE, MESSAGE_TYPE_MULTI_PHOTO,
     MESSAGE_TYPE_PHOTO, MESSAGE_TYPE_REPLY, MESSAGE_TYPE_TEXT,
 };
+use serde::{Deserialize, Deserializer};
 
 use super::observation::capability_sources_usable;
 
@@ -97,12 +98,36 @@ pub struct ReferencedReply {
     pub truncated: bool,
 }
 
-struct Wire<'a> {
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Wire {
+    #[serde(rename = "src_type", deserialize_with = "source_type")]
     source_type: Option<SourceType>,
+    #[serde(rename = "srcLogId", deserialize_with = "source_log_id")]
     source_log_id: String,
+    #[serde(rename = "src_message", deserialize_with = "nullable")]
     source_message: String,
-    images: Vec<&'a str>,
+    #[serde(rename = "src_images", deserialize_with = "nullable")]
+    images: Vec<Option<WireImage>>,
+    #[serde(rename = "src_images_truncated", deserialize_with = "nullable")]
     images_truncated: bool,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct WireImage {
+    #[serde(deserialize_with = "nullable")]
+    url: String,
+}
+
+fn source_type<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<SourceType>, D::Error> {
+    RawJson::deserialize(deserializer).map(|raw| SourceType::from_raw(raw.as_str()))
+}
+
+fn source_log_id<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let raw = RawJson::deserialize(deserializer)?;
+    let id: String = jsonstrict::from_str(raw.as_str()).unwrap_or_default();
+    Ok(id.trim().to_owned())
 }
 
 impl ReferencedReply {
@@ -146,7 +171,7 @@ impl ReferencedReply {
         Some(context)
     }
 
-    fn bind_wire_identity(&mut self, wire: &Wire<'_>, thread_id: &str) {
+    fn bind_wire_identity(&mut self, wire: &Wire, thread_id: &str) {
         self.source_log_id.clone_from(&wire.source_log_id);
         if let Reference::Thread { matches } = &mut self.reference {
             *matches = !wire.source_log_id.is_empty() && wire.source_log_id == thread_id;
@@ -154,7 +179,7 @@ impl ReferencedReply {
         self.source_type = wire.source_type;
     }
 
-    fn apply_capability(&mut self, wire: &Wire<'_>, sources: Vec<ImageSource>) {
+    fn apply_capability(&mut self, wire: &Wire, sources: Vec<ImageSource>) {
         wire.source_message.trim().clone_into(&mut self.source_text);
         if !capability_sources_usable(&sources) {
             return;
@@ -173,7 +198,7 @@ impl ReferencedReply {
         self.image_sources = sources;
     }
 
-    fn apply_images(&mut self, wire: &Wire<'_>) {
+    fn apply_images(&mut self, wire: &Wire) {
         let Some(source_type) = self.source_type else {
             return;
         };
@@ -233,11 +258,10 @@ pub fn bounded_quoted_text(source: &str) -> (&str, bool) {
         .map_or((source, false), |(cut, _)| (&source[..cut], true))
 }
 
-fn bounded_image_urls(images: &[&str]) -> Option<Vec<String>> {
+fn bounded_image_urls(images: &[Option<WireImage>]) -> Option<Vec<String>> {
     let mut urls: Vec<String> = Vec::with_capacity(images.len().min(MAX_MEDIA_COUNT));
-    for raw in images {
-        let url = image_url(raw)?;
-        let url = url.trim();
+    for image in images {
+        let url = image.as_ref()?.url.trim();
         let acceptable = !url.is_empty()
             && url.len() <= MAX_REFERENCED_IMAGE_URL_BYTES
             && urls.len() < MAX_MEDIA_COUNT
@@ -250,39 +274,14 @@ fn bounded_image_urls(images: &[&str]) -> Option<Vec<String>> {
     Some(urls)
 }
 
-fn image_url(raw: &str) -> Option<String> {
-    json::struct_members(raw).ok()?.map_or_else(
-        || Some(String::new()),
-        |members| json::field(&members, "url", json::decode_string),
-    )
-}
-
-impl<'a> Wire<'a> {
-    fn decode(attachment: &'a str) -> Option<Self> {
+impl Wire {
+    fn decode(attachment: &str) -> Option<Self> {
         let attachment = attachment.trim();
         if attachment.len() > MAX_ATTACHMENT_BYTES {
             return None;
         }
-        let members = json::struct_members(attachment).ok()?.unwrap_or_default();
-        let images = match json::member(&members, "src_images") {
-            None | Some("null") => Vec::new(),
-            Some(raw) => json::array_elements(raw).ok()?,
-        };
-        if images.iter().any(|raw| image_url(raw).is_none()) {
-            return None;
-        }
-        Some(Self {
-            source_type: json::member(&members, "src_type").and_then(SourceType::from_raw),
-            source_log_id: source_log_id(&members),
-            source_message: json::field(&members, "src_message", json::decode_string)?,
-            images,
-            images_truncated: json::field(&members, "src_images_truncated", json::decode_bool)?,
-        })
+        jsonstrict::from_str::<Option<Self>>(attachment)
+            .ok()
+            .map(Option::unwrap_or_default)
     }
-}
-
-fn source_log_id(members: &Members<'_>) -> String {
-    json::member(members, "srcLogId")
-        .and_then(json::decode_string)
-        .map_or_default(|id| id.trim().to_owned())
 }

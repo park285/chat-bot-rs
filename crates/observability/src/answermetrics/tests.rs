@@ -1,16 +1,13 @@
 use super::{DeliveryPhase, FirstProgressOutcome, FirstProgressPhase, PromiseCorrectionStatus};
 
-fn labels<T: Copy>(all: &[T], label: fn(T) -> &'static str) -> Vec<&'static str> {
-    all.iter().copied().map(label).collect()
+fn labels<T: Copy + Into<&'static str>>(all: &[T]) -> Vec<&'static str> {
+    all.iter().copied().map(Into::into).collect()
 }
 
 #[test]
 fn label_strings_keep_the_metric_contract() {
     assert_eq!(
-        labels(
-            &PromiseCorrectionStatus::ALL,
-            PromiseCorrectionStatus::as_str
-        ),
+        labels(&PromiseCorrectionStatus::ALL),
         [
             "success",
             "unavailable",
@@ -20,7 +17,7 @@ fn label_strings_keep_the_metric_contract() {
         ]
     );
     assert_eq!(
-        labels(&FirstProgressOutcome::ALL, FirstProgressOutcome::as_str),
+        labels(&FirstProgressOutcome::ALL),
         [
             "sent",
             "not_triggered",
@@ -30,7 +27,7 @@ fn label_strings_keep_the_metric_contract() {
         ]
     );
     assert_eq!(
-        labels(&FirstProgressPhase::ALL, FirstProgressPhase::as_str),
+        labels(&FirstProgressPhase::ALL),
         [
             "source_to_admission",
             "inbox_wait",
@@ -44,7 +41,7 @@ fn label_strings_keep_the_metric_contract() {
 #[test]
 fn delivery_phases_are_listed_in_delivery_order() {
     assert_eq!(
-        labels(&DeliveryPhase::ALL, DeliveryPhase::as_str),
+        labels(&DeliveryPhase::ALL),
         [
             "output_prepare",
             "outbox_stage",
@@ -55,6 +52,6 @@ fn delivery_phases_are_listed_in_delivery_order() {
     );
     for (position, phase) in DeliveryPhase::ALL.into_iter().enumerate() {
         assert_eq!(phase.index(), position);
-        assert_eq!(phase.to_string(), phase.as_str());
+        assert_eq!(phase.to_string(), phase.into_str());
     }
 }

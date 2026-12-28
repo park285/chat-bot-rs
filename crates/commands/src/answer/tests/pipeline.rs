@@ -380,6 +380,21 @@ async fn generation_error_replies_once_and_stages_nothing() {
 }
 
 #[tokio::test]
+async fn instructions_that_cannot_be_protected_block_before_generation() {
+    let harness = Build {
+        skill: "short",
+        ..Build::default()
+    }
+    .harness();
+    let context = context();
+    harness.controller.ask(ask(&context, QUESTION)).await;
+    let runtime = harness.controller.runtime();
+    assert_eq!(runtime.events(), ["load"]);
+    assert_eq!(runtime.replies(), [message("bot.errors.answer_blocked")]);
+    assert_eq!(harness.generator.requests().len(), 0);
+}
+
+#[tokio::test]
 async fn output_repeating_protected_instructions_is_blocked() {
     let system = super::support::composer(super::support::fixed_clock, "");
     drop(system);

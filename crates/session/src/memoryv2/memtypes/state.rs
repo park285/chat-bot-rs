@@ -1,23 +1,14 @@
 use serde::{Deserialize, Serialize};
 
 use super::timestamp::Timestamp;
-use super::wire;
 use super::{nullable, nullable_elements, nullable_objects, optional_object};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
     User,
     Assistant,
-}
-
-impl Role {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::User => "user",
-            Self::Assistant => "assistant",
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,26 +118,35 @@ pub struct Item {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "wire::DecisionWire", into = "wire::DecisionWire")]
+#[serde(deny_unknown_fields)]
 pub struct DecisionItem {
+    #[serde(flatten)]
     pub item: Item,
+    #[serde(default, deserialize_with = "nullable")]
     pub topic: String,
+    #[serde(default, deserialize_with = "nullable")]
     pub decision: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "wire::OpenWire", into = "wire::OpenWire")]
+#[serde(deny_unknown_fields)]
 pub struct OpenItem {
+    #[serde(flatten)]
     pub item: Item,
+    #[serde(default, deserialize_with = "nullable")]
     pub owner: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "wire::ArtifactWire", into = "wire::ArtifactWire")]
+#[serde(deny_unknown_fields)]
 pub struct ArtifactItem {
+    #[serde(flatten)]
     pub item: Item,
+    #[serde(default, deserialize_with = "nullable")]
     pub name: String,
+    #[serde(default, deserialize_with = "nullable")]
     pub kind: String,
+    #[serde(default, deserialize_with = "nullable")]
     pub value: String,
 }
 

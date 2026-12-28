@@ -1,12 +1,10 @@
 mod href;
 
-use std::cell::RefCell;
-
 use chatbot_platform::plaintext;
+use dom_query::{Attr, Document, NodeData, NodeRef, Tree};
 use html5ever::tendril::{StrTendril, TendrilSink};
 use html5ever::tokenizer::TokenizerOpts;
-use html5ever::{Attribute, ParseOpts, QualName, local_name, ns, parse_fragment};
-use markup5ever_rcdom::{Handle, NodeData, RcDom};
+use html5ever::{ParseOpts, QualName, local_name, ns, parse_fragment};
 
 use self::href::safe_url;
 use super::{Error, MAX_STORED_BYTES};
@@ -38,8 +36,8 @@ pub(super) fn sanitize(source: &str) -> Result<Vec<u8>, Error> {
     let dom = parse(source)?;
     let mut output = String::with_capacity(source.len() + PREFIX.len() + 32);
     output.push_str(PREFIX);
-    for root in dom.document.children.borrow().iter() {
-        render_children(&mut output, root);
+    for root in dom.root().children_it(false) {
+        render_children(&mut output, &root);
     }
     output.push_str(SUFFIX);
     if output.len() > MAX_STORED_BYTES {
@@ -48,7 +46,7 @@ pub(super) fn sanitize(source: &str) -> Result<Vec<u8>, Error> {
     Ok(output.into_bytes())
 }
 
-fn parse(source: &str) -> Result<RcDom, Error> {
+fn parse(source: &str) -> Result<Document, Error> {
     let context = QualName::new(None, ns!(html), local_name!("div"));
     let options = ParseOpts {
         tokenizer: TokenizerOpts {
@@ -57,35 +55,41 @@ fn parse(source: &str) -> Result<RcDom, Error> {
         },
         ..ParseOpts::default()
     };
-    let mut parser = parse_fragment(RcDom::default(), options, context, Vec::new(), true);
+    let mut parser = parse_fragment(
+        Document::fragment_sink(),
+        options,
+        context,
+        Vec::new(),
+        true,
+    );
     let mut rest = source;
     while !rest.is_empty() {
         let (chunk, tail) = rest.split_at(rest.floor_char_boundary(PARSE_CHUNK_BYTES));
         parser.process(StrTendril::from_slice(chunk));
-        if exceeds_open_elements(&parser.tokenizer.sink.sink.document) {
+        if exceeds_open_elements(&parser.tokenizer.sink.sink.tree) {
             return Err(Error::TooManyOpenElements);
         }
         rest = tail;
     }
     let dom = parser.finish();
-    if exceeds_open_elements(&dom.document) {
+    if exceeds_open_elements(&dom.tree) {
         return Err(Error::TooManyOpenElements);
     }
     Ok(dom)
 }
 
-fn child_nodes(node: &Handle) -> Vec<Handle> {
-    let template = match &node.data {
-        NodeData::Element {
-            template_contents, ..
-        } => template_contents.borrow().clone(),
-        _ => None,
-    };
-    template.as_ref().unwrap_or(node).children.borrow().clone()
+fn child_nodes<'a>(node: &NodeRef<'a>) -> Vec<NodeRef<'a>> {
+    let template = node
+        .element_ref()
+        .and_then(|element| element.template_contents);
+    template
+        .and_then(|id| node.tree.get(&id))
+        .unwrap_or(*node)
+        .children()
 }
 
-fn exceeds_open_elements(document: &Handle) -> bool {
-    let mut pending: Vec<(Handle, usize)> = child_nodes(document)
+fn exceeds_open_elements(tree: &Tree) -> bool {
+    let mut pending: Vec<(NodeRef<'_>, usize)> = child_nodes(&tree.root())
         .into_iter()
         .map(|node| (node, 1))
         .collect();
@@ -96,52 +100,64 @@ fn exceeds_open_elements(document: &Handle) -> bool {
         pending.extend(
             child_nodes(&node)
                 .into_iter()
-                .filter(|child| matches!(child.data, NodeData::Element { .. }))
+                .filter(NodeRef::is_element)
                 .map(|child| (child, depth + 1)),
         );
     }
     false
 }
 
-fn render_children(output: &mut String, node: &Handle) {
+fn render_children(output: &mut String, node: &NodeRef<'_>) {
     for child in child_nodes(node) {
         render_node(output, &child);
     }
 }
 
-fn render_node(output: &mut String, node: &Handle) {
-    match &node.data {
-        NodeData::Text { contents } => escape_html(output, &contents.borrow()),
-        NodeData::Element { name, attrs, .. } => render_element(output, node, name, attrs),
-        _ => render_children(output, node),
+fn render_node(output: &mut String, node: &NodeRef<'_>) {
+    let rendered = node.query(|inner| match &inner.data {
+        NodeData::Text { contents } => {
+            escape_html(output, contents);
+            true
+        }
+        _ => false,
+    });
+    if rendered == Some(true) {
+        return;
+    }
+    if let Some(element) = node.element_ref() {
+        render_element(output, node, &element.name, &element.attrs);
+    } else {
+        render_children(output, node);
     }
 }
 
-fn render_raw_child(output: &mut String, node: &Handle) {
-    match &node.data {
-        NodeData::Text { contents } => output.push_str(&contents.borrow()),
+fn render_raw_child(output: &mut String, node: &NodeRef<'_>) {
+    let rendered = node.query(|inner| match &inner.data {
+        NodeData::Text { contents } => {
+            output.push_str(contents);
+            true
+        }
         NodeData::Comment { contents } => {
             output.push_str("<!--");
             output.push_str(contents);
             output.push_str("-->");
+            true
         }
-        _ => render_node(output, node),
+        _ => false,
+    });
+    if rendered != Some(true) {
+        render_node(output, node);
     }
 }
 
-fn render_element(
-    output: &mut String,
-    node: &Handle,
-    name: &QualName,
-    attributes: &RefCell<Vec<Attribute>>,
-) {
+fn render_element(output: &mut String, node: &NodeRef<'_>, name: &QualName, attributes: &[Attr]) {
     let tag = plaintext::lower(&name.local);
     if DROPPED_SUBTREES.contains(&tag.as_str()) {
         return;
     }
     output.push('<');
     output.push_str(&tag);
-    render_attributes(output, &tag, &attribute_views(name, &attributes.borrow()));
+    render_attributes(output, &tag, &attribute_views(name, attributes));
     output.push('>');
     if VOID_TAGS.contains(&tag.as_str()) {
         return;
@@ -159,7 +175,7 @@ fn render_element(
     output.push('>');
 }
 
-fn attribute_views<'a>(name: &QualName, attributes: &'a [Attribute]) -> Vec<AttributeView<'a>> {
+fn attribute_views<'a>(name: &QualName, attributes: &'a [Attr]) -> Vec<AttributeView<'a>> {
     let mut views: Vec<AttributeView<'a>> = attributes
         .iter()
         .map(|attribute| AttributeView {

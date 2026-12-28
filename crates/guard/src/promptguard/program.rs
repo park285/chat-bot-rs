@@ -290,7 +290,7 @@ impl DecodeProgram {
             first: Box::default(),
             first_ascii: 0,
             match_empty: false,
-            max_chars: max_match_chars(regex.root()),
+            max_chars: max_match_chars(regex.hir()),
         };
         program.collect_first();
         Ok(program)

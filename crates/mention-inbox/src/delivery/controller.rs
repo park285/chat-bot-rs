@@ -435,6 +435,6 @@ impl<S: Store, R: DigestSender, L: Lookup> Controller<S, R, L> {
 
     fn observe(&self, event: &'static str, claim_id: &str, result: SendResult) {
         self.deps.metrics.observe_mention_digest_send(result);
-        tracing::warn!(claim = %short_claim_id(claim_id), result = result.as_str(), "{event}");
+        tracing::warn!(claim = %short_claim_id(claim_id), result = result.into_str(), "{event}");
     }
 }

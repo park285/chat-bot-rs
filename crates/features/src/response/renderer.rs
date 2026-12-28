@@ -89,7 +89,7 @@ impl Config {
                 show_status[status as usize] = !omitted
                     .iter()
                     .flatten()
-                    .any(|key| key.trim() == status.as_str());
+                    .any(|key| key.trim() == status.into_str());
             }
         }
         Ok(Self {
@@ -156,12 +156,9 @@ impl Renderer {
             }
             Some(status) => labels
                 .search_status
-                .get(status.as_str())
+                .get(status.into_str())
                 .map_or("", |label| label.trim()),
         };
-        if response.search_status == Some(SearchStatus::Unavailable) && status.is_empty() {
-            return Err(Error::UnavailableStatusHidden);
-        }
         let videos = if response.input_video_urls.is_empty() {
             Vec::new()
         } else {

@@ -51,7 +51,6 @@ fn baseline() -> Options {
         answer: answer::Settings {
             generation_timeout: secs(180),
             vision_timeout: secs(90),
-            grounding_timeout: Duration::ZERO,
             first_notice_delay: secs(10),
             second_notice_delay: secs(40),
             append_timeout: secs(3),
@@ -261,10 +260,7 @@ fn option_sets_are_refused_with_the_previous_messages() {
     for (name, mutate, expected) in CASES {
         let mut options = baseline();
         mutate(&mut options);
-        let attached = Attached {
-            draw: true,
-            ..Attached::default()
-        };
+        let attached = Attached { draw: true };
         assert_eq!(refusal(&options, attached), expected, "{name}");
     }
 }
@@ -277,34 +273,10 @@ fn enabled_draw_without_its_parts_is_refused_before_any_lane_starts() {
         refusal(&options, Attached::default()),
         "validate service options: validate draw options: image creator, state store and quota are required when draw is enabled"
     );
-    let wired = Attached {
-        draw: true,
-        ..Attached::default()
-    };
+    let wired = Attached { draw: true };
     assert_eq!(refusal(&options, wired), "");
     options.draw.enabled = false;
     assert_eq!(refusal(&options, Attached::default()), "");
-}
-
-#[test]
-fn grounding_budget_counts_only_when_grounding_is_configured() {
-    let mut options = baseline();
-    options.answer.grounding_timeout = secs(600);
-    assert_eq!(refusal(&options, Attached::default()), "");
-    let grounded = Attached {
-        grounder: true,
-        draw: false,
-    };
-    assert!(
-        refusal(&options, grounded)
-            .starts_with("validate service options: validate command ask timeout budget:")
-    );
-    options.answer.grounding_timeout = Duration::ZERO;
-    assert_eq!(refusal(&options, Attached::default()), "");
-    assert_eq!(
-        refusal(&options, grounded),
-        "validate service options: validate worker options: web search grounding timeout must be positive"
-    );
 }
 
 #[test]

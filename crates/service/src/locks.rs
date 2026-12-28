@@ -44,13 +44,13 @@ impl<T: Send + Sync> Locker for Quiet<T> {
 impl<T> Quiet<T> {
     fn acquire_now(&self, context: &MessageContext, scope: LockScope) -> Option<LockGuard> {
         let Some(key) = user_lock_key(context, scope) else {
-            tracing::warn!(room = %context.room_id, user_id = %log_ref(&context.user_id), scope = scope.as_str(), "admin_session_target_lock_key_unavailable");
+            tracing::warn!(room = %context.room_id, user_id = %log_ref(&context.user_id), scope = scope.into_str(), "admin_session_target_lock_key_unavailable");
             return None;
         };
         match self.locker.acquire(&key, Duration::ZERO) {
             Ok(guard) => guard,
             Err(error) => {
-                tracing::warn!(room = %context.room_id, user_id = %log_ref(&context.user_id), scope = scope.as_str(), error = &error as &(dyn std::error::Error + 'static), "admin_session_target_lock_acquire_failed");
+                tracing::warn!(room = %context.room_id, user_id = %log_ref(&context.user_id), scope = scope.into_str(), error = &error as &(dyn std::error::Error + 'static), "admin_session_target_lock_acquire_failed");
                 None
             }
         }

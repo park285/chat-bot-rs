@@ -376,7 +376,6 @@ fn answer_settings() -> answer::Settings {
     answer::Settings {
         generation_timeout: secs(30),
         vision_timeout: secs(60),
-        grounding_timeout: secs(5),
         first_notice_delay: Duration::from_hours(1),
         second_notice_delay: Duration::from_hours(2),
         append_timeout: secs(5),
@@ -518,7 +517,6 @@ impl Common {
             renderer: Arc::new(renderer),
             messages: Arc::clone(&self.messages),
             metrics: Arc::clone(&self.metrics),
-            grounder: None,
         }
     }
 

@@ -75,20 +75,12 @@ pub struct ResponseFormat {
     pub strict: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, strum::IntoStaticStr)]
+#[strum(const_into_str, serialize_all = "snake_case")]
 pub enum VideoProcessing {
     #[default]
     Static,
     Agentic,
-}
-
-impl VideoProcessing {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Static => "static",
-            Self::Agentic => "agentic",
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

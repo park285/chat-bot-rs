@@ -28,11 +28,7 @@ impl<R: Runtime, M: Memory> Controller<R, M> {
         if kind == CommandKind::AskImage {
             return self.settings.vision_timeout;
         }
-        if self.parts.grounder.is_some() {
-            self.settings.generation_timeout + self.settings.grounding_timeout
-        } else {
-            self.settings.generation_timeout
-        }
+        self.settings.generation_timeout
     }
 
     fn budget_failure(&self, inquiry: &Inquiry<'_>) -> Option<GenerationFailure> {
@@ -226,36 +222,13 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
             request.web_search = WebSearch::Allowed;
             request.disable_retries = true;
         }
-        if self.controller.parts.grounder.is_some() {
-            self.begin_generation().await?;
-        }
-        let grounded = self.ground().await;
-        let reusable = grounded.context_messages.is_empty().then_some(protection);
-        grounded.apply_to(&mut request);
         let steps = Steps {
             revision: composed.revision,
             correct_promise: true,
             fill_input_tokens: true,
         };
-        let mut generated = self
-            .complete_question(
-                &mut request,
-                grounded.context_messages.clone(),
-                steps,
-                reusable,
-            )
+        self.complete_question(&mut request, steps, protection)
             .await
-            .map_err(|mut failure| {
-                if let GenerationFailure::Provider(error) = &mut failure
-                    && grounded.status.is_some()
-                {
-                    grounded.overlay(&mut error.result);
-                    error.mark_prior_work();
-                }
-                failure
-            })?;
-        grounded.overlay(&mut generated.answer);
-        Ok(generated)
     }
 
     async fn image(
@@ -275,12 +248,11 @@ impl<R: Runtime, M: Memory> Engine<'_, R, M> {
         request.input_images = images;
         self.complete_question(
             &mut request,
-            Vec::new(),
             Steps {
                 revision: composed.revision,
                 ..Steps::default()
             },
-            Some(protection),
+            protection,
         )
         .await
     }
