@@ -4,7 +4,6 @@ hololive-bot의 로그 롤링 기준을 동일하게 반영한 ChatBotRs 로그 
 
 기준 출처(hololive-bot):
 - 파일 로그 구현: shared-rs `logging` 크레이트(`iris-shared-logging`)의 파일 lane과 archive 정리, hololive-bot은 `hololive-shared` `entrypoint::file_logger`로 설치
-- 일일 롤업: `hololive-bot/scripts/logs/daily-rollup-logs.sh` + `hololive-daily-log-rollup.timer` (이 호스트에 설치·가동 중)
 
 ## 3계층 구조
 
