@@ -6,8 +6,6 @@
 
 ## 미출시
 
-- CPU 사용 시간 지표에 쓰는 클럭 값을 `rustix`로 읽습니다. 커널이 이 값을 주지 않으면 100으로 가정하지 않고 지표를 내보내지 않습니다.
-
 ## r1.0.64 - 2026-12-29
 
 - `WEB_SEARCH_MODE=anthropic_messages`를 없앴습니다. 이 값이 남아 있으면 시작을 거절하므로 배포 전에 `native`나 `disabled`로 바꿉니다. 이 방식만 쓰던 지표 `chat_bot_web_search_grounding_total`도 함께 없앴습니다.
