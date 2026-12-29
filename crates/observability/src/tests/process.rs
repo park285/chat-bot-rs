@@ -1,17 +1,8 @@
 use iris_client::webhook::SignatureVersionDiagnostics;
 
 use super::render;
-use crate::process::{clk_tck, clock_ticks_per_second, collect, cpu_seconds, resident_bytes};
+use crate::process::{collect, cpu_seconds, resident_bytes};
 use crate::{Metrics, Moment, Scrape};
-
-fn auxv(entries: &[(usize, usize)]) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(entries.len() * size_of::<usize>() * 2);
-    for (key, value) in entries {
-        bytes.extend_from_slice(&key.to_ne_bytes());
-        bytes.extend_from_slice(&value.to_ne_bytes());
-    }
-    bytes
-}
 
 #[test]
 fn resident_memory_reads_vmrss_in_kibibytes() {
@@ -21,26 +12,6 @@ fn resident_memory_reads_vmrss_in_kibibytes() {
     assert_eq!(resident_bytes("VmRSS:\n"), None);
     assert_eq!(resident_bytes("VmHWM:\t1 kB\n"), None);
     assert_eq!(resident_bytes(&format!("VmRSS:\t{} kB\n", u64::MAX)), None);
-}
-
-#[test]
-fn clock_ticks_parser_reads_at_clktck_before_terminator() {
-    assert_eq!(
-        clock_ticks_per_second(&auxv(&[(6, 4096), (17, 250), (0, 0)])),
-        Some(250.0)
-    );
-    assert_eq!(
-        clock_ticks_per_second(&auxv(&[(17, 1000), (0, 0)])),
-        Some(1000.0)
-    );
-    assert_eq!(
-        clock_ticks_per_second(&auxv(&[(6, 4096), (0, 0), (17, 250)])),
-        None
-    );
-    assert_eq!(clock_ticks_per_second(&auxv(&[(17, 0), (0, 0)])), None);
-    assert_eq!(clock_ticks_per_second(&[17, 0, 0]), None);
-    let live = clk_tck();
-    assert!(live.is_finite() && live > 0.0, "{live}");
 }
 
 #[test]

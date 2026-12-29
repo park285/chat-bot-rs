@@ -614,6 +614,7 @@ dependencies = [
  "iris-shared-logging",
  "iris-shared-sqlitedb",
  "iris-shared-workercontract",
+ "rustix",
  "serde",
  "serde_json",
  "strum",

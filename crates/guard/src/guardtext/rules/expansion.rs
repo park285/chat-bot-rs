@@ -35,10 +35,7 @@ fn root_has_token(root: &str, value: &str) -> bool {
         if encoded_value_has_token_boundaries(root.as_bytes(), start, start + value.len()) {
             return true;
         }
-        offset = start + 1;
-        while !root.is_char_boundary(offset) {
-            offset += 1;
-        }
+        offset = root.ceil_char_boundary(start + 1);
     }
     false
 }

@@ -409,10 +409,7 @@ fn hex_region_end(input: &str, start: usize) -> usize {
     {
         end += 1;
     }
-    let mut slice_end = bytes.len().min(end + 1);
-    while !input.is_char_boundary(slice_end) {
-        slice_end += 1;
-    }
+    let slice_end = input.ceil_char_boundary(end + 1);
     match SHORT_HEX_PAYLOAD.captures(&input[start..slice_end]) {
         Some(captures) if captures.get(0).is_some_and(|whole| whole.start() == 0) => captures
             .get(1)

@@ -1,13 +1,8 @@
 use std::fs;
-use std::sync::OnceLock;
+
+use chatbot_platform::numeric::u64_to_f64;
 
 use super::text::{self, Family};
-
-const AT_NULL: usize = 0;
-const AT_CLKTCK: usize = 17;
-const DEFAULT_CLK_TCK: f64 = 100.0;
-
-static CLK_TCK: OnceLock<f64> = OnceLock::new();
 
 const RESIDENT: Family = Family::gauge(
     "process_resident_memory_bytes",
@@ -36,7 +31,7 @@ pub fn sample() -> Snapshot {
         .and_then(|status| resident_bytes(&status));
     let cpu_seconds = fs::read_to_string("/proc/self/stat")
         .ok()
-        .and_then(|stat| cpu_seconds(&stat, clk_tck()));
+        .and_then(|stat| cpu_seconds(&stat, u64_to_f64(rustix::param::clock_ticks_per_second())));
     Snapshot {
         resident_bytes,
         cpu_seconds,
@@ -58,33 +53,6 @@ pub fn write(out: &mut String, snapshot: Snapshot) {
     }
 }
 
-pub fn clk_tck() -> f64 {
-    *CLK_TCK.get_or_init(|| {
-        fs::read("/proc/self/auxv")
-            .ok()
-            .and_then(|auxv| clock_ticks_per_second(&auxv))
-            .unwrap_or(DEFAULT_CLK_TCK)
-    })
-}
-
-pub fn clock_ticks_per_second(auxv: &[u8]) -> Option<f64> {
-    const WORD: usize = size_of::<usize>();
-    for &[key_bytes, value_bytes] in auxv.as_chunks::<WORD>().0.as_chunks::<2>().0 {
-        let key = usize::from_ne_bytes(key_bytes);
-        if key == AT_NULL {
-            break;
-        }
-        if key == AT_CLKTCK {
-            let value = usize::from_ne_bytes(value_bytes);
-            return u32::try_from(value)
-                .ok()
-                .filter(|hz| *hz > 0)
-                .map(f64::from);
-        }
-    }
-    None
-}
-
 pub fn resident_bytes(status: &str) -> Option<u64> {
     let line = status
         .lines()
@@ -103,5 +71,5 @@ pub fn cpu_seconds(stat: &str, ticks_per_second: f64) -> Option<f64> {
     let user: u64 = fields.next()?.parse().ok()?;
     let system: u64 = fields.next()?.parse().ok()?;
     let ticks = user.checked_add(system)?;
-    Some(chatbot_platform::numeric::u64_to_f64(ticks) / ticks_per_second)
+    Some(u64_to_f64(ticks) / ticks_per_second)
 }
