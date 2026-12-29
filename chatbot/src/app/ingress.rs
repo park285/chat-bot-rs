@@ -1,6 +1,5 @@
 use std::num::NonZeroUsize;
 use std::sync::Arc;
-use std::time::Duration;
 
 use chatbot_admin::MAX_BODY_BYTES;
 use chatbot_inbox::Inbox;
@@ -11,7 +10,7 @@ use http::{Method, Request, Response, StatusCode};
 use http_body_util::BodyExt;
 use hyper::body::Body;
 use iris_client::webhook::{BoxError, Handler};
-use iris_h3::{DEFAULT_RELOAD_INTERVAL, Server, ServerOptions};
+use iris_h3::{Server, ServerOptions};
 use tokio_util::bytes::{Buf, Bytes};
 
 use super::auth::BearerToken;
@@ -25,7 +24,6 @@ use super::{BindError, address, response};
 pub(super) type WebhookHandler = Handler<Inbox, ReplayStore>;
 
 const HEALTH: &str = r#"{"status":"ok"}"#;
-const H3_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
 const H3_MAX_CONNECTIONS: NonZeroUsize = NonZeroUsize::new(128).expect("non-zero");
 
 pub(super) fn webhook_handler(
@@ -46,16 +44,14 @@ pub(super) fn webhook_handler(
 pub(super) fn bind(settings: &Settings) -> Result<Server, BindError> {
     let address = address::resolve(&settings.h3.addr).map_err(BindError::H3Address)?;
     let read = settings.http.read;
-    Server::bind(&ServerOptions {
+    let mut options = ServerOptions::new(
         address,
-        cert_file: settings.h3.cert_file.clone(),
-        key_file: settings.h3.key_file.clone(),
-        reload_interval: DEFAULT_RELOAD_INTERVAL,
-        body_read_timeout: (!read.is_zero()).then_some(read),
-        header_read_timeout: H3_HEADER_READ_TIMEOUT,
-        max_connections: Some(H3_MAX_CONNECTIONS),
-    })
-    .map_err(BindError::H3Server)
+        &settings.h3.cert_file,
+        &settings.h3.key_file,
+        H3_MAX_CONNECTIONS,
+    );
+    options.body_read_timeout = (!read.is_zero()).then_some(read);
+    Server::bind(&options).map_err(BindError::H3Server)
 }
 
 pub(super) struct Ingress {

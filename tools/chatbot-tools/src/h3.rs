@@ -37,16 +37,10 @@ impl Target {
     }
 
     pub fn client(&self, config: ClientConfig, server_name: &str) -> iris_h3::Client {
-        iris_h3::Client::new(
-            config,
-            ClientOptions {
-                host: self.host.clone(),
-                port: self.port,
-                server_name: (!server_name.is_empty()).then(|| server_name.to_owned()),
-                guard: None,
-                handshake_timeout: Some(HANDSHAKE_TIMEOUT),
-            },
-        )
+        let mut options = ClientOptions::new(self.host.as_str(), self.port);
+        options.server_name = (!server_name.is_empty()).then(|| server_name.to_owned());
+        options.handshake_timeout = Some(HANDSHAKE_TIMEOUT);
+        iris_h3::Client::new(config, options)
     }
 
     pub async fn connect(

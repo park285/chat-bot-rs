@@ -182,16 +182,10 @@ fn client(target: &Target, trust: &Trust) -> Result<Client, String> {
         .map_err(|error| Chain(&error).to_string())?;
     let config = iris_h3::client_config(&roots, QuicSettings::STACK)
         .map_err(|error| Chain(&error).to_string())?;
-    Ok(Client::new(
-        config,
-        ClientOptions {
-            host: target.host.clone(),
-            port: target.port,
-            server_name: (!trust.server_name.is_empty()).then(|| trust.server_name.clone()),
-            guard: None,
-            handshake_timeout: Some(target.timeout),
-        },
-    ))
+    let mut options = ClientOptions::new(&target.host, target.port);
+    options.server_name = (!trust.server_name.is_empty()).then(|| trust.server_name.clone());
+    options.handshake_timeout = Some(target.timeout);
+    Ok(Client::new(config, options))
 }
 
 async fn exchange(client: &Client, target: &Target) -> Result<(StatusCode, Bytes), String> {

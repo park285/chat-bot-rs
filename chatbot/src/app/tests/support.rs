@@ -384,16 +384,10 @@ impl Reply {
 pub fn h3_client(identity: &Identity, address: SocketAddr) -> Client {
     let roots = iris_h3::parse_trust_anchors(identity.ca_pem.as_bytes()).expect("roots");
     let config = iris_h3::client_config(&roots, QuicSettings::STACK).expect("client config");
-    Client::new(
-        config,
-        ClientOptions {
-            host: address.ip().to_string(),
-            port: address.port(),
-            server_name: Some("localhost".to_owned()),
-            guard: None,
-            handshake_timeout: Some(Duration::from_secs(2)),
-        },
-    )
+    let mut options = ClientOptions::new(address.ip().to_string(), address.port());
+    options.server_name = Some("localhost".to_owned());
+    options.handshake_timeout = Some(Duration::from_secs(2));
+    Client::new(config, options)
 }
 
 pub async fn send(client: &Client, request: Request<Vec<u8>>) -> Reply {

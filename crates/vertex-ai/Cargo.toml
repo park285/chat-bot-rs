@@ -16,6 +16,7 @@ chatbot-observability.workspace = true
 chatbot-platform.workspace = true
 chatbot-provider.workspace = true
 envutil.workspace = true
+gemini.workspace = true
 google-cloud-auth = { version = "1.20.0", default-features = false, features = ["default-rustls-provider"] }
 http.workspace = true
 hyper.workspace = true

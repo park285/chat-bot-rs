@@ -9,6 +9,10 @@
 - `GOOGLE_APPLICATION_CREDENTIALS`로 지정한 파일은 권한이 `0400`, `0440`, `0600`, `0640` 중 하나일 때만 읽습니다. 권한이 더 넓거나 심볼릭 링크이면 Vertex AI 인증을 거절합니다.
 - 템플릿 점검은 DB의 마이그레이션 기록이 다르면 `찾을 수 없음` 대신 데이터베이스 오류로 실패합니다.
 - 기간 해석과 닫힌 템플릿 DB 읽기를 shared-rs 크레이트로 옮겼습니다. 받아들이는 기간 표기와 표시 형식은 같습니다.
+- Gemini와 Vertex AI의 응답 해석을 shared-rs의 `iris-shared-gemini`로 옮겼습니다. 스트림 한도(이벤트 8MiB, 전체 64MiB)와 거절·재시도 기준은 그대로입니다.
+- Vertex AI 위치를 `us`나 `eu`로 지정하면 `aiplatform.us.rep.googleapis.com` 형식의 다중 지역 주소로 요청합니다. 전에는 `us-aiplatform.googleapis.com` 형식이었습니다.
+- 웹훅 서버는 한 IP 주소의 HTTP/3 연결을 32개까지만 받습니다. 전체 한도는 전처럼 128개입니다.
+- Iris로 보내던 요청을 중간에 취소하면 스트림을 재설정합니다. Iris가 잘린 본문을 끝난 요청으로 받지 않습니다.
 
 ## r1.0.64 - 2026-12-29
 

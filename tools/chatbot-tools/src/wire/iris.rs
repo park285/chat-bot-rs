@@ -1,6 +1,6 @@
 use std::io::{self, Write};
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -14,7 +14,7 @@ use super::record;
 
 const ADDRESS: &str = "127.0.0.1:3001";
 const BODY_READ_TIMEOUT: Duration = Duration::from_secs(10);
-const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_CONNECTIONS: NonZeroUsize = NonZeroUsize::new(64).unwrap();
 const ROUTES: [(&str, &str); 6] = [
     ("GET", "/reply-status/c1-receipt"),
     ("GET", "/auth/epoch"),
@@ -28,16 +28,11 @@ pub async fn serve() -> Result<(), String> {
     let address: SocketAddr = ADDRESS
         .parse()
         .map_err(|error| format!("serve Iris fixture: {error}", error = Chain(&error)))?;
-    let server = Server::bind(&ServerOptions {
-        address,
-        cert_file: PathBuf::from(super::CERT_FILE),
-        key_file: PathBuf::from(super::KEY_FILE),
-        reload_interval: iris_h3::DEFAULT_RELOAD_INTERVAL,
-        body_read_timeout: Some(BODY_READ_TIMEOUT),
-        header_read_timeout: HEADER_READ_TIMEOUT,
-        max_connections: None,
-    })
-    .map_err(|error| format!("serve Iris fixture: {error}", error = Chain(&error)))?;
+    let mut options =
+        ServerOptions::new(address, super::CERT_FILE, super::KEY_FILE, MAX_CONNECTIONS);
+    options.body_read_timeout = Some(BODY_READ_TIMEOUT);
+    let server = Server::bind(&options)
+        .map_err(|error| format!("serve Iris fixture: {error}", error = Chain(&error)))?;
     server
         .serve(
             |request| async move { handle(request).await.map(http_body_util::Full::new) },

@@ -1,12 +1,13 @@
 use std::time::Duration;
 
 use chatbot_observability::analytics::Provider;
+use gemini::DecodeError;
 use serde_json::json;
 
 use super::{GEMINI_KEY, MODEL, OK_CHUNK, Setup, ask, events, gemini, token_reply, tokens, vertex};
 use crate::{
-    ChunkFailure, Client, CompleteFailure, CountError, GeminiSettings, Invalid, ProviderError,
-    RequestFailure, VertexSettings,
+    Client, CompleteFailure, CountError, GeminiSettings, Invalid, ProviderError, RequestFailure,
+    VertexSettings,
 };
 use chatbot_provider::ai::exchange::fixture::{Reply, Stub, deadline, http, policy};
 use chatbot_provider::ai::{
@@ -551,7 +552,7 @@ async fn fractional_or_out_of_range_token_counts_are_rejected() {
             matches!(
                 error.failure,
                 CompleteFailure::Stream(ProviderError::Request(RequestFailure::Chunk(
-                    ChunkFailure::Shape
+                    DecodeError::Shape
                 )))
             ),
             "{prompt_tokens}: {error:?}"
@@ -739,7 +740,7 @@ async fn malformed_non_null_error_field_fails_with_shape_error() {
         matches!(
             error.failure,
             CompleteFailure::Stream(ProviderError::Request(RequestFailure::Chunk(
-                ChunkFailure::Shape
+                DecodeError::Shape
             )))
         ),
         "{error:?}"
