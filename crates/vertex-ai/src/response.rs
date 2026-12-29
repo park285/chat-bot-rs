@@ -1,10 +1,10 @@
 use chatbot_observability::analytics::{Billing, Usage};
 use chatbot_platform::plaintext;
+use gemini::generate::{Candidate, Chunk, GroundingMetadata, ModalityCount, UsageMetadata};
 use serde_json::Value;
 
 use super::error::{CompleteError, CompleteFailure, Invalid, ProviderError};
 use super::request::Videos;
-use super::stream::{Candidate, Chunk, GroundingMetadata, ModalityCount, UsageMetadata};
 use chatbot_provider::ai::{Citation, CompletionRequest, CompletionResult, TokenUsage};
 use chatbot_provider::websearch::normalize_sources;
 

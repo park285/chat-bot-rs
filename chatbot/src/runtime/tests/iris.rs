@@ -1,4 +1,5 @@
 use std::net::SocketAddr;
+use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -13,6 +14,8 @@ use tokio_util::bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
 use crate::app::tests::cert::Identity;
+
+const MAX_CONNECTIONS: NonZeroUsize = NonZeroUsize::new(64).expect("non-zero");
 
 const BODY_LIMIT: usize = 16 << 20;
 const JSON: &str = "application/json";
@@ -157,15 +160,12 @@ pub struct FakeIris {
 
 impl FakeIris {
     pub fn start(identity: &Identity) -> Self {
-        let server = Server::bind(&ServerOptions {
-            address: SocketAddr::from(([127, 0, 0, 1], 0)),
-            cert_file: identity.cert_file.clone(),
-            key_file: identity.key_file.clone(),
-            reload_interval: iris_h3::DEFAULT_RELOAD_INTERVAL,
-            body_read_timeout: Some(Duration::from_secs(10)),
-            header_read_timeout: Duration::from_secs(10),
-            max_connections: None,
-        })
+        let server = Server::bind(&ServerOptions::new(
+            SocketAddr::from(([127, 0, 0, 1], 0)),
+            &identity.cert_file,
+            &identity.key_file,
+            MAX_CONNECTIONS,
+        ))
         .expect("bind fake Iris");
         let address = server.local_addr().expect("fake Iris address");
         let recorded = Arc::new(Recorded::default());

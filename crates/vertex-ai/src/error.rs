@@ -5,7 +5,6 @@ use thiserror::Error as DeriveError;
 
 use super::auth::TokenError;
 use super::request::BuildError;
-use super::stream::ChunkFailure;
 use chatbot_provider::ai::DeadlineExceeded;
 use chatbot_provider::ai::exchange::BodyError;
 use chatbot_provider::ai::{CompletionResult, Failure, StatusError, TransportError};
@@ -43,7 +42,7 @@ pub enum RequestFailure {
     #[error("read vertex ai response body")]
     Body(#[source] BodyError),
     #[error("decode vertex ai stream chunk")]
-    Chunk(#[source] ChunkFailure),
+    Chunk(#[source] gemini::DecodeError),
     #[error("vertex ai stream exceeds limit")]
     StreamTooLarge,
     #[error("decode vertex ai token count")]

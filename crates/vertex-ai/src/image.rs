@@ -1,7 +1,8 @@
 use base64ct::{Base64, Encoding as _};
 use chatbot_observability::analytics::{Billing, ImageUsage, Observation};
-use chatbot_platform::jsonstrict::JsonObject;
 use chatbot_platform::mediatype::parse_media_type;
+use gemini::DecodeError;
+use gemini::generate::{Candidate, Chunk, ModalityCount, UsageMetadata};
 use hyper::body::Bytes;
 use serde_json::{Map, Value, json};
 use thiserror::Error;
@@ -13,7 +14,6 @@ use super::response::{
     FINISH_STOP, FINISH_UNSPECIFIED, analytics_usage, metadata_queries, token_usage, tool_queries,
     traffic_tier,
 };
-use super::stream::{Candidate, Chunk, ModalityCount, UsageMetadata};
 use super::{Client, api_failure, status_failure, unfinished_provider};
 use chatbot_provider::ai::attempt::{self, Failed, Policy, Probe};
 use chatbot_provider::ai::exchange::{BodyError, Meter, outcome, read_limited};
@@ -298,18 +298,15 @@ fn build_body(request: &ImageRequest<'_>, parts: &[Value], kind: Kind) -> Map<St
 }
 
 fn decode_chunk(raw: &[u8], status: u16) -> Result<Chunk, ImageError> {
-    let parsed: Option<JsonObject<Chunk>> = serde_json::from_slice(raw)
-        .map_err(|_| ImageError::Invalid("malformed JSON body".to_owned()))?;
-    let Some(JsonObject(mut chunk)) = parsed else {
-        return Err(ImageError::Invalid("empty JSON null response".to_owned()));
-    };
-    if let Some(api) = chunk.take_error() {
-        return Err(ImageError::Provider(api_failure(
+    match Chunk::from_json(raw) {
+        Ok(Some(chunk)) => Ok(chunk),
+        Ok(None) => Err(ImageError::Invalid("empty JSON null response".to_owned())),
+        Err(DecodeError::Api(api)) => Err(ImageError::Provider(api_failure(
             chatbot_provider::ai::StatusError::new(super::OPERATION, status),
             Some(&api),
-        )));
+        ))),
+        Err(_) => Err(ImageError::Invalid("malformed JSON body".to_owned())),
     }
-    Ok(chunk)
 }
 
 fn metered_result(chunk: &Chunk, requested_model: &str) -> ImageGenerationResult {

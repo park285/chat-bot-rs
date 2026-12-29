@@ -11,6 +11,7 @@
 거절·만료·종료로 실행하지 않은 작업을 버리다 패닉이 나도 `SkipStart`에서 정산으로 넘어갑니다. `crates/service/src/lane/tests.rs`는 정산 예약이 있는 거절과 없는 거절, 폐기 사유와 예약 반환을 검사합니다. Rust 소멸자의 실행은 모델 밖입니다.
 실행 중 중단 요청을 받더라도 마지막 실행에서 정상 반환하면 완료한 작업으로 정산합니다. `lane/tests.rs`에서 실제 취소와 구별합니다. `Finish`가 따르는 공급자 호출 기록과 환불 조건은 바뀌지 않습니다.
 Vertex AI의 이벤트 디코딩 시 버퍼를 빌리며 전송 횟수는 변하지 않습니다.
+`crates/vertex-ai/src/lib.rs`와 `image.rs`는 스트림 분리와 응답 해석을 `iris-shared-gemini` 0.1.0에 맡깁니다. 이미지 요청은 전처럼 한 번만 보내고, 응답을 읽은 뒤의 오류는 `ImageError::never_sent`에 해당하지 않습니다. 따라서 `Generate`의 호출 횟수와 환불 조건은 그대로입니다.
 `crates/state/src/storage/statedb.rs`의 0013 이관은 별도 테이블에 요약 안내의 해시를 보관합니다.
 이미지 생성 예약과 차감, 공급자 호출 또는 환불 전이를 변경하지 않습니다.
 

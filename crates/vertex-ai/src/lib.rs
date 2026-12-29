@@ -3,7 +3,6 @@ mod error;
 mod image;
 mod request;
 mod response;
-mod stream;
 #[cfg(test)]
 mod tests;
 mod video;
@@ -12,11 +11,14 @@ use std::mem::DropGuard;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use chatbot_observability::analytics::{self, Observation, Provider};
-use chatbot_platform::jsonstrict::JsonObject;
 use chatbot_platform::weburl;
+use gemini::endpoint::{API_KEY_HEADER, api_key_value, vertex_base_url};
+use gemini::generate::{Chunk, TokenCount};
+use gemini::sse::{Decoder, Limits};
+use gemini::{ApiError, DecodeError};
 use hyper::body::Bytes;
 use reqwest::Response;
-use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
+use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
 use tokio::time::Instant;
 
 use chatbot_provider::ai::DeadlineExceeded;
@@ -31,7 +33,6 @@ use chatbot_provider::ai::{
 use chatbot_provider::config::{Gemini, Vertex};
 use request::{Built, Kind};
 use response::{StreamFailure, Streamed};
-use stream::{ApiError, Chunk, CountBody, ScanError, Scanner};
 
 pub use auth::{Credentials, CredentialsError, TokenError, Tokens};
 pub use chatbot_provider::config::ImageThinkingLevel;
@@ -41,7 +42,6 @@ pub use error::{
 };
 pub use image::{ImageError, ImageRequest};
 pub use request::{BuildError, ThinkingLevel};
-pub use stream::ChunkFailure;
 
 const OPERATION: &str = "vertex ai";
 const GENERATION: &str = "generation";
@@ -52,12 +52,14 @@ const VERTEX_VERSION: &str = "v1";
 const AGENTIC_VERSION: &str = "v1beta1";
 const GEMINI_VERSION: &str = "v1beta";
 const GEMINI_BASE_URL: &str = "https://generativelanguage.googleapis.com/";
-const GLOBAL_BASE_URL: &str = "https://aiplatform.googleapis.com/";
 const SHARED_REQUEST_TYPE: &str = "x-vertex-ai-llm-shared-request-type";
 const SERVER_TIMEOUT: &str = "x-server-timeout";
-const API_KEY_HEADER: &str = "x-goog-api-key";
 const AGENTIC_REJECTION: &str = "Agentic video processing is not enabled";
 const MAX_BODY_BYTES: usize = 1 << 20;
+const STREAM_LIMITS: Limits = Limits {
+    event_bytes: 8 << 20,
+    stream_bytes: 64 << 20,
+};
 
 #[derive(Clone, Copy)]
 pub struct VertexSettings<'a> {
@@ -177,17 +179,12 @@ impl Client {
                 "priority" => true,
                 _ => return Err(ClientError::ServiceTier),
             };
-        let default_base = if location == "global" {
-            GLOBAL_BASE_URL.to_owned()
-        } else {
-            format!("https://{location}-aiplatform.googleapis.com/")
-        };
         Ok(Self {
             http,
             policy,
             recorder: None,
             kind: Kind::Vertex,
-            base: base_url(settings.base_url, &default_base)?,
+            base: base_url(settings.base_url, &vertex_base_url(location))?,
             resource: format!("projects/{project}/locations/{location}/"),
             region: location.to_owned(),
             auth: Auth::Tokens(tokens),
@@ -206,8 +203,7 @@ impl Client {
         let model = required(settings.model, ClientError::GeminiModelRequired)?;
         let thinking =
             ThinkingLevel::parse(settings.thinking_level).ok_or(ClientError::ThinkingLevel)?;
-        let mut key = HeaderValue::from_str(api_key).map_err(|_| ClientError::InvalidApiKey)?;
-        key.set_sensitive(true);
+        let key = api_key_value(api_key).map_err(|_| ClientError::InvalidApiKey)?;
         Ok(Self {
             http,
             policy,
@@ -374,7 +370,7 @@ impl Client {
                 call.built.videos.has_agentic,
             )
             .map_err(|failure| provider(ProviderError::Request(failure)))?;
-        let response = self
+        let mut response = self
             .send(&url, call.body.clone(), call.deadline)
             .await
             .map_err(provider)?;
@@ -383,17 +379,26 @@ impl Client {
         if !response.status().is_success() {
             return Err(provider(status_failure(response).await));
         }
-        let mut scanner = Scanner::new(response);
-        while let Some(token) = scanner
-            .next()
-            .await
-            .map_err(|error| provider(scan_failure(error)))?
-        {
-            probe.first_event();
-            let chunk = stream::decode(token)
-                .map_err(|failure| provider(chunk_failure(failure, status)))?;
-            if let Some(chunk) = chunk {
-                progress.absorb(&chunk).map_err(StreamFailure::Parse)?;
+        let too_large = |_| provider(ProviderError::Request(RequestFailure::StreamTooLarge));
+        let mut decoder = Decoder::new(STREAM_LIMITS);
+        let mut open = true;
+        while open {
+            let received = response.chunk().await.map_err(|error| {
+                provider(ProviderError::Transport(transport_error(OPERATION, &error)))
+            })?;
+            if let Some(bytes) = received {
+                decoder.feed(&bytes).map_err(too_large)?;
+            } else {
+                decoder.finish();
+                open = false;
+            }
+            while let Some(event) = decoder.next_event().map_err(too_large)? {
+                probe.first_event();
+                let chunk = Chunk::from_event(event)
+                    .map_err(|failure| provider(chunk_failure(failure, status)))?;
+                if let Some(chunk) = chunk {
+                    progress.absorb(&chunk).map_err(StreamFailure::Parse)?;
+                }
             }
         }
         Ok(())
@@ -411,10 +416,9 @@ impl Client {
         let raw = read_limited(&mut response, MAX_BODY_BYTES, Some(&probe))
             .await
             .map_err(|error| ProviderError::Request(RequestFailure::Body(error)))?;
-        let decode = |_: serde_json::Error| ProviderError::Request(RequestFailure::CountBody);
-        let counted: Option<JsonObject<CountBody>> =
-            serde_json::from_slice(&raw).map_err(decode)?;
-        Ok(counted.map_or(0, |JsonObject(counted)| counted.total_tokens.into()))
+        let counted = TokenCount::from_json(&raw)
+            .map_err(|_| ProviderError::Request(RequestFailure::CountBody))?;
+        Ok(counted.map_or(0, |counted| counted.total_tokens.into()))
     }
 
     fn url(&self, model: &str, method: &str, agentic: bool) -> Result<String, RequestFailure> {
@@ -444,7 +448,7 @@ impl Client {
         let auth_headers = match &self.auth {
             Auth::Key(key) => {
                 let mut headers = HeaderMap::new();
-                headers.insert(HeaderName::from_static(API_KEY_HEADER), key.clone());
+                headers.insert(API_KEY_HEADER, key.clone());
                 headers
             }
             Auth::Tokens(tokens) => tokens.headers().await.map_err(ProviderError::Token)?,
@@ -537,7 +541,7 @@ fn unfinished_provider<E>(failed: &Failed<E>) -> ProviderError {
 async fn status_failure(mut response: Response) -> ProviderError {
     let error = status_error(OPERATION, &response);
     let raw = read_error_body(&mut response, MAX_BODY_BYTES).await;
-    api_failure(error, raw.as_deref().and_then(stream::api_error).as_ref())
+    api_failure(error, raw.as_deref().and_then(ApiError::from_body).as_ref())
 }
 
 fn api_failure(
@@ -575,20 +579,13 @@ fn canonical_status(status: &str) -> Option<String> {
     valid.then(|| status.to_owned())
 }
 
-fn chunk_failure(failure: ChunkFailure, status: u16) -> ProviderError {
+fn chunk_failure(failure: DecodeError, status: u16) -> ProviderError {
     match failure {
-        ChunkFailure::Api(api) => api_failure(
+        DecodeError::Api(api) => api_failure(
             chatbot_provider::ai::StatusError::new(OPERATION, status),
             Some(&api),
         ),
         other => ProviderError::Request(RequestFailure::Chunk(other)),
-    }
-}
-
-fn scan_failure(error: ScanError) -> ProviderError {
-    match error {
-        ScanError::Transport(error) => ProviderError::Transport(transport_error(OPERATION, &error)),
-        ScanError::TooLarge => ProviderError::Request(RequestFailure::StreamTooLarge),
     }
 }
 

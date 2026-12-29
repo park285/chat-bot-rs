@@ -88,7 +88,7 @@
 SDK는 인증 세대가 맞지 않으면 `send` 한 번 안에서 한 차례 다시 서명해 보내며, 이때 승인을 다시 확인하지 않습니다.
 재발급 한도는 SDK의 `REPLY_REISSUE_MAX_GENERATIONS`입니다.
 봉인은 SDK의 버전만 확인하므로 버전이 같은 채 고정 커밋만 바뀌면 드러나지 않습니다.
-`iris-client-rs` `662531c62e609a97c5a08bbc388aac6e8cd828c1`에서 별도 사유 없는 인계 전 충돌에만 ID를 재발급하고 매번 인계 승인을 다시 확인합니다. 원래 본문과 기한을 유지하는 인증 갱신은 재발급으로 세지 않습니다. 202 영수증을 받더라도 인계 확인 전에는 성공이 아닙니다. 방 미참여는 영구 실패, 잘못된 영수증과 미확인 충돌은 결과 불명으로 남깁니다. `irisreply/tests/delivery.rs`가 이 분기를 검사하며 소유권과 승인 전이는 바뀌지 않습니다.
+`iris-client-rs` `9fe8ce5022011f0c2faaac604016e9e5b6bdcd7d`에서 별도 사유 없는 인계 전 충돌에만 ID를 재발급하고 매번 인계 승인을 다시 확인합니다. 원래 본문과 기한을 유지하는 인증 갱신은 재발급으로 세지 않습니다. 202 영수증을 받더라도 인계 확인 전에는 성공이 아닙니다. 방 미참여는 영구 실패, 잘못된 영수증과 미확인 충돌은 결과 불명으로 남깁니다. `irisreply/tests/delivery.rs`가 이 분기를 검사하며 소유권과 승인 전이는 바뀌지 않습니다.
 `iris-shared-sqlitedb` 0.3.3의 문장 캐시 확장은 영수증 저장 시점이나 처리권 확인 조건을 바꾸지 않습니다.
 이 한도는 `crates/features/src/irisreply/tests/delivery.rs::exhausted_pre_handoff_reissues_remain_distinct_from_unconfirmed_conflicts`가 확인합니다.
 
