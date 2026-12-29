@@ -78,6 +78,7 @@ logging = { package = "iris-shared-logging", version = "0.2.4" }
 redis = { version = "1.8.6", default-features = false }
 regex = "1.13.2"
 reqwest = { version = "0.13.5", default-features = false }
+rustix = { version = "1.1.7", default-features = false, features = ["std"] }
 rustls = { version = "0.23.49", default-features = false }
 serde = "1.0.230"
 serde_json = "1.0.157"
@@ -96,6 +97,9 @@ url = { version = "2.5.9", default-features = false }
 workercontract = { package = "iris-shared-workercontract", version = "0.2.3" }
 yaml_serde = "0.10.7"
 zeroize = { version = "1.9.2", default-features = false }
+
+[workspace.lints.cargo]
+unused_workspace_dependencies = "deny"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

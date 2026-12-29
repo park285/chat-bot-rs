@@ -32,6 +32,17 @@ confidence-threshold = 0.8
 multiple-versions = "deny"
 wildcards = "deny"
 allow-wildcard-paths = true
+deny = [
+    { crate = "aes", reason = "aws-lc-rs is the only cryptography implementation" },
+    { crate = "cbc", reason = "aws-lc-rs is the only cryptography implementation" },
+    { crate = "hmac", wrappers = ["google-cloud-auth"], reason = "direct cryptography uses aws-lc-rs; google-cloud-auth signs with RustCrypto" },
+    { crate = "native-tls", reason = "aws-lc-rs is the only TLS crypto provider" },
+    { crate = "openssl", reason = "aws-lc-rs is the only TLS crypto provider" },
+    { crate = "openssl-sys", reason = "aws-lc-rs is the only TLS crypto provider" },
+    { crate = "ring", reason = "aws-lc-rs is the only cryptography implementation" },
+    { crate = "sha1", reason = "aws-lc-rs is the only cryptography implementation" },
+    { crate = "sha2", wrappers = ["google-cloud-auth"], reason = "direct cryptography uses aws-lc-rs; google-cloud-auth signs with RustCrypto" },
+]
 skip = [
     { crate = "syn@2.0.119", reason = "x509-parser derives remain on syn 2 while the latest macro stack uses syn 3; remove when those chains converge" },
     { crate = "miniz_oxide@0.8.9", reason = "png 0.18 under tiny-skia decodes with miniz_oxide 0.8 while flate2 already uses 0.9; remove when png moves" },

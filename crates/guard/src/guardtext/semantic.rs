@@ -353,10 +353,7 @@ fn semantic_windows(input: &str) -> (Vec<&str>, DecodeStatus) {
         if windows.len() >= MAX_DECODE_SCANS {
             return (windows, DecodeStatus::SCAN_LIMIT);
         }
-        let mut end = input.len().min(start + SEMANTIC_WINDOW_BYTES);
-        while end > start && end < input.len() && !input.is_char_boundary(end) {
-            end -= 1;
-        }
+        let end = input.floor_char_boundary(start + SEMANTIC_WINDOW_BYTES);
         if end <= start {
             return (windows, DecodeStatus::BYTE_LIMIT);
         }
@@ -383,10 +380,7 @@ fn project_semantic_spans(input: &str, spans: &[Span]) -> String {
 }
 
 fn lowered_metadata(input: &str, payload_start: usize) -> String {
-    let mut window_start = payload_start.saturating_sub(DATA_METADATA_WINDOW);
-    while !input.is_char_boundary(window_start) {
-        window_start += 1;
-    }
+    let window_start = input.ceil_char_boundary(payload_start.saturating_sub(DATA_METADATA_WINDOW));
     input[window_start..payload_start - 1]
         .chars()
         .map(unicode17::to_lower)
