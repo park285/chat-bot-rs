@@ -101,7 +101,7 @@ async fn run(options: SmokeOptions) -> Result<(), String> {
             .unwrap_or_else(|_| {
                 Err(format!(
                     "timed out after {}",
-                    chatbot_platform::duration::format(timeout)
+                    envutil::duration::format(timeout)
                 ))
             });
         if let Err(error) = checked {

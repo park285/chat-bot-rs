@@ -1,8 +1,7 @@
-use std::fs::{self, File};
-use std::io::Read;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use envutil::{FileAccess, ReadError, SecretProblem, read_protected};
 use thiserror::Error;
 
 use google_cloud_auth::credentials::service_account::{
@@ -14,7 +13,6 @@ use http::Extensions;
 use http::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 use serde_json::Value;
 use tokio::time::timeout;
-use zeroize::Zeroizing;
 
 use chatbot_provider::ai::TransportError;
 
@@ -31,6 +29,10 @@ pub enum CredentialsError {
     Read,
     #[error("vertex ai credentials must be a regular file of at most 64 KiB")]
     File,
+    #[error(
+        "vertex ai credentials must not be a symlink, writable by the group or accessible to others"
+    )]
+    Access,
     #[error("parse vertex ai credentials")]
     Json,
     #[error("vertex ai credentials must be a service account or an authorized user")]
@@ -58,7 +60,17 @@ pub struct Credentials {
 
 impl Credentials {
     pub fn read(path: &Path) -> Result<Self, CredentialsError> {
-        Self::from_json(&read_bounded(path)?)
+        let raw =
+            read_protected(path, MAX_FILE_BYTES, FileAccess::GroupReadable).map_err(|error| {
+                match error {
+                    ReadError::Refused(
+                        SecretProblem::Permissions { .. } | SecretProblem::Symlink,
+                    ) => CredentialsError::Access,
+                    ReadError::Refused(_) => CredentialsError::File,
+                    _ => CredentialsError::Read,
+                }
+            })?;
+        Self::from_json(&raw)
     }
 
     pub fn from_json(raw: &[u8]) -> Result<Self, CredentialsError> {
@@ -77,23 +89,6 @@ impl Credentials {
     fn into_sdk(self) -> SdkCredentials {
         self.inner
     }
-}
-
-fn read_bounded(path: &Path) -> Result<Zeroizing<Vec<u8>>, CredentialsError> {
-    let metadata = fs::metadata(path).map_err(|_| CredentialsError::Read)?;
-    if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
-        return Err(CredentialsError::File);
-    }
-    let limit = MAX_FILE_BYTES + 1;
-    let capacity = usize::try_from(limit).map_err(|_| CredentialsError::File)?;
-    let mut raw = Zeroizing::new(Vec::with_capacity(capacity));
-    File::open(path)
-        .and_then(|file| file.take(limit).read_to_end(&mut raw))
-        .map_err(|_| CredentialsError::Read)?;
-    if raw.len() == capacity {
-        return Err(CredentialsError::File);
-    }
-    Ok(raw)
 }
 
 fn build_service_account(value: Value) -> Result<Credentials, CredentialsError> {

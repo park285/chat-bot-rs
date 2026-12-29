@@ -107,7 +107,7 @@ impl<'a> Reader<'a> {
         if raw.is_empty() {
             return Some(i64::try_from(default.as_nanos()).unwrap_or(i64::MAX));
         }
-        let parsed = chatbot_platform::duration::parse(&raw);
+        let parsed = envutil::duration::parse(&raw);
         if parsed.is_none() {
             self.fail(key, "invalid duration");
         }

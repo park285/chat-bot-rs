@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use chatbot_platform::duration::format;
+use envutil::duration::format;
 use http::StatusCode;
 
 use super::BODY_LIMIT;

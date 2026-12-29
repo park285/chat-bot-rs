@@ -864,6 +864,7 @@ dependencies = [
  "http",
  "hyper",
  "iris-client-rs",
+ "iris-shared-envutil",
  "reqwest",
  "serde",
  "serde_json",
@@ -873,7 +874,6 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
- "zeroize",
 ]
 
 [[package]]
@@ -986,7 +986,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 3.0.12",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -1823,9 +1823,9 @@ dependencies = [
 
 [[package]]
 name = "iris-shared-envutil"
-version = "0.2.2"
+version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc2132eef7ffb7ece097df997e5da8a3a094610e6793762cf8a12e37d4de2532"
+checksum = "1a7f993b0966e333c6d447ae236e0656bb2a0eb610c9cfea68b16de8b2bef370"
 dependencies = [
  "rustix",
  "thiserror",
@@ -1924,9 +1924,9 @@ dependencies = [
 
 [[package]]
 name = "iris-shared-sqlitedb"
-version = "0.3.3"
+version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c572de9576e86ec8f81dbbfffa13b54999733634adee8d1cce27a28a953741e3"
+checksum = "37336382fa7b4271e05dcfaf14e62375a8d7b96232f5b05c7e0a327d8af758d8"
 dependencies = [
  "aws-lc-rs",
  "rusqlite",
@@ -1949,9 +1949,9 @@ dependencies = [
 
 [[package]]
 name = "iris-shared-templates-sqlite"
-version = "0.1.1"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "075c21fe4310fe1def5827f9038d3042235c0635d2dfd54b30f98e1a7ec26610"
+checksum = "b4048ab79b1b03192b622e76c56a102e2cf2cbb394678afc1a355ec820961f1d"
 dependencies = [
  "aws-lc-rs",
  "iris-shared-sqlitedb",
@@ -2881,7 +2881,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.101.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3940,15 +3940,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
  "windows-link 0.2.1",
-]
-
-[[package]]
-name = "windows-sys"
-version = "0.101.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
-dependencies = [
- "windows-link 0.101.0",
 ]
 
 [[package]]

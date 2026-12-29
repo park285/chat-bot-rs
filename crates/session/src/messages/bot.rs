@@ -3,7 +3,7 @@ use serde::ser::{Serialize, SerializeMap, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use templates_sqlite::{Operation, Snapshot, SqliteStore};
+use templates_sqlite::{OfflineStore, Operation, Snapshot, SqliteStore};
 
 use templates::{Bundle, Contract, Entry, Key, Scope, Spec};
 use thiserror::Error;
@@ -185,9 +185,19 @@ pub async fn install(path: &Path, source: &Path) -> Result<(), ContractError> {
     Ok(())
 }
 
+fn active(path: &Path) -> Result<(i64, Bundle), templates_sqlite::Error> {
+    let store = OfflineStore::open(path)?;
+    let active = store.load(None)?;
+    if active.0 > 1 {
+        let (_, initial) = store.load(Some(1))?;
+        summary_notices(&initial).map_err(|_| templates_sqlite::Error::InvalidSnapshot)?;
+    }
+    Ok(active)
+}
+
 pub async fn check(path: PathBuf) -> Result<i64, ContractError> {
     tokio::task::spawn_blocking(move || {
-        let (generation, bundle) = super::inspect::active(&path)?;
+        let (generation, bundle) = active(&path)?;
         check_scopes(&bundle)?;
         contract()?.validate(bundle)?;
         Ok(generation)

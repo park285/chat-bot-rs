@@ -79,8 +79,8 @@ impl fmt::Display for BuildError {
             Self::ClipRange(clip) => write!(
                 formatter,
                 "{VIDEOS}video clip {}-{} is not a forward range",
-                chatbot_platform::duration::format(clip.start()),
-                chatbot_platform::duration::format(clip.end())
+                envutil::duration::format(clip.start()),
+                envutil::duration::format(clip.end())
             ),
             Self::ClipInputs => write!(
                 formatter,

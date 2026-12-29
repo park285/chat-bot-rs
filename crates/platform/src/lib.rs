@@ -1,7 +1,6 @@
 pub mod background;
 pub mod civil;
 pub mod digest;
-pub mod duration;
 pub mod errorchain;
 pub mod hostport;
 pub mod identity;
