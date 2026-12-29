@@ -1,5 +1,4 @@
 mod bot;
-mod inspect;
 mod node;
 mod specs;
 #[cfg(test)]

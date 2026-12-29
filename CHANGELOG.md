@@ -6,6 +6,10 @@
 
 ## 미출시
 
+- `GOOGLE_APPLICATION_CREDENTIALS`로 지정한 파일은 권한이 `0400`, `0440`, `0600`, `0640` 중 하나일 때만 읽습니다. 권한이 더 넓거나 심볼릭 링크이면 Vertex AI 인증을 거절합니다.
+- 템플릿 점검은 DB의 마이그레이션 기록이 다르면 `찾을 수 없음` 대신 데이터베이스 오류로 실패합니다.
+- 기간 해석과 닫힌 템플릿 DB 읽기를 shared-rs 크레이트로 옮겼습니다. 받아들이는 기간 표기와 표시 형식은 같습니다.
+
 ## r1.0.64 - 2026-12-29
 
 - `WEB_SEARCH_MODE=anthropic_messages`를 없앴습니다. 이 값이 남아 있으면 시작을 거절하므로 배포 전에 `native`나 `disabled`로 바꿉니다. 이 방식만 쓰던 지표 `chat_bot_web_search_grounding_total`도 함께 없앴습니다.

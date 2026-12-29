@@ -106,7 +106,7 @@ impl Nanos {
 }
 
 pub fn duration(value: &str) -> Result<Nanos, String> {
-    chatbot_platform::duration::parse(value)
+    envutil::duration::parse(value)
         .map(Nanos)
         .ok_or_else(|| "parse error".to_owned())
 }

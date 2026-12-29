@@ -34,9 +34,9 @@ pub(super) fn summary(config: &Config) -> RuntimeSummary {
             profile_id: profile.profile().profile_id.clone(),
             profile_hash: profile.hash().to_owned(),
         }),
-        handler_timeout: chatbot_platform::duration::format(workers.inbox.attempt_timeout),
-        shutdown_timeout: chatbot_platform::duration::format(config.http.shutdown),
-        worker_shutdown_timeout: chatbot_platform::duration::format(workers.shutdown_timeout),
+        handler_timeout: envutil::duration::format(workers.inbox.attempt_timeout),
+        shutdown_timeout: envutil::duration::format(config.http.shutdown),
+        worker_shutdown_timeout: envutil::duration::format(workers.shutdown_timeout),
         transport: config.iris.client.transport.as_str().to_owned(),
         draw_pool: (draw.workers != 0 || draw.queue_capacity != 0).then_some(DrawPoolSummary {
             workers_configured: draw.workers,

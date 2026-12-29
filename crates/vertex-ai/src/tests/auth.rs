@@ -1,5 +1,7 @@
 use std::collections::VecDeque;
 use std::error::Error;
+use std::fs::Permissions;
+use std::os::unix::fs::PermissionsExt;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -296,7 +298,7 @@ fn credentials_reject_invalid_json_missing_fields_and_unsupported_types() {
 }
 
 #[test]
-fn credentials_are_read_only_from_a_bounded_regular_file() {
+fn credentials_are_read_only_from_a_bounded_protected_file() {
     let dir = tempfile::tempdir().expect("directory");
     let path = dir.path().join("adc.json");
     let user =
@@ -306,6 +308,23 @@ fn credentials_are_read_only_from_a_bounded_regular_file() {
         std::fs::write(&path, text).expect("write");
         Credentials::read(&path).err()
     };
+    let chmod = |mode| {
+        std::fs::set_permissions(&path, Permissions::from_mode(mode)).expect("chmod");
+    };
+    read(user);
+    for mode in [0o644, 0o660, 0o604] {
+        chmod(mode);
+        assert_eq!(read(user), Some(CredentialsError::Access), "{mode:o}");
+    }
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&path, &link).expect("symlink");
+    chmod(0o600);
+    assert_eq!(
+        Credentials::read(&link).err(),
+        Some(CredentialsError::Access)
+    );
+    assert_eq!(read(user), None);
+    chmod(0o640);
     assert_eq!(read(user), None);
     assert_eq!(read(&padded(64 * 1024)), None);
     assert_eq!(read(&padded(64 * 1024 + 1)), Some(CredentialsError::File));

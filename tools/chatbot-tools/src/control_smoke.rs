@@ -53,7 +53,7 @@ async fn run() -> Result<(), String> {
         .map_err(|_| {
             format!(
                 "GET /ready over HTTP/3: timed out after {}",
-                chatbot_platform::duration::format(TIMEOUT)
+                envutil::duration::format(TIMEOUT)
             )
         })?
         .map_err(|error| format!("GET /ready over HTTP/3: {error}", error = Chain(&error)))?;
