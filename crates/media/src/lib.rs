@@ -22,8 +22,6 @@ pub use download::{
     image_content_type, image_http_client, is_allowed_image_host, media_http_client,
     validate_image_download_url,
 };
-#[cfg(test)]
-pub(crate) use download::{download_with_client, test_http_client, test_image_http_client};
 pub use error::{FetchError, MediaError};
 pub use marker::{
     CapabilityIdentity, InvalidMediaMarker, MarkerResult, attachment_declares,

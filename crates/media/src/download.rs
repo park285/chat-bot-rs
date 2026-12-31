@@ -203,23 +203,8 @@ pub fn media_http_client(redirect: Policy) -> Result<Client, ClientError> {
         .map_err(ClientError)
 }
 
-#[cfg(test)]
-pub fn test_http_client(redirect: Policy) -> Result<Client, ClientError> {
-    Client::builder()
-        .timeout(IMAGE_DOWNLOAD_TIMEOUT)
-        .redirect(redirect)
-        .user_agent(KAKAOTALK_ANDROID)
-        .build()
-        .map_err(ClientError)
-}
-
 pub fn image_http_client() -> Result<Client, ClientError> {
     media_http_client(Policy::custom(|attempt| attempt.error(REDIRECT_REFUSED)))
-}
-
-#[cfg(test)]
-pub fn test_image_http_client() -> Result<Client, ClientError> {
-    test_http_client(Policy::custom(|attempt| attempt.error(REDIRECT_REFUSED)))
 }
 
 #[derive(Clone, Debug)]
@@ -258,17 +243,6 @@ pub async fn download_verified_with_client<E>(
     resolve: impl FnOnce(&str, &[u8]) -> Result<String, E>,
 ) -> Result<ImageDownloadResult, DownloadError<E>> {
     fetch(client, url.into_url(), limit, resolve).await
-}
-
-#[cfg(test)]
-pub async fn download_with_client<E>(
-    client: &Client,
-    url: &str,
-    limit: DownloadLimit,
-    resolve: impl FnOnce(&str, &[u8]) -> Result<String, E>,
-) -> Result<ImageDownloadResult, DownloadError<E>> {
-    let url = Url::parse(url).map_err(|_| DownloadError::Url(UrlError::Invalid))?;
-    fetch(client, url, limit, resolve).await
 }
 
 async fn fetch<E>(

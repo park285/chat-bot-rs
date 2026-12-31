@@ -7,7 +7,7 @@ use reqwest::Client;
 use super::support::{Reply, serve, serve_recording};
 use crate::{
     ContentTypeError, DownloadError, DownloadLimit, ImageDownloader, MAX_IMAGE_BYTES, UrlError,
-    download_with_client, image_content_type, test_image_http_client, validate_image_download_url,
+    VerifiedUrl, download_verified_with_client, image_content_type, validate_image_download_url,
 };
 
 fn plain_client() -> Client {
@@ -83,10 +83,10 @@ async fn redirects_are_refused_by_the_image_client() {
         delay: Duration::ZERO,
     })
     .await;
-    let client = test_image_http_client().expect("image client");
-    let result = download_with_client(
+    let client = ImageDownloader::redirect_refusing_test_client().expect("image client");
+    let result = download_verified_with_client(
         &client,
-        &format!("{base}/img.jpg"),
+        VerifiedUrl::unverified(&format!("{base}/img.jpg")),
         DownloadLimit::DEFAULT,
         image_content_type,
     )
@@ -101,9 +101,9 @@ async fn non_image_content_types_are_rejected() {
         ("application/octet-stream", &[0xff, 0xd8, 0xff][..]),
     ] {
         let base = serve(Reply::ok(content_type, body)).await;
-        let result = download_with_client(
+        let result = download_verified_with_client(
             &plain_client(),
-            &format!("{base}/x"),
+            VerifiedUrl::unverified(&format!("{base}/x")),
             DownloadLimit::DEFAULT,
             image_content_type,
         )
@@ -119,9 +119,9 @@ async fn non_image_content_types_are_rejected() {
 #[tokio::test]
 async fn image_content_types_are_returned_verbatim() {
     let base = serve(Reply::ok("image/png", b"fake-png-data")).await;
-    let result = download_with_client(
+    let result = download_verified_with_client(
         &plain_client(),
-        &format!("{base}/img.png"),
+        VerifiedUrl::unverified(&format!("{base}/img.png")),
         DownloadLimit::DEFAULT,
         image_content_type,
     )
@@ -136,9 +136,9 @@ async fn image_content_types_are_returned_verbatim() {
 #[tokio::test]
 async fn image_downloads_send_the_kakaotalk_in_app_user_agent() {
     let (base, heads) = serve_recording(Reply::ok("image/png", b"fake-png-data")).await;
-    download_with_client(
-        &test_image_http_client().expect("client"),
-        &format!("{base}/img.png"),
+    download_verified_with_client(
+        &ImageDownloader::redirect_refusing_test_client().expect("client"),
+        VerifiedUrl::unverified(&format!("{base}/img.png")),
         DownloadLimit::DEFAULT,
         image_content_type,
     )
@@ -160,18 +160,18 @@ async fn image_downloads_send_the_kakaotalk_in_app_user_agent() {
 #[tokio::test]
 async fn byte_limits_cap_the_body() {
     let base = serve(Reply::ok("image/png", b"123456")).await;
-    let result = download_with_client(
+    let result = download_verified_with_client(
         &plain_client(),
-        &format!("{base}/img.png"),
+        VerifiedUrl::unverified(&format!("{base}/img.png")),
         DownloadLimit::new(5),
         image_content_type,
     )
     .await;
     let error = result.expect_err("too large");
     assert_eq!(error.to_string(), "image exceeds 5 bytes");
-    let exact = download_with_client(
+    let exact = download_verified_with_client(
         &plain_client(),
-        &format!("{base}/img.png"),
+        VerifiedUrl::unverified(&format!("{base}/img.png")),
         DownloadLimit::new(6),
         image_content_type,
     )
@@ -186,9 +186,9 @@ async fn non_ok_statuses_are_reported() {
         ..Reply::ok("image/png", b"missing")
     })
     .await;
-    let result = download_with_client(
+    let result = download_verified_with_client(
         &plain_client(),
-        &format!("{base}/img.png"),
+        VerifiedUrl::unverified(&format!("{base}/img.png")),
         DownloadLimit::DEFAULT,
         image_content_type,
     )
@@ -207,9 +207,9 @@ async fn slow_servers_hit_the_client_timeout() {
         .timeout(Duration::from_millis(50))
         .build()
         .expect("client");
-    let result = download_with_client(
+    let result = download_verified_with_client(
         &client,
-        &format!("{base}/slow.jpg"),
+        VerifiedUrl::unverified(&format!("{base}/slow.jpg")),
         DownloadLimit::DEFAULT,
         image_content_type,
     )

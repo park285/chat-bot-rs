@@ -4,8 +4,6 @@ use reqwest::Client;
 
 use super::payload::Attachment;
 use super::{LongTextError, MAX_BYTES};
-#[cfg(test)]
-use crate::download_with_client;
 use crate::{DownloadError, DownloadLimit, VerifiedUrl, download_verified_with_client};
 
 const ORIGIN: &str = "https://dn-m.talk.kakao.com";
@@ -88,23 +86,6 @@ pub async fn fetch_verified_text(
     preview: &str,
 ) -> Result<String, LongTextError> {
     let downloaded = download_verified_with_client(
-        client,
-        endpoint,
-        DownloadLimit::new(MAX_BYTES),
-        |raw, body| validate_content(raw, body, metadata.size, preview),
-    )
-    .await;
-    verified_text(downloaded)
-}
-
-#[cfg(test)]
-pub async fn fetch_text(
-    client: &Client,
-    endpoint: &str,
-    metadata: &Attachment,
-    preview: &str,
-) -> Result<String, LongTextError> {
-    let downloaded = download_with_client(
         client,
         endpoint,
         DownloadLimit::new(MAX_BYTES),

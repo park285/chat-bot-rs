@@ -13,8 +13,8 @@ use crate::longtext::payload::Attachment;
 use reqwest::redirect::Policy;
 
 use crate::FetchError;
+use crate::ImageDownloader;
 use crate::longtext::{EventReader, LongTextError, RESOLVE_TIMEOUT, Resolver, is_candidate};
-use crate::test_http_client;
 use chatbot_features::types::IncomingMessage;
 
 type Mutation = fn(&mut IncomingMessage, &mut Stub, &mut Value);
@@ -80,7 +80,7 @@ fn resolver(mut stub: Stub, payload: &Value) -> Resolver<Stub> {
     stub.event.payload = payload.to_string();
     Resolver {
         events: stub,
-        client: test_http_client(Policy::none()).expect("client"),
+        client: ImageDownloader::test_client(Policy::none()).expect("client"),
     }
 }
 
