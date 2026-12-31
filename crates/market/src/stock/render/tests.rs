@@ -1,4 +1,8 @@
+mod render;
+
+use super::font::Weight;
 use super::*;
+use crate::stock::indicators::CandlePoint;
 
 impl Renderer {
     pub(in super::super) fn measure(&self, text: &str, weight: Weight, points: f64) -> i32 {
@@ -20,5 +24,13 @@ impl Renderer {
         available: i32,
     ) -> String {
         text::Line::new(self.fonts.face(weight), text, points).fit(text, available)
+    }
+
+    pub(in super::super) const fn price_range_label(candles: &[CandlePoint]) -> &'static str {
+        card::price_range_label(candles)
+    }
+
+    pub(in super::super) fn mini_chart_label(candles: &[CandlePoint]) -> String {
+        card::mini_chart_label(candles)
     }
 }

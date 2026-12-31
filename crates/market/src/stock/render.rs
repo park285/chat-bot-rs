@@ -10,15 +10,7 @@ use std::fmt;
 
 use thiserror::Error;
 
-#[cfg(test)]
-pub(super) use card::{mini_chart_label, price_range_label};
-#[cfg(test)]
-pub(super) use chart::plot;
-#[cfg(test)]
-pub(super) use font::Weight;
 pub(super) use scene::Op;
-#[cfg(test)]
-pub(super) use scene::{Rgba, TextRun};
 
 use super::snapshot_model::Snapshot;
 use font::Fonts;

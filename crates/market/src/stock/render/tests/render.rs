@@ -6,7 +6,10 @@ use tiny_skia::Pixmap;
 use crate::market::{Currency, Market};
 use crate::stock::aliases::RULEPACK;
 use crate::stock::indicators::CandlePoint;
-use crate::stock::render::{Op, Rgba, TextRun, Weight, plot};
+use crate::stock::render::Op;
+use crate::stock::render::chart::plot;
+use crate::stock::render::font::Weight;
+use crate::stock::render::scene::{Rgba, TextRun};
 use crate::stock::{
     InvalidSnapshot, MarketState, PeriodReturns, PriceChange, Renderer, Snapshot, SnapshotParts,
 };

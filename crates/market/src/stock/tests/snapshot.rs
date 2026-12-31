@@ -9,7 +9,6 @@ use super::support::{CatalogStub, catalog_failure, listed, resolver};
 use crate::market::{Candle, CandlePage, Code, Currency, Market, Price, SecurityType};
 use crate::stock::decimal::{self, MAX_DECIMAL_BYTES};
 use crate::stock::market_state::{SessionSlot, state_at};
-use crate::stock::render::{mini_chart_label, price_range_label};
 use crate::stock::{
     AmbiguousError, CandleError, CardGenerator, DecimalError, Failure, GenerateError, MarketData,
     MarketState, Renderer, Resolution, ResolveError, SessionError, SnapshotBuilder, SnapshotError,
@@ -495,8 +494,8 @@ async fn short_complete_histories_build_with_the_indicators_they_support() {
             "{count}"
         );
         let range = if count < 252 { "조회기간" } else { "52주" };
-        assert_eq!(price_range_label(&card.candles), range, "{count}");
-        let mini = mini_chart_label(&card.candles);
+        assert_eq!(Renderer::price_range_label(&card.candles), range, "{count}");
+        let mini = Renderer::mini_chart_label(&card.candles);
         let expected = if count < 63 {
             format!("{count}거래일")
         } else {

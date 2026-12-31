@@ -1,14 +1,39 @@
 use std::assert_matches;
 use std::net::SocketAddr;
 
+use chatbot_platform::useragent::KAKAOTALK_ANDROID;
+use reqwest::redirect::Policy;
+use reqwest::{Client, Url};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 use super::dns::filter_public_addrs;
 use super::{
-    DownloadError, DownloadLimit, UrlError, download_with_client, image_content_type,
-    image_http_client, test_image_http_client, validate_image_download_url,
+    ClientError, DownloadError, DownloadLimit, IMAGE_DOWNLOAD_TIMEOUT, ImageDownloader,
+    REDIRECT_REFUSED, UrlError, VerifiedUrl, download_verified_with_client, image_content_type,
+    image_http_client, validate_image_download_url,
 };
+
+impl VerifiedUrl {
+    pub(crate) fn unverified(raw: &str) -> Self {
+        Self(Url::parse(raw).expect("test url"))
+    }
+}
+
+impl ImageDownloader {
+    pub(crate) fn test_client(redirect: Policy) -> Result<Client, ClientError> {
+        Client::builder()
+            .timeout(IMAGE_DOWNLOAD_TIMEOUT)
+            .redirect(redirect)
+            .user_agent(KAKAOTALK_ANDROID)
+            .build()
+            .map_err(ClientError)
+    }
+
+    pub(crate) fn redirect_refusing_test_client() -> Result<Client, ClientError> {
+        Self::test_client(Policy::custom(|attempt| attempt.error(REDIRECT_REFUSED)))
+    }
+}
 
 fn denied(host: &str) -> UrlError {
     UrlError::HostDenied(host.to_owned())
@@ -101,11 +126,16 @@ async fn refused_connections_do_not_echo_the_request_url() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let address = listener.local_addr().expect("address");
     drop(listener);
-    let client = test_image_http_client().expect("client");
+    let client = ImageDownloader::redirect_refusing_test_client().expect("client");
     let url = format!("http://{address}/private-album/img.jpg?page=2");
-    let error = download_with_client(&client, &url, DownloadLimit::DEFAULT, image_content_type)
-        .await
-        .expect_err("closed port");
+    let error = download_verified_with_client(
+        &client,
+        VerifiedUrl::unverified(&url),
+        DownloadLimit::DEFAULT,
+        image_content_type,
+    )
+    .await
+    .expect_err("closed port");
     assert_matches!(error, DownloadError::Request(_), "{error:?}");
     let shown = format!("{error} {error:?}");
     assert!(
@@ -130,11 +160,16 @@ async fn truncated_bodies_do_not_echo_the_request_url() {
             .await
             .expect("write response");
     });
-    let client = test_image_http_client().expect("client");
+    let client = ImageDownloader::redirect_refusing_test_client().expect("client");
     let url = format!("http://{address}/private-album/img.jpg?page=2");
-    let error = download_with_client(&client, &url, DownloadLimit::DEFAULT, image_content_type)
-        .await
-        .expect_err("truncated body");
+    let error = download_verified_with_client(
+        &client,
+        VerifiedUrl::unverified(&url),
+        DownloadLimit::DEFAULT,
+        image_content_type,
+    )
+    .await
+    .expect_err("truncated body");
     server.await.expect("server");
     assert_matches!(error, DownloadError::Body(_), "{error:?}");
     let shown = format!("{error} {error:?}");
@@ -181,9 +216,9 @@ fn dns_filter_fails_closed_on_empty_or_mixed_addresses() {
 #[tokio::test]
 async fn production_image_client_rejects_plain_http_loopback() {
     let client = image_http_client().expect("client");
-    let error = download_with_client(
+    let error = download_verified_with_client(
         &client,
-        "http://127.0.0.1:9/img.jpg",
+        VerifiedUrl::unverified("http://127.0.0.1:9/img.jpg"),
         DownloadLimit::DEFAULT,
         image_content_type,
     )
@@ -205,11 +240,16 @@ async fn oversized_content_length_fails_before_reading_body() {
             .await;
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     });
-    let client = test_image_http_client().expect("client");
+    let client = ImageDownloader::redirect_refusing_test_client().expect("client");
     let url = format!("http://{address}/img.png");
-    let error = download_with_client(&client, &url, DownloadLimit::new(10), image_content_type)
-        .await
-        .expect_err("oversized content-length");
+    let error = download_verified_with_client(
+        &client,
+        VerifiedUrl::unverified(&url),
+        DownloadLimit::new(10),
+        image_content_type,
+    )
+    .await
+    .expect_err("oversized content-length");
     server.abort();
     assert_matches!(error, DownloadError::TooLarge { limit: 10 }, "{error:?}");
 }

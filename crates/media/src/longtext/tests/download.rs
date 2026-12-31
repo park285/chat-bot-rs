@@ -3,11 +3,11 @@ use std::time::Duration;
 use chatbot_platform::errorchain::Chain;
 use reqwest::redirect::Policy;
 
-use crate::longtext::download::{attachment_url, fetch_text};
+use crate::longtext::download::{attachment_url, fetch_verified_text};
 use crate::longtext::payload::Attachment;
 use crate::longtext::{LongTextError, MAX_BYTES};
-use crate::test_http_client;
 use crate::tests::support::{Reply, serve, serve_recording};
+use crate::{ImageDownloader, VerifiedUrl};
 
 const LONG_TEXT_MIME: &str = "longtext/plain";
 const CONTENT_ERROR: &str = "long text content invalid or incomplete";
@@ -46,11 +46,11 @@ fn attachment(path: &str, size: i64) -> Attachment {
 
 async fn fetch(reply: Reply, size: i64) -> Result<String, LongTextError> {
     let base = serve(reply).await;
-    let client = test_http_client(Policy::none()).expect("client");
+    let client = ImageDownloader::test_client(Policy::none()).expect("client");
     let metadata = attachment("/private/capability.txt", size);
-    fetch_text(
+    fetch_verified_text(
         &client,
-        &format!("{base}/private/capability.txt"),
+        VerifiedUrl::unverified(&format!("{base}/private/capability.txt")),
         &metadata,
         PREVIEW,
     )
@@ -167,12 +167,17 @@ async fn interrupted_downloads_keep_their_cause_without_the_path() {
         .expect("bind responder");
     let address = listener.local_addr().expect("responder address");
     tokio::spawn(async move { while listener.accept().await.is_ok() {} });
-    let client = test_http_client(Policy::none()).expect("client");
+    let client = ImageDownloader::test_client(Policy::none()).expect("client");
     let endpoint = format!("http://{address}/private/capability.txt");
     let metadata = attachment("/private/capability.txt", 100);
-    let error = fetch_text(&client, &endpoint, &metadata, PREVIEW)
-        .await
-        .expect_err("interrupted download");
+    let error = fetch_verified_text(
+        &client,
+        VerifiedUrl::unverified(&endpoint),
+        &metadata,
+        PREVIEW,
+    )
+    .await
+    .expect_err("interrupted download");
     let shown = Chain(&error).to_string();
     assert!(
         shown.starts_with("long text download failed: download image: "),
@@ -204,13 +209,13 @@ async fn redirects_are_not_followed() {
 async fn declared_size_must_match_the_body() {
     let body = "preview with full text";
     let base = serve(Reply::ok(LONG_TEXT_MIME, body.as_bytes())).await;
-    let client = test_http_client(Policy::none()).expect("client");
+    let client = ImageDownloader::test_client(Policy::none()).expect("client");
     let size = i64::try_from(body.len()).expect("size");
     for (declared, want) in [(size + 1, None), (size, Some(body))] {
         let metadata = attachment("/test/long.txt", declared);
-        let result = fetch_text(
+        let result = fetch_verified_text(
             &client,
-            &format!("{base}/test/long.txt"),
+            VerifiedUrl::unverified(&format!("{base}/test/long.txt")),
             &metadata,
             "preview",
         )
@@ -229,11 +234,11 @@ async fn full_text_is_returned_for_parameterized_long_text() {
     let full = format!("{PREVIEW}{}마지막 질문", " 나머지 수식과 조건".repeat(4000));
     let reply = Reply::ok("longtext/plain; charset=utf-8", full.as_bytes());
     let (base, heads) = serve_recording(reply).await;
-    let client = test_http_client(Policy::none()).expect("client");
+    let client = ImageDownloader::test_client(Policy::none()).expect("client");
     let metadata = attachment("/private/capability.txt", declared_size(full.as_bytes()));
-    let got = fetch_text(
+    let got = fetch_verified_text(
         &client,
-        &format!("{base}/private/capability.txt"),
+        VerifiedUrl::unverified(&format!("{base}/private/capability.txt")),
         &metadata,
         PREVIEW,
     )

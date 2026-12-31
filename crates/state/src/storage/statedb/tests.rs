@@ -6,7 +6,6 @@ use std::time::Duration;
 
 use sqlitedb::rusqlite::types::Value;
 use tokio::sync::oneshot;
-use tokio::time::Instant;
 
 use super::{OriginError, is_constraint, is_trigger_rejection, is_unique, migrations};
 use crate::testsupport::{TempState, text};
@@ -189,7 +188,7 @@ async fn inbox_resolution_requires_manual_review() {
 
 #[tokio::test]
 async fn close_waits_for_reads_whose_callers_stopped_waiting() {
-    const HELD: Duration = Duration::from_millis(300);
+    const PENDING: Duration = Duration::from_millis(100);
     let state = TempState::open().await;
     state
         .exec("CREATE TABLE close_probe (v INTEGER) STRICT", vec![])
@@ -200,6 +199,7 @@ async fn close_waits_for_reads_whose_callers_stopped_waiting() {
         .await
         .expect("seed probe table");
     let (entered, started) = oneshot::channel();
+    let (release, held) = std::sync::mpsc::channel::<()>();
     let db = Arc::clone(&state.db);
     let reader = tokio::spawn(async move {
         db.read(move |connection| {
@@ -209,7 +209,7 @@ async fn close_waits_for_reads_whose_callers_stopped_waiting() {
             let mut rows = statement.query([]).expect("query probe table");
             rows.next().expect("step probe read");
             entered.send(()).expect("signal the open snapshot");
-            std::thread::sleep(HELD);
+            held.recv().ok();
             Ok::<_, OriginError>(())
         })
         .await
@@ -220,13 +220,12 @@ async fn close_waits_for_reads_whose_callers_stopped_waiting() {
         .await
         .expect("write past the snapshot");
     reader.abort();
-    let closing = Instant::now();
-    let closed = state.db.close().await;
-    let waited = closing.elapsed();
-    assert!(
-        closed.is_ok() && waited >= HELD / 3,
-        "{closed:?} after {waited:?}"
-    );
+    let closing = state.db.close();
+    tokio::pin!(closing);
+    let waiting = tokio::time::timeout(PENDING, &mut closing).await.is_err();
+    drop(release);
+    let closed = closing.await;
+    assert!(waiting && closed.is_ok(), "{waiting} {closed:?}");
 }
 
 async fn seed_legacy_chatbotgo_state(path: &Path) {
