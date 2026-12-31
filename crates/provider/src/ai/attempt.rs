@@ -28,12 +28,12 @@ const LIVE: u8 = 0;
 const CUT_AT_HEADERS: u8 = 1;
 const CUT_AT_DEADLINE: u8 = 2;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Policy {
     pub max_attempts: NonZeroU32,
     pub header_timeout: Duration,
     pub hedge_after: Option<Duration>,
-    pub observer: Option<&'static dyn Observer>,
+    pub observer: Option<Arc<dyn Observer>>,
 }
 
 impl fmt::Debug for Policy {
@@ -50,7 +50,7 @@ impl fmt::Debug for Policy {
 
 impl Policy {
     #[must_use]
-    pub const fn observed_by(self, observer: &'static dyn Observer) -> Self {
+    pub fn observed_by(self, observer: Arc<dyn Observer>) -> Self {
         Self {
             observer: Some(observer),
             ..self
@@ -58,7 +58,7 @@ impl Policy {
     }
 
     #[must_use]
-    pub const fn without_hedge(self) -> Self {
+    pub fn without_hedge(self) -> Self {
         Self {
             hedge_after: None,
             ..self
@@ -66,7 +66,7 @@ impl Policy {
     }
 
     #[must_use]
-    pub const fn single(self) -> Self {
+    pub fn single(self) -> Self {
         Self {
             max_attempts: NonZeroU32::MIN,
             hedge_after: None,
@@ -243,7 +243,7 @@ struct Running<Fut> {
     cutoff: Arc<AtomicU8>,
     probe_dropped: bool,
     ended: Ended,
-    observer: Option<&'static dyn Observer>,
+    observer: Option<Arc<dyn Observer>>,
 }
 
 impl<T, E, Fut: Future<Output = Result<T, E>>> Running<Fut> {
@@ -277,7 +277,7 @@ impl<Fut> Drop for Running<Fut> {
         }
         let attempt = self.report();
         log(&attempt);
-        if let Some(observer) = self.observer {
+        if let Some(observer) = self.observer.as_deref() {
             observer.observe(&attempt);
         }
     }
@@ -468,7 +468,7 @@ where
             cutoff,
             probe_dropped: false,
             ended: Ended::Canceled,
-            observer: self.policy.observer,
+            observer: self.policy.observer.clone(),
         };
         if let Some(free) = self.slots.iter_mut().find(|slot| slot.is_none()) {
             *free = Some(running);

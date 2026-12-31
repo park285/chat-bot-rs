@@ -1,8 +1,9 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use crate::analytics::repository::MillisRange;
-use crate::analytics::{Aggregate, Billing, Provider, Repository, TokenPrice, Usage, Window};
+use crate::repository::MillisRange;
+use crate::{Aggregate, Repository, TokenPrice, Window};
+use chatbot_observability::analytics::{Billing, Provider, Usage};
 use chatbot_platform::sqlite::from_unix_ms;
 use chatbot_state::testsupport::{TempState, text};
 use sqlitedb::rusqlite::types::Value;

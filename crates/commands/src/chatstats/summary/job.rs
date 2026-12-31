@@ -282,10 +282,7 @@ impl<R: Runtime, A: Analytics, L: Sync> Controller<R, A, L> {
             .cursors
             .notices(
                 room,
-                NoticeSet::new(
-                    [&progress, &empty, &pending],
-                    self.catalog.initial_summary_notices(),
-                ),
+                NoticeSet::new([&progress, &empty, &pending]),
                 job.deadlines.generation,
             )
             .await
@@ -398,7 +395,7 @@ impl<R: Runtime, A: Analytics, L: Sync> Controller<R, A, L> {
             let text = message.message.trim();
             text != notices.empty.trim()
                 && text != notices.pending.trim()
-                && !notices.prior.contains(text, message.created_at)
+                && !notices.prior.contains(text)
         });
         Ok((selected, snapshot.revision))
     }

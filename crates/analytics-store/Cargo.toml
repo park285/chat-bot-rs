@@ -1,0 +1,30 @@
+[package]
+name = "chatbot-analytics-store"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "chatbot_analytics_store"
+path = "src/lib.rs"
+
+[dependencies]
+chatbot-observability.workspace = true
+chatbot-platform = { workspace = true, features = ["sqlite"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+sqlitedb.workspace = true
+thiserror.workspace = true
+time = { workspace = true, features = ["formatting", "parsing"] }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+chatbot-state = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+
+[lints]
+workspace = true

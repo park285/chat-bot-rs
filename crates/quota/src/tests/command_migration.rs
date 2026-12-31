@@ -15,9 +15,6 @@ VALUES
     (4,'chatbotrs','delivered','room','{"k":4}','pending',1,10,10,10),
     (5,'chatbotrs','draw','room','{"k":5}','pending',1,10,10,10),
     (6,'chatbotrs','emoticon','room','{"k":6}','pending',1,10,10,10),
-    (8,'chatbotrs','message:8','room','{"k":8}','pending',1,10,10,10),
-    (9,'chatbotrs','message:긴글','room','{"k":9}','pending',1,10,10,10),
-    (10,'chatbotrs','message:10','room','{"k":10}','pending',1,10,10,10),
     (11,'chatbotrs','draw:released','room','{"k":11}','pending',1,10,10,10),
     (13,'chatbotrs','rejected:question','room','{"k":13}','pending',1,10,10,10),
     (14,'chatbotrs','rejected:draw','room','{"k":14}','pending',1,10,10,10),
@@ -37,13 +34,6 @@ INSERT INTO question_reply_outbox
 VALUES
     ('staged','u','r','',0,'answer','reply','text',1,2,3,0,0,'m','answer','staged',10,NULL),
     ('delivered','u','r','',0,'notice','notice','',0,0,0,0,0,'','notice','delivered',10,11);
-INSERT INTO question_reply_outbox
-    (canonical_message_id,user_id,room_id,thread_id,thread_scope,client_request_id,reply_text,storage_text,
-     input_tokens,output_tokens,total_tokens,cached_input_tokens,reasoning_output_tokens,model,reply_kind,state,created_at,delivered_at,terminal_at)
-VALUES
-    ('message:8','u','r','',0,'chatbotrs:v1:message:8:long-text-error:0','notice','',0,0,0,0,0,'','notice','delivered',10,11,NULL),
-    ('message:긴글','u','r','',0,'df1b7fc0e0fd99b27b441a69b7b4e0671908b652020c152e5c3788735cebe8c4','notice','',0,0,0,0,0,'','notice','finalized',10,11,12),
-    ('message:10','u','r','',0,'chatbotrs:v1:message:8:long-text-error:0','notice','',0,0,0,0,0,'','notice','finalized',10,11,12);
 INSERT INTO draw_operations
     (message_id,room_id,user_id,session_id,thread_id,thread_scope,quota_date,charged,remaining,state,claim_token,claim_expires_at,created_at,updated_at,terminal_at)
 VALUES ('draw','r','u','s','',0,'2026-07-01',1,1,'handoff_completed','draw',9,9,9,9),
@@ -94,14 +84,6 @@ async fn assert_preserved(db: &StateDb) {
         ),
         (
             "SELECT count(*) FROM chatbot_inbox_command_state WHERE message_id='delivered' AND decision='finalize'",
-            1,
-        ),
-        (
-            "SELECT count(*) FROM chatbot_inbox_command_state WHERE command_effect='long_text' AND ((id=8 AND decision='finalize_permanent') OR (id=9 AND decision='permanent'))",
-            2,
-        ),
-        (
-            "SELECT count(*) FROM chatbot_inbox_command_state WHERE id=10 AND command_effect IS NULL AND decision='finished'",
             1,
         ),
         (

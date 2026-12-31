@@ -14,7 +14,7 @@ Normal dependencies point to lower layers only. A dev-dependency may target a cr
 6. `chatbot-admin`, `chatbot-features`
 7. `chatbot-claude`, `chatbot-inbox`, `chatbot-openaicompat`, `chatbot-session`, `chatbot-vertexai`
 8. `chatbot-provider`
-9. `chatbot-state`, `chatbot-valkey`
+9. `chatbot-analytics-store`, `chatbot-state`, `chatbot-valkey`
 10. `chatbot-guard`, `chatbot-market`, `chatbot-observability`
 11. `chatbot-platform`
 

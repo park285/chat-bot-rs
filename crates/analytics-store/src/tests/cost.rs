@@ -1,4 +1,4 @@
-use crate::analytics::aggregate::numeric::usd;
+use crate::aggregate::numeric::usd;
 
 #[test]
 fn cost_is_the_exact_decimal_without_trailing_zeros() {

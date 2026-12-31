@@ -1,5 +1,5 @@
-use crate::analytics::observation::{Billing, ImageUsage};
-use crate::analytics::snapshot::{Aggregate, Group, Metrics, Millis, Point, Snapshot, Window};
+use crate::snapshot::{Aggregate, Group, Metrics, Millis, Point, Snapshot, Window};
+use chatbot_observability::analytics::{Billing, ImageUsage};
 
 #[test]
 fn billing_omits_only_absent_members_in_field_order() {

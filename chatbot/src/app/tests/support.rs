@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use chatbot_admin::audit::AuditLog;
+use chatbot_analytics_store as analytics;
 use chatbot_inbox::{Dispatcher, Job, Outcome};
 use chatbot_observability::Metrics;
-use chatbot_observability::analytics;
 use chatbot_observability::health::{Dependency, DependencyFuture, ProbeError};
 use chatbot_provider::config::{self, Config};
 use chatbot_state::storage::statedb::{self, StateDb, Tx};

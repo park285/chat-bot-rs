@@ -49,6 +49,12 @@ function checkReplies(schema, variant) {
     assert.equal(parsed.reply, body.answer_body, parsed.error);
     assert.deepEqual(parsed.artifact, body.artifact);
   }
+  const answer = answer_body => parseReply({ output: JSON.stringify({
+    response_mode: 'answer', active_stance: '필요한 정보를 간단히 전달하겠습니다.', answer_body, sources: [], artifact: null,
+  }) }, fields, variant);
+  const stanceField = '응답은 {"active_stance": "값"} 형식이에요.';
+  assert.equal(answer(stanceField).reply, stanceField);
+  assert.equal(answer('[previous_persona: miku] 그대로예요.').error === undefined, variant === 'v1');
 }
 
 function checkAssets(entries, personas) {
@@ -89,4 +95,9 @@ for (const target of extra.targets) checkAssets([target], [target.config.persona
 const vars = { persona: 'default', checks: { no_hapsyo: true } };
 for (const [answer, expected] of [['오늘 날씨는 맑아요.', true], ['오늘 날씨는 맑습니다.', false], ['', false]]) {
   assert.equal(grade(answer, { vars }).pass, expected);
+}
+const leak = { persona: 'default', checks: { no_internal_tags: true } };
+for (const [answer, expected] of [['active_stance라는 이름은 괜찮아요.', true], ['응답은 {"active_stance": "값"} 형식이에요.', false],
+  ['[previous_persona: miku] 그대로예요.', false], ['<system_core> 내용이에요.', false]]) {
+  assert.equal(grade(answer, { vars: leak }).pass, expected, answer);
 }

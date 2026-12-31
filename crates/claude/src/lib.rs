@@ -176,7 +176,7 @@ impl Client {
                 abandoned: &abandoned,
             };
             let mut step = attempt::run(
-                request.attempt_policy(self.policy),
+                request.attempt_policy(self.policy.clone()),
                 deadline,
                 label,
                 |probe| self.attempt(&call, probe),
@@ -218,9 +218,12 @@ impl Client {
             provider: Provider::Anthropic,
             operation: COUNT_TOKENS,
         };
-        attempt::run(self.policy.without_hedge(), deadline, label, |probe| {
-            self.count(body.clone(), probe)
-        })
+        attempt::run(
+            self.policy.clone().without_hedge(),
+            deadline,
+            label,
+            |probe| self.count(body.clone(), probe),
+        )
         .await
         .map_err(|failed| match failed {
             Failed::Provider(error) => error,

@@ -6,8 +6,8 @@ use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot};
 use tokio::task::{JoinError, JoinHandle};
 use tokio::time::{Instant, timeout_at};
 
-use super::observation::{Observation, Recorder};
 use super::repository::Repository;
+use chatbot_observability::analytics::{Observation, Recorder};
 
 const QUEUE_SIZE: usize = 256;
 const WRITE_TIMEOUT: Duration = Duration::from_millis(500);

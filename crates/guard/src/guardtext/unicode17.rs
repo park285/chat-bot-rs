@@ -1,5 +1,8 @@
 use std::sync::LazyLock;
 
+use icu_properties::CodePointMapData;
+use icu_properties::props::{GeneralCategory, GeneralCategoryGroup};
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Category {
     Letter,
@@ -18,7 +21,6 @@ pub(super) enum Category {
 
 const PAGE_SIZE: usize = 256;
 const PAGE_COUNT: usize = char::MAX as usize / PAGE_SIZE + 1;
-type CategoryRange = (usize, usize, Category);
 
 struct CharTable<T> {
     indices: Box<[u16]>,
@@ -54,7 +56,6 @@ impl<T: Copy + Default> FromIterator<(char, T)> for CharTable<T> {
 }
 
 struct Tables {
-    categories: CharTable<Category>,
     lowercase: CharTable<Option<char>>,
     confusables: CharTable<u16>,
     offsets: Box<[usize]>,
@@ -78,44 +79,11 @@ fn load_tables() -> Tables {
     })
     .collect();
     Tables {
-        categories: parse_categories(include_str!("unicode17/general_category.txt")),
         lowercase: parse_lowercase(include_str!("unicode17/lowercase.txt")),
         confusables,
         offsets: offsets.into_boxed_slice(),
         targets: targets.into_boxed_str(),
         nfd_delta: parse_nfd_delta(include_str!("unicode17/nfd_delta.txt")),
-    }
-}
-
-fn parse_categories(source: &str) -> CharTable<Category> {
-    let mut ranges = parse_lines(source, category_line).peekable();
-    let mut pages = vec![[Category::Unassigned; PAGE_SIZE]];
-    let mut indices = vec![0; PAGE_COUNT];
-    for (page, slot) in indices.iter_mut().enumerate() {
-        let first = page * PAGE_SIZE;
-        let last = first + PAGE_SIZE - 1;
-        let mut entries = [Category::Unassigned; PAGE_SIZE];
-        while let Some(&(start, end, category)) = ranges.peek()
-            && start <= last
-        {
-            entries[start.saturating_sub(first)..=end.min(last) - first].fill(category);
-            if end > last {
-                break;
-            }
-            ranges.next();
-        }
-        let index = pages
-            .iter()
-            .position(|block| *block == entries)
-            .unwrap_or_else(|| {
-                pages.push(entries);
-                pages.len() - 1
-            });
-        *slot = u16::try_from(index).expect("Unicode page index fits in u16");
-    }
-    CharTable {
-        indices: indices.into_boxed_slice(),
-        pages: pages.into_boxed_slice(),
     }
 }
 
@@ -125,30 +93,6 @@ fn hex_char(field: &str) -> Option<char> {
         .and_then(char::from_u32)
 }
 
-fn hex_code(field: &str) -> Option<usize> {
-    usize::from_str_radix(field.trim(), 16).ok()
-}
-
-fn category_code(code: &str) -> Option<Category> {
-    let category = match code {
-        "Mn" => Category::NonspacingMark,
-        "Mc" | "Me" => Category::OtherMark,
-        "Cc" => Category::Control,
-        "Cf" => Category::Format,
-        "Co" => Category::PrivateUse,
-        "Cs" => Category::Surrogate,
-        _ => match code.as_bytes().first()? {
-            b'L' => Category::Letter,
-            b'N' => Category::Number,
-            b'P' => Category::Punctuation,
-            b'S' => Category::Symbol,
-            b'Z' => Category::Separator,
-            _ => return None,
-        },
-    };
-    Some(category)
-}
-
 fn parse_lines<T>(
     source: &str,
     mut parse: impl FnMut(&str) -> Option<T>,
@@ -156,13 +100,6 @@ fn parse_lines<T>(
     source.lines().map(move |line| {
         parse(line).unwrap_or_else(|| panic!("malformed Unicode 17 table line {line:?}"))
     })
-}
-
-fn category_line(line: &str) -> Option<CategoryRange> {
-    let mut fields = line.split(';');
-    let start = hex_code(fields.next()?)?;
-    let end = hex_code(fields.next()?)?;
-    Some((start, end, category_code(fields.next()?)?))
 }
 
 fn parse_lowercase(source: &str) -> CharTable<Option<char>> {
@@ -183,6 +120,75 @@ fn parse_nfd_delta(source: &str) -> CharTable<bool> {
 const HANGUL_FIRST: char = '\u{ac00}';
 const HANGUL_LAST: char = '\u{d7a3}';
 
+const UNICODE_18_ASSIGNED_RANGES: [(u32, u32); 51] = [
+    (0x0558, 0x0558),
+    (0x058B, 0x058C),
+    (0x05C8, 0x05C9),
+    (0x0B53, 0x0B54),
+    (0x1ADE, 0x1ADF),
+    (0x1AEC, 0x1AF0),
+    (0x208F, 0x208F),
+    (0x209D, 0x209F),
+    (0x20C2, 0x20C4),
+    (0x2E60, 0x2E63),
+    (0xA7DD, 0xA7DD),
+    (0xA7E2, 0xA7E2),
+    (0xAB6C, 0xAB6D),
+    (0x1_07BB, 0x1_07BF),
+    (0x1_0EC9, 0x1_0ECF),
+    (0x1_0ED9, 0x1_0EEE),
+    (0x1_0EF0, 0x1_0EF9),
+    (0x1_1B0A, 0x1_1B0A),
+    (0x1_1DF0, 0x1_1DF1),
+    (0x1_246F, 0x1_246F),
+    (0x1_2475, 0x1_247F),
+    (0x1_2550, 0x1_2686),
+    (0x1_8CD6, 0x1_8CDA),
+    (0x1_8D1F, 0x1_8D20),
+    (0x1_8E00, 0x1_9191),
+    (0x1_91A0, 0x1_91D2),
+    (0x1_B123, 0x1_B128),
+    (0x1_B168, 0x1_B168),
+    (0x1_CED2, 0x1_CED4),
+    (0x1_CEDD, 0x1_CEDF),
+    (0x1_CEF1, 0x1_CEFD),
+    (0x1_D127, 0x1_D128),
+    (0x1_D1EB, 0x1_D1FF),
+    (0x1_D250, 0x1_D281),
+    (0x1_D6A6, 0x1_D6A6),
+    (0x1_DB00, 0x1_DB1C),
+    (0x1_DF1F, 0x1_DF24),
+    (0x1_DF2B, 0x1_DF81),
+    (0x1_DF90, 0x1_DF96),
+    (0x1_DFCD, 0x1_DFFF),
+    (0x1_F1AE, 0x1_F1AE),
+    (0x1_F6D9, 0x1_F6D9),
+    (0x1_F7DA, 0x1_F7DB),
+    (0x1_F7F1, 0x1_F7FF),
+    (0x1_FA8B, 0x1_FA8D),
+    (0x1_FACC, 0x1_FACC),
+    (0x1_FADD, 0x1_FADD),
+    (0x1_FAEB, 0x1_FAEB),
+    (0x1_FAF9, 0x1_FAFA),
+    (0x2_B81E, 0x2_B81E),
+    (0x3_D000, 0x3_FC3F),
+];
+
+fn is_unicode18_addition(value: char) -> bool {
+    let code = u32::from(value);
+    UNICODE_18_ASSIGNED_RANGES
+        .binary_search_by(|&(start, end)| {
+            if code < start {
+                std::cmp::Ordering::Greater
+            } else if code > end {
+                std::cmp::Ordering::Less
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        })
+        .is_ok()
+}
+
 pub(super) const fn is_hangul_syllable(value: char) -> bool {
     matches!(value, HANGUL_FIRST..=HANGUL_LAST)
 }
@@ -201,7 +207,24 @@ pub(super) fn category(value: char) -> Category {
     if is_hangul_syllable(value) {
         return Category::Letter;
     }
-    TABLES.categories.get(value)
+    if is_unicode18_addition(value) {
+        return Category::Unassigned;
+    }
+    match CodePointMapData::<GeneralCategory>::new().get(value) {
+        GeneralCategory::NonspacingMark => Category::NonspacingMark,
+        GeneralCategory::SpacingMark | GeneralCategory::EnclosingMark => Category::OtherMark,
+        GeneralCategory::Control => Category::Control,
+        GeneralCategory::Format => Category::Format,
+        GeneralCategory::PrivateUse => Category::PrivateUse,
+        GeneralCategory::Surrogate => Category::Surrogate,
+        GeneralCategory::Unassigned => Category::Unassigned,
+        other if GeneralCategoryGroup::Letter.contains(other) => Category::Letter,
+        other if GeneralCategoryGroup::Number.contains(other) => Category::Number,
+        other if GeneralCategoryGroup::Punctuation.contains(other) => Category::Punctuation,
+        other if GeneralCategoryGroup::Symbol.contains(other) => Category::Symbol,
+        other if GeneralCategoryGroup::Separator.contains(other) => Category::Separator,
+        _ => Category::Unassigned,
+    }
 }
 
 pub(super) fn is_assigned(value: char) -> bool {
@@ -275,3 +298,6 @@ pub(super) fn confusable(value: char) -> Option<&'static str> {
 pub(super) fn in_nfd_delta(value: char) -> bool {
     TABLES.nfd_delta.get(value)
 }
+
+#[cfg(test)]
+mod tests;

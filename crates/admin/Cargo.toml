@@ -11,7 +11,8 @@ name = "chatbot_admin"
 path = "src/lib.rs"
 
 [dependencies]
-chatbot-observability = { workspace = true, features = ["reports"] }
+chatbot-analytics-store.workspace = true
+chatbot-observability.workspace = true
 chatbot-platform.workspace = true
 chatbot-session.workspace = true
 chatbot-state.workspace = true

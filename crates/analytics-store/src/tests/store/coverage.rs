@@ -4,9 +4,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
-use crate::analytics::{
-    Aggregate, Millis, Observation, Outcome, Provider, ReadError, Repository, Usage, Window,
-};
+use crate::{Aggregate, Millis, ReadError, Repository, Window};
+use chatbot_observability::analytics::{Observation, Outcome, Provider, Usage};
 use chatbot_state::storage::statedb::{StateDb, options, unix_ms};
 use chatbot_state::testsupport::{TempState, text};
 use sqlitedb::rusqlite::types::Value;

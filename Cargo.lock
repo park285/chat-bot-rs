@@ -297,6 +297,7 @@ dependencies = [
  "aws-lc-rs",
  "base64ct",
  "chatbot-admin",
+ "chatbot-analytics-store",
  "chatbot-claude",
  "chatbot-commands",
  "chatbot-draw",
@@ -351,6 +352,7 @@ dependencies = [
 name = "chatbot-admin"
 version = "0.1.0"
 dependencies = [
+ "chatbot-analytics-store",
  "chatbot-observability",
  "chatbot-platform",
  "chatbot-session",
@@ -367,6 +369,23 @@ dependencies = [
  "tokio-util",
  "tracing",
  "zeroize",
+]
+
+[[package]]
+name = "chatbot-analytics-store"
+version = "0.1.0"
+dependencies = [
+ "chatbot-observability",
+ "chatbot-platform",
+ "chatbot-state",
+ "iris-shared-sqlitedb",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "time",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -508,6 +527,7 @@ dependencies = [
  "flate2",
  "html5ever",
  "icu_normalizer",
+ "icu_properties",
  "iris-shared-cache",
  "regex",
  "regex-automata",
@@ -609,17 +629,13 @@ version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "chatbot-platform",
- "chatbot-state",
  "iris-client-rs",
  "iris-shared-logging",
- "iris-shared-sqlitedb",
  "iris-shared-workercontract",
  "rustix",
  "serde",
- "serde_json",
  "strum",
  "thiserror",
- "time",
  "tokio",
  "tracing",
  "uuid",
@@ -631,6 +647,7 @@ version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "base64ct",
+ "chatbot-analytics-store",
  "chatbot-observability",
  "chatbot-platform",
  "chatbot-provider",

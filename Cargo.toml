@@ -2,6 +2,7 @@
 members = [
     "chatbot",
     "crates/admin",
+    "crates/analytics-store",
     "crates/claude",
     "crates/commands",
     "crates/draw",
@@ -40,6 +41,7 @@ publish = false
 
 [workspace.dependencies]
 chatbot-admin = { path = "crates/admin" }
+chatbot-analytics-store = { path = "crates/analytics-store" }
 chatbot-claude = { path = "crates/claude" }
 chatbot-commands = { path = "crates/commands" }
 chatbot-draw = { path = "crates/draw" }
@@ -95,6 +97,7 @@ tokio = "1.55.1"
 tokio-util = "0.7.20"
 tracing = "0.1.45"
 url = { version = "2.5.9", default-features = false }
+uuid = { version = "1.30.0", default-features = false, features = ["std"] }
 workercontract = { package = "iris-shared-workercontract", version = "0.2.6" }
 yaml_serde = "0.10.7"
 zeroize = { version = "1.9.2", default-features = false }

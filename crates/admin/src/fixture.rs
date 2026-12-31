@@ -2,7 +2,7 @@ use std::future::{Future, ready};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use chatbot_observability::analytics::{Aggregate, ReadError, Snapshot, Window};
+use chatbot_analytics_store::{Aggregate, ReadError, Snapshot, Window};
 use chatbot_session::memoryv2::memtypes::{Role as TurnRole, Timestamp};
 use chatbot_session::{Session, Turn};
 use http::Request;

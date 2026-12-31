@@ -1,4 +1,4 @@
-pub(super) mod numeric;
+pub mod numeric;
 
 use std::collections::{BTreeMap, HashMap};
 

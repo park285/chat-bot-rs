@@ -4,7 +4,7 @@ use std::time::SystemTime;
 
 use time::{Date, Month};
 
-use super::observation::{Observation, Provider};
+use chatbot_observability::analytics::{Observation, Provider};
 use chatbot_platform::sqlite::from_unix_ms;
 
 const UNPRICED: &str = "unpriced";
@@ -178,71 +178,69 @@ impl Rates {
     }
 }
 
-impl Observation {
-    pub fn estimate(&self) -> Estimate {
-        if !self.is_valid() || !self.usage.reported {
-            return Estimate::unpriced(UNPRICED);
-        }
-        if let Some(image) = self.billing.image {
-            return image::estimate(self, image);
-        }
-        let rates = token_rates(self);
-        let usage = self.usage;
-        if rates.input == 0 {
-            return Estimate::unpriced(rates.version);
-        }
-        let uncached = usage.input - usage.cached_input;
-        if (rates.write == 0 && usage.cache_write != 0) || usage.cache_write > uncached {
-            return Estimate::unpriced(UNPRICED);
-        }
-        let Some(cost) = priced_sum(&[
-            (uncached - usage.cache_write, rates.input),
-            (usage.cached_input, rates.cached),
-            (usage.cache_write, rates.write),
-            (usage.output, rates.output),
-        ]) else {
-            return Estimate::unpriced(OVERFLOW);
-        };
-        if self.provider == Provider::OpenAi {
-            return self.openai_billing(cost, rates.version);
-        }
-        Estimate {
-            nanodollars: Some(cost),
-            complete: self.search_requests == 0 && !self.additional_cost_unknown,
-            version: rates.version,
-        }
+pub fn estimate(observation: &Observation) -> Estimate {
+    if !observation.is_valid() || !observation.usage.reported {
+        return Estimate::unpriced(UNPRICED);
     }
+    if let Some(image) = observation.billing.image {
+        return image::estimate(observation, image);
+    }
+    let rates = token_rates(observation);
+    let usage = observation.usage;
+    if rates.input == 0 {
+        return Estimate::unpriced(rates.version);
+    }
+    let uncached = usage.input - usage.cached_input;
+    if (rates.write == 0 && usage.cache_write != 0) || usage.cache_write > uncached {
+        return Estimate::unpriced(UNPRICED);
+    }
+    let Some(cost) = priced_sum(&[
+        (uncached - usage.cache_write, rates.input),
+        (usage.cached_input, rates.cached),
+        (usage.cache_write, rates.write),
+        (usage.output, rates.output),
+    ]) else {
+        return Estimate::unpriced(OVERFLOW);
+    };
+    if observation.provider == Provider::OpenAi {
+        return openai_billing(observation, cost, rates.version);
+    }
+    Estimate {
+        nanodollars: Some(cost),
+        complete: observation.search_requests == 0 && !observation.additional_cost_unknown,
+        version: rates.version,
+    }
+}
 
-    fn openai_billing(&self, cost: i64, mut version: String) -> Estimate {
-        let tier = self.billing.service_tier.as_str();
-        let (multiplier, divisor) = match tier {
-            "" | "default" | "standard" => (1, 1),
-            "priority" | "fast" => (2, 1),
-            "flex" | "batch" => (1, 2),
-            _ => return Estimate::unpriced(UNPRICED_TIER),
-        };
-        if (multiplier, divisor) != (1, 1) {
-            version.push('-');
-            version.push_str(tier);
-        }
-        let Some(cost) = cost.checked_mul(multiplier) else {
+fn openai_billing(observation: &Observation, cost: i64, mut version: String) -> Estimate {
+    let tier = observation.billing.service_tier.as_str();
+    let (multiplier, divisor) = match tier {
+        "" | "default" | "standard" => (1, 1),
+        "priority" | "fast" => (2, 1),
+        "flex" | "batch" => (1, 2),
+        _ => return Estimate::unpriced(UNPRICED_TIER),
+    };
+    if (multiplier, divisor) != (1, 1) {
+        version.push('-');
+        version.push_str(tier);
+    }
+    let Some(cost) = cost.checked_mul(multiplier) else {
+        return Estimate::unpriced(OVERFLOW);
+    };
+    let mut cost = cost / divisor + cost % divisor;
+    let mut complete = observation.search_requests == 0 && !observation.additional_cost_unknown;
+    if let Some(billable) = observation.billing.billable_search_requests {
+        let Some(total) = priced_sum(&[(cost, 1), (billable, SEARCH_NANODOLLARS)]) else {
             return Estimate::unpriced(OVERFLOW);
         };
-        let mut cost = cost / divisor + cost % divisor;
-        let mut complete = self.search_requests == 0 && !self.additional_cost_unknown;
-        if let Some(billable) = self.billing.billable_search_requests {
-            let Some(total) = priced_sum(&[(cost, 1), (billable, SEARCH_NANODOLLARS)]) else {
-                return Estimate::unpriced(OVERFLOW);
-            };
-            cost = total;
-            complete = !self.additional_cost_unknown;
-            version.push_str("-search-v1");
-        }
-        Estimate {
-            nanodollars: Some(cost),
-            complete,
-            version,
-        }
+        cost = total;
+        complete = !observation.additional_cost_unknown;
+        version.push_str("-search-v1");
+    }
+    Estimate {
+        nanodollars: Some(cost),
+        complete,
+        version,
     }
 }
 

@@ -29,6 +29,22 @@ fn limiter_rejects_unusable_settings() {
 }
 
 #[test]
+fn limiter_bounds_tracked_identities_and_evicts_expired_slots() {
+    let limiter = RateLimiter::new(2, Duration::from_mins(1)).expect("limiter");
+    let start = Instant::now();
+    for index in 0..4096 {
+        assert!(limiter.allow_at(&format!("admin-{index}"), start));
+    }
+    assert_eq!(limiter.tracked(), 4096);
+    assert!(!limiter.allow_at("overflow-admin", start));
+    assert_eq!(limiter.tracked(), 4096);
+    assert!(limiter.allow_at("admin-0", start));
+    assert!(!limiter.allow_at("admin-0", start));
+    assert!(limiter.allow_at("overflow-admin", start + Duration::from_mins(2)));
+    assert_eq!(limiter.tracked(), 1);
+}
+
+#[test]
 fn preview_is_bounded_by_requested_characters() {
     let input = format!(
         "{}{}{}",

@@ -101,7 +101,7 @@ pub struct Client {
     recorder: Option<Arc<dyn Recorder>>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Call {
     policy: Policy,
     deadline: Instant,
@@ -131,7 +131,7 @@ impl Client {
             },
             base_url: settings.base_url.trim().trim_end_matches('/').to_owned(),
             authorization,
-            policy: settings.policy,
+            policy: settings.policy.clone(),
             breaker: settings
                 .breaker
                 .map(|breaker| Breaker::new(BREAKER_NAME, breaker)),
@@ -184,10 +184,10 @@ impl Client {
         let (operation, policy) = if required_search {
             (
                 "grounding",
-                request.attempt_policy(self.policy).without_hedge(),
+                request.attempt_policy(self.policy.clone()).without_hedge(),
             )
         } else {
-            ("generation", request.attempt_policy(self.policy))
+            ("generation", request.attempt_policy(self.policy.clone()))
         };
         let route = Route::Responses;
         let body = payload::responses_body(&self.preset, request, Mode::Stream)?;
@@ -226,7 +226,7 @@ impl Client {
             required_search: false,
         };
         let call = Call {
-            policy: self.policy.single(),
+            policy: self.policy.clone().single(),
             deadline,
             operation: "image_generation",
             route: Route::Image,
@@ -255,7 +255,7 @@ impl Client {
         };
         let policy = Policy {
             header_timeout: deadline.saturating_duration_since(Instant::now()),
-            ..self.policy.single()
+            ..self.policy.clone().single()
         };
         let call = Call {
             policy,
@@ -289,7 +289,7 @@ impl Client {
             required_search: false,
         };
         let call = Call {
-            policy: self.policy.without_hedge(),
+            policy: self.policy.clone().without_hedge(),
             deadline,
             operation: "input_tokens",
             route: Route::InputTokens,

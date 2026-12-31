@@ -27,7 +27,7 @@ pub use decode::{DecodeResult, DecodeStatus};
 pub use normalize::{
     Views, compose_jamo_sequences, is_wordish, join_short_separators, normalize,
     normalize_ascii_byte_replacement, normalize_fragment, normalize_view, normalize_views,
-    sanitize_utf8, strip_format_and_combining,
+    strip_format_and_combining,
 };
 pub use regions::{
     RegionContext, RegionExpansion, RegionStep, RuleRegionDecoder, has_independent_rule_regions,

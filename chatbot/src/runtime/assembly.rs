@@ -4,12 +4,13 @@ use std::sync::Arc;
 
 use chatbot_admin::audit::AuditLog;
 use chatbot_admin::{Authorizer, SessionTargets};
+use chatbot_analytics_store as analytics;
 use chatbot_commands::question::{Rotation, state_targets};
 use chatbot_features::userlock::InMemoryLocker;
 use chatbot_inbox::Dispatcher;
 use chatbot_mentioninbox::{RepositoryMetrics, StateRepository};
 use chatbot_observability::Metrics;
-use chatbot_observability::analytics::{self, Recorder};
+use chatbot_observability::analytics::Recorder;
 use chatbot_provider::config::Config;
 use chatbot_state::storage::statedb::StateDb;
 use chatbot_state::storage::webhook_inbox::RecoveryReconciler;

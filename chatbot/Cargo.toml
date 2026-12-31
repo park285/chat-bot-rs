@@ -25,6 +25,7 @@ path = "src/bin/tossinvest-openapi-check/main.rs"
 
 [dependencies]
 chatbot-admin.workspace = true
+chatbot-analytics-store.workspace = true
 chatbot-claude.workspace = true
 chatbot-commands.workspace = true
 chatbot-draw.workspace = true
@@ -35,7 +36,7 @@ chatbot-inbox.workspace = true
 chatbot-market.workspace = true
 chatbot-media.workspace = true
 chatbot-mentioninbox.workspace = true
-chatbot-observability = { workspace = true, features = ["reports"] }
+chatbot-observability.workspace = true
 chatbot-openaicompat.workspace = true
 chatbot-platform.workspace = true
 chatbot-provider.workspace = true

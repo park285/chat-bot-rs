@@ -3,7 +3,7 @@ use super::super::confusables::unicode17_nfd;
 use super::super::decode::decode_candidates;
 use super::super::normal_form::{nfd, nfd_unbounded, nfkc, nfkc_boundary_before, nfkc_quick_check};
 use super::super::normalize::{ASCII_FAST_PATH, normalize_unicode, strip_control_chars};
-use super::super::unicode17::{Category, category, confusable, is_space, to_lower};
+use super::super::unicode17::{self, Category, category, confusable, is_space, to_lower};
 use super::super::{
     compose_jamo_sequences, join_short_separators, normalize, normalize_fragment, normalize_views,
 };
@@ -319,18 +319,21 @@ fn stream_safe_boundaries_count_expansions_after_mixed_starters() {
 #[test]
 fn unassigned_scalars_reset_stream_safe_runs_without_cross_boundary_composition() {
     let marks = "\u{301}".repeat(30);
-    let input = format!("\u{378}a{marks}\u{378}{marks}\u{301}e\u{301}");
-    assert_eq!(
-        nfkc(&input),
-        format!(
-            "\u{378}á{}\u{378}{marks}\u{34f}\u{301}é",
-            "\u{301}".repeat(29)
-        )
-    );
-    assert_eq!(
-        nfd(&input),
-        format!("\u{378}a{marks}\u{378}{marks}\u{34f}\u{301}e\u{301}")
-    );
+    for unassigned in ['\u{378}', '\u{05c8}'] {
+        assert!(!unicode17::is_assigned(unassigned), "{unassigned:?}");
+        let input = format!("{unassigned}a{marks}{unassigned}{marks}\u{301}e\u{301}");
+        assert_eq!(
+            nfkc(&input),
+            format!(
+                "{unassigned}á{}{unassigned}{marks}\u{34f}\u{301}é",
+                "\u{301}".repeat(29)
+            )
+        );
+        assert_eq!(
+            nfd(&input),
+            format!("{unassigned}a{marks}{unassigned}{marks}\u{34f}\u{301}e\u{301}")
+        );
+    }
 }
 
 #[test]

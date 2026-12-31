@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use crate::analytics::repository::{MillisRange, Reading};
-use crate::analytics::{Repository, TokenPrice};
+use crate::repository::{MillisRange, Reading};
+use crate::{Repository, TokenPrice};
 use chatbot_state::testsupport::{TempState, text};
 use serde_json::{Number, Value as Json, json};
 use sqlitedb::rusqlite::types::Value;

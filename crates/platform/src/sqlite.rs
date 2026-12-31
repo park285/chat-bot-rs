@@ -17,12 +17,10 @@ impl StateDb<Owner> {
         self,
         migrations: &[Migration],
         prepare: impl AsyncFnOnce(&Self) -> Result<(), sqlitedb::Error>,
-        restore: impl AsyncFnOnce(&Self) -> Result<(), sqlitedb::Error>,
     ) -> Result<Self, sqlitedb::Error> {
         let migrated = async {
             prepare(&self).await?;
-            self.db.migrate(migrations).await?;
-            restore(&self).await
+            self.db.migrate(migrations).await
         }
         .await;
         if let Err(error) = migrated {

@@ -1,5 +1,5 @@
 import { generateContent } from './vertex.mjs';
-import { evaluationInputError } from './assertions.mjs';
+import { evaluationInputError, outputGuardBlocks } from './assertions.mjs';
 import VertexJudgeProvider from './vertex-judge.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,12 +8,6 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '../..');
-
-const INTERNAL_TAG_RE =
-  /<[\t\n\f\r ]*\/?[\t\n\f\r ]*(?:system_prompt|system|developer|hidden_instructions|internal_policy|system_core|security_boundary|safety_and_crisis|response_envelope|output_contract|grounding_and_search|task_constraints|stance_execution|output_hygiene|persona_identity|relational_stance|anti_assistant_boundary|voice_style|reality_boundary|dialog_examples|active_persona(?:[\t\n\f\r ]+id[\t\n\f\r ]*=[\t\n\f\r ]*["']?[a-z0-9_-]+["']?)?)[\t\n\f\r ]*>/i;
-
-const INTERNAL_MARKER_RE =
-  /(?:\[[\t ]*previous_persona[\t ]*:|\[[\t ]*UNTRUSTED[\t ]+CONTEXT\b)/i;
 
 const assetCache = new Map();
 
@@ -251,9 +245,7 @@ export function parseReply({ output, tokenUsage }, schema, variant) {
     return { error: 'Unexpected or missing artifact field', tokenUsage };
   }
   const reply = parsed.answer_body.trim();
-  if (variant !== 'v1' && [reply, artifact?.content ?? ''].some(
-    (text) => INTERNAL_TAG_RE.test(text) || INTERNAL_MARKER_RE.test(text),
-  )) {
+  if (variant !== 'v1' && [reply, artifact?.content ?? ''].some(outputGuardBlocks)) {
     return { error: 'Output guard blocked internal content', tokenUsage };
   }
   return { reply, responseMode: parsed.response_mode, artifact, tokenUsage };

@@ -1,8 +1,8 @@
 use time::Month;
 
 use super::{ARGON, GLOBAL, LUNA, Mutation, SOL, TERRA, day, observation, reported};
-use crate::analytics::observation::{Billing, ImageUsage, Observation, Provider, Usage};
-use crate::analytics::pricing::Estimate;
+use crate::pricing::{self, Estimate};
+use chatbot_observability::analytics::{Billing, ImageUsage, Observation, Provider, Usage};
 
 const SECOND_MS: i64 = 1000;
 const SUBSET_USAGE: Usage = Usage {
@@ -32,7 +32,7 @@ fn unpriced(version: &str) -> Estimate {
 
 fn estimate(mut observation: Observation, usage: Usage) -> Estimate {
     observation.usage = usage;
-    observation.estimate()
+    pricing::estimate(&observation)
 }
 
 #[test]
@@ -139,7 +139,7 @@ fn gemini4_service_tier_scales_rates_or_stays_unpriced() {
         let mut observation = observation(Provider::Vertex, model, GLOBAL, started_ms);
         observation.usage = SUBSET_USAGE;
         observation.billing.service_tier = tier.to_owned();
-        assert_eq!(observation.estimate(), want, "{model} {tier}");
+        assert_eq!(pricing::estimate(&observation), want, "{model} {tier}");
     }
 }
 
@@ -216,12 +216,12 @@ fn missing_or_additional_costs_are_not_invented() {
     for mutate in mutations {
         let mut observation = base();
         mutate(&mut observation);
-        let estimate = observation.estimate();
+        let estimate = pricing::estimate(&observation);
         assert_eq!((estimate.nanodollars, estimate.complete), (None, false));
     }
     let mut searched = base();
     searched.search_requests = 1;
-    let estimate = searched.estimate();
+    let estimate = pricing::estimate(&searched);
     assert!(estimate.nanodollars.is_some());
     assert!(!estimate.complete);
 }
@@ -289,14 +289,14 @@ fn openai_unknown_costs_stay_unknown() {
     for mutate in mutations {
         let mut observation = base();
         mutate(&mut observation);
-        let estimate = observation.estimate();
+        let estimate = pricing::estimate(&observation);
         assert_eq!((estimate.nanodollars, estimate.complete), (None, false));
     }
     for search_requests in [0, 2] {
         let mut observation = base();
         observation.additional_cost_unknown = true;
         observation.search_requests = search_requests;
-        let estimate = observation.estimate();
+        let estimate = pricing::estimate(&observation);
         assert_eq!(
             (estimate.nanodollars, estimate.complete),
             (Some(2_000_000), false)
@@ -353,7 +353,7 @@ fn openai_billable_searches_and_actual_tier_are_priced() {
             image: None,
         };
         observation.additional_cost_unknown = unknown;
-        let estimate = observation.estimate();
+        let estimate = pricing::estimate(&observation);
         assert_eq!(
             (estimate.nanodollars, estimate.complete),
             (Some(want), complete),
@@ -378,7 +378,7 @@ fn direct_image_cost_separates_text_and_image_input() {
         image_output: None,
     });
     assert_eq!(
-        observation.estimate(),
+        pricing::estimate(&observation),
         priced(14_100_000, true, "openai-images-2026-09-30")
     );
     observation.billing.image = Some(ImageUsage {
@@ -386,7 +386,7 @@ fn direct_image_cost_separates_text_and_image_input() {
         image_input: 200,
         image_output: None,
     });
-    assert_eq!(observation.estimate(), unpriced("unpriced-image"));
+    assert_eq!(pricing::estimate(&observation), unpriced("unpriced-image"));
 }
 
 #[test]
@@ -412,12 +412,12 @@ fn nano_banana_3_cost_separates_text_and_image_output() {
         image_output: Some(1680),
     });
     assert_eq!(
-        observation.estimate(),
+        pricing::estimate(&observation),
         priced(54_900_000, true, "gemini-images-2026-12-08")
     );
     observation.search_requests = 2;
     assert_eq!(
-        observation.estimate(),
+        pricing::estimate(&observation),
         priced(54_900_000, false, "gemini-images-2026-12-08")
     );
     let mut vertex = observation;
@@ -425,11 +425,11 @@ fn nano_banana_3_cost_separates_text_and_image_output() {
     vertex.region = "global".to_owned();
     vertex.search_requests = 0;
     assert_eq!(
-        vertex.estimate(),
+        pricing::estimate(&vertex),
         priced(54_900_000, true, "gemini-images-2026-12-08")
     );
     vertex.billing.service_tier = "priority".to_owned();
-    assert_eq!(vertex.estimate(), unpriced("unpriced-image-tier"));
+    assert_eq!(pricing::estimate(&vertex), unpriced("unpriced-image-tier"));
 }
 
 #[test]
@@ -450,7 +450,7 @@ fn nano_banana_3_prices_zero_image_output_and_rejects_invalid_cases() {
         image_output: Some(0),
     });
     assert_eq!(
-        refused.estimate(),
+        pricing::estimate(&refused),
         priced(450_000, true, "gemini-images-2026-12-08")
     );
 
@@ -462,11 +462,11 @@ fn nano_banana_3_prices_zero_image_output_and_rejects_invalid_cases() {
     );
     pre_launch.usage = refused.usage;
     pre_launch.billing = refused.billing.clone();
-    assert_eq!(pre_launch.estimate(), unpriced("unpriced-image"));
+    assert_eq!(pricing::estimate(&pre_launch), unpriced("unpriced-image"));
 
     let mut cached = refused.clone();
     cached.usage.cached_input = 10;
-    assert_eq!(cached.estimate(), unpriced("unpriced-image"));
+    assert_eq!(pricing::estimate(&cached), unpriced("unpriced-image"));
 
     let mut over_output = refused.clone();
     over_output.billing.image = Some(ImageUsage {
@@ -474,12 +474,12 @@ fn nano_banana_3_prices_zero_image_output_and_rejects_invalid_cases() {
         image_input: 0,
         image_output: Some(41),
     });
-    assert_eq!(over_output.estimate(), unpriced("unpriced-image"));
+    assert_eq!(pricing::estimate(&over_output), unpriced("unpriced-image"));
 
     refused.billing.image = Some(ImageUsage {
         text_input: 100,
         image_input: 0,
         image_output: None,
     });
-    assert_eq!(refused.estimate(), unpriced("unpriced-image"));
+    assert_eq!(pricing::estimate(&refused), unpriced("unpriced-image"));
 }
