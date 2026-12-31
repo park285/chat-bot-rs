@@ -31,10 +31,9 @@ jobs:
         run: rustup toolchain install
 
       - name: Install audit tools
-        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd
-        with:
-          tool: cargo-audit@0.23.0,cargo-deny@0.22.3
-          fallback: none
+        run: |
+          cargo install --locked cargo-audit --version 0.23.0
+          cargo install --locked cargo-deny --version 0.22.3
 
       - name: cargo audit and cargo deny
         run: bash scripts/ci/rust-gate.sh --audit
