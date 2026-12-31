@@ -258,7 +258,7 @@ impl Client {
             operation: analytics::operation(operation, GENERATION),
             abandoned: &abandoned,
         };
-        let policy = request.attempt_policy(self.policy);
+        let policy = request.attempt_policy(self.policy.clone());
         attempt::run(policy, deadline, self.label(GENERATION), |probe| {
             self.attempt(&call, probe)
         })
@@ -298,7 +298,7 @@ impl Client {
 
     async fn count(&self, call: CountCall<'_>) -> Result<i64, ProviderError> {
         attempt::run(
-            self.policy.without_hedge(),
+            self.policy.clone().without_hedge(),
             call.deadline,
             self.label(COUNT_TOKENS),
             |probe| self.count_attempt(call.clone(), probe),

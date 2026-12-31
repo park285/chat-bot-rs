@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use crate::guardtext::{
     SHARE_UNITS_PER_BYTE, compose_jamo_sequences, is_space_separator_punct_or_symbol, is_wordish,
-    normalize_fragment, sanitize_utf8,
+    normalize_fragment,
 };
 
 use super::policy::View;
@@ -55,7 +55,7 @@ impl SourcePart {
         let raws = self.raws.get_or_init(|| {
             self.values
                 .iter()
-                .map(|value| compose_jamo_sequences(&sanitize_utf8(value.as_bytes())).into_owned())
+                .map(|value| compose_jamo_sequences(value).into_owned())
                 .collect()
         });
         if view == View::Raw {

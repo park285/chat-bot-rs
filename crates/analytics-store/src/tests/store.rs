@@ -5,7 +5,8 @@ mod writer;
 
 use std::sync::Arc;
 
-use crate::analytics::{Observation, Outcome, Provider, Repository, Usage, utc_midnight_ms};
+use crate::{Repository, utc_midnight_ms};
+use chatbot_observability::analytics::{Observation, Outcome, Provider, Usage};
 use chatbot_state::storage::statedb::{StateDb, from_unix_ms};
 use chatbot_state::testsupport::{TempState, text};
 use sqlitedb::rusqlite::types::{FromSql, Value};

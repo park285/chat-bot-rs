@@ -3,7 +3,8 @@ use std::sync::{Arc, mpsc};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
-use crate::analytics::{CloseError, Observation, Provider, Recorder, Repository, Writer};
+use crate::{CloseError, Repository, Writer};
+use chatbot_observability::analytics::{Observation, Provider, Recorder};
 use chatbot_state::storage::statedb::StateDb;
 use chatbot_state::testsupport::TempState;
 use sqlitedb::WriteOptions;

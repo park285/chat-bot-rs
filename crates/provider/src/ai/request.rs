@@ -35,7 +35,7 @@ pub struct CompletionRequest {
 
 impl CompletionRequest {
     #[must_use]
-    pub const fn attempt_policy(&self, policy: Policy) -> Policy {
+    pub fn attempt_policy(&self, policy: Policy) -> Policy {
         if self.disable_retries {
             policy.single()
         } else {

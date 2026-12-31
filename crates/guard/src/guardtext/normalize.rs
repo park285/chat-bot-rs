@@ -340,28 +340,6 @@ pub fn strip_format_and_combining(text: &str) -> Cow<'_, str> {
     )
 }
 
-pub fn sanitize_utf8(bytes: &[u8]) -> Cow<'_, str> {
-    let mut sanitized = String::new();
-    let mut rest = bytes;
-    loop {
-        match std::str::from_utf8(rest) {
-            Ok(valid) if sanitized.is_empty() && valid.len() == bytes.len() => {
-                return Cow::Borrowed(valid);
-            }
-            Ok(valid) => {
-                sanitized.push_str(valid);
-                return Cow::Owned(sanitized);
-            }
-            Err(error) => {
-                let (valid, invalid) = rest.split_at(error.valid_up_to());
-                sanitized.push_str(std::str::from_utf8(valid).unwrap_or_default());
-                sanitized.push(char::REPLACEMENT_CHARACTER);
-                rest = invalid.get(1..).unwrap_or_default();
-            }
-        }
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum JoinClass {
     Word,

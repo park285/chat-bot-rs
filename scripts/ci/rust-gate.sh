@@ -36,7 +36,6 @@ test_args=()
 for pkg in "${packages[@]}"; do
   case "$pkg" in
     chatbot-platform) test_args+=(--features "chatbot-platform/iris,chatbot-platform/sqlite") ;;
-    chatbot-observability) test_args+=(--features "chatbot-observability/reports") ;;
   esac
   cargo clippy --locked --all-targets -p "$pkg" -- -D warnings
 done

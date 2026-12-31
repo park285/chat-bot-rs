@@ -9,7 +9,7 @@ use chatbot_market::stock::{CardGenerator, Renderer, Resolver, SnapshotBuilder};
 use chatbot_observability::analytics::Recorder;
 use chatbot_observability::labels::{GuardDecision, GuardEvaluation, GuardSource};
 use chatbot_observability::{Event, Metrics};
-use chatbot_provider::ai::attempt::Policy;
+use chatbot_provider::ai::attempt::{Observer, Policy};
 use chatbot_provider::ai::{Generator, transport};
 use chatbot_provider::config::{ChatProvider, Config, ImageProvider, WebSearch};
 use iris_client::{BaseUrlDialGuard, DialGuardOptions, TransportKind};
@@ -36,8 +36,8 @@ pub(super) fn attempt_policy(
         .ai
         .attempt_policy()
         .ok_or_else(|| StageError::leaf("AI_MAX_ATTEMPTS must be between 1 and 5"))?;
-    let observer: &'static Arc<Metrics> = Box::leak(Box::new(Arc::clone(metrics)));
-    Ok(policy.observed_by(&**observer))
+    let observer: Arc<dyn Observer> = Arc::clone(metrics) as Arc<dyn Observer>;
+    Ok(policy.observed_by(observer))
 }
 
 pub type StockCards = CardGenerator<Resolver<Arc<tossinvest::Client>>, Arc<tossinvest::Client>>;
@@ -130,7 +130,7 @@ impl<'a> Ai<'a> {
         model: &str,
         header_timeout: Option<Duration>,
     ) -> Result<chatbot_openaicompat::Client, chatbot_openaicompat::SettingsError> {
-        let mut policy = self.policy;
+        let mut policy = self.policy.clone();
         if let Some(header_timeout) = header_timeout {
             policy.header_timeout = header_timeout;
         }
@@ -195,7 +195,7 @@ impl<'a> Ai<'a> {
             ImageProvider::Gemini => chatbot_vertexai::Client::gemini(
                 chatbot_vertexai::GeminiSettings::for_image(&self.config.chat.gemini, model),
                 self.http.clone(),
-                self.policy,
+                self.policy.clone(),
             )
             .map_err(|error| StageError::wrap("create gemini image client", error))?,
             ImageProvider::Vertex => {
@@ -205,7 +205,7 @@ impl<'a> Ai<'a> {
                 chatbot_vertexai::Client::vertex(
                     chatbot_vertexai::VertexSettings::for_image(&self.config.chat.vertex, model),
                     self.http.clone(),
-                    self.policy,
+                    self.policy.clone(),
                     Arc::clone(tokens),
                 )
                 .map_err(|error| StageError::wrap("create vertex image client", error))?
@@ -256,7 +256,7 @@ impl<'a> Ai<'a> {
                 chatbot_claude::Client::new(
                     chatbot_claude::Settings::new(&chat.anthropic, model),
                     self.http.clone(),
-                    self.policy,
+                    self.policy.clone(),
                 )
                 .map_err(|error| StageError::wrap("create claude generator", error))?
                 .with_recorder(Arc::clone(&self.recorder)),
@@ -265,7 +265,7 @@ impl<'a> Ai<'a> {
                 chatbot_vertexai::Client::gemini(
                     chatbot_vertexai::GeminiSettings::new(&chat.gemini, model),
                     self.http.clone(),
-                    self.policy,
+                    self.policy.clone(),
                 )
                 .map_err(|error| StageError::wrap("create gemini api generator", error))?
                 .with_recorder(Arc::clone(&self.recorder)),
@@ -287,7 +287,7 @@ impl<'a> Ai<'a> {
         chatbot_vertexai::Client::vertex(
             settings,
             self.http.clone(),
-            self.policy,
+            self.policy.clone(),
             Arc::clone(tokens),
         )
         .map_err(|error| StageError::wrap("create native vertex ai generator", error))

@@ -9,7 +9,6 @@ pub use chatbot_platform::sqlite::{
     StateDb, Tx, duration_ms, from_unix_ms, is_constraint, is_trigger_rejection, is_unique, unix_ms,
 };
 
-mod command_migration;
 mod rehearsal;
 pub use rehearsal::rehearse;
 
@@ -22,7 +21,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const JOURNAL_SIZE_LIMIT: i64 = 64 << 20;
 const CHECKPOINT_INTERVAL: Duration = Duration::from_mins(5);
 
-const MIGRATIONS: [(&str, &str); 14] = [
+const MIGRATIONS: [(&str, &str); 15] = [
     (
         "0001_baseline.sql",
         include_str!("statedb/migrations/0001_baseline.sql"),
@@ -79,6 +78,10 @@ const MIGRATIONS: [(&str, &str); 14] = [
         "0014_admin_audit_indexes.sql",
         include_str!("statedb/migrations/0014_admin_audit_indexes.sql"),
     ),
+    (
+        "0015_drop_unused_legacy_tables.sql",
+        include_str!("statedb/migrations/0015_drop_unused_legacy_tables.sql"),
+    ),
 ];
 
 const RECORD_FRESH_ORIGIN_SQL: &str = include_str!("statedb/queries/record_fresh_origin.sql");
@@ -108,11 +111,7 @@ pub async fn open(path: PathBuf) -> Result<StateDb, sqlitedb::Error> {
     let path = DbPath::try_from(path)?;
     let db = Db::open(path, options()).await?;
     StateDb::tracking(db)
-        .upgrade(
-            &migrations(),
-            refuse_unconverted_draws,
-            command_migration::restore_notices,
-        )
+        .upgrade(&migrations(), refuse_unconverted_draws)
         .await
 }
 

@@ -2,6 +2,8 @@ use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+const MAX_TRACKED_IDENTITIES: usize = 4096;
+
 pub struct RateLimiter {
     limit: u64,
     window: Duration,
@@ -41,18 +43,38 @@ impl RateLimiter {
             return false;
         }
         let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
-        let slot = slots.entry(identity.to_owned()).or_insert(Slot {
-            started: now,
-            count: 0,
-        });
-        if now.saturating_duration_since(slot.started) >= self.window {
-            slot.started = now;
-            slot.count = 0;
+        if let Some(slot) = slots.get_mut(identity) {
+            if now.saturating_duration_since(slot.started) >= self.window {
+                slot.started = now;
+                slot.count = 0;
+            }
+            if slot.count >= self.limit {
+                return false;
+            }
+            slot.count += 1;
+            return true;
         }
-        if slot.count >= self.limit {
-            return false;
+        if slots.len() >= MAX_TRACKED_IDENTITIES {
+            slots.retain(|_, slot| now.saturating_duration_since(slot.started) < self.window);
+            if slots.len() >= MAX_TRACKED_IDENTITIES {
+                return false;
+            }
         }
-        slot.count += 1;
+        slots.insert(
+            identity.to_owned(),
+            Slot {
+                started: now,
+                count: 1,
+            },
+        );
         true
+    }
+
+    #[cfg(test)]
+    pub(super) fn tracked(&self) -> usize {
+        self.slots
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
     }
 }

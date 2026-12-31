@@ -22,10 +22,10 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use chatbot_admin::audit::AuditLog;
+use chatbot_analytics_store as analytics;
 use chatbot_features::userlock::InMemoryLocker;
 use chatbot_inbox::{Dispatcher, Inbox};
 use chatbot_observability::Metrics;
-use chatbot_observability::analytics;
 use chatbot_observability::health::Dependency;
 use chatbot_state::storage::statedb::StateDb;
 use chatbot_state::storage::webhook_inbox::{AdmissionRecorder, RecoveryReconciler};

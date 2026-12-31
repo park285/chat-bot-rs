@@ -1,7 +1,7 @@
 use std::fmt;
 use std::future::Future;
 
-use chatbot_observability::analytics::{ReadError, Repository, Snapshot, Window};
+use chatbot_analytics_store::{ReadError, Repository, Snapshot, Window};
 use chatbot_observability::health::StatusSource;
 use chatbot_platform::identity::{RoomId, ThreadId, UserId};
 use chatbot_session::Session;

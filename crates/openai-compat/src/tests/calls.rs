@@ -781,7 +781,10 @@ async fn partial_token_fields_do_not_produce_complete_costs() {
         observation.started_at = std::time::UNIX_EPOCH + Duration::from_hours(499_236);
         assert_eq!(result.usage_reported, reported);
         assert_eq!(observation.usage.reported, reported);
-        assert_eq!(observation.estimate().complete, reported);
+        assert_eq!(
+            chatbot_analytics_store::estimate(&observation).complete,
+            reported
+        );
     }
 }
 

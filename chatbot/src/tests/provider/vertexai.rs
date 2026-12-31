@@ -247,7 +247,7 @@ fn report_image_observations(label: &'static str, recorded: &Recorded) {
     let observations = recorded.observations();
     assert_eq!(observations.len(), 2, "{label}: expected 2 observations");
     for obs in observations {
-        let est = obs.estimate();
+        let est = chatbot_analytics_store::estimate(&obs);
         eprintln!(
             "{label} obs: op={} model={} provider={} searches={} in={} out={} reason={} img_out={:?} cost_nd={:?} complete={} ver={}",
             obs.operation,

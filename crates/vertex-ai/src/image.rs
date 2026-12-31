@@ -108,7 +108,7 @@ impl Client {
         };
         let policy = Policy {
             header_timeout: deadline.saturating_duration_since(Instant::now()),
-            ..self.policy.single()
+            ..self.policy.clone().single()
         };
         attempt::run(policy, deadline, self.label(call.operation), |probe| {
             self.image_attempt(&call, probe)

@@ -3,11 +3,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chatbot_admin::audit::AuditLog;
+use chatbot_analytics_store::{self as analytics, PRUNE_INTERVAL};
 use chatbot_emoticon::parse::ordering_partition_key;
 use chatbot_features::userlock::InMemoryLocker;
 use chatbot_inbox::{Dispatcher, Inbox};
 use chatbot_observability::Metrics;
-use chatbot_observability::analytics::{self, PRUNE_INTERVAL, Recorder};
+use chatbot_observability::analytics::Recorder;
 use chatbot_observability::health::{Dependencies, Dependency};
 use chatbot_state::storage::statedb::StateDb;
 use chatbot_state::storage::webhook_inbox::{InboxPolicy, Repository};

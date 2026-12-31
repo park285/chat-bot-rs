@@ -1,4 +1,3 @@
-use chatbot_platform::digest::sha256;
 use serde::ser::{Serialize, SerializeMap, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -189,8 +188,7 @@ fn active(path: &Path) -> Result<(i64, Bundle), templates_sqlite::Error> {
     let store = OfflineStore::open(path)?;
     let active = store.load(None)?;
     if active.0 > 1 {
-        let (_, initial) = store.load(Some(1))?;
-        summary_notices(&initial).map_err(|_| templates_sqlite::Error::InvalidSnapshot)?;
+        let _ = store.load(Some(1))?;
     }
     Ok(active)
 }
@@ -234,13 +232,12 @@ impl Serialize for Arguments<'_> {
 #[derive(Debug)]
 pub(super) struct Published {
     pub(super) snapshot: Arc<Snapshot>,
-    initial_notices: Option<[[u8; 32]; 3]>,
     global: BTreeMap<String, usize>,
     rooms: BTreeMap<String, BTreeMap<String, usize>>,
 }
 
 impl Published {
-    fn index(snapshot: Arc<Snapshot>, initial: Option<&Bundle>) -> Result<Self, ContractError> {
+    fn index(snapshot: Arc<Snapshot>) -> Result<Self, ContractError> {
         let mut global = BTreeMap::new();
         let mut rooms = BTreeMap::<String, BTreeMap<String, usize>>::new();
         for (index, entry) in snapshot.bundle().entries.iter().enumerate() {
@@ -270,7 +267,6 @@ impl Published {
         }
         Ok(Self {
             snapshot,
-            initial_notices: initial.map(summary_notices).transpose()?,
             global,
             rooms,
         })
@@ -300,46 +296,19 @@ impl Published {
     }
 }
 
-pub(super) fn summary_notices(bundle: &Bundle) -> Result<[[u8; 32]; 3], ContractError> {
-    let lookup = |name: &str, scope: Scope| {
-        bundle
-            .entries
-            .iter()
-            .find(|entry| entry.key.name == name && entry.scope == scope)
-            .map(|entry| sha256(entry.body.trim().as_bytes()))
-    };
-    let base = |name: &str| lookup(name, Scope::Base).ok_or_else(|| MissingKey(name.into()));
-    let pending = lookup(PENDING_SUMMARY, Scope::Global)
-        .map_or_else(|| base("bot.errors.generation_failed"), Ok)?;
-    Ok([
-        base("bot.chat_summary.progress")?,
-        base("bot.chat_summary.empty")?,
-        pending,
-    ])
-}
-
 impl Catalog {
     pub async fn open(path: &Path) -> Result<Self, ContractError> {
         check_files(path)?;
         let store = SqliteStore::open(path, contract()?).await?;
         let snapshot = store.snapshot();
-        let initial = if snapshot.generation > 1 {
-            Some(store.bundle_at(1).await)
-        } else {
-            None
-        };
+        if snapshot.generation > 1 {
+            let _ = store.bundle_at(1).await?;
+        }
         store.close().await?;
         Ok(Self {
             root: Table::new(),
-            published: Some(Arc::new(Published::index(
-                snapshot,
-                initial.transpose()?.as_ref(),
-            )?)),
+            published: Some(Arc::new(Published::index(snapshot)?)),
         })
-    }
-
-    pub fn initial_summary_notices(&self) -> Option<[[u8; 32]; 3]> {
-        self.published.as_ref()?.initial_notices
     }
 
     pub fn get_if_present(&self, room: &str, key: &str, params: &[Param<'_>]) -> Option<String> {

@@ -17,23 +17,14 @@ iris-client.workspace = true
 logging.workspace = true
 rustix = { workspace = true, features = ["param", "use-libc-auxv"] }
 serde = { workspace = true, features = ["derive"] }
-serde_json = { workspace = true, features = ["float_roundtrip"] }
-sqlitedb = { workspace = true, optional = true }
 strum.workspace = true
 thiserror.workspace = true
-time = { workspace = true, features = ["formatting", "parsing"] }
 tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
 tracing.workspace = true
-uuid = { version = "1.30.0", default-features = false, features = ["std"] }
+uuid.workspace = true
 workercontract.workspace = true
 
-[features]
-reports = ["chatbot-platform/sqlite", "dep:sqlitedb"]
-
 [dev-dependencies]
-chatbot-platform = { workspace = true, features = ["sqlite"] }
-chatbot-state = { workspace = true, features = ["test-support"] }
-sqlitedb.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
 
 [lints]

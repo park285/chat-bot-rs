@@ -3,8 +3,8 @@ use std::error::Error;
 use std::fmt;
 use std::future::{Ready, pending, ready};
 use std::num::NonZeroU32;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use chatbot_observability::analytics::{Outcome, Provider};
@@ -352,11 +352,12 @@ impl Observer for Recorded {
 
 #[tokio::test(start_paused = true)]
 async fn every_attempt_is_reported_to_the_observer() {
-    let recorded: &'static Recorded = Box::leak(Box::default());
+    let recorded = Arc::new(Recorded(Mutex::default()));
+    let observer: Arc<dyn Observer> = Arc::clone(&recorded) as Arc<dyn Observer>;
     let (calls, drops) = (AtomicU32::new(0), AtomicU32::new(0));
     let drops = &drops;
     let hedged = run(
-        policy(3, Some(20)).observed_by(recorded),
+        policy(3, Some(20)).observed_by(Arc::clone(&observer)),
         deadline(180),
         LABEL,
         |probe| {
@@ -372,7 +373,7 @@ async fn every_attempt_is_reported_to_the_observer() {
     .await;
     assert_eq!(hedged.unwrap(), 2);
     let late = run(
-        policy(1, None).observed_by(recorded),
+        policy(1, None).observed_by(observer),
         deadline(10),
         LABEL,
         |probe| stall(probe, true, drops),

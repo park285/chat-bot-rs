@@ -1,7 +1,7 @@
 use time::Month;
 
 use super::{Estimate, OVERFLOW, priced_sum, utc_midnight_ms};
-use crate::analytics::observation::{ImageUsage, Observation, Provider};
+use chatbot_observability::analytics::{ImageUsage, Observation, Provider};
 use chatbot_platform::sqlite::from_unix_ms;
 
 const UNPRICED_IMAGE: &str = "unpriced-image";

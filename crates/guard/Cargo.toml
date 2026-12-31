@@ -17,6 +17,7 @@ chatbot-platform.workspace = true
 flate2.workspace = true
 html5ever.workspace = true
 icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+icu_properties = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 regex.workspace = true
 regex-automata = "0.4.19"
 regex-syntax = "0.8.12"

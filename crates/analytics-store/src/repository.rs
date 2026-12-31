@@ -10,9 +10,9 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::aggregate::{AggregateError, Aggregation, Row};
-use super::observation::Observation;
-use super::pricing::{OPENAI_PRICES, TokenPrice};
+use super::pricing::{OPENAI_PRICES, TokenPrice, estimate};
 use super::snapshot::{Aggregate, Snapshot, Window};
+use chatbot_observability::analytics::Observation;
 use chatbot_platform::sqlite::{StateDb, Tx, duration_ms, unix_ms};
 
 const RECORD_SQL: &str = include_str!("queries/record.sql");
@@ -34,14 +34,14 @@ pub struct Repository {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct MillisRange {
+pub struct MillisRange {
     pub from: i64,
     pub to: i64,
     pub stride: i64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct Reading {
+pub struct Reading {
     pub available_since: Option<i64>,
     pub aggregate: Aggregate,
 }
@@ -129,7 +129,7 @@ impl Repository {
         })
     }
 
-    pub(super) async fn read_range(
+    pub async fn read_range(
         &self,
         range: MillisRange,
         prices: &'static [TokenPrice],
@@ -245,7 +245,7 @@ impl InsertRow {
         if !is_observation_id(&observation.id) || !observation.is_valid() {
             return None;
         }
-        let estimate = observation.estimate();
+        let estimate = estimate(&observation);
         let billing = serde_json::to_string(&observation.billing).ok()?;
         Some(Self {
             observation,
