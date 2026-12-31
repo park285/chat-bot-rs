@@ -10,6 +10,7 @@ use chatbot_openaicompat::fixture::{self as provider, Reply, Server};
 use chatbot_state::testsupport::logs::Logs;
 use iris_client::webhook::MESSAGE_TYPE_REPLY;
 
+use std::assert_matches;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -234,15 +235,15 @@ async fn runtime_notices_reach_the_room_and_draw_falls_back_without_a_controller
             "send_image_queue_full_message_failed",
         )
         .await;
-    assert!(matches!(
+    assert_matches!(
         fixture
             .service
             .controllers
             .generation
             .has_previous_draw(&meta)
             .await,
-        Ok(false)
-    ));
+        Ok(false),
+    );
     let command = chatbot_draw::Command {
         prompt: "고양이".to_owned(),
         base: Base::Previous,
@@ -260,10 +261,7 @@ async fn runtime_notices_reach_the_room_and_draw_falls_back_without_a_controller
     let refused = handle
         .download_image("http://127.0.0.1/cat.png", DownloadLimit::DEFAULT)
         .await;
-    assert!(matches!(
-        refused,
-        Err(DownloadError::Url(UrlError::NotHttps))
-    ));
+    assert_matches!(refused, Err(DownloadError::Url(UrlError::NotHttps)));
     let resolved = chatbot_commands::image::Runtime::resolve_session(handle, &meta)
         .await
         .expect("question session resolves");
@@ -406,7 +404,7 @@ async fn draws_and_previous_draw_lookups_reach_the_draw_controller() {
         thread_scope: 2,
         ..context("831")
     };
-    assert!(matches!(commands.has_previous_draw(&meta).await, Ok(false)));
+    assert_matches!(commands.has_previous_draw(&meta).await, Ok(false));
     let state = ImageState {
         prompt: "고양이".to_owned(),
         image: ImageDownloadResult {
@@ -420,7 +418,7 @@ async fn draws_and_previous_draw_lookups_reach_the_draw_controller() {
         .store(state, &meta)
         .await
         .expect("previous draw stored");
-    assert!(matches!(commands.has_previous_draw(&meta).await, Ok(true)));
+    assert_matches!(commands.has_previous_draw(&meta).await, Ok(true));
     let fresh = context("832");
     let command = chatbot_draw::Command {
         prompt: "보라색 고양이".to_owned(),

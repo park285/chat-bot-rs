@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -150,7 +151,7 @@ async fn exhausted_pre_handoff_reissues_remain_distinct_from_unconfirmed_conflic
     );
     let (result, sender) = send(exhausted).await;
     let exhausted = result.expect_err("all three attempts rejected");
-    assert!(matches!(exhausted, DeliveryError::ReissueExhausted(_)));
+    assert_matches!(exhausted, DeliveryError::ReissueExhausted(_));
     assert_eq!(
         crate::irisreply::Unconfirmed::from(&exhausted),
         crate::irisreply::Unconfirmed::Permanent
@@ -169,7 +170,7 @@ async fn unknown_conflict_preserves_ambiguous_delivery_for_review() {
     let transport = FakeTransport::with([Err(conflict(ReplyConflict::OutcomeUnknown))], []);
     let (result, sender) = send(transport).await;
     let error = result.expect_err("not a permanent conflict");
-    assert!(matches!(error, DeliveryError::OutcomeUnknown { .. }));
+    assert_matches!(error, DeliveryError::OutcomeUnknown { .. });
     assert_eq!(
         error.to_string(),
         "iris message delivery outcome_unknown: state=outcome_unknown detail=OutcomeUnknown"
@@ -253,13 +254,13 @@ async fn room_not_joined_is_permanent() {
     let transport = FakeTransport::with([Ok(accepted("queued", "req-1"))], [Ok(not_joined)]);
     let (result, _) = send(transport).await;
     let error = result.expect_err("not joined");
-    assert!(matches!(
+    assert_matches!(
         error,
         DeliveryError::RoomNotJoined {
             kind: ReplyKind::Message,
             phase: DeliveryPhase::IrisConfirmation
-        }
-    ));
+        },
+    );
     assert!(error.is_permanent());
 }
 
@@ -271,10 +272,10 @@ async fn confirmation_is_bounded_by_the_poll_timeout() {
     );
     let started = Instant::now();
     let (result, sender) = send(transport).await;
-    assert!(matches!(
+    assert_matches!(
         result.expect_err("timed out"),
-        DeliveryError::StatusTimeout(ReplyKind::Message)
-    ));
+        DeliveryError::StatusTimeout(ReplyKind::Message),
+    );
     assert_eq!(started.elapsed(), Duration::from_secs(35));
     assert!(
         sender.transport().polled() <= 64,
@@ -305,10 +306,10 @@ async fn retryable_status_failures_share_one_confirmation_deadline() {
     let transport = FakeTransport::with([Ok(accepted("queued", "req-1"))], statuses);
     let started = Instant::now();
     let (result, sender) = send(transport).await;
-    assert!(matches!(
+    assert_matches!(
         result.expect_err("timed out"),
-        DeliveryError::StatusTimeout(ReplyKind::Message)
-    ));
+        DeliveryError::StatusTimeout(ReplyKind::Message),
+    );
     assert_eq!(started.elapsed(), Duration::from_secs(35));
     assert_eq!(sender.transport().sent().len(), 1);
 }
@@ -322,7 +323,7 @@ async fn status_retry_backoff_does_not_outlive_the_confirmation_deadline() {
     let started = Instant::now();
     let (result, sender) = send(transport).await;
     let error = result.expect_err("unconfirmed");
-    assert!(matches!(error, DeliveryError::Status(_)));
+    assert_matches!(error, DeliveryError::Status(_));
     assert_eq!(
         crate::irisreply::Unconfirmed::from(&error),
         crate::irisreply::Unconfirmed::Unknown
@@ -369,12 +370,12 @@ async fn missing_client_request_id_never_sends() {
         .send_text(&blank, None)
         .await
         .expect_err("missing id");
-    assert!(matches!(error, DeliveryError::MissingClientRequestId));
+    assert_matches!(error, DeliveryError::MissingClientRequestId);
     let file = sender
         .send_file(FileReplyCommand::default(), None)
         .await
         .expect_err("missing id");
-    assert!(matches!(file, DeliveryError::MissingClientRequestId));
+    assert_matches!(file, DeliveryError::MissingClientRequestId);
     assert_eq!(sender.transport().sent().len(), 0);
 }
 

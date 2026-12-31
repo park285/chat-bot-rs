@@ -67,7 +67,10 @@ pub(super) fn state_at(
         .filter_map(|(state, session)| session.map(|session| window(*state, session)))
         .collect::<Result<Vec<_>, _>>()?;
     windows.sort_by_key(|window| window.start);
-    if windows.windows(2).any(|pair| pair[1].start < pair[0].end) {
+    if windows
+        .array_windows()
+        .any(|[earlier, later]| later.start < earlier.end)
+    {
         return Err(SessionError::Overlap);
     }
     let (Some(first), Some(last)) = (windows.first(), windows.last()) else {

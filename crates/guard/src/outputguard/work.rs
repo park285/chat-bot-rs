@@ -54,11 +54,6 @@ impl Work {
     pub(super) const fn is_exhausted(&self) -> bool {
         self.exhausted.get()
     }
-
-    #[cfg(test)]
-    pub(super) const fn spent(&self) -> usize {
-        self.spent.get()
-    }
 }
 
 pub(super) fn normalize_units(text: &str) -> usize {
@@ -77,3 +72,6 @@ pub(super) fn normalize_units(text: &str) -> usize {
         text.len() * SLOW_NORMALIZE_UNITS_PER_BYTE + wide_chars * SLOW_NORMALIZE_UNITS_PER_WIDE_CHAR
     }
 }
+
+#[cfg(test)]
+mod tests;

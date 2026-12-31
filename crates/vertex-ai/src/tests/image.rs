@@ -1,5 +1,6 @@
 use chatbot_observability::analytics::{ImageUsage, Observation, Outcome, Provider, Usage};
 use serde_json::json;
+use std::assert_matches;
 
 use super::{GEMINI_KEY, Setup, gemini, token_reply, vertex};
 use crate::{ImageError, ImageRequest, ImageThinkingLevel};
@@ -231,18 +232,18 @@ async fn image_refusal_and_missing_image_are_classified_distinctly() {
         .generate_image(&request, deadline())
         .await
         .unwrap_err();
-    assert!(matches!(err1, ImageError::Refused(ref reason) if reason == "IMAGE_SAFETY"));
+    assert_matches!(err1, ImageError::Refused(ref reason) if reason == "IMAGE_SAFETY");
     assert!(!err1.never_sent());
     let err2 = client
         .generate_image(&request, deadline())
         .await
         .unwrap_err();
-    assert!(matches!(err2, ImageError::Refused(ref reason) if reason == "PROHIBITED_CONTENT"));
+    assert_matches!(err2, ImageError::Refused(ref reason) if reason == "PROHIBITED_CONTENT");
     let err3 = client
         .generate_image(&request, deadline())
         .await
         .unwrap_err();
-    assert!(matches!(err3, ImageError::NoImage));
+    assert_matches!(err3, ImageError::NoImage);
 }
 
 #[tokio::test]
@@ -267,7 +268,7 @@ async fn image_input_mime_validation_and_never_sent_contract() {
     }];
     req.input_images = &gif;
     let err = client.generate_image(&req, deadline()).await.unwrap_err();
-    assert!(matches!(err, ImageError::Build(_)));
+    assert_matches!(err, ImageError::Build(_));
     assert!(err.never_sent());
     assert!(stub.captured().is_empty());
 
@@ -277,7 +278,7 @@ async fn image_input_mime_validation_and_never_sent_contract() {
     }];
     req.input_images = &undeclared;
     let err = client.generate_image(&req, deadline()).await.unwrap_err();
-    assert!(matches!(err, ImageError::Build(_)));
+    assert_matches!(err, ImageError::Build(_));
     assert!(err.never_sent());
     assert!(stub.captured().is_empty());
 
@@ -383,9 +384,9 @@ async fn image_partial_usage_and_terminal_error_classification() {
                 .unwrap_err(),
         );
     }
-    assert!(matches!(errors[0], ImageError::Refused(_)));
-    assert!(matches!(errors[1], ImageError::NoImage));
-    assert!(matches!(errors[2], ImageError::Invalid(_)));
+    assert_matches!(errors[0], ImageError::Refused(_));
+    assert_matches!(errors[1], ImageError::NoImage);
+    assert_matches!(errors[2], ImageError::Invalid(_));
     assert!(!errors[3].never_sent());
 
     let mut observations = recorded.observations();

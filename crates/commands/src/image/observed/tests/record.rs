@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::time::{Duration, UNIX_EPOCH};
 
 use chatbot_features::types::MessageContext;
@@ -103,7 +104,7 @@ fn records_whose_kst_date_passes_year_9999_fail_to_encode() {
     let sources = [ImageSource::url("https://example.com/a.png").expect("url")];
     let kst_year_10000 = OffsetDateTime::from_unix_timestamp(253_402_268_400).expect("stamp");
     let record = Record::new(&sources, &meta, kst_year_10000).expect("record");
-    assert!(matches!(record.encode(), Err(ObservedError::Encode)));
+    assert_matches!(record.encode(), Err(ObservedError::Encode));
 }
 
 #[test]

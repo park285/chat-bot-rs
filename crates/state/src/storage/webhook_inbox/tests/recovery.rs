@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime};
 
@@ -492,8 +493,9 @@ async fn assert_cannot_settle(
             .settle(item, settlement, None)
             .await
             .expect_err("lost ownership");
-        assert!(
-            matches!(error, crate::storage::webhook_inbox::Error::ClaimLost),
+        assert_matches!(
+            error,
+            crate::storage::webhook_inbox::Error::ClaimLost,
             "{error}"
         );
     }

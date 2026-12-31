@@ -15,7 +15,7 @@ fn multipart(captured: &Captured) -> Value {
         let Some((head, value)) = part.split_once("\r\n\r\n") else {
             continue;
         };
-        let value = value.strip_suffix("\r\n").unwrap_or(value);
+        let value = value.trim_suffix("\r\n");
         let attribute = |name: &str| {
             head.split(&format!("{name}=\""))
                 .nth(1)

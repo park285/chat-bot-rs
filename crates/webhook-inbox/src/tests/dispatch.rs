@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -153,10 +154,10 @@ async fn cancelled_release_preserves_a_late_refund_failure_on_close() {
         }
     }
     drop(worker);
-    assert!(matches!(
+    assert_matches!(
         inbox.close(Instant::now()).await,
         Err(crate::CloseError::Deadline { .. })
-    ));
+    );
     fixture
         .backdate("waiting", "lease_until", Duration::from_secs(1))
         .await;
@@ -206,10 +207,10 @@ async fn release_deadline_reports_a_blocked_refund_without_aborting_it() {
         inbox.shared.dispatch_ready.waiters() == 1
     })
     .await;
-    assert!(matches!(
+    assert_matches!(
         inbox.release_buffered(Instant::now()).await,
-        Err(crate::ReleaseError::Deadline { pending: 1.. })
-    ));
+        Err(crate::ReleaseError::Deadline { pending: 1.. }),
+    );
     drop(worker);
     drop(finalizer);
     inbox

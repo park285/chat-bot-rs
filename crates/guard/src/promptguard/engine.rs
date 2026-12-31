@@ -43,11 +43,6 @@ impl Engine {
         }
     }
 
-    #[cfg(test)]
-    pub fn evaluate_with_work(&self, input: &str) -> (Evaluation, RegionWork) {
-        self.evaluate_parts_with_work(&[input])
-    }
-
     pub fn evaluate_parts(&self, parts: &[&str]) -> Evaluation {
         self.evaluate_parts_with_work(parts).0
     }
@@ -67,3 +62,6 @@ impl Engine {
         (evaluation, RegionWork::default())
     }
 }
+
+#[cfg(test)]
+mod tests;

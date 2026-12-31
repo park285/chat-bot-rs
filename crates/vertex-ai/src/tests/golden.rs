@@ -1,4 +1,5 @@
 use chatbot_platform::errorchain::Chain;
+use std::assert_matches;
 
 use super::{Setup, ask, gemini, token_reply, vertex};
 use crate::{CompleteFailure, Invalid};
@@ -66,10 +67,10 @@ async fn vertex_skips_null_candidates_and_splits_events_at_earliest_blank_line()
         .complete(&ask("hi"), deadline(), None)
         .await
         .expect_err("safety finish");
-    assert!(matches!(
+    assert_matches!(
         error.failure,
-        CompleteFailure::Validate(Invalid::FinishReason(ref r)) if r == "SAFETY"
-    ));
+        CompleteFailure::Validate(Invalid::FinishReason(ref r)) if r == "SAFETY",
+    );
     assert!(Chain(&error).to_string().contains("\"SAFETY\""));
 }
 

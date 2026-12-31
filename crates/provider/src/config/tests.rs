@@ -2,6 +2,7 @@ mod providers;
 mod validation;
 mod workers;
 
+use std::assert_matches;
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -401,7 +402,7 @@ fn assert_unparsable(value: &str, keys: &[&str]) {
     for key in keys {
         let error = Fixture::new().set(key, value).load().unwrap_err();
         let text = error.to_string();
-        assert!(matches!(error, Error::Load(_)), "{key}: {text}");
+        assert_matches!(error, Error::Load(_), "{key}: {text}");
         assert!(text.starts_with("load bot config: "), "{text}");
         assert!(text.contains(&format!("load {key}: ")), "{text}");
         assert!(!text.contains(value), "{text}");

@@ -28,9 +28,4 @@ impl TtlCache {
     pub fn set(&self, key: String, value: Arc<Evaluation>, now: Instant) {
         let _ = self.entries.insert_at(key, value, now);
     }
-
-    #[cfg(test)]
-    pub fn entry_count(&self) -> usize {
-        self.entries.len()
-    }
 }

@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::task::Poll;
 use std::time::Duration;
 
@@ -86,8 +87,9 @@ async fn unknown_claim_commit_leaves_the_row_claimable_once() {
         .claim(10)
         .await
         .expect_err("claim commit must fail");
-    assert!(
-        matches!(failed, Error::ClaimUnknown { release: None, .. }),
+    assert_matches!(
+        failed,
+        Error::ClaimUnknown { release: None, .. },
         "{failed:?}"
     );
     assert_eq!(fixture.row("unknown").await, admitted);

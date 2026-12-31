@@ -1,7 +1,9 @@
 use chatbot_platform::sse::Event;
+use std::assert_matches;
 
 use super::{
-    Bounded, Envelope, EnvelopeView, Handler, MAX_TEXT_BYTES, Order, delta_text, refusal_code,
+    Bounded, Deserialize, EnvelopeView, Handler, MAX_TEXT_BYTES, Order, Value, delta_text,
+    failure_code, refusal_from_code,
 };
 use crate::error::Error;
 
@@ -79,7 +81,7 @@ fn check(cases: &[(Events<'_>, &str)]) {
 #[test]
 fn terminal_then_done_is_accepted() {
     let (result, recorder) = run(&[DELTA, COMPLETED, DONE]);
-    assert!(matches!(result, Ok(true)));
+    assert_matches!(result, Ok(true));
     assert_eq!(
         recorder.handled,
         ["response.output_text.delta", "response.completed"]
@@ -219,7 +221,7 @@ fn failure_codes_ignore_array_containers() {
 fn bounded_text_rejects_overflow() {
     let mut text = Bounded::default();
     text.push(&"a".repeat(MAX_TEXT_BYTES)).expect("fits");
-    assert!(matches!(text.push("b"), Err(Error::OutputTooLarge)));
+    assert_matches!(text.push("b"), Err(Error::OutputTooLarge));
     text.clear();
     text.push("b").expect("cleared");
     assert_eq!(text.as_str(), "b");
@@ -256,4 +258,28 @@ fn failure_envelope_ignores_non_string_fields_without_losing_object_code() {
         )],
         "failed response.failed (server_error) after 1",
     )]);
+}
+
+#[derive(Default, Deserialize)]
+pub struct Envelope {
+    #[serde(rename = "type", default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub delta: Option<Value>,
+    #[serde(default)]
+    pub error: Option<Value>,
+}
+
+impl Envelope {
+    pub fn view(&self) -> EnvelopeView<'_> {
+        EnvelopeView {
+            kind: self.kind.as_deref(),
+            delta: self.delta.as_ref(),
+            error: self.error.as_ref(),
+        }
+    }
+}
+
+pub fn refusal_code(payload: &[u8]) -> Option<String> {
+    refusal_from_code(failure_code(payload).as_deref())
 }

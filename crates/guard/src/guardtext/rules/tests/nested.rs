@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::cell::Cell;
 
 use super::super::super::admission::ADMISSION_SEPARATOR_KEEP;
@@ -241,16 +242,18 @@ fn joins_single_base64_space() {
 #[test]
 fn single_space_join_leaves_ordinary_prose() {
     let prose = "documentation examples remain separate words";
-    assert!(
-        matches!(normalize_single_space_base64(prose), std::borrow::Cow::Borrowed(text) if text == prose)
+    assert_matches!(
+        normalize_single_space_base64(prose),
+        std::borrow::Cow::Borrowed(text) if text == prose,
     );
 }
 
 #[test]
 fn single_space_join_skips_multiple_spaces() {
     let input = SINGLE_SPACE_ENCODED_SYSTEM_PROMPT.replacen(' ', "  ", 1);
-    assert!(
-        matches!(normalize_single_space_base64(&input), std::borrow::Cow::Borrowed(text) if text == input)
+    assert_matches!(
+        normalize_single_space_base64(&input),
+        std::borrow::Cow::Borrowed(text) if text == input,
     );
 }
 

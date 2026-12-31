@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::net::SocketAddr;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -105,7 +106,7 @@ async fn refused_connections_do_not_echo_the_request_url() {
     let error = download_with_client(&client, &url, DownloadLimit::DEFAULT, image_content_type)
         .await
         .expect_err("closed port");
-    assert!(matches!(error, DownloadError::Request(_)), "{error:?}");
+    assert_matches!(error, DownloadError::Request(_), "{error:?}");
     let shown = format!("{error} {error:?}");
     assert!(
         !shown.contains("private-album") && !shown.contains("page=2"),
@@ -135,7 +136,7 @@ async fn truncated_bodies_do_not_echo_the_request_url() {
         .await
         .expect_err("truncated body");
     server.await.expect("server");
-    assert!(matches!(error, DownloadError::Body(_)), "{error:?}");
+    assert_matches!(error, DownloadError::Body(_), "{error:?}");
     let shown = format!("{error} {error:?}");
     assert!(
         !shown.contains("private-album") && !shown.contains("page=2"),
@@ -188,7 +189,7 @@ async fn production_image_client_rejects_plain_http_loopback() {
     )
     .await
     .expect_err("plain http refused");
-    assert!(matches!(error, DownloadError::Request(_)), "{error:?}");
+    assert_matches!(error, DownloadError::Request(_), "{error:?}");
 }
 
 #[tokio::test]
@@ -210,8 +211,5 @@ async fn oversized_content_length_fails_before_reading_body() {
         .await
         .expect_err("oversized content-length");
     server.abort();
-    assert!(
-        matches!(error, DownloadError::TooLarge { limit: 10 }),
-        "{error:?}"
-    );
+    assert_matches!(error, DownloadError::TooLarge { limit: 10 }, "{error:?}");
 }

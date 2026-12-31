@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -205,10 +206,10 @@ async fn expired_recent_part_cannot_publish_phantom_turns() {
             vec![text("session")],
         )
         .await;
-    assert!(matches!(
+    assert_matches!(
         fixture.store.load("session").await.map(drop),
-        Err(StoreError::Storage(ContextError::Unsupported))
-    ));
+        Err(StoreError::Storage(ContextError::Unsupported)),
+    );
     assert_eq!(
         append(&fixture, "session", ["", ""], "second").await,
         Err(SessionError::Storage(ContextError::Unsupported))
@@ -231,12 +232,10 @@ async fn failed_commit_reports_unknown_outcome_and_retry_applies_once() {
     }
     let turn = exchange("session", ["q", "a"], "commit-fails");
     let failed = commit(&fixture.store, &turn).await;
-    assert!(
-        matches!(
-            failed,
-            Err(SessionError::Storage(ContextError::CommitUnknown { .. }))
-        ),
-        "{failed:?}"
+    assert_matches!(
+        failed,
+        Err(SessionError::Storage(ContextError::CommitUnknown { .. })),
+        "{failed:?}",
     );
     assert_eq!(contents(&fixture, "session").await, []);
     assert!(!recorded(&fixture, "commit-fails").await);
@@ -372,15 +371,13 @@ async fn blank_session_ids_are_rejected_by_every_entry_point() {
             store.load(sid).await.map(drop),
             store.compact_before_generation(request).await.map(drop),
         ];
-        assert!(
-            matches!(
-                rejected,
-                [
-                    Err(StoreError::SessionIdRequired),
-                    Err(StoreError::SessionIdRequired)
-                ]
-            ),
-            "{rejected:?}"
+        assert_matches!(
+            rejected,
+            [
+                Err(StoreError::SessionIdRequired),
+                Err(StoreError::SessionIdRequired)
+            ],
+            "{rejected:?}",
         );
         assert_eq!(
             append(&fixture, sid, ["p", "a"], "message:empty").await,
@@ -462,10 +459,10 @@ async fn idle_checks_read_only_the_recent_meta() {
     );
     fixture.idle(sid).await;
     let shared = &fixture.store.shared;
-    assert!(matches!(
+    assert_matches!(
         shared.maybe_compact(sid, StoreFixture::deadline()).await,
         Ok(false)
-    ));
+    );
     let request = PreGeneration {
         revision: None,
         session_id: sid,
@@ -473,10 +470,10 @@ async fn idle_checks_read_only_the_recent_meta() {
         input_tokens: 5000,
         require_budget: false,
     };
-    assert!(matches!(
+    assert_matches!(
         fixture.store.compact_before_generation(request).await,
         Ok(false)
-    ));
+    );
     assert_eq!(fixture.generator.calls(), 0);
     assert!(fixture.store.load(sid).await.is_err());
     fixture.close().await;

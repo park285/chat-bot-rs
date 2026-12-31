@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
@@ -170,10 +171,10 @@ fn setup_rejects_missing_and_blank_prompts() {
         "      constraints: \"structured developer constraints\"\n",
         "",
     );
-    assert!(matches!(
+    assert_matches!(
         setup_error(&missing, PERSONAS),
-        SetupError::Prompt(PromptError::MissingKey(key)) if key == "bot.structured.developer_guidance.constraints"
-    ));
+        SetupError::Prompt(PromptError::MissingKey(key)) if key == "bot.structured.developer_guidance.constraints",
+    );
     let blank = PROMPTS.replace("\"final output rules\"", "\"  \"");
     assert_eq!(
         setup_error(&blank, PERSONAS),
@@ -184,15 +185,15 @@ fn setup_rejects_missing_and_blank_prompts() {
 #[test]
 fn setup_rejects_unrenderable_time_and_crossed_personas() {
     let fixed = PROMPTS.replace(" {currentTime}", "");
-    assert!(matches!(
+    assert_matches!(
         setup_error(&fixed, PERSONAS),
-        SetupError::Prompt(PromptError::Variables { .. })
-    ));
+        SetupError::Prompt(PromptError::Variables { .. }),
+    );
     let named = PERSONAS.replace("sosuke identity", "Hatsune Miku");
-    assert!(matches!(
+    assert_matches!(
         setup_error(PROMPTS, &named),
-        SetupError::Personas(RegistryError::AnchorNamesOtherPersona { .. })
-    ));
+        SetupError::Personas(RegistryError::AnchorNamesOtherPersona { .. }),
+    );
 }
 
 #[tokio::test]

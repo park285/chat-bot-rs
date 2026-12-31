@@ -1,4 +1,5 @@
 use super::{Pattern, PatternError, literal_branches, literal_groups, max_match_chars};
+use std::assert_matches;
 
 fn compile(pattern: &str) -> Pattern {
     Pattern::new(pattern).unwrap_or_else(|error| panic!("{pattern}: {error}"))
@@ -20,10 +21,7 @@ fn exclusions_use_the_first_group_only_when_declared() {
 
 #[test]
 fn patterns_that_could_split_a_character_are_rejected() {
-    assert!(matches!(
-        Pattern::new("(?-u:.)"),
-        Err(PatternError::Syntax(_))
-    ));
+    assert_matches!(Pattern::new("(?-u:.)"), Err(PatternError::Syntax(_)));
     assert!(compile(r"(?-u:\b)가").is_match("a가"));
 }
 

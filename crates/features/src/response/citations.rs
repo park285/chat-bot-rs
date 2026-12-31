@@ -436,7 +436,7 @@ fn source_hostname(raw: &str) -> String {
     };
     let host = plaintext::lower(&shown);
     let host = host.trim();
-    let host = host.strip_suffix('.').unwrap_or(host);
+    let host = host.trim_suffix('.');
     host.trim_prefix("www.").to_owned()
 }
 

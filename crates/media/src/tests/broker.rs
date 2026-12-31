@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -103,7 +104,7 @@ async fn media_count_must_match_and_stay_stable() {
         let result = Assembler::new(Scripted::new(responses))
             .assemble(&multi_ref(0), None)
             .await;
-        assert!(matches!(result, Err(MediaError::Metadata)));
+        assert_matches!(result, Err(MediaError::Metadata));
     }
 }
 
@@ -114,7 +115,7 @@ async fn stale_chunks_are_not_replayed() {
     first.sha256 = sha256_hex(data);
     let scripted = Scripted::new(vec![first.clone(), first.clone(), first]);
     let result = Assembler::new(scripted).assemble(&photo_ref(), None).await;
-    assert!(matches!(result, Err(MediaError::Incomplete)));
+    assert_matches!(result, Err(MediaError::Incomplete));
 }
 
 #[tokio::test]
@@ -178,16 +179,16 @@ async fn fetcher_contract_violations_are_classified() {
 #[tokio::test]
 async fn empty_or_oversized_chunks_are_rejected_before_assembly() {
     let empty = chunk(&[], 6, true);
-    assert!(matches!(
+    assert_matches!(
         assemble(vec![empty], &photo_ref()).await,
-        Err(MediaError::InvalidChunkResponse)
-    ));
+        Err(MediaError::InvalidChunkResponse),
+    );
     let bytes = gif_data(MAX_CHUNK_BYTES + 1);
     let oversized = chunk(&bytes, bytes.len(), true);
-    assert!(matches!(
+    assert_matches!(
         assemble(vec![oversized], &photo_ref()).await,
         Err(MediaError::TooLarge)
-    ));
+    );
 }
 
 #[tokio::test]
@@ -233,7 +234,7 @@ async fn files_skip_image_checks_and_byte_limits_apply_from_the_first_chunk() {
     let scripted = Scripted::new(vec![oversized]);
     let assembler = Assembler::new(scripted);
     let result = assembler.assemble(&file_ref, Some(MAX_IMAGE_BYTES)).await;
-    assert!(matches!(result, Err(MediaError::TooLarge)));
+    assert_matches!(result, Err(MediaError::TooLarge));
     assert_eq!(assembler_requests(&assembler).len(), 1);
 }
 
@@ -243,7 +244,7 @@ async fn assembly_expires_after_the_broker_timeout() {
     let media_ref = photo_ref();
     let pending = assembler.assemble(&media_ref, None);
     let result = tokio::time::timeout(Duration::from_secs(60), pending).await;
-    assert!(matches!(result, Ok(Err(MediaError::Expired))));
+    assert_matches!(result, Ok(Err(MediaError::Expired)));
 }
 
 #[tokio::test(flavor = "current_thread")]

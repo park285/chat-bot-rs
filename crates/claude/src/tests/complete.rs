@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::time::Duration;
 
 use chatbot_platform::errorchain::Chain;
@@ -124,15 +125,17 @@ async fn rejected(body: &str, request: &CompletionRequest) -> CompleteFailure {
 async fn rejects_unsuccessful_terminal_states() {
     let refusal = r#"{"id":"m","type":"message","role":"assistant","model":"m","content":[],"stop_reason":"refusal","stop_details":{"type":"refusal","category":"cyber","explanation":"x"},"usage":{"input_tokens":1,"output_tokens":0}}"#;
     let failure = rejected(refusal, &ask("q")).await;
-    assert!(
-        matches!(&failure, CompleteFailure::Validate(Invalid::Refused(category)) if category == "cyber"),
-        "{failure:?}"
+    assert_matches!(
+        &failure,
+        CompleteFailure::Validate(Invalid::Refused(category)) if category == "cyber",
+        "{failure:?}",
     );
     let cut = r#"{"id":"m","type":"message","role":"assistant","model":"m","content":[{"type":"text","text":"cut"}],"stop_reason":"max_tokens","usage":{"input_tokens":1,"output_tokens":1}}"#;
     let failure = rejected(cut, &ask("q")).await;
-    assert!(
-        matches!(&failure, CompleteFailure::Validate(Invalid::StopReason(reason)) if reason == "max_tokens"),
-        "{failure:?}"
+    assert_matches!(
+        &failure,
+        CompleteFailure::Validate(Invalid::StopReason(reason)) if reason == "max_tokens",
+        "{failure:?}",
     );
     let plain = r#"{"id":"m","type":"message","role":"assistant","model":"m","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}"#;
     let required = CompletionRequest {
@@ -140,8 +143,9 @@ async fn rejects_unsuccessful_terminal_states() {
         ..ask("q")
     };
     let failure = rejected(plain, &required).await;
-    assert!(
-        matches!(failure, CompleteFailure::Validate(Invalid::SearchMissing)),
+    assert_matches!(
+        failure,
+        CompleteFailure::Validate(Invalid::SearchMissing),
         "{failure:?}"
     );
 }
@@ -283,7 +287,7 @@ async fn unsupported_inputs_are_rejected_before_any_request() {
             Chain(&error).to_string().contains(&want),
             "{error} / {want}"
         );
-        assert!(matches!(error.failure, CompleteFailure::Build(_)));
+        assert_matches!(error.failure, CompleteFailure::Build(_));
     }
     assert!(stub.captured().is_empty());
 }
@@ -348,9 +352,10 @@ async fn pause_turn_beyond_the_continuation_limit_fails() {
         .complete(&request, deadline(), None)
         .await
         .expect_err("limit");
-    assert!(
-        matches!(&error.failure, CompleteFailure::Validate(Invalid::StopReason(reason)) if reason == "pause_turn"),
-        "{error:?}"
+    assert_matches!(
+        &error.failure,
+        CompleteFailure::Validate(Invalid::StopReason(reason)) if reason == "pause_turn",
+        "{error:?}",
     );
     assert_eq!(stub.captured().len(), 6);
     let last: Value = stub.captured()[5].json();
@@ -368,10 +373,10 @@ async fn deadline_reports_context_deadline_exceeded() {
         )
         .await
         .expect_err("deadline");
-    assert!(matches!(
+    assert_matches!(
         error.failure,
         CompleteFailure::Stream(ProviderError::Deadline(_))
-    ));
+    );
     assert_eq!(
         Chain(&error).to_string(),
         "stream claude message: claude provider request failed: deadline exceeded"
@@ -399,10 +404,10 @@ async fn deadline_keeps_the_usage_streamed_before_it() {
         )
         .await
         .expect_err("deadline");
-    assert!(matches!(
+    assert_matches!(
         error.failure,
         CompleteFailure::Stream(ProviderError::Deadline(_))
-    ));
+    );
     assert_eq!(
         (
             error.result.usage.input,

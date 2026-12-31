@@ -525,7 +525,11 @@ fn concurrent_callers_of_one_input_share_one_evaluation() {
             .map(|handle| handle.join().expect("caller"))
             .collect()
     });
-    assert!(results.windows(2).all(|pair| pair[0] == pair[1]));
+    assert!(
+        results
+            .array_windows()
+            .all(|[first, second]| first == second)
+    );
     assert_eq!(recorded(&events).len(), CALLERS);
     assert_eq!(cached_entries(&guard), 1);
     let inflight = guard.active.as_ref().map(|active| active.inflight.len());

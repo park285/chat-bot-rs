@@ -37,22 +37,6 @@ pub struct RegionWork {
     pub graph_program_bytes: usize,
 }
 
-impl RegionWork {
-    #[cfg(test)]
-    pub const fn units(&self) -> usize {
-        self.budget.tries
-            + self.budget.decode_bytes
-            + self.budget.context_bytes
-            + self.normalized_segments
-            + self.rule_matches
-            + self.classified_readings
-            + self.proof_visits
-            + self.coupled_decodes
-            + self.witness_paths
-            + self.graph_program_bytes
-    }
-}
-
 #[derive(Debug)]
 struct RegionHits {
     start: usize,

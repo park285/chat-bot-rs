@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::time::Duration;
 
 use chatbot_observability::analytics::Outcome;
@@ -64,7 +65,7 @@ async fn open_breaker_records_failure_without_retry() {
         .complete(&request(), deadline())
         .await
         .expect_err("breaker open");
-    assert!(matches!(error, Error::BreakerOpenAfterAttempt), "{error:?}");
+    assert_matches!(error, Error::BreakerOpenAfterAttempt, "{error:?}");
     assert_eq!(fixture.server.requests().len(), 1);
     assert_eq!(
         fixture.observed.outcomes(),
@@ -113,7 +114,7 @@ async fn refusals_are_excluded_from_breaker() {
             .complete(&request(), deadline())
             .await
             .expect_err("refusal");
-        assert!(matches!(error, Error::Output(OutputError::Refusal)));
+        assert_matches!(error, Error::Output(OutputError::Refusal));
     }
     assert_eq!(fixture.server.requests().len(), 2);
 }
@@ -136,7 +137,7 @@ async fn required_search_must_be_observed() {
             .complete(&grounded, deadline())
             .await
             .expect_err("no search");
-        assert!(matches!(error, Error::WebSearchNotObserved));
+        assert_matches!(error, Error::WebSearchNotObserved);
     }
     let observations = fixture.observed.taken();
     assert_eq!(observations.len(), 2);
@@ -210,7 +211,7 @@ async fn input_token_rejections_map_to_unavailable() {
         .count_input_tokens(&request(), deadline())
         .await
         .expect_err("unsupported");
-    assert!(matches!(error, Error::InputTokenCountUnavailable(_)));
+    assert_matches!(error, Error::InputTokenCountUnavailable(_));
     assert_eq!(
         provider_status(&error).map(|status| status.status),
         Some(404)
@@ -241,7 +242,7 @@ async fn input_token_body_is_bounded_at_four_kibibytes() {
         .await
         .expect_err("over limit");
     assert_eq!(at_limit, 7);
-    assert!(matches!(over, Error::OutputTooLarge));
+    assert_matches!(over, Error::OutputTooLarge);
 }
 
 fn edit_request() -> ImageGenerationRequest {
@@ -316,7 +317,7 @@ async fn image_edit_rejections() {
         .generate_image_edit(&edit_request(), deadline())
         .await
         .expect_err("refused");
-    assert!(matches!(refused, Error::Refused(Some(_))));
+    assert_matches!(refused, Error::Refused(Some(_)));
     assert_eq!(
         provider_status(&refused).and_then(|status| status.code.as_deref()),
         Some("moderation_blocked")
@@ -330,7 +331,7 @@ async fn image_edit_rejections() {
         .generate_image_edit(&edit_request(), deadline())
         .await
         .expect_err("media type");
-    assert!(matches!(malformed, Error::Malformed(Malformed::MediaType)));
+    assert_matches!(malformed, Error::Malformed(Malformed::MediaType));
 }
 
 #[tokio::test]
@@ -343,8 +344,9 @@ async fn image_edit_without_a_media_type_is_rejected_before_sending() {
         .generate_image_edit(&request, deadline())
         .await
         .expect_err("empty media type");
-    assert!(
-        matches!(error, Error::InvalidRequest(InvalidRequest::EditMediaType)),
+    assert_matches!(
+        error,
+        Error::InvalidRequest(InvalidRequest::EditMediaType),
         "{error:?}"
     );
     assert!(fixture.server.requests().is_empty());
@@ -384,17 +386,14 @@ async fn array_containers_in_image_events_are_malformed() {
             .generate_image(&image, deadline())
             .await
             .expect_err("array image event");
-        assert!(matches!(error, Error::Malformed(_)), "{error:?}");
+        assert_matches!(error, Error::Malformed(_), "{error:?}");
     }
     let error = fixture
         .client
         .generate_image_edit(&edit_request(), deadline())
         .await
         .expect_err("array edit usage");
-    assert!(
-        matches!(error, Error::Malformed(Malformed::Image)),
-        "{error:?}"
-    );
+    assert_matches!(error, Error::Malformed(Malformed::Image), "{error:?}");
 }
 
 #[tokio::test]
@@ -534,8 +533,8 @@ async fn malformed_stream_opens_breaker() {
         .complete(&request(), deadline())
         .await
         .expect_err("open");
-    assert!(matches!(first, Error::Malformed(Malformed::Event)));
-    assert!(matches!(second, Error::BreakerOpen));
+    assert_matches!(first, Error::Malformed(Malformed::Event));
+    assert_matches!(second, Error::BreakerOpen);
 }
 
 async fn wait_for_capture<T>(fixture: &Fixture, call: impl Future<Output = T>) -> T {
@@ -571,7 +570,7 @@ async fn image_edit_honors_parent_deadline() {
     )
     .await
     .expect_err("deadline");
-    assert!(matches!(error, Error::Deadline));
+    assert_matches!(error, Error::Deadline);
     assert!(started.elapsed() >= Duration::from_millis(150));
     assert_eq!(fixture.server.requests().len(), 1);
 }
@@ -585,13 +584,13 @@ async fn header_timeouts_count_against_breaker() {
     let first = wait_for_capture(&fixture, fixture.client.complete(&request(), deadline()))
         .await
         .expect_err("header timeout");
-    assert!(matches!(first, Error::Transport(_)), "{first:?}");
+    assert_matches!(first, Error::Transport(_), "{first:?}");
     let second = fixture
         .client
         .complete(&request(), deadline())
         .await
         .expect_err("breaker open");
-    assert!(matches!(second, Error::BreakerOpen), "{second:?}");
+    assert_matches!(second, Error::BreakerOpen, "{second:?}");
     assert_eq!(fixture.server.requests().len(), 1);
 }
 
@@ -727,7 +726,7 @@ async fn partial_response_never_starts_a_second_generation() {
     )
     .await;
     let result = fixture.client.complete(&request(), deadline()).await;
-    assert!(matches!(result, Err(Error::Transport(_))));
+    assert_matches!(result, Err(Error::Transport(_)));
     assert_eq!(fixture.server.seen(), 1);
 }
 
@@ -796,8 +795,9 @@ async fn assert_single_image_post(image: &ImageGenerationRequest, edit: bool, re
     } else {
         fixture.client.generate_image(image, deadline()).await
     };
-    assert!(
-        matches!(result, Err(Error::Transport(_) | Error::Status(_))),
+    assert_matches!(
+        result,
+        Err(Error::Transport(_) | Error::Status(_)),
         "{result:?}"
     );
     assert_eq!(fixture.server.seen(), 1);

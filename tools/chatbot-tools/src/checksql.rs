@@ -291,5 +291,5 @@ fn walk(root: &Path, rel: &Path, sources: &mut Sources) -> Result<(), String> {
 fn read_source(root: &Path, rel: &str) -> Result<String, String> {
     let data = crate::read_bounded_file(&root.join(rel), MAX_FILE_BYTES)
         .map_err(|error| format!("read SQL scan input: {rel}: {error}", error = Chain(&error)))?;
-    Ok(String::from_utf8_lossy(&data).into_owned())
+    Ok(String::from_utf8_lossy_owned(data))
 }

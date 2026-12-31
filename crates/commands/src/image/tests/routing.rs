@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::sync::atomic::Ordering;
 
 use chatbot_draw::Base;
@@ -477,8 +478,9 @@ async fn capability_draws_never_download_by_url() {
         let harness = Harness::new().await;
         assert!(harness.handle(&context(USER), DRAW, origin).await);
         let (_, command) = harness.draws().pop().expect("draw");
-        assert!(
-            matches!(command.base, Base::Upload(ref base) | Base::Reference(ref base) if *base == photo)
+        assert_matches!(
+            command.base,
+            Base::Upload(ref base) | Base::Reference(ref base) if *base == photo,
         );
         assert_eq!(locked(&harness.fake().downloads).len(), 0);
         harness.close().await;

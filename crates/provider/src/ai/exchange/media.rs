@@ -82,10 +82,7 @@ fn value(text: &str) -> (String, &str) {
     while let Some(&byte) = bytes.get(index) {
         match byte {
             b'"' => {
-                return (
-                    String::from_utf8_lossy(&buffer).into_owned(),
-                    &quoted[index + 1..],
-                );
+                return (String::from_utf8_lossy_owned(buffer), &quoted[index + 1..]);
             }
             b'\\'
                 if bytes

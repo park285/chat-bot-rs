@@ -1,4 +1,4 @@
-use super::fixed_to_pixels;
+use super::{Face, MetadataProvider, fixed_to_pixels};
 
 #[test]
 fn fixed_point_becomes_the_nearest_pixel_with_ties_to_even() {
@@ -18,5 +18,11 @@ fn fixed_point_becomes_the_nearest_pixel_with_ties_to_even() {
             expected.to_bits(),
             "{value}"
         );
+    }
+}
+
+impl Face {
+    pub(in super::super) fn covers(&self, character: char) -> bool {
+        self.font.charmap().map(character).is_some()
     }
 }

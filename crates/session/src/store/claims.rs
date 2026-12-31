@@ -147,16 +147,6 @@ impl Claims {
         });
         (self.queue.len(), oldest)
     }
-
-    #[cfg(test)]
-    pub(super) fn claimed(&self, sid: &str) -> (bool, bool) {
-        (self.in_flight.contains(sid), self.pending.contains(sid))
-    }
-
-    #[cfg(test)]
-    pub(super) fn committing(&self, sid: &str) -> bool {
-        self.committing.contains(sid)
-    }
 }
 
 pub(super) struct Claim {
@@ -217,3 +207,6 @@ impl Drop for CommitHold {
         self.shared.claims().end_commit(&self.sid);
     }
 }
+
+#[cfg(test)]
+mod tests;

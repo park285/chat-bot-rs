@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::time::Duration;
 
 use tokio::time::Instant;
@@ -68,7 +69,7 @@ async fn batches_must_target_one_room_and_thread() {
             .send_images(&[image("chatbotrs:img:0001", "a"), stray], None)
             .await
             .expect_err("mixed batch");
-        assert!(matches!(error, DeliveryError::MixedImageBatch));
+        assert_matches!(error, DeliveryError::MixedImageBatch);
     }
     sender
         .send_images(&[], None)
@@ -84,7 +85,7 @@ async fn batch_without_complete_identities_is_rejected() {
         .send_images(&[image("chatbotrs:img:0001", "a"), image(" ", "b")], None)
         .await
         .expect_err("missing id");
-    assert!(matches!(error, DeliveryError::MissingClientRequestId));
+    assert_matches!(error, DeliveryError::MissingClientRequestId);
 }
 
 #[tokio::test(start_paused = true)]
@@ -97,7 +98,7 @@ async fn missing_image_receipt_stops_after_admission() {
         .send_image(&image("chatbotrs:img:0001", "a"), None)
         .await
         .expect_err("ambiguous handoff");
-    assert!(matches!(error, DeliveryError::OutcomeUnknown { .. }));
+    assert_matches!(error, DeliveryError::OutcomeUnknown { .. });
     assert_eq!(sender.transport().sent().len(), 1);
     assert_eq!(sender.transport().polled(), 0);
 }
@@ -138,7 +139,7 @@ async fn image_conflicts_remain_errors() {
         .send_image(&image("chatbotrs:img:0001", "a"), None)
         .await
         .expect_err("conflict");
-    assert!(matches!(error, DeliveryError::Conflict(_)));
+    assert_matches!(error, DeliveryError::Conflict(_));
 }
 
 #[tokio::test(start_paused = true)]
@@ -153,10 +154,7 @@ async fn image_confirmation_uses_the_image_poll_interval() {
         .await
         .expect_err("timeout");
     assert_eq!(started.elapsed(), Duration::from_secs(35));
-    assert!(matches!(
-        error,
-        DeliveryError::StatusTimeout(ReplyKind::Image)
-    ));
+    assert_matches!(error, DeliveryError::StatusTimeout(ReplyKind::Image));
     assert!(
         sender.transport().polled() <= 44,
         "{}",

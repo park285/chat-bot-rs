@@ -2,6 +2,7 @@ use chatbot_guard::promptguard::{CheckError, Decision, Source};
 use chatbot_session::Session;
 use chatbot_session::memoryv2::memtypes::Role;
 use chatbot_state::testsupport::{guard, sources_checked_beside_a_waiting_check};
+use std::assert_matches;
 
 use super::{composer_with, recorded, recording_guard, session};
 use crate::persona::PersonaId;
@@ -118,8 +119,9 @@ async fn blocked_prompt_fails_the_bundle() {
     let result = composer
         .compose(PersonaId::Default, &session("", &[]), INJECTION)
         .await;
-    assert!(
-        matches!(result, Err(ComposeError::Guard(CheckError::Blocked(_)))),
+    assert_matches!(
+        result,
+        Err(ComposeError::Guard(CheckError::Blocked(_))),
         "{result:?}"
     );
 }

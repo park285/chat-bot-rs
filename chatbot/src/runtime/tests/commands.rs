@@ -448,6 +448,29 @@ async fn resolution_output_failure_reports_the_commit_and_allows_an_idempotent_c
 }
 
 #[tokio::test]
+async fn sync_emoticons_reports_a_state_path_that_cannot_be_inspected() {
+    let mut fixture = Fixture::new();
+    let source = tempfile::tempdir().expect("source dir");
+    chatbot_emoticon::fixture::sample_pack().write(source.path());
+    let dir_arg = format!("-dir={}", source.path().display());
+    let below_a_file = format!("{}/chatbot.db", fixture.file("plain", ""));
+    fixture.set("STATE_DB_PATH", &below_a_file);
+
+    let outcome = command(
+        fixture.env(),
+        &["chat-bot", "sync-emoticons", &dir_arg, "-migrate"],
+    )
+    .await;
+
+    assert_eq!(outcome.code, 1);
+    assert!(
+        outcome.stderr.contains("inspect state database"),
+        "{}",
+        outcome.stderr
+    );
+}
+
+#[tokio::test]
 async fn pack_sync_flush_failure_keeps_the_committed_revision() {
     let fixture = Fixture::new();
     let source = tempfile::tempdir().expect("temporary directory");

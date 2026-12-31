@@ -1,5 +1,6 @@
 mod progress;
 
+use std::assert_matches;
 use std::time::Duration;
 
 use chatbot_features::types::{LockScope, MessageContext};
@@ -60,12 +61,12 @@ async fn assert_reset_blocked(f: &Fixture, context: &MessageContext) {
             chatbot_session::reset_session_memory(tx, &sid)
         })
         .await;
-    assert!(matches!(
+    assert_matches!(
         reset,
         Err(sqlitedb::WriteError::Aborted(
             chatbot_session::SessionError::RepliesPending
-        ))
-    ));
+        )),
+    );
 }
 
 #[tokio::test]

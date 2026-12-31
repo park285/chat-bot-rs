@@ -57,7 +57,7 @@ pub(super) fn parse(text: &str, positive: bool) -> Result<Parsed, DecimalError> 
     if text.len() > MAX_DECIMAL_BYTES {
         return Err(DecimalError::TooLong);
     }
-    let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let unsigned = text.trim_prefix(['+', '-']);
     let (integer, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
     let all_digits = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
     if integer.len() + fraction.len() == 0 || !all_digits(integer) || !all_digits(fraction) {

@@ -181,15 +181,10 @@ impl Histogram {
 
     pub fn observe(&self, value: f64) {
         self.total.fetch_add(1, Ordering::Relaxed);
-        let mut current = self.sum_bits.load(Ordering::Relaxed);
-        while let Err(actual) = self.sum_bits.compare_exchange_weak(
-            current,
-            (f64::from_bits(current) + value).to_bits(),
-            Ordering::Relaxed,
-            Ordering::Relaxed,
-        ) {
-            current = actual;
-        }
+        self.sum_bits
+            .update(Ordering::Relaxed, Ordering::Relaxed, |bits| {
+                (f64::from_bits(bits) + value).to_bits()
+            });
         if let Some(index) = self.bounds.iter().position(|bound| value <= *bound) {
             self.counts[index].fetch_add(1, Ordering::Relaxed);
         }

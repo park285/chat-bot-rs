@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use chatbot_features::types::MessageContext;
@@ -94,20 +95,11 @@ async fn missing_anchors_are_rejected() {
     let written = store
         .store_sources_at(&room_only, &url_source(), base())
         .await;
-    assert!(
-        matches!(written, Err(ObservedError::AnchorKey)),
-        "{written:?}"
-    );
+    assert_matches!(written, Err(ObservedError::AnchorKey), "{written:?}");
     let fetched = store.get_sources_at(&room_only, base()).await;
-    assert!(
-        matches!(fetched, Err(ObservedError::AnchorKey)),
-        "{fetched:?}"
-    );
+    assert_matches!(fetched, Err(ObservedError::AnchorKey), "{fetched:?}");
     let invalid = store.store_sources_at(&stored(CHAT_LOG), &[], base()).await;
-    assert!(
-        matches!(invalid, Err(ObservedError::InvalidSource)),
-        "{invalid:?}"
-    );
+    assert_matches!(invalid, Err(ObservedError::InvalidSource), "{invalid:?}");
     state.close().await;
 }
 
@@ -191,10 +183,7 @@ async fn corrupted_or_foreign_rows_are_rejected() {
         .await
         .expect("swap payload");
     let foreign = store.get_sources_at(&lookup(CHAT_LOG), base()).await;
-    assert!(
-        matches!(foreign, Err(ObservedError::InvalidSource)),
-        "{foreign:?}"
-    );
+    assert_matches!(foreign, Err(ObservedError::InvalidSource), "{foreign:?}");
     state
         .exec(
             "UPDATE observed_image_context SET payload = X'7B7D'",
@@ -203,10 +192,7 @@ async fn corrupted_or_foreign_rows_are_rejected() {
         .await
         .expect("blank payload");
     let blank = store.get_sources_at(&lookup("other"), base()).await;
-    assert!(
-        matches!(blank, Err(ObservedError::InvalidSource)),
-        "{blank:?}"
-    );
+    assert_matches!(blank, Err(ObservedError::InvalidSource), "{blank:?}");
     state.close().await;
 }
 
@@ -219,10 +205,7 @@ async fn future_records_beyond_the_clock_skew_are_rejected() {
         .await
         .expect("store");
     let early = store.get_sources_at(&lookup(CHAT_LOG), base()).await;
-    assert!(
-        matches!(early, Err(ObservedError::InvalidSource)),
-        "{early:?}"
-    );
+    assert_matches!(early, Err(ObservedError::InvalidSource), "{early:?}");
     assert!(found(&store, CHAT_LOG, base() + Duration::from_mins(1)).await);
     state.close().await;
 }

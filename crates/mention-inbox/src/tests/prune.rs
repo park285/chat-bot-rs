@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::time::{Duration, SystemTime};
 
 use super::{Fixture, ROOM, at, message, policy};
@@ -11,10 +12,10 @@ fn settings_reject_zero_bounds() {
         (day, Duration::ZERO, 1),
         (day, day, 0),
     ] {
-        assert!(matches!(
+        assert_matches!(
             PruneSettings::new(retention, interval, batch),
             Err(Error::Invalid(_))
-        ));
+        );
     }
     let settings = PruneSettings::new(day, Duration::from_mins(5), 10).expect("valid");
     assert_eq!(settings.interval(), Duration::from_mins(5));
@@ -62,7 +63,7 @@ async fn prune_drains_in_batches_and_reports_pending() {
     assert_eq!(recorded.pending, [1, 1]);
     assert_eq!(fixture.items().await.len(), 6);
     let invalid = fixture.repository.prune(before, 0).await;
-    assert!(matches!(invalid, Err(Error::Invalid(_))));
+    assert_matches!(invalid, Err(Error::Invalid(_)));
     fixture.close().await;
 }
 

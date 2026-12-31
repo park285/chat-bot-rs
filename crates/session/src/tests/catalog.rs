@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::time::Duration;
 
 use chatbot_provider::ai;
@@ -271,12 +272,10 @@ async fn explicit_load_rolls_back_thread_replacement_on_pointer_failure() {
     fixture.exec(&trigger, Vec::new()).await;
     let load = binding("reply", &next);
     let rejected = fixture.load(load.clone(), None).await;
-    assert!(
-        matches!(
-            rejected,
-            Err(SessionError::Storage(ContextError::Storage { .. }))
-        ),
-        "{rejected:?}"
+    assert_matches!(
+        rejected,
+        Err(SessionError::Storage(ContextError::Storage { .. })),
+        "{rejected:?}",
     );
     let kept = fixture
         .repo

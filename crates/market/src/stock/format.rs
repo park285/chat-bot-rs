@@ -55,11 +55,7 @@ fn sub_cent(value: f64) -> Option<String> {
     let first = (currency_decimals(Currency::Usd) + 1..=MAX_USD_DECIMALS)
         .find(|&decimals| has_nonzero_digit(&fixed(value, decimals)))?;
     let precise = fixed(value, (first + 1).min(MAX_USD_DECIMALS));
-    Some(
-        precise
-            .strip_suffix('0')
-            .map_or_else(|| precise.clone(), str::to_owned),
-    )
+    Some(precise.trim_suffix('0').to_owned())
 }
 
 fn amount_text(value: f64, currency: Currency) -> String {

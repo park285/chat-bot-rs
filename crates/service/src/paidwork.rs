@@ -5,6 +5,7 @@ mod tests;
 pub use admission::Refusal;
 
 use std::collections::HashMap;
+use std::mem::DropGuard;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -102,6 +103,16 @@ impl Table {
             slots.remove(key);
         }
     }
+
+    fn stop_waiting(&self, key: &ExecutionPartitionKey) {
+        let mut slots = self.slots();
+        if let Some(slot) = slots.get_mut(key) {
+            slot.waiters = slot.waiters.saturating_sub(1);
+            if slot.idle() {
+                slots.remove(key);
+            }
+        }
+    }
 }
 
 enum Reservation {
@@ -136,10 +147,7 @@ impl Limiter {
         let permit = match reservation {
             Reservation::Held(permit) => permit,
             Reservation::Queued(permit) => {
-                let waiter = Waiter {
-                    table: &self.table,
-                    key: &key,
-                };
+                let waiter = DropGuard::new(&key, |key| self.table.stop_waiting(key));
                 let acquired =
                     tokio::time::timeout(self.table.limits.wait, permit.acquire_owned()).await;
                 drop(waiter);
@@ -181,23 +189,6 @@ impl Limiter {
 
     pub fn partitions(&self) -> usize {
         self.table.slots().len()
-    }
-}
-
-struct Waiter<'a> {
-    table: &'a Table,
-    key: &'a ExecutionPartitionKey,
-}
-
-impl Drop for Waiter<'_> {
-    fn drop(&mut self) {
-        let mut slots = self.table.slots();
-        if let Some(slot) = slots.get_mut(self.key) {
-            slot.waiters = slot.waiters.saturating_sub(1);
-            if slot.idle() {
-                slots.remove(self.key);
-            }
-        }
     }
 }
 

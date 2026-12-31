@@ -129,7 +129,7 @@ impl<'a> Lines<'a> {
         } else if line.ends_with('\n') {
             Cow::Borrowed(line)
         } else {
-            Cow::Borrowed(line.strip_suffix('\r').unwrap_or(line))
+            Cow::Borrowed(line.trim_suffix('\r'))
         })
     }
 
@@ -213,10 +213,7 @@ impl<'r, 'a> Record<'r, 'a> {
     fn plain_field(&mut self) -> Result<Step, ParseError> {
         let rest = &self.line[self.at..];
         let comma = rest.find(',');
-        let field = comma.map_or_else(
-            || rest.strip_suffix('\n').unwrap_or(rest),
-            |index| &rest[..index],
-        );
+        let field = comma.map_or_else(|| rest.trim_suffix('\n'), |index| &rest[..index]);
         if let Some(quote) = field.find('"') {
             return Err(self.error(self.lines.number, self.column + quote, QuoteError::Bare));
         }

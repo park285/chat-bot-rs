@@ -1,5 +1,6 @@
 use super::{Fixture, OUTBOX_ROWS, answer_mut, answer_reply};
 use crate::usage::{Error, Tokens};
+use std::assert_matches;
 
 #[test]
 fn billable_tokens_prefer_the_reported_total() {
@@ -38,7 +39,7 @@ async fn staging_rejects_incomplete_replies_before_writing() {
         answer_mut(&mut reply).tokens.output = 1;
         mutate(&mut reply);
         let error = fixture.stage(reply).await.expect_err("invalid reply");
-        assert!(matches!(error, Error::Invalid(_)), "case {index}: {error}");
+        assert_matches!(error, Error::Invalid(_), "case {index}: {error}");
     }
     assert_eq!(fixture.scalar::<i64>(OUTBOX_ROWS, "invalid").await, 0);
     fixture.state.close().await;
@@ -48,9 +49,9 @@ async fn staging_rejects_incomplete_replies_before_writing() {
 async fn blank_identifiers_are_rejected_without_a_query() {
     let fixture = Fixture::open().await;
     let usage = fixture.repo.daily_usage(" ").await;
-    assert!(matches!(usage, Err(Error::Invalid(_))));
+    assert_matches!(usage, Err(Error::Invalid(_)));
     let delivered = fixture.deliver("").await;
-    assert!(matches!(delivered, Err(Error::Invalid(_))));
+    assert_matches!(delivered, Err(Error::Invalid(_)));
     assert!(fixture.repo.load_reply(" ").await.expect("load").is_none());
     fixture.state.close().await;
 }

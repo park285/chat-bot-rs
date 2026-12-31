@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::time::Duration;
 
 use chatbot_platform::useragent::KAKAOTALK_ANDROID;
@@ -66,17 +67,11 @@ async fn image_downloads_reject_insecure_and_foreign_urls_before_fetching() {
     let insecure = downloader
         .download_image("http://dn-m.talk.kakao.com/img.jpg", DownloadLimit::DEFAULT)
         .await;
-    assert!(matches!(
-        insecure,
-        Err(DownloadError::Url(UrlError::NotHttps))
-    ));
+    assert_matches!(insecure, Err(DownloadError::Url(UrlError::NotHttps)));
     let foreign = downloader
         .download_image("https://evil.example.com/img.jpg", DownloadLimit::DEFAULT)
         .await;
-    assert!(matches!(
-        foreign,
-        Err(DownloadError::Url(UrlError::HostDenied(_)))
-    ));
+    assert_matches!(foreign, Err(DownloadError::Url(UrlError::HostDenied(_))));
 }
 
 #[tokio::test]
@@ -96,7 +91,7 @@ async fn redirects_are_refused_by_the_image_client() {
         image_content_type,
     )
     .await;
-    assert!(matches!(result, Err(DownloadError::Redirect)), "{result:?}");
+    assert_matches!(result, Err(DownloadError::Redirect), "{result:?}");
 }
 
 #[tokio::test]
@@ -113,9 +108,10 @@ async fn non_image_content_types_are_rejected() {
             image_content_type,
         )
         .await;
-        assert!(
-            matches!(&result, Err(DownloadError::ContentType(ContentTypeError(raw))) if raw == content_type),
-            "{result:?}"
+        assert_matches!(
+            &result,
+            Err(DownloadError::ContentType(ContentTypeError(raw))) if raw == content_type,
+            "{result:?}",
         );
     }
 }
@@ -197,10 +193,7 @@ async fn non_ok_statuses_are_reported() {
         image_content_type,
     )
     .await;
-    assert!(
-        matches!(result, Err(DownloadError::Status(404))),
-        "{result:?}"
-    );
+    assert_matches!(result, Err(DownloadError::Status(404)), "{result:?}");
 }
 
 #[tokio::test]

@@ -171,24 +171,24 @@ fn segments(candles: &[CandlePoint], points: &[Point]) -> Vec<Op> {
         current: vec![points[0]],
     };
     let first_close = candles[0].close;
-    for (index, pair) in points.windows(2).enumerate() {
+    for (index, &[from, to]) in points.array_windows().enumerate() {
         let previous = candles[index].close - first_close;
         let current = candles[index + 1].close - first_close;
         if previous < 0.0 && current > 0.0 || previous > 0.0 && current < 0.0 {
             let ratio = -previous / (current - previous);
             let crossing = Point {
-                x: pair[0].x
+                x: from.x
                     + chatbot_platform::numeric::saturating_i32(
-                        (ratio * f64::from(pair[1].x - pair[0].x)).round(),
+                        (ratio * f64::from(to.x - from.x)).round(),
                     ),
                 y: baseline,
             };
             segments.current.push(crossing);
             segments.flush(previous, crossing);
         }
-        segments.current.push(pair[1]);
+        segments.current.push(to);
         if current == 0.0 {
-            segments.flush(previous, pair[1]);
+            segments.flush(previous, to);
         }
     }
     let last_change = candles[candles.len() - 1].close - first_close;

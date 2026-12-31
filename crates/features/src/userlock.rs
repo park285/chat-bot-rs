@@ -117,11 +117,6 @@ impl InMemoryLocker {
             .get(key)
             .is_some_and(|held| held.live(now))
     }
-
-    #[cfg(test)]
-    fn held_entries(&self) -> usize {
-        self.table().locks.len()
-    }
 }
 
 #[must_use = "the lock is released when the guard is dropped"]
