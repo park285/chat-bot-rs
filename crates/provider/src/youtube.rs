@@ -143,8 +143,8 @@ fn ascii_lowercase(raw: &str) -> Option<String> {
 fn video_id(host: &str, url: &Url) -> Result<String, Error> {
     let decoded = weburl::percent_decode(url.path()).ok_or(Error::InvalidVideoUrl)?;
     let full = String::from_utf8_lossy(&decoded);
-    let path = full.strip_suffix('/').unwrap_or(&full);
-    let relative = path.strip_prefix('/').unwrap_or(path);
+    let path = full.trim_suffix('/');
+    let relative = path.trim_prefix('/');
     if SHORT_LINK_HOSTS.contains(&host) {
         return Ok(relative.to_owned());
     }

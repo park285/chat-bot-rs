@@ -1,6 +1,7 @@
 use crate::fixture::{Fixture, Reply, deadline, events, policy, stream};
 use crate::{Error, Malformed};
 use chatbot_provider::ai::{CompletionRequest, ImageGenerationRequest, InputImage, Message, Role};
+use std::assert_matches;
 
 fn request() -> CompletionRequest {
     CompletionRequest {
@@ -51,16 +52,17 @@ async fn unhandled_and_headerless_failure_events_tolerate_malformed_unused_field
         .complete(&request(), deadline())
         .await
         .expect_err("headerless stream failure");
-    assert!(
-        matches!(first, Error::StreamFailed(ref message) if message.contains("server_error")),
-        "{first:?}"
+    assert_matches!(
+        first,
+        Error::StreamFailed(ref message) if message.contains("server_error"),
+        "{first:?}",
     );
     let second = fixture
         .client
         .complete(&request(), deadline())
         .await
         .expect_err("malformed completed");
-    assert!(matches!(second, Error::Malformed(Malformed::Completed)));
+    assert_matches!(second, Error::Malformed(Malformed::Completed));
 }
 
 #[tokio::test]
@@ -89,14 +91,15 @@ async fn edit_b64_json_rejects_non_string_on_completed_and_tolerates_ignored_eve
         .generate_image_edit(&edit_request(), deadline())
         .await
         .expect_err("stream failure");
-    assert!(
-        matches!(first, Error::StreamFailed(ref message) if message.contains("server_error")),
-        "{first:?}"
+    assert_matches!(
+        first,
+        Error::StreamFailed(ref message) if message.contains("server_error"),
+        "{first:?}",
     );
     let second = fixture
         .client
         .generate_image_edit(&edit_request(), deadline())
         .await
         .expect_err("malformed b64_json");
-    assert!(matches!(second, Error::Malformed(Malformed::Image)));
+    assert_matches!(second, Error::Malformed(Malformed::Image));
 }

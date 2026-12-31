@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
@@ -43,7 +44,7 @@ async fn event_stream_delivers_complete_events_before_the_total_limit() {
     let mut stream = EventStream::new(reply, limits(18, 64));
     let (data, error) = drain(&mut stream).await;
     assert_eq!(data, [b"a".to_vec(), b"b".to_vec()]);
-    assert!(matches!(error, Some(StreamError::TooLarge)), "{error:?}");
+    assert_matches!(error, Some(StreamError::TooLarge), "{error:?}");
 }
 
 #[tokio::test]
@@ -63,7 +64,7 @@ async fn event_stream_reports_oversized_frames() {
     let mut stream = EventStream::new(reply, limits(4096, 32));
     let (data, error) = drain(&mut stream).await;
     assert_eq!(data, Vec::<Vec<u8>>::new());
-    assert!(matches!(error, Some(StreamError::Frame(_))), "{error:?}");
+    assert_matches!(error, Some(StreamError::Frame(_)), "{error:?}");
 }
 
 #[tokio::test]
@@ -74,10 +75,10 @@ async fn read_limited_accepts_the_limit_and_rejects_one_more_byte() {
         b"1234"
     );
     let (_stub, mut over) = response(Reply::json(200, "12345")).await;
-    assert!(matches!(
+    assert_matches!(
         read_limited(&mut over, 4, None).await,
         Err(BodyError::TooLarge)
-    ));
+    );
 }
 
 #[tokio::test]

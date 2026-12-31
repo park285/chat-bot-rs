@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::collections::VecDeque;
 use std::error::Error;
 use std::fs::Permissions;
@@ -418,7 +419,7 @@ async fn missing_or_empty_authorization_header_fails_with_token_missing() {
         let tokens = Tokens::from_sdk(SdkCredentials::from(MockProvider::from_results(vec![
             outcome,
         ])));
-        assert!(matches!(tokens.headers().await, Err(TokenError::Missing)));
+        assert_matches!(tokens.headers().await, Err(TokenError::Missing));
     }
 }
 
@@ -447,10 +448,10 @@ async fn unusable_token_responses_fail_without_echoing_the_body() {
             .complete(&ask("q"), deadline(), None)
             .await
             .expect_err("token failure");
-        assert!(matches!(
+        assert_matches!(
             error.failure,
             CompleteFailure::Stream(ProviderError::Token(_))
-        ));
+        );
         let rendered = Chain(&error).to_string();
         assert!(!rendered.contains("private detail"), "{rendered}");
         assert!(!rendered.contains("aaaa"), "{rendered}");

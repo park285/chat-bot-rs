@@ -1,5 +1,6 @@
 use chatbot_platform::errorchain::Chain;
 use serde_json::json;
+use std::assert_matches;
 
 use super::{ask, client, message_sse, recorded};
 use crate::{AccumulateError, CompleteFailure, Invalid, ProviderError};
@@ -46,9 +47,10 @@ async fn error_events_become_status_errors_that_are_not_retried() {
 async fn an_unterminated_final_event_is_dropped() {
     let body = format!("{START}{TEXT}{}", DONE.trim_end());
     let (text, failure) = failed(body).await;
-    assert!(
-        matches!(&failure, CompleteFailure::Validate(Invalid::StopReason(reason)) if reason.is_empty()),
-        "{failure:?}"
+    assert_matches!(
+        &failure,
+        CompleteFailure::Validate(Invalid::StopReason(reason)) if reason.is_empty(),
+        "{failure:?}",
     );
     assert_eq!(
         text,
@@ -74,20 +76,17 @@ async fn events_without_a_name_or_data_are_ignored() {
 #[tokio::test]
 async fn malformed_events_fail_without_provider_detail() {
     let (text, failure) = failed(format!("{START}event: message_delta\ndata: {{nope\n\n")).await;
-    assert!(matches!(
-        failure,
-        CompleteFailure::Stream(ProviderError::Request(_))
-    ));
+    assert_matches!(failure, CompleteFailure::Stream(ProviderError::Request(_)));
     assert_eq!(
         text,
         "stream claude message: claude provider request failed: decode claude stream event"
     );
     let out_of_order = "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\"}}\n\n";
     let (text, failure) = failed(format!("{START}{out_of_order}")).await;
-    assert!(matches!(
+    assert_matches!(
         failure,
         CompleteFailure::Accumulate(AccumulateError::BlockOrder)
-    ));
+    );
     assert_eq!(
         text,
         "accumulate claude stream: claude response is invalid: content block started out of order"

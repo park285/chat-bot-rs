@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::future::ready;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -88,7 +89,7 @@ async fn transient_failures_stop_after_the_attempt_budget() {
         .send_text(&reply(), None)
         .await
         .expect_err("exhausted");
-    assert!(matches!(error, DeliveryError::Admission(_)));
+    assert_matches!(error, DeliveryError::Admission(_));
     assert!(error.is_retryable());
     assert_eq!(sender.transport().sent().len(), 7);
     assert_eq!(started.elapsed(), Duration::from_millis(11_200));
@@ -135,7 +136,7 @@ async fn persistent_rate_limiting_ends_as_unknown_after_seven_sends_with_one_req
         .send_text(&reply(), None)
         .await
         .expect_err("exhausted");
-    assert!(matches!(error, DeliveryError::Admission(_)));
+    assert_matches!(error, DeliveryError::Admission(_));
     assert_eq!(Unconfirmed::from(&error), Unconfirmed::Unknown);
     assert_eq!(sender.transport().sent_ids(), [BASE_ID; 7]);
     assert_eq!(started.elapsed(), Duration::from_millis(11_200));
@@ -178,7 +179,7 @@ async fn status_retries_after_a_late_admission_stop_at_the_budget_or_the_window(
             .send_text(&reply(), None)
             .await
             .expect_err("unconfirmed");
-        assert!(matches!(error, DeliveryError::Status(_)));
+        assert_matches!(error, DeliveryError::Status(_));
         assert_eq!(Unconfirmed::from(&error), Unconfirmed::Unknown);
         assert_eq!(sender.transport().sent_ids(), [BASE_ID; 7]);
         assert_eq!(sender.transport().polled(), polled);

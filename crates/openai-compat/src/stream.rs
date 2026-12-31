@@ -39,28 +39,6 @@ pub trait Handler {
     fn failure(&mut self, payload: &[u8], code: Option<&str>);
 }
 
-#[cfg(test)]
-#[derive(Default, Deserialize)]
-pub struct Envelope {
-    #[serde(rename = "type", default)]
-    pub kind: Option<String>,
-    #[serde(default)]
-    pub delta: Option<Value>,
-    #[serde(default)]
-    pub error: Option<Value>,
-}
-
-#[cfg(test)]
-impl Envelope {
-    pub fn view(&self) -> EnvelopeView<'_> {
-        EnvelopeView {
-            kind: self.kind.as_deref(),
-            delta: self.delta.as_ref(),
-            error: self.error.as_ref(),
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Order {
     terminal: bool,
@@ -143,11 +121,6 @@ pub fn format_failure(kind: &str, code: Option<&str>) -> String {
 pub fn refusal_from_code(code: Option<&str>) -> Option<String> {
     code.filter(|code| REFUSAL_CODES.contains(code))
         .map(str::to_owned)
-}
-
-#[cfg(test)]
-pub fn refusal_code(payload: &[u8]) -> Option<String> {
-    refusal_from_code(failure_code(payload).as_deref())
 }
 
 #[derive(Default, Deserialize)]

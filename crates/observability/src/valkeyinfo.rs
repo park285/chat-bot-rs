@@ -133,8 +133,8 @@ pub fn parse_info(info: &str) -> Result<NodeInfo, InfoError> {
         return Err(InfoError::Oversized);
     }
     let mut parser = Parser::default();
-    for line in info.strip_prefix("txt:").unwrap_or(info).split('\n') {
-        let line = line.strip_suffix('\r').unwrap_or(line);
+    for line in info.trim_prefix("txt:").split('\n') {
+        let line = line.trim_suffix('\r');
         if !line.is_empty() {
             parser.line(line)?;
         }

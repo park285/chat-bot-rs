@@ -171,7 +171,7 @@ fn histogram_bucket_edges_are_inclusive_and_cumulative() {
         })
         .collect();
     assert!(
-        buckets.windows(2).all(|pair| pair[0] <= pair[1]),
+        buckets.array_windows().all(|[lower, upper]| lower <= upper),
         "{buckets:?}"
     );
 }

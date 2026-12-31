@@ -4,6 +4,7 @@ use crate::error::{Error, Malformed};
 use crate::exchange::error_fields;
 use chatbot_provider::ai::llm::OutputError;
 use chatbot_provider::ai::{StatusError, TransportError};
+use std::assert_matches;
 
 fn status(code: u16) -> Error {
     Error::Status(Box::new(StatusError::new("streaming", code)))
@@ -47,13 +48,11 @@ fn token_count_body_must_be_an_object_with_a_count() {
         b"{}",
     ];
     for body in bodies {
-        assert!(
-            matches!(
-                decode_token_count(body),
-                Err(Error::Malformed(Malformed::TokenCount))
-            ),
+        assert_matches!(
+            decode_token_count(body),
+            Err(Error::Malformed(Malformed::TokenCount)),
             "{}",
-            String::from_utf8_lossy(body)
+            String::from_utf8_lossy(body),
         );
     }
     assert_eq!(

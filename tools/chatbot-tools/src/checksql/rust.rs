@@ -198,15 +198,17 @@ impl Scanner<'_> {
 }
 
 pub fn includes(items: &[Item]) -> impl Iterator<Item = (&str, usize)> {
-    items.windows(4).filter_map(|window| match window {
-        [
-            Item::Ident(name),
-            Item::Punct('!'),
-            Item::Punct('('),
-            Item::Str { value, line },
-        ] if name == "include_str" || name == "include_bytes" => Some((value.as_str(), *line)),
-        _ => None,
-    })
+    items
+        .array_windows::<4>()
+        .filter_map(|window| match window {
+            [
+                Item::Ident(name),
+                Item::Punct('!'),
+                Item::Punct('('),
+                Item::Str { value, line },
+            ] if name == "include_str" || name == "include_bytes" => Some((value.as_str(), *line)),
+            _ => None,
+        })
 }
 
 pub fn literals(items: &[Item]) -> impl Iterator<Item = (&str, usize)> {

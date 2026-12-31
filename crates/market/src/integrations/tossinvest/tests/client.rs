@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::time::Duration;
 
 use super::responder::{CLIENT_ID, CLIENT_KEY, Reply, Responder};
@@ -19,33 +20,31 @@ fn rejection(id: &str, key: &str, options: &ClientOptions) -> Option<ClientError
 #[test]
 fn construction_requires_both_credentials() {
     let valid = options("http://127.0.0.1:1", Duration::from_secs(1));
-    assert!(matches!(
+    assert_matches!(
         rejection(" ", CLIENT_KEY, &valid),
         Some(ClientError::MissingCredentials)
-    ));
-    assert!(matches!(
+    );
+    assert_matches!(
         rejection(CLIENT_ID, "", &valid),
         Some(ClientError::MissingCredentials)
-    ));
+    );
 }
 
 #[test]
 fn construction_rejects_non_http_base_urls_and_zero_timeout() {
     for base in ["ftp://127.0.0.1", "not a url", "http://"] {
         let invalid = options(base, Duration::from_secs(1));
-        assert!(
-            matches!(
-                rejection(CLIENT_ID, CLIENT_KEY, &invalid),
-                Some(ClientError::InvalidBaseUrl)
-            ),
-            "{base}"
+        assert_matches!(
+            rejection(CLIENT_ID, CLIENT_KEY, &invalid),
+            Some(ClientError::InvalidBaseUrl),
+            "{base}",
         );
     }
     let zero = options("http://127.0.0.1:1", Duration::ZERO);
-    assert!(matches!(
+    assert_matches!(
         rejection(CLIENT_ID, CLIENT_KEY, &zero),
         Some(ClientError::Timeout)
-    ));
+    );
 }
 
 #[tokio::test]
@@ -131,15 +130,13 @@ async fn invalid_header_access_token_is_rejected_and_not_cached() {
         .stocks(&["005930"])
         .await
         .expect_err("control char token is rejected");
-    assert!(
-        matches!(
-            error,
-            Error::Token {
-                source: TokenError::Invalid(_),
-                ..
-            }
-        ),
-        "{error:?}"
+    assert_matches!(
+        error,
+        Error::Token {
+            source: TokenError::Invalid(_),
+            ..
+        },
+        "{error:?}",
     );
     let recovered = client
         .stocks(&["005930"])

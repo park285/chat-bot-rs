@@ -328,3 +328,18 @@ fn adversarial_inputs_stay_within_the_work_budget() {
     assert_eq!(spread(768).len(), 63_800);
     assert_eq!(spread(8000).len(), 664_056);
 }
+
+impl RegionWork {
+    pub const fn units(&self) -> usize {
+        self.budget.tries
+            + self.budget.decode_bytes
+            + self.budget.context_bytes
+            + self.normalized_segments
+            + self.rule_matches
+            + self.classified_readings
+            + self.proof_visits
+            + self.coupled_decodes
+            + self.witness_paths
+            + self.graph_program_bytes
+    }
+}

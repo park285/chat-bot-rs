@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -57,7 +58,7 @@ async fn one_canonical_message_reserves_and_charges_once() {
             ..canonical()
         })
         .await;
-    assert!(matches!(moved, Err(Error::OwnerMismatch)), "{moved:?}");
+    assert_matches!(moved, Err(Error::OwnerMismatch), "{moved:?}");
     fixture.close().await;
 }
 
@@ -193,41 +194,26 @@ async fn missing_identity_and_denied_quota_write_nothing() {
     let fixture = Fixture::open(1).await;
     fixture.set_usage(1).await;
     let missing = fixture.reserve(request("")).await;
-    assert!(
-        matches!(missing, Err(Error::MissingIdentity)),
-        "{missing:?}"
-    );
+    assert_matches!(missing, Err(Error::MissingIdentity), "{missing:?}");
     let whitespace = fixture.reserve(request("   ")).await;
-    assert!(
-        matches!(whitespace, Err(Error::MissingIdentity)),
-        "{whitespace:?}"
-    );
+    assert_matches!(whitespace, Err(Error::MissingIdentity), "{whitespace:?}");
     let mut no_room = request("no-room");
     no_room.room_id = None;
-    assert!(matches!(
-        fixture.reserve(no_room).await,
-        Err(Error::MissingIdentity)
-    ));
+    assert_matches!(fixture.reserve(no_room).await, Err(Error::MissingIdentity));
     let mut no_user = request("no-user");
     no_user.user_id = None;
-    assert!(matches!(
-        fixture.reserve(no_user).await,
-        Err(Error::MissingIdentity)
-    ));
+    assert_matches!(fixture.reserve(no_user).await, Err(Error::MissingIdentity));
     let mut leaseless = request("leaseless");
     leaseless.lease = Duration::ZERO;
-    assert!(matches!(
+    assert_matches!(
         fixture.reserve(leaseless).await,
         Err(Error::MissingIdentity)
-    ));
+    );
     let denied = fixture
         .reserve(request("denied"))
         .await
         .expect_err("quota exceeded");
-    assert!(
-        matches!(denied, Error::Exceeded { used: 1, limit: 1 }),
-        "{denied:?}"
-    );
+    assert_matches!(denied, Error::Exceeded { used: 1, limit: 1 }, "{denied:?}");
     assert!(denied.is_exceeded());
     let count: i64 = fixture
         .scalar("SELECT count(message_id) FROM draw_operations", Vec::new())
@@ -269,10 +255,7 @@ async fn released_draw_is_reclaimed_only_for_the_same_target() {
     assert_eq!(fixture.usage().await, 0);
     let mut moved = request("released");
     moved.thread_id = ThreadId::parse("thread");
-    assert!(matches!(
-        fixture.reserve(moved).await,
-        Err(Error::TargetChanged)
-    ));
+    assert_matches!(fixture.reserve(moved).await, Err(Error::TargetChanged));
     let reclaimed = reserved(&fixture, "released").await;
     assert_eq!(
         (reclaimed.new, reclaimed.state, reclaimed.remaining),
@@ -316,7 +299,7 @@ async fn settlement_keeps_a_shorter_caller_deadline() {
             Some(started + Duration::from_millis(50)),
         )
         .await;
-    assert!(matches!(settled, Err(Error::Expired)), "{settled:?}");
+    assert_matches!(settled, Err(Error::Expired), "{settled:?}");
     assert!(started.elapsed() < Duration::from_secs(1));
     release.send(()).expect("release held writer");
     held.await.expect("join held writer").expect("held writer");

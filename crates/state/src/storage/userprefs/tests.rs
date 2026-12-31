@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::sync::Arc;
 
 use super::{Error, Preferences, Store};
@@ -93,8 +94,8 @@ async fn writes_for_a_blank_user_are_rejected() {
     let (state, store) = open().await;
     let persona = store.set_persona_id(" \t ", "sosuke").await;
     let thread = store.set_thread_replies_enabled("", false).await;
-    assert!(matches!(persona, Err(Error::MissingUserId)), "{persona:?}");
-    assert!(matches!(thread, Err(Error::MissingUserId)), "{thread:?}");
+    assert_matches!(persona, Err(Error::MissingUserId), "{persona:?}");
+    assert_matches!(thread, Err(Error::MissingUserId), "{thread:?}");
     state.close().await;
 }
 

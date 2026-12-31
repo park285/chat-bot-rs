@@ -136,7 +136,10 @@ fn validate_candles(candles: &[CandlePoint]) -> Result<(), InvalidSnapshot> {
     if !candles.iter().all(valid_candle) {
         return Err(InvalidSnapshot::CandleValues);
     }
-    if candles.windows(2).any(|pair| pair[0].time >= pair[1].time) {
+    if candles
+        .array_windows()
+        .any(|[earlier, later]| earlier.time >= later.time)
+    {
         return Err(InvalidSnapshot::CandleOrder);
     }
     Ok(())

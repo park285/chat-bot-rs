@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -275,7 +276,7 @@ async fn a_mute_below_millisecond_precision_rolls_back() {
         .record(KEY)
         .await
         .expect_err("sub-millisecond mute");
-    assert!(matches!(error, Error::MuteBelowPrecision), "{error:?}");
+    assert_matches!(error, Error::MuteBelowPrecision, "{error:?}");
     let rows: i64 = fixture
         .query("SELECT count(*) FROM chatbot_abuse_state", vec![])
         .await;

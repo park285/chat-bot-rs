@@ -3,6 +3,7 @@ use chatbot_commands::question::Draft;
 use chatbot_features::types::MessageContext;
 use chatbot_quota::usage::{Content, QuestionSettlement};
 use chatbot_state::storage::webhook_inbox::CommandEffect;
+use std::assert_matches;
 
 use super::{
     Fixture, Setup, admit, assert_value, consume, expire_processing, pending_answer, scalar,
@@ -24,10 +25,10 @@ async fn confirmed_answer_recovers_locally_only_with_matching_turn_and_usage() {
                 None,
             )
             .await;
-        assert!(matches!(
+        assert_matches!(
             late,
             Err(chatbot_state::storage::webhook_inbox::Error::ClaimLost)
-        ));
+        );
         consume(&f, repo).await;
         let finalized = scalar(&f, "SELECT count(*) FROM question_reply_outbox WHERE state='finalized' AND storage_text=''").await;
         let complete = scalar(

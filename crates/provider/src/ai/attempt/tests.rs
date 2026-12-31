@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::error::Error;
 use std::fmt;
 use std::future::{Ready, pending, ready};
@@ -141,7 +142,7 @@ async fn missing_headers_stop_without_resending() {
         }
     })
     .await;
-    assert!(matches!(result, Err(Failed::HeaderTimeout(_))));
+    assert_matches!(result, Err(Failed::HeaderTimeout(_)));
     assert_eq!(calls.load(Ordering::Relaxed), 1);
     assert_eq!(drops.load(Ordering::Relaxed), 1);
     assert_eq!(started.elapsed(), Duration::from_secs(30));
@@ -173,10 +174,7 @@ async fn client_errors_are_returned_without_retry() {
         fail(&probe, status(400, None))
     })
     .await;
-    assert!(matches!(
-        result,
-        Err(Failed::Provider(Rejected(ref error))) if error.status == 400
-    ));
+    assert_matches!(result, Err(Failed::Provider(Rejected(ref error))) if error.status == 400);
     assert_eq!(calls.load(Ordering::Relaxed), 1);
 }
 
@@ -189,10 +187,7 @@ async fn retries_stop_at_the_attempt_limit_with_growing_backoff() {
         fail(&probe, status(503, None))
     })
     .await;
-    assert!(matches!(
-        result,
-        Err(Failed::Provider(Rejected(ref error))) if error.status == 503
-    ));
+    assert_matches!(result, Err(Failed::Provider(Rejected(ref error))) if error.status == 503);
     assert_eq!(calls.load(Ordering::Relaxed), 3);
     assert_eq!(started.elapsed(), Duration::from_millis(750));
 }
@@ -206,10 +201,7 @@ async fn retry_after_past_the_deadline_returns_the_provider_error_now() {
         fail(&probe, status(429, Some(120)))
     })
     .await;
-    assert!(matches!(
-        result,
-        Err(Failed::Provider(Rejected(ref error))) if error.status == 429
-    ));
+    assert_matches!(result, Err(Failed::Provider(Rejected(ref error))) if error.status == 429);
     assert_eq!(calls.load(Ordering::Relaxed), 1);
     assert_eq!(started.elapsed(), Duration::ZERO);
 }
@@ -224,10 +216,7 @@ async fn unrepresentable_retry_after_returns_the_provider_error_now() {
             fail(&probe, status(429, Some(u64::MAX)))
         })
         .await;
-        assert!(matches!(
-            result,
-            Err(Failed::Provider(Rejected(ref error))) if error.status == 429
-        ));
+        assert_matches!(result, Err(Failed::Provider(Rejected(ref error))) if error.status == 429);
         assert_eq!(calls.load(Ordering::Relaxed), 1);
         assert_eq!(started.elapsed(), Duration::ZERO);
     }
@@ -242,7 +231,7 @@ async fn deadline_cancels_the_running_attempt() {
         stall(probe, true, drops)
     })
     .await;
-    assert!(matches!(result, Err(Failed::Deadline)));
+    assert_matches!(result, Err(Failed::Deadline));
     assert_eq!(drops.load(Ordering::Relaxed), 1);
     assert_eq!(started.elapsed(), Duration::from_secs(10));
 }
@@ -318,12 +307,12 @@ async fn timed_out_attempts_are_failures_and_hedge_losers_are_canceled() {
         linger(probe, false, outcomes)
     })
     .await;
-    assert!(matches!(silent, Err(Failed::HeaderTimeout(_))));
+    assert_matches!(silent, Err(Failed::HeaderTimeout(_)));
     let late = run(policy(1, None), deadline(10), LABEL, |probe| {
         linger(probe, true, outcomes)
     })
     .await;
-    assert!(matches!(late, Err(Failed::Deadline)));
+    assert_matches!(late, Err(Failed::Deadline));
     assert_eq!(
         *outcomes.lock().unwrap(),
         [
@@ -389,7 +378,7 @@ async fn every_attempt_is_reported_to_the_observer() {
         |probe| stall(probe, true, drops),
     )
     .await;
-    assert!(matches!(late, Err(Failed::Deadline)));
+    assert_matches!(late, Err(Failed::Deadline));
     assert_eq!(
         *recorded.0.lock().unwrap(),
         [
@@ -409,7 +398,7 @@ async fn ambiguous_transport_never_resends() {
             ambiguous_submission(&probe, response)
         })
         .await;
-        assert!(matches!(result, Err(Failed::Provider(_))));
+        assert_matches!(result, Err(Failed::Provider(_)));
         assert_eq!(calls.load(Ordering::Relaxed), 1);
     }
 }
@@ -422,7 +411,7 @@ async fn retry_after_above_a_minute_stops_even_with_spare_budget() {
         fail(&probe, status(429, Some(61)))
     })
     .await;
-    assert!(matches!(result, Err(Failed::Provider(_))));
+    assert_matches!(result, Err(Failed::Provider(_)));
     assert_eq!(calls.load(Ordering::Relaxed), 1);
 }
 
@@ -454,7 +443,7 @@ async fn one_ambiguous_attempt_prevents_retry_when_the_other_attempt_is_rejected
             interrupted_pair(probe, first_event, next(&calls) == ambiguous)
         })
         .await;
-        assert!(matches!(result, Err(Failed::Provider(_))));
+        assert_matches!(result, Err(Failed::Provider(_)));
         assert_eq!(calls.load(Ordering::Relaxed), 2);
     }
 }
@@ -509,10 +498,7 @@ async fn a_hedged_refusal_keeps_an_earlier_uncertain_header_timeout() {
             delayed_refusal(probe, next(&calls), code)
         })
         .await;
-        assert!(
-            matches!(result, Err(Failed::HeaderTimeout(_))),
-            "{result:?}"
-        );
+        assert_matches!(result, Err(Failed::HeaderTimeout(_)), "{result:?}");
         assert_eq!(calls.load(Ordering::Relaxed), 2);
     }
 }

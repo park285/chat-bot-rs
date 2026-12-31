@@ -78,7 +78,7 @@ impl Catalog {
     }
 
     pub fn from_yaml(yaml: &str) -> Result<Self, ParseError> {
-        let yaml = yaml.strip_prefix('\u{feff}').unwrap_or(yaml);
+        let yaml = yaml.trim_prefix('\u{feff}');
         let Some(document) = yaml_serde::Deserializer::from_str(yaml).next() else {
             return Ok(Self::default());
         };

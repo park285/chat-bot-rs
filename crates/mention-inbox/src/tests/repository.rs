@@ -4,6 +4,7 @@ use crate::{
     ClaimState, Error, MAX_DELIVERY_ATTEMPTS, MAX_MARKDOWN_CHARS, Resolution, SendFailure,
     claim_id, markdown_sha256,
 };
+use std::assert_matches;
 
 async fn claimed(targets: usize) -> (Fixture, String) {
     let fixture = Fixture::open(&policy()).await;
@@ -29,12 +30,12 @@ async fn prepare_validates_and_is_idempotent() {
             .prepare_claim(&id, invalid)
             .await
             .expect_err("invalid");
-        assert!(matches!(error, Error::Invalid(found) if found == reason));
+        assert_matches!(error, Error::Invalid(found) if found == reason);
     }
-    assert!(matches!(
+    assert_matches!(
         repository.prepare_claim("missing", digest("body")).await,
-        Err(Error::ClaimNotFound)
-    ));
+        Err(Error::ClaimNotFound),
+    );
     let prepared = repository
         .prepare_claim(&id, digest("  body  "))
         .await
@@ -139,10 +140,7 @@ async fn concurrent_send_failures_apply_each_attempt_once() {
 async fn completion_requires_a_ready_claim_and_is_idempotent() {
     let (fixture, id) = claimed(2).await;
     let complete = |at| fixture.repository.complete_claim(&id, at);
-    assert!(matches!(
-        complete(at(4_000)).await,
-        Err(Error::ClaimNotReady)
-    ));
+    assert_matches!(complete(at(4_000)).await, Err(Error::ClaimNotReady));
     fixture.prepare(&id).await;
     complete(at(4_000)).await.expect("complete");
     complete(at(4_001)).await.expect("idempotent");
@@ -200,10 +198,10 @@ async fn failing_a_claim_releases_its_items_once() {
         .fail_claim(&id, at(4_001))
         .await
         .expect("idempotent");
-    assert!(matches!(
+    assert_matches!(
         fixture.repository.complete_claim(&id, at(4_002)).await,
-        Err(Error::ClaimNotReady)
-    ));
+        Err(Error::ClaimNotReady),
+    );
     assert_eq!(
         fixture.claim_state(&id).await.map(|claim| claim.0),
         Some("failed".to_owned())
@@ -232,10 +230,10 @@ async fn tampered_rows_are_permanent_failures() {
         .await
         .expect("tamper");
     let reload = fixture.repository.prepare_claim(&id, digest("body")).await;
-    assert!(matches!(
+    assert_matches!(
         reload,
         Err(Error::Permanent(Permanent::StoredBodyIntegrity))
-    ));
+    );
     assert!(reload.expect_err("tampered").is_permanent());
     fixture
         .state
@@ -246,23 +244,23 @@ async fn tampered_rows_are_permanent_failures() {
         )
         .await
         .expect("tamper items");
-    assert!(matches!(
+    assert_matches!(
         fixture.repository.complete_claim(&id, at(4_000)).await,
-        Err(Error::Permanent(Permanent::ClaimedItemChanged))
-    ));
+        Err(Error::Permanent(Permanent::ClaimedItemChanged)),
+    );
     fixture.close().await;
 }
 
 #[tokio::test]
 async fn blank_claim_ids_are_not_found() {
     let fixture = Fixture::open(&policy()).await;
-    assert!(matches!(
+    assert_matches!(
         fixture.repository.list_claim_items(" ").await,
         Err(Error::ClaimNotFound)
-    ));
-    assert!(matches!(
+    );
+    assert_matches!(
         fixture.repository.complete_claim("", at(0)).await,
         Err(Error::ClaimNotFound)
-    ));
+    );
     fixture.close().await;
 }

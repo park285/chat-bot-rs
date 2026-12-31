@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -78,7 +79,7 @@ async fn a_successful_notice_keeps_its_window_and_a_refusal_neither_sends_nor_re
         assert_eq!(bodies(&replies).len(), usize::from(granted));
         assert_eq!(rx.recv().await, Some(Event::Started));
         if granted {
-            assert!(matches!(rx.recv().await, Some(Event::Applied(_))));
+            assert_matches!(rx.recv().await, Some(Event::Applied(_)));
         }
         assert_eq!(rx.recv().await, Some(Event::Replied));
         assert_eq!(rx.recv().await, None);

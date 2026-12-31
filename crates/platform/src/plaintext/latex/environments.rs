@@ -139,7 +139,7 @@ fn frame(name: &str, rows: &[String]) -> MathValue {
         };
         return MathValue::traited(format!("{open}{}{close}", rows.join("; ")), traits);
     }
-    let title = name.strip_suffix('*').unwrap_or(name);
+    let title = name.trim_suffix('*');
     MathValue::atom(format!(
         "┌─ {title} ─────\n\n\n{}\n└────────────",
         rows.join("\n")
@@ -173,7 +173,7 @@ fn layout_row(name: &str, mut values: Vec<String>, condition_is_text: bool) -> P
     if name == "cases" && values.len() > 1 {
         return case_row(&values, condition_is_text);
     }
-    let base = name.strip_suffix('*').unwrap_or(name);
+    let base = name.trim_suffix('*');
     if SIGNED_ROWS.contains(&base)
         && let Some(first) = values.first_mut()
     {
@@ -194,10 +194,7 @@ fn case_row(values: &[String], condition_is_text: bool) -> Parsed<String> {
     if condition_is_text || condition == "otherwise" {
         return Ok(format!("│ {value} {condition}"));
     }
-    Ok(format!(
-        "│ {value} if {}",
-        condition.strip_prefix("if ").unwrap_or(condition)
-    ))
+    Ok(format!("│ {value} if {}", condition.trim_prefix("if ")))
 }
 
 fn spaced_leading_sign(value: &str) -> String {

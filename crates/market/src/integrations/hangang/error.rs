@@ -33,27 +33,25 @@ impl fmt::Display for FetchError {
             request => write!(
                 formatter,
                 "fetch hangang temperature: {}",
-                RequestDisplay(request)
+                fmt::from_fn(|formatter| request.stage(formatter))
             ),
         }
     }
 }
 
-struct RequestDisplay<'a>(&'a FetchError);
-
-impl fmt::Display for RequestDisplay<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.0 {
-            FetchError::Build(_) => formatter.write_str("build request"),
-            FetchError::Execute(_) => formatter.write_str("execute request"),
-            FetchError::ReadBody(_) => formatter.write_str("read response body"),
-            FetchError::BodyTooLarge => write!(
+impl FetchError {
+    fn stage(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Build(_) => formatter.write_str("build request"),
+            Self::Execute(_) => formatter.write_str("execute request"),
+            Self::ReadBody(_) => formatter.write_str("read response body"),
+            Self::BodyTooLarge => write!(
                 formatter,
                 "read response body: httputil: response body exceeds limit: max_bytes={MAX_RESPONSE_BYTES}"
             ),
-            FetchError::UnexpectedStatus(status) => write!(formatter, "unexpected status {status}"),
-            FetchError::Decode(_) => formatter.write_str("decode response json"),
-            FetchError::ApiStatus(_) | FetchError::EmptyStations => Ok(()),
+            Self::UnexpectedStatus(status) => write!(formatter, "unexpected status {status}"),
+            Self::Decode(_) => formatter.write_str("decode response json"),
+            Self::ApiStatus(_) | Self::EmptyStations => Ok(()),
         }
     }
 }

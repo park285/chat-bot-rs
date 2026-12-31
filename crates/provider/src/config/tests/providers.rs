@@ -1,5 +1,6 @@
 use super::{Fixture, assert_contains};
 use crate::config::{ChatProvider, DEFAULT_VERTEX_CHAT_MODEL, Error, ImageProvider, WebSearch};
+use std::assert_matches;
 
 fn vertex() -> Fixture {
     let mut fixture = Fixture::new();
@@ -355,7 +356,7 @@ fn model_context_windows_reject_fixed_families() {
         ),
     ] {
         let error = Fixture::new().set(key, value).load().unwrap_err();
-        assert!(matches!(&error, Error::Load(_)), "{error}");
+        assert_matches!(&error, Error::Load(_), "{error}");
         assert!(
             error.to_string().contains(&format!("load {key}: ")),
             "{error}"

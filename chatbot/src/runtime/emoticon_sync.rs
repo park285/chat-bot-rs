@@ -81,7 +81,17 @@ async fn sync_with_owner(
     dir: &Path,
     only_pack: Option<&str>,
 ) -> Result<Vec<SyncReport>, String> {
-    if !db_path.is_file() {
+    let present = match std::fs::metadata(&db_path) {
+        Ok(metadata) => metadata.is_file(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => {
+            return Err(format!(
+                "inspect state database {}: {error}",
+                db_path.display()
+            ));
+        }
+    };
+    if !present {
         return Err(format!(
             "state database does not exist: {}; run --fresh-install first",
             db_path.display()

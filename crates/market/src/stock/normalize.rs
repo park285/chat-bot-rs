@@ -45,9 +45,9 @@ pub(super) fn search_key(name: &str) -> String {
     LEVERAGE
         .replace_all(&key, |factor: &Captures<'_>| {
             let factor = &factor[0];
-            let factor = factor.strip_suffix('배').unwrap_or(factor);
-            let factor = factor.strip_suffix('x').unwrap_or(factor);
-            let factor = factor.strip_prefix('+').unwrap_or(factor);
+            let factor = factor.trim_suffix('배');
+            let factor = factor.trim_suffix('x');
+            let factor = factor.trim_prefix('+');
             format!("{factor}x")
         })
         .into_owned()
@@ -102,11 +102,6 @@ impl Key {
         Self { text, factors }
     }
 
-    #[cfg(test)]
-    pub(super) fn factors(&self) -> &[Range<usize>] {
-        &self.factors
-    }
-
     fn has_factor(&self, span: Range<usize>) -> bool {
         self.factors
             .binary_search_by_key(&span.start, |factor| factor.start)
@@ -140,3 +135,6 @@ impl Key {
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

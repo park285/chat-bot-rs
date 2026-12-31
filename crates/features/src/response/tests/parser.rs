@@ -1,4 +1,5 @@
 use super::super::{Artifact, Error, Invalid, Mode, Source, inspect, parse};
+use std::assert_matches;
 
 fn parse_error(raw: &str) -> String {
     parse(raw).err().map_or_default(|error| error.to_string())
@@ -123,7 +124,7 @@ fn arrays_never_stand_in_for_objects() {
         r#"{"response_mode":"answer","answer_body":"본문","sources":[["t","https://example.com"]]}"#
             .to_owned(),
     ] {
-        assert!(matches!(parse(&raw), Err(Error::Json(_))), "{raw}");
+        assert_matches!(parse(&raw), Err(Error::Json(_)), "{raw}");
     }
 }
 
@@ -157,8 +158,8 @@ fn validation_errors_have_stable_messages() {
             "parse response: empty payload".to_owned(),
         ]
     );
-    assert!(matches!(
+    assert_matches!(
         parse(r#"{"response_mode":"answer","answer_body":"b","sources":[{"url":"u"}]}"#),
-        Err(Error::ParseValidation(Invalid::EmptySourceTitle(0)))
-    ));
+        Err(Error::ParseValidation(Invalid::EmptySourceTitle(0))),
+    );
 }

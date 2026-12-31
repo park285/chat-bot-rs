@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::future::Future;
 use std::num::{NonZeroU32, NonZeroU64};
 use std::sync::{Arc, Mutex};
@@ -143,8 +144,9 @@ async fn unbound_sources_are_rejected_before_download() {
         let (mut message, mut stub, mut payload) = fixture();
         mutate(&mut message, &mut stub, &mut payload);
         let result = resolver(stub, &payload).resolve(&message).await;
-        assert!(
-            matches!(result, Err(LongTextError::Source(None))),
+        assert_matches!(
+            result,
+            Err(LongTextError::Source(None)),
             "{name}: {result:?}"
         );
     }
@@ -169,8 +171,9 @@ async fn payload_json_follows_strict_struct_decoding() {
         let (mut message, mut stub, mut payload) = fixture();
         mutate(&mut message, &mut stub, &mut payload);
         let result = resolver(stub, &payload).resolve(&message).await;
-        assert!(
-            matches!(result, Err(LongTextError::Source(None))),
+        assert_matches!(
+            result,
+            Err(LongTextError::Source(None)),
             "{name}: {result:?}"
         );
     }
@@ -207,10 +210,7 @@ async fn malformed_attachments_are_rejected() {
         let (message, stub, mut payload) = fixture();
         payload["attachment"] = json!(raw);
         let result = resolver(stub, &payload).resolve(&message).await;
-        assert!(
-            matches!(result, Err(LongTextError::Attachment)),
-            "{raw}: {result:?}"
-        );
+        assert_matches!(result, Err(LongTextError::Attachment), "{raw}: {result:?}");
     }
 }
 

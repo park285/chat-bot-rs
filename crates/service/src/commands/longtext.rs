@@ -44,8 +44,15 @@ impl<T: ReplyTransport, E: EventReader> LongText<'_, T, E> {
         if !is_candidate(message) {
             return Restored::Unchanged;
         }
-        let Ok(previous) = self.ledger.load_reply(&meta.canonical_message_id).await else {
-            return Restored::Failed(Outcome::Unknown);
+        let previous = match self.ledger.load_reply(&meta.canonical_message_id).await {
+            Ok(previous) => previous,
+            Err(error) => {
+                tracing::warn!(
+                    error = &error as &(dyn std::error::Error + 'static),
+                    "long_text_ledger_load_failed"
+                );
+                return Restored::Failed(Outcome::Unknown);
+            }
         };
         if let Some(stored) = previous.as_ref().filter(|stored| {
             stored.reply.content == Content::Notice
@@ -84,8 +91,15 @@ impl<T: ReplyTransport, E: EventReader> LongText<'_, T, E> {
     }
 
     async fn fail(&self, meta: &mut MessageContext, shape: CommandShape) -> Outcome {
-        let Ok(previous) = self.ledger.load_reply(&meta.canonical_message_id).await else {
-            return Outcome::Unknown;
+        let previous = match self.ledger.load_reply(&meta.canonical_message_id).await {
+            Ok(previous) => previous,
+            Err(error) => {
+                tracing::warn!(
+                    error = &error as &(dyn std::error::Error + 'static),
+                    "long_text_ledger_load_failed"
+                );
+                return Outcome::Unknown;
+            }
         };
         if shape.question && previous.is_some() {
             return Outcome::Failed;
@@ -126,7 +140,14 @@ impl<T: ReplyTransport, E: EventReader> LongText<'_, T, E> {
             Ok(stored) if stored.reply.content == Content::Notice => {
                 self.deliver(meta, &stored).await
             }
-            Ok(_) | Err(_) => Outcome::Unknown,
+            Ok(_) => Outcome::Unknown,
+            Err(error) => {
+                tracing::warn!(
+                    error = &error as &(dyn std::error::Error + 'static),
+                    "long_text_ledger_stage_failed"
+                );
+                Outcome::Unknown
+            }
         }
     }
 

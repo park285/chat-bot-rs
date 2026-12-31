@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::sync::Arc;
 
 use chatbot_guard::promptguard::{CheckRequest, Enforcement, Source};
@@ -69,7 +70,7 @@ async fn default_configuration_builds_every_boundary_client() {
     assert!(clients.gemini_image.is_some());
     assert!(clients.image_grounding.is_none());
     assert!(clients.stock.is_none());
-    assert!(matches!(clients.web_search, WebSearch::Native));
+    assert_matches!(clients.web_search, WebSearch::Native);
     clients
         .guard
         .check(CheckRequest {
@@ -157,7 +158,7 @@ async fn web_search_follows_the_configured_mode() {
     let mut disabled = fixture();
     disabled.set("WEB_SEARCH_MODE", "disabled");
     let clients = build(&load(&disabled), &metrics).await.expect("disabled");
-    assert!(matches!(clients.web_search, WebSearch::Disabled));
+    assert_matches!(clients.web_search, WebSearch::Disabled);
 }
 
 #[tokio::test]
@@ -170,7 +171,7 @@ async fn chat_generator_follows_the_configured_provider() {
         .set("CHAT_MODEL", "claude-sonnet-4-5");
     let config = load(&anthropic);
     let clients = build(&config, &metrics).await.expect("anthropic");
-    assert!(matches!(clients.web_search, WebSearch::Native));
+    assert_matches!(clients.web_search, WebSearch::Native);
     assert!(clients.openai.is_none());
     assert!(clients.gemini_image.is_some());
     let mut gemini = fixture();

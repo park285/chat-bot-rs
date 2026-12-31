@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::time::Duration;
 
 use chatbot_observability::analytics::Provider;
@@ -82,10 +83,7 @@ async fn a_token_count_without_a_positive_total_is_invalid() {
         let stub = Stub::start(vec![Reply::json(200, body)]).await;
         let (client, _) = gemini(&stub.url);
         let counted = client.count_input_tokens(&ask("q"), deadline()).await;
-        assert!(
-            matches!(counted, Err(CountError::Invalid)),
-            "{body}: {counted:?}"
-        );
+        assert_matches!(counted, Err(CountError::Invalid), "{body}: {counted:?}");
     }
 }
 
@@ -142,10 +140,10 @@ async fn agentic_rejections_expose_the_unsupported_failure() {
         .complete(&request, deadline(), None)
         .await
         .expect_err("rejected");
-    assert!(matches!(
+    assert_matches!(
         error.failure,
         CompleteFailure::Stream(ProviderError::AgenticRejected(_))
-    ));
+    );
     assert_eq!(
         provider_failure(&error),
         Some(Failure::AgenticVideoUnsupported)
@@ -273,10 +271,7 @@ async fn static_video_without_video_usage_is_invalid() {
         .complete(&request, deadline(), None)
         .await
         .expect_err("invalid");
-    assert!(matches!(
-        error.failure,
-        CompleteFailure::Video(Invalid::StaticVideo)
-    ));
+    assert_matches!(error.failure, CompleteFailure::Video(Invalid::StaticVideo));
     assert_eq!(error.result.text, "ok");
 }
 
@@ -289,10 +284,10 @@ async fn oversized_stream_events_fail_without_buffering_the_rest() {
         .complete(&ask("q"), deadline(), None)
         .await
         .expect_err("too large");
-    assert!(matches!(
+    assert_matches!(
         error.failure,
-        CompleteFailure::Stream(ProviderError::Request(RequestFailure::StreamTooLarge))
-    ));
+        CompleteFailure::Stream(ProviderError::Request(RequestFailure::StreamTooLarge)),
+    );
 }
 
 #[tokio::test]
@@ -304,13 +299,11 @@ async fn a_terminated_stream_event_over_the_limit_fails() {
         .complete(&ask("q"), deadline(), None)
         .await
         .expect_err("too large");
-    assert!(
-        matches!(
-            error.failure,
-            CompleteFailure::Stream(ProviderError::Request(RequestFailure::StreamTooLarge))
-        ),
+    assert_matches!(
+        error.failure,
+        CompleteFailure::Stream(ProviderError::Request(RequestFailure::StreamTooLarge)),
         "{:?}",
-        error.failure
+        error.failure,
     );
 }
 
@@ -548,14 +541,12 @@ async fn fractional_or_out_of_range_token_counts_are_rejected() {
             .complete(&ask("q"), deadline(), None)
             .await
             .expect_err("not an int32");
-        assert!(
-            matches!(
-                error.failure,
-                CompleteFailure::Stream(ProviderError::Request(RequestFailure::Chunk(
-                    DecodeError::Shape
-                )))
-            ),
-            "{prompt_tokens}: {error:?}"
+        assert_matches!(
+            error.failure,
+            CompleteFailure::Stream(ProviderError::Request(RequestFailure::Chunk(
+                DecodeError::Shape
+            ))),
+            "{prompt_tokens}: {error:?}",
         );
     }
 }
@@ -736,13 +727,11 @@ async fn malformed_non_null_error_field_fails_with_shape_error() {
         .complete(&ask("q"), deadline(), None)
         .await
         .expect_err("malformed error shape");
-    assert!(
-        matches!(
-            error.failure,
-            CompleteFailure::Stream(ProviderError::Request(RequestFailure::Chunk(
-                DecodeError::Shape
-            )))
-        ),
-        "{error:?}"
+    assert_matches!(
+        error.failure,
+        CompleteFailure::Stream(ProviderError::Request(RequestFailure::Chunk(
+            DecodeError::Shape
+        ))),
+        "{error:?}",
     );
 }

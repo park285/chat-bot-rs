@@ -279,21 +279,6 @@ impl Shared {
                 .map(str::to_owned),
         }
     }
-
-    #[cfg(test)]
-    pub(crate) fn claimed(&self, sid: &str) -> (bool, bool) {
-        self.claims().claimed(sid)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn committing(&self, sid: &str) -> bool {
-        self.claims().committing(sid)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn occupy(&self, sid: &str) -> Result<bool, StoreError> {
-        self.claims().start(sid)
-    }
 }
 
 fn required(session_id: &str) -> Result<&str, StoreError> {
@@ -303,3 +288,6 @@ fn required(session_id: &str) -> Result<&str, StoreError> {
     }
     Ok(sid)
 }
+
+#[cfg(test)]
+mod tests;

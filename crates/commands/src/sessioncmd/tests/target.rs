@@ -1,6 +1,7 @@
 use chatbot_features::types::LockScope;
 use chatbot_session::SessionOwner;
 use chatbot_state::testsupport::text;
+use std::assert_matches;
 
 use super::{Fixture, LIMITS, context};
 use crate::sessioncmd::Error;
@@ -70,10 +71,7 @@ async fn busy_target_keeps_memory_and_reports_failure() {
         .reset_target(&context(""), None)
         .await
         .expect_err("busy");
-    assert!(
-        matches!(error, Error::TargetBusy(LockScope::Draw)),
-        "{error}"
-    );
+    assert_matches!(error, Error::TargetBusy(LockScope::Draw), "{error}");
     fixture.controller.reset(&context("")).await;
     assert_eq!(fixture.replies(), ["reset_failed"]);
     assert_eq!(fixture.scalar::<i64>(PARTS, &session).await, 1);
@@ -97,11 +95,11 @@ async fn targets_need_a_room_and_a_user() {
     let mut message = context("");
     message.room_id = " ".to_owned();
     let room = fixture.controller.snapshot_target(&message).await;
-    assert!(matches!(room, Err(Error::TargetRoomRequired)));
+    assert_matches!(room, Err(Error::TargetRoomRequired));
     message = context("");
     message.user_id = String::new();
     let user = fixture.controller.reset_target(&message, None).await;
-    assert!(matches!(user, Err(Error::TargetUserRequired)));
+    assert_matches!(user, Err(Error::TargetUserRequired));
     assert_eq!(fixture.locks(), []);
     fixture.state.close().await;
 }
@@ -126,12 +124,12 @@ async fn reset_preserves_memory_until_a_delivered_reply_is_finalized() {
         .await
         .expect("delivered");
     let result = fixture.controller.reset_target(&context(""), None).await;
-    assert!(matches!(
+    assert_matches!(
         result,
         Err(Error::Session(
             chatbot_session::SessionError::RepliesPending
-        ))
-    ));
+        )),
+    );
     assert_eq!(fixture.scalar::<i64>(PARTS, &session).await, 1);
     assert_eq!(fixture.scalar::<i64>(TURNS, &session).await, 3);
     assert_eq!(
@@ -175,7 +173,7 @@ async fn audited_reset_rolls_back_memory_when_the_audit_insert_fails() {
         .controller
         .reset_target(&context(""), Some((audit.clone(), event.clone())))
         .await;
-    assert!(matches!(reset, Err(Error::Audit(_))));
+    assert_matches!(reset, Err(Error::Audit(_)));
     assert_eq!(fixture.scalar::<i64>(PARTS, &session).await, 1);
     assert_eq!(fixture.scalar::<i64>(TURNS, &session).await, 3);
     assert_eq!(
@@ -212,7 +210,7 @@ async fn reset_checks_for_in_flight_work_before_the_first_session_is_published()
         let fixture = Fixture::open(LIMITS).await;
         fixture.refuse(scope);
         let result = fixture.controller.reset_target(&context(""), None).await;
-        assert!(matches!(result, Err(Error::TargetBusy(held)) if held == scope));
+        assert_matches!(result, Err(Error::TargetBusy(held)) if held == scope);
         assert_eq!(fixture.metadata_rows().await, 0);
         assert_eq!(fixture.replies().len(), 0);
         fixture.state.close().await;

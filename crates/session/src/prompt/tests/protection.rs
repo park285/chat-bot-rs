@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::fmt::Write;
 use std::thread;
 
@@ -59,19 +60,19 @@ fn protects_only_system_and_developer_instructions() {
 #[test]
 fn rejects_missing_oversized_and_short_instruction_sets() {
     let missing = GenerationProtection::from_messages(&[Message::new(Role::User, "runtime data")]);
-    assert!(matches!(missing, Err(ProtectionError::NoInstructions)));
+    assert_matches!(missing, Err(ProtectionError::NoInstructions));
     let many: Vec<String> = ('a'..='q')
         .map(|label| format!("instruction {label}"))
         .collect();
     assert_eq!(many.len(), 17);
-    assert!(matches!(
+    assert_matches!(
         GenerationProtection::from_instructions(&many),
-        Err(ProtectionError::InvalidInstructions(_))
-    ));
-    assert!(matches!(
+        Err(ProtectionError::InvalidInstructions(_)),
+    );
+    assert_matches!(
         GenerationProtection::from_instructions(&["short"]),
-        Err(ProtectionError::InvalidInstructions(_))
-    ));
+        Err(ProtectionError::InvalidInstructions(_)),
+    );
 }
 
 #[test]

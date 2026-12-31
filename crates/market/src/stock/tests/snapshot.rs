@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::future::ready;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -252,10 +253,7 @@ async fn conflicting_duplicate_candles_are_rejected() {
     conflict.volume = "1".to_owned();
     second.push(conflict);
     let error = candle_failure(vec![page(first, Some(next)), page(second, None)]).await;
-    assert!(
-        matches!(error, CandleError::Conflict(at) if at == next),
-        "{error}"
-    );
+    assert_matches!(error, CandleError::Conflict(at) if at == next, "{error}");
 }
 
 #[tokio::test]
@@ -288,17 +286,14 @@ async fn invalid_candle_values_are_rejected() {
 
 #[tokio::test]
 async fn empty_or_stalled_pagination_is_rejected() {
-    assert!(matches!(
+    assert_matches!(
         candle_failure(vec![CandlePage::default()]).await,
         CandleError::Insufficient
-    ));
+    );
     let candles = fixtures(0, 100);
     let next = candles[0].timestamp;
     let stalled = vec![page(candles.clone(), Some(next)), page(candles, Some(next))];
-    assert!(matches!(
-        candle_failure(stalled).await,
-        CandleError::NotAdvancing
-    ));
+    assert_matches!(candle_failure(stalled).await, CandleError::NotAdvancing);
 }
 
 #[tokio::test]
@@ -310,10 +305,7 @@ async fn pagination_stops_at_the_page_limit() {
             page(candles, Some(next))
         })
         .collect();
-    assert!(matches!(
-        candle_failure(pages).await,
-        CandleError::PageLimit
-    ));
+    assert_matches!(candle_failure(pages).await, CandleError::PageLimit);
 }
 
 fn base() -> OffsetDateTime {
@@ -360,10 +352,7 @@ fn market_state_covers_every_session_and_holidays() {
 fn market_state_rejects_invalid_overlapping_gapped_and_non_kst_sessions() {
     let at = base() + Duration::minutes(90);
     let empty = [(MarketState::Regular, Some(hours(0, 0)))];
-    assert!(matches!(
-        state_at(base(), &empty),
-        Err(SessionError::InvalidRange(_))
-    ));
+    assert_matches!(state_at(base(), &empty), Err(SessionError::InvalidRange(_)));
     let overlap = [
         (MarketState::Pre, Some(hours(0, 2))),
         (MarketState::Regular, Some(hours(1, 3))),
@@ -378,10 +367,10 @@ fn market_state_rejects_invalid_overlapping_gapped_and_non_kst_sessions() {
         base().to_offset(UtcOffset::UTC),
         (base() + Duration::hours(1)).to_offset(UtcOffset::UTC),
     ));
-    assert!(matches!(
+    assert_matches!(
         state_at(base(), &[(MarketState::Regular, utc)]),
         Err(SessionError::NotKst(_))
-    ));
+    );
 }
 
 #[test]
@@ -527,13 +516,13 @@ async fn incomplete_pagination_is_not_short_history() {
     let candles = fixtures(0, 10);
     let next = candles[0].timestamp;
     let failed = candle_failure(vec![page(candles.clone(), Some(next))]).await;
-    assert!(matches!(failed, CandleError::Provider(_)), "{failed}");
+    assert_matches!(failed, CandleError::Provider(_), "{failed}");
     let forward = vec![
         page(candles.clone(), Some(next)),
         page(Vec::new(), Some(candles[1].timestamp)),
     ];
     let moved = candle_failure(forward).await;
-    assert!(matches!(moved, CandleError::NotAdvancing), "{moved}");
+    assert_matches!(moved, CandleError::NotAdvancing, "{moved}");
 }
 
 fn adr_market(pages: Vec<CandlePage>) -> Arc<MarketStub> {

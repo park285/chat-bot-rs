@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -220,8 +221,9 @@ async fn file_capabilities_accept_only_real_images() {
         let file = [source("file").expect("file")];
         let prepared = ask(&harness, &file).await;
         if accepted {
-            assert!(
-                matches!(prepared, ImagePreparation::Ready(ref images) if images[0].mime_type == "image/gif")
+            assert_matches!(
+                prepared,
+                ImagePreparation::Ready(ref images) if images[0].mime_type == "image/gif",
             );
         } else {
             assert_eq!(

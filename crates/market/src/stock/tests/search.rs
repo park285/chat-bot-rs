@@ -1,6 +1,7 @@
 use super::support::{CatalogStub, MarketListings, common, listed, resolver};
 use crate::market::{Market, SecurityType};
 use crate::stock::{Resolution, ResolveError};
+use std::assert_matches;
 
 type Entry = (&'static str, &'static str, SecurityType, bool);
 
@@ -202,8 +203,9 @@ async fn incompatible_security_filters_find_nothing() {
         "SKHY(ADR)(ETF)",
     ];
     for query in queries {
-        assert!(
-            matches!(resolver.resolve(query).await, Err(ResolveError::NotFound)),
+        assert_matches!(
+            resolver.resolve(query).await,
+            Err(ResolveError::NotFound),
             "{query}"
         );
     }
@@ -282,8 +284,9 @@ async fn unmatched_names_find_nothing_and_shared_terms_stay_ambiguous() {
         "（）",
         "존재하지않음",
     ] {
-        assert!(
-            matches!(resolver.resolve(query).await, Err(ResolveError::NotFound)),
+        assert_matches!(
+            resolver.resolve(query).await,
+            Err(ResolveError::NotFound),
             "{query}"
         );
     }
@@ -371,8 +374,9 @@ async fn embedded_leverage_mismatches_and_name_suffixes_find_nothing() {
         "QUADR (ADR)",
         "FOOETF (ETF)",
     ] {
-        assert!(
-            matches!(resolver.resolve(query).await, Err(ResolveError::NotFound)),
+        assert_matches!(
+            resolver.resolve(query).await,
+            Err(ResolveError::NotFound),
             "{query}"
         );
     }

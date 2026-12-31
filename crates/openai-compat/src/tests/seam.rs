@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::time::Duration;
 
 use chatbot_observability::analytics::Outcome;
@@ -109,7 +110,7 @@ async fn bad_request_is_final() {
         .complete(&request(), crate::fixture::deadline())
         .await
         .expect_err("bad request");
-    assert!(matches!(error, Error::Status(_)));
+    assert_matches!(error, Error::Status(_));
     let status = provider_status(&error).expect("status error");
     assert_eq!(
         (
@@ -139,7 +140,7 @@ async fn silent_headers_become_timeout_transport_error() {
         .complete(&request(), crate::fixture::deadline())
         .await
         .expect_err("header timeout");
-    assert!(matches!(error, Error::Transport(_)));
+    assert_matches!(error, Error::Transport(_));
     assert!(
         provider_transport(&error).is_some_and(chatbot_provider::ai::TransportError::is_timeout)
     );
@@ -154,7 +155,7 @@ async fn deadline_ends_streaming_attempt() {
         .complete(&request(), Instant::now() + Duration::from_millis(150))
         .await
         .expect_err("deadline");
-    assert!(matches!(error, Error::Deadline));
+    assert_matches!(error, Error::Deadline);
     assert!(error.is_deadline());
     assert_eq!(fixture.observed.outcomes(), [Outcome::Failed]);
     let wrapped = GenerationError::new(CompletionResult::default(), error);
@@ -177,7 +178,7 @@ async fn image_generation_is_not_hedged() {
         .generate_image(&request, Instant::now() + Duration::from_secs(1))
         .await
         .expect_err("deadline");
-    assert!(matches!(error, Error::Deadline));
+    assert_matches!(error, Error::Deadline);
     assert_eq!(fixture.server.requests().len(), 1);
 }
 

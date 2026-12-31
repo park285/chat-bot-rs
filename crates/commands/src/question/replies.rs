@@ -41,7 +41,14 @@ impl Replies {
     pub async fn usage_status(&self, user_id: &str, deadline: Instant) -> String {
         match timeout_at(deadline, self.repository.daily_usage(user_id)).await {
             Ok(Ok(daily)) => format!("{} 토큰", daily.tokens),
-            Ok(Err(_)) | Err(_) => STATUS_UNAVAILABLE.to_owned(),
+            Ok(Err(error)) => {
+                tracing::warn!(
+                    error = &error as &(dyn std::error::Error + 'static),
+                    "daily_usage_lookup_failed"
+                );
+                STATUS_UNAVAILABLE.to_owned()
+            }
+            Err(_) => STATUS_UNAVAILABLE.to_owned(),
         }
     }
 

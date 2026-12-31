@@ -57,11 +57,6 @@ impl DispatchGate {
         opened
     }
 
-    #[cfg(test)]
-    pub(super) fn waiters(&self) -> usize {
-        self.window.receiver_count()
-    }
-
     pub(super) async fn closed(&self, generation: u64) {
         let mut changes = self.window.subscribe();
         let mut window = *changes.borrow_and_update();
@@ -77,3 +72,6 @@ impl DispatchGate {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

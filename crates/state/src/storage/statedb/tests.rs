@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
@@ -37,10 +38,10 @@ fn migration_list_matches_the_migrations_directory() {
 #[tokio::test]
 async fn origin_is_required_and_sealed() {
     let state = TempState::open().await;
-    assert!(matches!(
+    assert_matches!(
         super::read_origin(&state.db).await,
         Err(OriginError::Missing)
-    ));
+    );
     super::record_fresh_origin(&state.db)
         .await
         .expect("record fresh origin");
@@ -336,10 +337,7 @@ async fn migration_0003_renames_inbox_scope_without_data_loss() {
         })
         .await
         .expect_err("legacy chatbotgo scope must be rejected");
-    assert!(matches!(
-        legacy_err,
-        sqlitedb::WriteError::Aborted(ref error) if is_constraint(error)
-    ));
+    assert_matches!(legacy_err, sqlitedb::WriteError::Aborted(ref error) if is_constraint(error));
 
     let next_id = upgraded
         .write(sqlitedb::WriteOptions::default(), |tx| {
@@ -560,9 +558,10 @@ async fn migration_0006_adds_outbox_persona_column_preserving_existing_rows() {
             })
             .await
             .expect_err("invalid outbox persona must be rejected");
-        assert!(
-            matches!(&error, sqlitedb::WriteError::Aborted(source) if is_constraint(source)),
-            "{id}: {error}"
+        assert_matches!(
+            &error,
+            sqlitedb::WriteError::Aborted(source) if is_constraint(source),
+            "{id}: {error}",
         );
     }
 

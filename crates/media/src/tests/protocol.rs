@@ -1,6 +1,7 @@
 use chatbot_platform::jsonstrict;
 use iris_client::webhook::{MESSAGE_TYPE_FILE, MESSAGE_TYPE_MULTI_PHOTO, MESSAGE_TYPE_PHOTO};
 use serde::de::DeserializeOwned;
+use std::assert_matches;
 
 use super::support::{GIF, parts, photo_ref};
 use crate::{
@@ -201,8 +202,9 @@ fn image_validation_is_opt_in_for_generic_media() {
         ("image/png", b"GIF89a payload"),
         (GIF, b"not a gif"),
     ] {
-        assert!(
-            matches!(media(mime, data).validate_image(), Err(MediaError::Format)),
+        assert_matches!(
+            media(mime, data).validate_image(),
+            Err(MediaError::Format),
             "{mime}"
         );
     }

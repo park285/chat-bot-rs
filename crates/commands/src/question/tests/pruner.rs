@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -64,7 +65,7 @@ async fn stop_reports_a_pruner_that_panicked() {
     ));
     wait_until(|| pruner.is_finished()).await;
     let stopped = pruner.stop(Instant::now() + Duration::from_secs(1)).await;
-    assert!(matches!(stopped, Err(StopError::Failed(_))), "{stopped:?}");
+    assert_matches!(stopped, Err(StopError::Failed(_)), "{stopped:?}");
 }
 
 #[tokio::test(start_paused = true)]

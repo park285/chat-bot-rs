@@ -36,9 +36,7 @@ fn html(source: &str) -> String {
 fn html_body(source: &str) -> String {
     let document = html(source);
     let body = document.split_once("<body>").map_or("", |(_, body)| body);
-    body.strip_suffix("</body></html>")
-        .unwrap_or(body)
-        .to_owned()
+    body.trim_suffix("</body></html>").to_owned()
 }
 
 fn error_text(result: Result<Prepared, Error>) -> String {

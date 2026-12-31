@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::time::Duration;
 
 use chatbot_platform::errorchain::Chain;
@@ -128,10 +129,7 @@ async fn an_invalid_cursor_is_reported_as_such() {
         .list_at(options, fixture.now)
         .await
         .expect_err("invalid cursor");
-    assert!(
-        matches!(error, Error::InvalidCursor(InvalidCursor)),
-        "{error:?}"
-    );
+    assert_matches!(error, Error::InvalidCursor(InvalidCursor), "{error:?}");
     assert_eq!(
         Chain(&error).to_string(),
         "normalize audit list: decode audit cursor: invalid admin audit cursor"

@@ -235,3 +235,9 @@ async fn an_unrepresentable_deadline_holds_until_release() {
             .is_some()
     );
 }
+
+impl InMemoryLocker {
+    pub(super) fn held_entries(&self) -> usize {
+        self.table().locks.len()
+    }
+}

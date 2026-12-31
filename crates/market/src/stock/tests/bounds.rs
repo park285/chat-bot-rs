@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::time::{Duration, Instant};
 
 use super::support::{CatalogStub, MarketListings, common, resolver};
@@ -106,14 +107,12 @@ fn adversarial_catalog() -> Vec<MarketListings> {
 async fn adversarial_catalog_queries_stay_within_budget() {
     let stub = CatalogStub::new(adversarial_catalog());
     let resolver = resolver(&stub);
-    assert!(matches!(
-        resolver.resolve("zz").await,
-        Err(ResolveError::NotFound)
-    ));
+    assert_matches!(resolver.resolve("zz").await, Err(ResolveError::NotFound));
     let started = Instant::now();
     for query in ["2x2y", "2x12x1", "가나"] {
-        assert!(
-            matches!(resolver.resolve(query).await, Err(ResolveError::NotFound)),
+        assert_matches!(
+            resolver.resolve(query).await,
+            Err(ResolveError::NotFound),
             "{query}"
         );
     }

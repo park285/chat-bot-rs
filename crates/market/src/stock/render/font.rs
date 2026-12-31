@@ -82,11 +82,6 @@ impl Face {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn covers(&self, character: char) -> bool {
-        self.font.charmap().map(character).is_some()
-    }
-
     pub(super) fn glyphs(&self, text: &str, limit: usize) -> (Vec<Glyph>, bool) {
         let charmap = self.font.charmap();
         let space = charmap.map(' ');

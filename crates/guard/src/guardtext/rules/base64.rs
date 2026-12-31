@@ -125,8 +125,8 @@ fn append_short_readable_whole(
     if !readable || spans.list.len() != previous || !session.complete() {
         return readable;
     }
-    let decoded = b64::decode_base64_candidate(whole.of(spans.input))
-        .map(|decoded| String::from_utf8_lossy(&decoded).into_owned());
+    let decoded =
+        b64::decode_base64_candidate(whole.of(spans.input)).map(String::from_utf8_lossy_owned);
     if let Some(decoded) = decoded
         && nested_short_context_may_contribute(session, spans.input, whole, &decoded)
     {

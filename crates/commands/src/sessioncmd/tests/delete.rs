@@ -2,6 +2,7 @@ use chatbot_features::types::LockScope;
 use chatbot_quota::usage::{Answer, Content, Error as ReplyError, Reply, ReplyState, Tokens};
 use chatbot_session::SessionOwner;
 use sqlitedb::WriteOptions;
+use std::assert_matches;
 
 use super::{Fixture, LIMITS, ROOM, USER, context, fail_trigger};
 use crate::sessioncmd::delete::{MAX_DELETE_SEQS, parse_delete_seqs};
@@ -71,7 +72,7 @@ async fn delete_removes_the_session_and_cancels_its_replies() {
     assert_eq!(reply_state(&fixture, &session).await, ReplyState::Canceled);
     let replies = &fixture.controller.stores.replies;
     let allowed = replies.check_session_reply_allowed(&session).await;
-    assert!(matches!(allowed, Err(ReplyError::SessionDeleted)));
+    assert_matches!(allowed, Err(ReplyError::SessionDeleted));
     fixture.state.close().await;
 }
 

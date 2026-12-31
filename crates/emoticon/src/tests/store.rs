@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::fs;
 use std::io;
 use std::sync::atomic::AtomicBool;
@@ -305,10 +306,10 @@ async fn missing_packs_unknown_keys_and_escaping_paths_fail() {
     fs::write(directory.path().join("secret.jpg"), jpeg(9)).expect("outside file");
     let escaping = sample_manifest().replace("images/004.jpg", "../secret.jpg");
     fs::write(directory.path().join("packcon/manifest.json"), escaping).expect("rewrite manifest");
-    assert!(matches!(
+    assert_matches!(
         PreparedPack::from_dir("packcon", &directory.path().join("packcon")),
-        Err(Error::InvalidManifest(_))
-    ));
+        Err(Error::InvalidManifest(_)),
+    );
     state.close().await;
 }
 
@@ -610,10 +611,10 @@ fn oversized_manifests_are_rejected_before_parsing() {
         format!("{}{padding}", sample_manifest()),
     )
     .expect("rewrite manifest");
-    assert!(matches!(
+    assert_matches!(
         PreparedPack::from_dir("packcon", &directory.path().join("packcon")),
-        Err(Error::InvalidManifest(_))
-    ));
+        Err(Error::InvalidManifest(_)),
+    );
 }
 
 #[test]

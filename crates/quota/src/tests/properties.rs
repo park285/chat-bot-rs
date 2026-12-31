@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::collections::HashMap;
 
 use proptest::prelude::*;
@@ -274,7 +275,7 @@ async fn apply_start_step(fixture: &Fixture, model: &mut Reference, idx: u8) {
         actual.expect("start_draw should succeed");
         model.apply_start(&id);
     } else {
-        assert!(matches!(actual, Err(Error::ClaimLost)), "{actual:?}");
+        assert_matches!(actual, Err(Error::ClaimLost), "{actual:?}");
     }
 }
 
@@ -284,7 +285,7 @@ async fn apply_start_stale_step(fixture: &Fixture, model: &Reference, idx: u8) {
         return;
     };
     let actual = fixture.enforcer.start_draw(&stale, None).await;
-    assert!(matches!(actual, Err(Error::ClaimLost)), "{actual:?}");
+    assert_matches!(actual, Err(Error::ClaimLost), "{actual:?}");
 }
 
 async fn apply_finish_step(
@@ -303,7 +304,7 @@ async fn apply_finish_step(
         actual.expect("finish_draw should succeed");
         model.apply_finish(&id, outcome);
     } else {
-        assert!(matches!(actual, Err(Error::ClaimLost)), "{actual:?}");
+        assert_matches!(actual, Err(Error::ClaimLost), "{actual:?}");
     }
 }
 
@@ -318,7 +319,7 @@ async fn apply_finish_stale_step(
         return;
     };
     let actual = fixture.enforcer.finish_draw(&stale, outcome, None).await;
-    assert!(matches!(actual, Err(Error::ClaimLost)), "{actual:?}");
+    assert_matches!(actual, Err(Error::ClaimLost), "{actual:?}");
 }
 
 async fn apply_check_step(fixture: &Fixture, model: &Reference, idx: u8) {
@@ -331,7 +332,7 @@ async fn apply_check_step(fixture: &Fixture, model: &Reference, idx: u8) {
     if expected {
         actual.expect("check_draw should succeed");
     } else {
-        assert!(matches!(actual, Err(Error::ClaimLost)), "{actual:?}");
+        assert_matches!(actual, Err(Error::ClaimLost), "{actual:?}");
     }
 }
 

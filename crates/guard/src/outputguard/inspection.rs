@@ -37,11 +37,6 @@ impl<'i> Inspection<'i> {
         }
     }
 
-    #[cfg(test)]
-    pub(super) const fn spent_units(&self) -> usize {
-        self.work.spent()
-    }
-
     pub(super) fn run(&self, text: &str, evaluation: &mut Evaluation) {
         let own = TextSurfaces::of(text, &self.work);
         if self
@@ -172,3 +167,6 @@ fn is_context_separator(candidate: &str) -> bool {
             .chars()
             .all(|value| value <= ' ' || CONTEXT_SEPARATOR_PUNCTUATION.contains(value))
 }
+
+#[cfg(test)]
+mod tests;

@@ -120,15 +120,6 @@ impl RateLimiter {
         history.sweep_at = Some(sweep_at);
         Some(sweep_at.saturating_duration_since(now))
     }
-
-    #[cfg(test)]
-    pub fn tracked(&self) -> usize {
-        self.history
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .subjects
-            .len()
-    }
 }
 
 fn subject(room: &str, user: &str) -> String {
@@ -139,3 +130,6 @@ fn subject(room: &str, user: &str) -> String {
         format!("u:{user}")
     }
 }
+
+#[cfg(test)]
+mod tests;

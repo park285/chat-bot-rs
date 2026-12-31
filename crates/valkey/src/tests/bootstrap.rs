@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::fmt;
 use std::future::{Ready, pending, ready};
 use std::net::TcpListener;
@@ -51,15 +52,13 @@ async fn instant_failures_stop_at_45_attempts_inside_the_budget() {
         .run(&CancellationToken::new(), || failing(&calls, u32::MAX))
         .await
         .expect_err("budget exhausted");
-    assert!(
-        matches!(
-            error,
-            BootstrapError::Exhausted {
-                attempts: 45,
-                last: Failure::Error(Refused)
-            }
-        ),
-        "{error}"
+    assert_matches!(
+        error,
+        BootstrapError::Exhausted {
+            attempts: 45,
+            last: Failure::Error(Refused)
+        },
+        "{error}",
     );
     assert_eq!(calls.load(Ordering::SeqCst), 45);
     assert_eq!(started.elapsed(), Duration::from_secs(44));
@@ -77,8 +76,9 @@ async fn attempt_cap_bounds_fast_retries() {
         .run(&CancellationToken::new(), || failing(&calls, u32::MAX))
         .await
         .expect_err("attempt cap");
-    assert!(
-        matches!(error, BootstrapError::Exhausted { attempts: 3, .. }),
+    assert_matches!(
+        error,
+        BootstrapError::Exhausted { attempts: 3, .. },
         "{error}"
     );
     assert_eq!(calls.load(Ordering::SeqCst), 3);
@@ -91,15 +91,13 @@ async fn blocked_attempt_is_bounded_by_the_total_budget() {
         .run(&CancellationToken::new(), pending::<Result<(), Refused>>)
         .await
         .expect_err("budget exhausted");
-    assert!(
-        matches!(
-            error,
-            BootstrapError::Exhausted {
-                attempts: 1,
-                last: Failure::TimedOut
-            }
-        ),
-        "{error}"
+    assert_matches!(
+        error,
+        BootstrapError::Exhausted {
+            attempts: 1,
+            last: Failure::TimedOut
+        },
+        "{error}",
     );
     assert!(Chain(&error).to_string().contains("time budget exhausted"));
     assert_eq!(started.elapsed(), Duration::from_secs(45));
@@ -117,10 +115,7 @@ async fn cancellation_interrupts_the_retry_wait_and_blocked_attempts() {
         })
         .await
         .expect_err("canceled");
-    assert!(
-        matches!(error, BootstrapError::Canceled { attempts: 1 }),
-        "{error}"
-    );
+    assert_matches!(error, BootstrapError::Canceled { attempts: 1 }, "{error}");
     assert_eq!(started.elapsed(), Duration::ZERO);
 
     let cancel = CancellationToken::new();
@@ -134,10 +129,7 @@ async fn cancellation_interrupts_the_retry_wait_and_blocked_attempts() {
         .run(&cancel, pending::<Result<(), Refused>>)
         .await
         .expect_err("canceled");
-    assert!(
-        matches!(error, BootstrapError::Canceled { attempts: 1 }),
-        "{error}"
-    );
+    assert_matches!(error, BootstrapError::Canceled { attempts: 1 }, "{error}");
     assert_eq!(started.elapsed(), Duration::from_secs(3));
 }
 
@@ -152,10 +144,7 @@ async fn cancellation_during_backoff_stops_before_the_next_connection() {
         tokio::time::sleep(delay).await;
         cancel.cancel();
     });
-    assert!(matches!(
-        result,
-        Err(BootstrapError::Canceled { attempts: 1 })
-    ));
+    assert_matches!(result, Err(BootstrapError::Canceled { attempts: 1 }));
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!(started.elapsed(), delay);
 }
@@ -169,10 +158,7 @@ async fn canceled_context_makes_no_attempt() {
         .run(&cancel, || failing(&calls, 0))
         .await
         .expect_err("canceled");
-    assert!(
-        matches!(error, BootstrapError::Canceled { attempts: 0 }),
-        "{error}"
-    );
+    assert_matches!(error, BootstrapError::Canceled { attempts: 0 }, "{error}");
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
 
@@ -196,8 +182,9 @@ async fn refused_endpoint_exhausts_a_short_budget_with_the_last_error() {
         .err()
         .expect("refused endpoint");
     let message = Chain(&error).to_string();
-    assert!(
-        matches!(error, BootstrapError::Exhausted { attempts: 3, .. }),
+    assert_matches!(
+        error,
+        BootstrapError::Exhausted { attempts: 3, .. },
         "{message}"
     );
     assert!(

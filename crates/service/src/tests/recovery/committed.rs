@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -134,8 +135,9 @@ async fn a_reviewed_command_without_an_outbox_is_closed_without_running_again() 
         let settled = settle(&f, text, effect, Some(receipt("failed"))).await;
         assert_eq!(settled, Settled::review("permanent"), "{text}");
         let refused = resolve_dead(&f.state.db, &[1], "operator", false).await;
-        assert!(
-            matches!(refused, Err(ResolveDeadError::MissingOutbox)),
+        assert_matches!(
+            refused,
+            Err(ResolveDeadError::MissingOutbox),
             "{text}: {refused:?}"
         );
         let closed = resolve_dead(&f.state.db, &[1], "operator", true)

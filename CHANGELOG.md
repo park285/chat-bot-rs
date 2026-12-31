@@ -7,6 +7,8 @@
 ## 미출시
 
 - 이미지를 빌드하는 Rust 공식 이미지를 1.101.0으로 올렸습니다. `rust-toolchain.toml`과 버전이 같아져 빌드할 때 컴파일러를 한 번 더 받지 않습니다. 실행 파일은 전에도 1.101.0으로 빌드했습니다.
+- 일일 사용량 조회와 긴 글 명령의 원장 읽기·저장이 실패하면 원인을 WARN 로그(`daily_usage_lookup_failed`, `long_text_ledger_load_failed`, `long_text_ledger_stage_failed`)에 남깁니다. 사용자에게 보내는 답장은 같습니다. Fallback delta: none.
+- 인라인 시험을 별도 파일로 옮기고 Rust 1.101 표준 API(`assert_matches!`, `DropGuard` 등)로 정리했습니다. 동작은 같습니다.
 
 ## r1.0.66 - 2026-12-30
 
