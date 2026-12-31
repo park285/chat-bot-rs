@@ -128,6 +128,15 @@ fn structured_output_assets_must_exist() {
 }
 
 #[test]
+fn an_uninspectable_asset_path_reports_the_cause() {
+    let below_a_file = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml/ui.yml");
+    let problems = Fixture::new()
+        .set("UI_LABELS_PATH", below_a_file)
+        .problems();
+    assert_contains(&problems, "UI_LABELS_PATH must point to an existing file: ");
+}
+
+#[test]
 fn h3_listener_requires_certificate_and_key() {
     let problems = Fixture::new()
         .unset("CHATBOTRS_H3_CERT_FILE")

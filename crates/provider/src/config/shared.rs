@@ -258,25 +258,40 @@ impl Assets {
     }
 
     pub(super) fn problems(&self) -> Vec<String> {
-        failed(&[
-            (
-                self.response_schema_dir.is_dir(),
+        [
+            path_problem(
+                &self.response_schema_dir,
+                std::fs::Metadata::is_dir,
                 "RESPONSE_SCHEMA_DIR must point to an existing directory",
             ),
-            (
-                is_regular_file(&self.ui_labels),
+            path_problem(
+                &self.ui_labels,
+                std::fs::Metadata::is_file,
                 "UI_LABELS_PATH must point to an existing file",
             ),
-            (
-                is_regular_file(&self.response_renderer),
+            path_problem(
+                &self.response_renderer,
+                std::fs::Metadata::is_file,
                 "RESPONSE_RENDERER_PATH must point to an existing file",
             ),
-        ])
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
 }
 
-fn is_regular_file(path: &Path) -> bool {
-    path.metadata().is_ok_and(|metadata| metadata.is_file())
+fn path_problem(
+    path: &Path,
+    expected: fn(&std::fs::Metadata) -> bool,
+    message: &str,
+) -> Option<String> {
+    match path.metadata() {
+        Ok(metadata) if expected(&metadata) => None,
+        Ok(_) => Some(message.to_owned()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(message.to_owned()),
+        Err(error) => Some(format!("{message}: {error}")),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

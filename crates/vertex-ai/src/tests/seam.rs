@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -149,8 +150,9 @@ async fn token_counting_is_not_hedged() {
         )
         .await
         .expect_err("deadline");
-    assert!(
-        matches!(error, CountError::Provider(ProviderError::Deadline(_))),
+    assert_matches!(
+        error,
+        CountError::Provider(ProviderError::Deadline(_)),
         "{error:?}"
     );
     assert_eq!(stub.captured().len(), 1);
@@ -176,10 +178,10 @@ async fn deadline_reports_context_deadline_exceeded() {
         )
         .await
         .expect_err("deadline");
-    assert!(matches!(
+    assert_matches!(
         error.failure,
         CompleteFailure::Stream(ProviderError::Deadline(_))
-    ));
+    );
     assert!(is_deadline_exceeded(&error));
     assert_eq!(
         Chain(&error).to_string(),
@@ -214,10 +216,10 @@ async fn timed_out_after_usage() -> (CompleteError, Arc<Recorded>) {
 #[tokio::test]
 async fn timed_out_attempts_report_the_partial_result_in_the_error() {
     let (error, _) = timed_out_after_usage().await;
-    assert!(matches!(
+    assert_matches!(
         error.failure,
         CompleteFailure::Stream(ProviderError::Deadline(_))
-    ));
+    );
     assert_eq!(
         (
             error.result.usage.input,
@@ -305,9 +307,10 @@ async fn token_counting_times_out_without_headers() {
         .count_input_tokens(&ask("q"), deadline())
         .await
         .expect_err("header timeout");
-    assert!(
-        matches!(&error, CountError::Provider(ProviderError::Transport(transport)) if transport.is_timeout()),
-        "{error:?}"
+    assert_matches!(
+        &error,
+        CountError::Provider(ProviderError::Transport(transport)) if transport.is_timeout(),
+        "{error:?}",
     );
 }
 
@@ -375,10 +378,10 @@ async fn hedged_deadline_preserves_partial_usage_over_empty_hedge() {
         .complete(&ask("q"), deadline, None)
         .await
         .expect_err("deadline");
-    assert!(matches!(
+    assert_matches!(
         error.failure,
         CompleteFailure::Stream(ProviderError::Deadline(_))
-    ));
+    );
     assert_eq!(error.result.usage.input, 21);
     assert_eq!(error.result.usage.output, 4);
 }

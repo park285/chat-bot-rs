@@ -1,5 +1,6 @@
 use chatbot_draw::Base;
 use chatbot_media::{ImageSource, MAX_IMAGE_BYTES, MAX_MEDIA_COUNT};
+use std::assert_matches;
 
 use super::support::{Fake, Gallery, Harness, Served, USER, context, locked, source};
 use crate::answer::ImagePreparation;
@@ -81,10 +82,7 @@ async fn cumulative_limit_stops_fetching_after_the_budget_is_spent() {
         .map(|(_, limit)| *limit)
         .collect();
     assert_eq!(limits, [MAX_IMAGE_BYTES, MAX_IMAGE_BYTES - (11 << 20)]);
-    assert!(matches!(
-        harness.asks()[0].prepared,
-        ImagePreparation::Notice(_)
-    ));
+    assert_matches!(harness.asks()[0].prepared, ImagePreparation::Notice(_));
     harness.close().await;
 }
 

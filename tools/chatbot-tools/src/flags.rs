@@ -38,7 +38,7 @@ pub fn parse<O: Options>(args: &[String]) -> Result<Parsed<O>, Exit> {
             positional.extend(rest.cloned());
             return Ok((options, positional));
         };
-        let flag = flag.strip_prefix('-').unwrap_or(flag);
+        let flag = flag.trim_prefix('-');
         if flag.is_empty() || flag.starts_with(['-', '=']) {
             return Err(usage_error::<O>(&format!("invalid flag syntax: {arg}")));
         }

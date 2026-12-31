@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -281,7 +282,7 @@ async fn warmer_panic_fails_the_run_and_closes_clients() {
         .await
         .expect("warmer failure ends the run")
         .expect_err("panic is fatal");
-    assert!(matches!(error.failure(), Some(RunFailure::WarmerStopped)));
+    assert_matches!(error.failure(), Some(RunFailure::WarmerStopped));
     assert!(error.close().is_none(), "{error}");
     assert!(harness.app.runtime.is_cancelled());
     assert!(iris.closed.load(Ordering::SeqCst));
@@ -312,7 +313,7 @@ async fn ready_warmer_panic_survives_simultaneous_shutdown_and_cleanup_failure()
         .wait(async {})
         .await
         .expect_err("panic and cleanup");
-    assert!(matches!(error.failure(), Some(RunFailure::WarmerStopped)));
+    assert_matches!(error.failure(), Some(RunFailure::WarmerStopped));
     assert!(
         error
             .close()
@@ -330,7 +331,7 @@ async fn shutdown_that_wins_the_select_still_reports_a_concurrent_warmer_failure
         .wait(async { app.warmer_failed.cancel() })
         .await
         .expect_err("concurrent failure");
-    assert!(matches!(error.failure(), Some(RunFailure::WarmerStopped)));
+    assert_matches!(error.failure(), Some(RunFailure::WarmerStopped));
     assert!(error.close().is_none(), "{error}");
 }
 
@@ -354,13 +355,11 @@ async fn inbox_failure_cancels_runtime_work_and_ends_the_run() {
         .expect("run ends")
         .expect("run task")
         .expect_err("inbox failure ends the run");
-    assert!(
-        matches!(
-            error.failure(),
-            Some(RunFailure::InboxFailed(reason))
-                if reason == "required inbox loop exited: webhook_inbox_consumer"
-        ),
-        "{error}"
+    assert_matches!(
+        error.failure(),
+        Some(RunFailure::InboxFailed(reason))
+            if reason == "required inbox loop exited: webhook_inbox_consumer",
+        "{error}",
     );
     assert!(error.close().is_none(), "{error}");
     assert!(harness.app.runtime.is_cancelled());
@@ -379,10 +378,7 @@ async fn h3_server_stopping_on_its_own_fails_the_run() {
         .expect("run ends")
         .expect("run task")
         .expect_err("an h3 server that stops by itself ends the run with a failure");
-    assert!(
-        matches!(error.failure(), Some(RunFailure::IngressStopped)),
-        "{error}"
-    );
+    assert_matches!(error.failure(), Some(RunFailure::IngressStopped), "{error}");
     assert!(error.close().is_none(), "{error}");
     assert!(harness.clients.iris.closed.load(Ordering::SeqCst));
 }
@@ -465,11 +461,9 @@ async fn listener_failure_closes_workers_and_resources() {
     })
     .await;
     let error = harness.app.listen().await.expect_err("listener must fail");
-    assert!(
-        matches!(
-            error.failure(),
-            Some(RunFailure::Bind(BindError::Metrics { .. }))
-        ),
+    assert_matches!(
+        error.failure(),
+        Some(RunFailure::Bind(BindError::Metrics { .. })),
         "{error}"
     );
     assert!(error.close().is_none(), "{error}");

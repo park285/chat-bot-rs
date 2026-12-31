@@ -161,8 +161,8 @@ impl Probe<'_> {
     fn has_token_overlap(&self, tokens: &[Range<usize>]) -> Overlap {
         self.work
             .charge(self.output.len() * HASHED_CHAR_UNITS + tokens.len() * ANCHOR_LOOKUP_UNITS)?;
-        for window in tokens.windows(TOKEN_ANCHOR_WINDOW) {
-            let range = window[0].start..window[TOKEN_ANCHOR_WINDOW - 1].end;
+        for [first, .., last] in tokens.array_windows::<TOKEN_ANCHOR_WINDOW>() {
+            let range = first.start..last.end;
             if self.token_window_overlaps(tokens, &range)? {
                 return Ok(true);
             }

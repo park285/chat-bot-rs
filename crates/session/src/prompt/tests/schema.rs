@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::fs;
 use std::path::Path;
 
@@ -41,13 +42,14 @@ fn loads_object_schemas() {
 #[test]
 fn rejects_names_that_leave_the_directory() {
     for name in ["../bot", "a/b", "a\\b", ".", ".."] {
-        assert!(
-            matches!(load(&[], name), Err(SchemaError::PathSeparator(_))),
+        assert_matches!(
+            load(&[], name),
+            Err(SchemaError::PathSeparator(_)),
             "{name:?}"
         );
     }
     for name in ["", "  "] {
-        assert!(matches!(load(&[], name), Err(SchemaError::MissingName)));
+        assert_matches!(load(&[], name), Err(SchemaError::MissingName));
     }
 }
 
@@ -59,29 +61,24 @@ fn rejects_duplicate_empty_and_non_object_documents() {
         "[1,2]",
         r#"{"a":"#,
     ] {
-        assert!(
-            matches!(
-                load(&[("s.json", content)], "s"),
-                Err(SchemaError::Json { .. })
-            ),
-            "{content:?}"
+        assert_matches!(
+            load(&[("s.json", content)], "s"),
+            Err(SchemaError::Json { .. }),
+            "{content:?}",
         );
     }
-    assert!(matches!(
-        load(&[("s.json", "{}")], "s"),
-        Err(SchemaError::Empty(_))
-    ));
-    assert!(matches!(load(&[], "s"), Err(SchemaError::Read { .. })));
+    assert_matches!(load(&[("s.json", "{}")], "s"), Err(SchemaError::Empty(_)));
+    assert_matches!(load(&[], "s"), Err(SchemaError::Read { .. }));
 }
 
 #[test]
 fn bounds_schema_nesting_depth() {
     let nested = |depth: usize| format!("{}1{}", r#"{"a":"#.repeat(depth), "}".repeat(depth));
     assert!(load(&[("s.json", &nested(127))], "s").is_ok());
-    assert!(matches!(
+    assert_matches!(
         load(&[("s.json", &nested(128))], "s"),
         Err(SchemaError::Json { .. })
-    ));
+    );
 }
 
 #[test]
@@ -91,33 +88,33 @@ fn caps_schema_reads_at_one_mebibyte() {
     assert_eq!(fitting.len(), limit);
     assert!(load(&[("s.json", &fitting)], "s").is_ok());
     let oversized = format!(r#"{{"k":"{}"}}"#, "x".repeat(limit - 7));
-    assert!(matches!(
+    assert_matches!(
         load(&[("s.json", &oversized)], "s"),
         Err(SchemaError::TooLarge(_))
-    ));
+    );
 }
 
 #[test]
 fn requires_a_directory_path() {
     for dir in ["", "."] {
-        assert!(matches!(
+        assert_matches!(
             SchemaStore::from_dir(Path::new(dir)),
             Err(SchemaError::MissingDir)
-        ));
+        );
     }
 }
 
 #[test]
 fn requires_an_existing_directory() {
     let directory = schema_dir(&[("s.json", "{}")]);
-    assert!(matches!(
+    assert_matches!(
         SchemaStore::from_dir(&directory.path().join("missing")),
-        Err(SchemaError::Dir { .. })
-    ));
-    assert!(matches!(
+        Err(SchemaError::Dir { .. }),
+    );
+    assert_matches!(
         SchemaStore::from_dir(&directory.path().join("s.json")),
-        Err(SchemaError::NotDir(_))
-    ));
+        Err(SchemaError::NotDir(_)),
+    );
 }
 
 #[test]

@@ -71,7 +71,7 @@ pub fn stop_writer(writer: &str) -> Result<(), String> {
     let process =
         Pid::from_raw(raw).ok_or_else(|| "fixture incumbent process unavailable".to_owned())?;
     let handle = pidfd_open(process, PidfdFlags::empty())
-        .map_err(|_| "fixture incumbent pidfd unavailable".to_owned())?;
+        .map_err(|error| format!("fixture incumbent pidfd unavailable: {error}"))?;
     verify(writer, pid, ticks)
         .and_then(|()| {
             pidfd_send_signal(&handle, Signal::TERM).map_err(|error| Chain(&error).to_string())

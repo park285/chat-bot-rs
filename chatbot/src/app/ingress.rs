@@ -144,8 +144,11 @@ where
         let Some(frame) = body.frame().await else {
             break;
         };
-        let frame =
-            frame.map_err(|_| response::plain_error(StatusCode::BAD_REQUEST, "400 Bad Request"))?;
+        let frame = frame.map_err(|error| {
+            let error: BoxError = error.into();
+            tracing::debug!(%error, "ingress_body_read_failed");
+            response::plain_error(StatusCode::BAD_REQUEST, "400 Bad Request")
+        })?;
         if let Ok(mut data) = frame.into_data() {
             while data.has_remaining() && collected.len() < limit {
                 let chunk = data.chunk();

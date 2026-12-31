@@ -1,6 +1,7 @@
 use chatbot_commands::answer::{Outgoing, Runtime};
 use chatbot_features::irisreply::{FailureClass, TransportError, Unconfirmed};
 use chatbot_quota::usage::{Content, StoredReply};
+use std::assert_matches;
 
 use super::{
     Fixture, MessageContext, QUESTION, ReplyState, Setup, admit, assert_value, consume,
@@ -294,7 +295,7 @@ async fn an_expired_emoticon_owner_cannot_replace_or_release_prepared_bytes() {
         .prepare_delivery(&meta, &image)
         .await
         .expect("persist");
-    assert!(matches!(original, StoredDelivery::Prepared(_)));
+    assert_matches!(original, StoredDelivery::Prepared(_));
     expire_processing(&f).await;
     assert!(
         store

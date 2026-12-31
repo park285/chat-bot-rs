@@ -1,5 +1,6 @@
 use chatbot_platform::errorchain::Chain;
 
+use std::assert_matches;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
@@ -94,19 +95,13 @@ fn yaml_errors_name_the_cleaned_path() {
 fn path_must_name_a_regular_file() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().display().to_string();
-    assert!(matches!(
-        Catalog::from_path(" . "),
-        Err(LoadError::MissingPath)
-    ));
-    assert!(matches!(
-        Catalog::from_path(""),
-        Err(LoadError::MissingPath)
-    ));
+    assert_matches!(Catalog::from_path(" . "), Err(LoadError::MissingPath));
+    assert_matches!(Catalog::from_path(""), Err(LoadError::MissingPath));
     let directory_error = Catalog::from_path(&root).unwrap_err();
     let want = format!("message template path {root:?} is not a regular file");
     assert_eq!(directory_error.to_string(), want);
     let absent = Catalog::from_path(&format!("{root}/absent.yml"));
-    assert!(matches!(absent, Err(LoadError::Stat(_))));
+    assert_matches!(absent, Err(LoadError::Stat(_)));
 }
 
 #[test]

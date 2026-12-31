@@ -105,11 +105,11 @@ impl Registry {
             })
             .collect::<Result<Vec<_>, _>>()?;
         definitions.sort_by(|left, right| left.name.cmp(&right.name));
-        if let Some(pair) = definitions
-            .windows(2)
-            .find(|pair| pair[0].name == pair[1].name)
+        if let Some([_, repeated]) = definitions
+            .array_windows()
+            .find(|[first, second]| first.name == second.name)
         {
-            return Err(RegistryError::Duplicate(pair[1].name.clone()));
+            return Err(RegistryError::Duplicate(repeated.name.clone()));
         }
         let developer_prompt = developer_prompt(&definitions)?;
         Ok(Self {

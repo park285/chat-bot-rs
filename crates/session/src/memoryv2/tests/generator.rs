@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -116,10 +117,10 @@ async fn protected_instruction_output_is_rejected() {
         .complete(&request, Instant::now() + Duration::from_secs(5))
         .await
         .unwrap();
-    assert!(matches!(
+    assert_matches!(
         generator.parse(&reply),
         Err(PatchGenerationError::Restricted)
-    ));
+    );
 }
 
 #[test]
@@ -128,8 +129,8 @@ fn oversized_output_is_refused_before_any_scan() {
     let padding = " ".repeat(MAX_PATCH_OUTPUT_BYTES);
     let oversized = format!("{PATCH_DEVELOPER_PROMPT}{padding}");
     let refused = generator.parse(&oversized);
-    assert!(matches!(
+    assert_matches!(
         refused,
-        Err(PatchGenerationError::Decode(PatchDecodeError::TooLarge { bytes })) if bytes == oversized.len()
-    ));
+        Err(PatchGenerationError::Decode(PatchDecodeError::TooLarge { bytes })) if bytes == oversized.len(),
+    );
 }

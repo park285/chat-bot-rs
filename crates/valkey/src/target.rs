@@ -274,7 +274,7 @@ const fn dial_port(host: &str, port: Option<u16>) -> Result<u16, ConfigError> {
 }
 
 fn database(path: &str) -> Result<i64, ConfigError> {
-    let path = path.strip_prefix('/').unwrap_or(path);
+    let path = path.trim_prefix('/');
     if path.is_empty() {
         return Ok(0);
     }

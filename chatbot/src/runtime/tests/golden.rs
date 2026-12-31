@@ -1,4 +1,5 @@
 use http::StatusCode;
+use std::assert_matches;
 use time::OffsetDateTime;
 
 use super::super::cli::{self, Mode};
@@ -87,10 +88,7 @@ fn parse_ids_handles_empty_valid_overflow_and_capped_lists() {
         "-9223372036854775809",
     ] {
         let error = parse_ids(invalid).expect_err(invalid);
-        assert!(
-            matches!(error, IdError::Invalid { .. }),
-            "{invalid}: {error}"
-        );
+        assert_matches!(error, IdError::Invalid { .. }, "{invalid}: {error}");
     }
 }
 

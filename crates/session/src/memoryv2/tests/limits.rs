@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::time::{Duration, Instant};
 
 use serde_json::error::Category;
@@ -28,19 +29,16 @@ fn bounded<T>(work: impl FnOnce() -> T) -> T {
 #[test]
 fn patch_output_size_and_depth_are_capped_before_parsing() {
     let oversized = " ".repeat(MAX_PATCH_OUTPUT_BYTES + 1);
-    assert!(matches!(
+    assert_matches!(
         decode_patch(&oversized),
-        Err(PatchDecodeError::TooLarge { bytes }) if bytes == MAX_PATCH_OUTPUT_BYTES + 1
-    ));
+        Err(PatchDecodeError::TooLarge { bytes }) if bytes == MAX_PATCH_OUTPUT_BYTES + 1,
+    );
     let deep = format!(
         "{}{}",
         "[".repeat(MAX_PATCH_JSON_DEPTH + 1),
         "]".repeat(MAX_PATCH_JSON_DEPTH + 1)
     );
-    assert!(matches!(
-        decode_patch(&deep),
-        Err(PatchDecodeError::TooDeep)
-    ));
+    assert_matches!(decode_patch(&deep), Err(PatchDecodeError::TooDeep));
     let nested_strings = format!(r#"{{"segment_summary":"{}"}}"#, "[[[[[[[[[[".repeat(10));
     assert!(decode_patch(&nested_strings).is_ok());
 }
@@ -73,13 +71,11 @@ fn patch_decode_errors_locate_wrong_field_types_and_malformed_json() {
         ("{\n\"segment_summary\":", Category::Eof, 2),
     ] {
         let error = decode_patch(raw).unwrap_err();
-        assert!(
-            matches!(
-                error,
-                PatchDecodeError::Json { category: found, line: at, column }
-                    if found == category && at == line && column > 0
-            ),
-            "{raw}: {error}"
+        assert_matches!(
+            error,
+            PatchDecodeError::Json { category: found, line: at, column }
+                if found == category && at == line && column > 0,
+            "{raw}: {error}",
         );
     }
 }
@@ -166,8 +162,8 @@ fn worst_case_patch_output_parse_finishes_within_budget() {
     let output = instruction_echo_patch();
     assert!(output.len() > MAX_PATCH_OUTPUT_BYTES - (128 << 10));
     assert!(output.len() <= MAX_PATCH_OUTPUT_BYTES);
-    assert!(matches!(
+    assert_matches!(
         within(OUTPUT_SCAN_BUDGET, || generator.parse(&output)),
-        Err(PatchGenerationError::Restricted)
-    ));
+        Err(PatchGenerationError::Restricted),
+    );
 }

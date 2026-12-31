@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::time::Duration;
 
 use chatbot_observability::analytics::Outcome;
@@ -140,8 +141,9 @@ async fn token_counting_is_not_hedged() {
         )
         .await
         .expect_err("deadline");
-    assert!(
-        matches!(error, CountError::Provider(ProviderError::Deadline(_))),
+    assert_matches!(
+        error,
+        CountError::Provider(ProviderError::Deadline(_)),
         "{error:?}"
     );
     assert_eq!(stub.captured().len(), 1);
@@ -207,9 +209,10 @@ async fn exhausted_header_timeouts_are_timed_out_transport_errors() {
         .count_input_tokens(&ask("q"), deadline())
         .await
         .expect_err("header timeout");
-    assert!(
-        matches!(&error, CountError::Provider(ProviderError::Transport(transport)) if transport.is_timeout()),
-        "{error:?}"
+    assert_matches!(
+        &error,
+        CountError::Provider(ProviderError::Transport(transport)) if transport.is_timeout(),
+        "{error:?}",
     );
 }
 

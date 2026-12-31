@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::time::{Duration, SystemTime};
 
 use chatbot_media::MAX_IMAGE_BYTES;
@@ -144,16 +145,14 @@ async fn per_user_capacity_counts_unique_blobs_across_aliases() {
         .store(image_state("p", PNG.to_vec()), &thread(&meta, "thread-8"))
         .await
         .expect_err("over capacity");
-    assert!(
-        matches!(
-            error,
-            StateError::Limit {
-                kind: "user record count",
-                actual: 9,
-                limit: 8
-            }
-        ),
-        "{error}"
+    assert_matches!(
+        error,
+        StateError::Limit {
+            kind: "user record count",
+            actual: 9,
+            limit: 8
+        },
+        "{error}",
     );
     assert_eq!(blob_rows(&state).await, 8);
     state.close().await;
@@ -174,15 +173,13 @@ async fn global_capacity_counts_other_users() {
         .store(image_state("p", PNG.to_vec()), &open_chat_meta())
         .await
         .expect_err("over global capacity");
-    assert!(
-        matches!(
-            error,
-            StateError::Limit {
-                kind: "global record count",
-                ..
-            }
-        ),
-        "{error}"
+    assert_matches!(
+        error,
+        StateError::Limit {
+            kind: "global record count",
+            ..
+        },
+        "{error}",
     );
     assert_eq!(blob_rows(&state).await, 2000);
     state.close().await;
@@ -199,15 +196,13 @@ async fn oversized_images_never_reach_the_database() {
         )
         .await
         .expect_err("oversized");
-    assert!(
-        matches!(
-            error,
-            StateError::Limit {
-                kind: "image bytes",
-                ..
-            }
-        ),
-        "{error}"
+    assert_matches!(
+        error,
+        StateError::Limit {
+            kind: "image bytes",
+            ..
+        },
+        "{error}",
     );
     assert_eq!(blob_rows(&state).await, 0);
     state.close().await;
@@ -245,7 +240,7 @@ async fn invalid_rows_are_skipped_or_reported() {
         .await
         .expect("corrupt every blob");
     let error = store.get(&meta).await.expect_err("no valid candidate");
-    assert!(matches!(error, StateError::NoValidCandidate(2)), "{error}");
+    assert_matches!(error, StateError::NoValidCandidate(2), "{error}");
     state.close().await;
 }
 
@@ -271,7 +266,7 @@ async fn records_of_another_scope_are_rejected() {
         .await
         .expect("alias another user's record");
     let error = store.get(&meta).await.expect_err("foreign record");
-    assert!(matches!(error, StateError::NoValidCandidate(1)), "{error}");
+    assert_matches!(error, StateError::NoValidCandidate(1), "{error}");
     state.close().await;
 }
 

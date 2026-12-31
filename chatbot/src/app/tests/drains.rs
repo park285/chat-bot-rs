@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -201,10 +202,10 @@ async fn failed_quiesce_stops_admission_before_the_release_wait_can_be_cancelled
         .admit_message(&message, &body)
         .await
         .expect_err("stopped");
-    assert!(matches!(
+    assert_matches!(
         error.downcast_ref(),
         Some(chatbot_inbox::AdmitFailure::Stopped)
-    ));
+    );
     gate.notify_one();
     app.close(app.close_deadline()).await.expect("retry");
     assert_eq!(harness.dispatched.ids(), ["message:child-1"]);

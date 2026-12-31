@@ -1,5 +1,6 @@
 use chatbot_platform::errorchain::Chain;
 
+use std::assert_matches;
 use std::path::Path;
 
 use super::super::{Error, LabelCatalog, Renderer, SearchStatus};
@@ -485,12 +486,10 @@ fn config_defaults_and_fallback_locale() {
         "fallback_locale: \"  \"\n",
         "",
     ] {
-        assert!(
-            matches!(
-                Renderer::from_yaml(raw, catalog(LABELS)),
-                Err(Error::FallbackLocaleRequired)
-            ),
-            "{raw:?}"
+        assert_matches!(
+            Renderer::from_yaml(raw, catalog(LABELS)),
+            Err(Error::FallbackLocaleRequired),
+            "{raw:?}",
         );
     }
     assert_eq!(
@@ -529,10 +528,7 @@ fn base_only_locales_keep_whitespace_inside_tags_and_never_shorten_the_fallback(
         let resolved = labels.resolve(locale, " en ").unwrap();
         assert_eq!(resolved.sources_title, expected);
     }
-    assert!(matches!(
-        labels.resolve("fr", "en-US"),
-        Err(Error::LabelsNotFound(_))
-    ));
+    assert_matches!(labels.resolve("fr", "en-US"), Err(Error::LabelsNotFound(_)));
 }
 
 #[test]
@@ -549,14 +545,11 @@ fn custom_config_listing_timestamp_renders_without_that_line() {
 
 #[test]
 fn label_catalog_rejects_empty_and_duplicate_locales() {
-    assert!(matches!(
-        LabelCatalog::from_yaml(""),
-        Err(Error::EmptyCatalog)
-    ));
-    assert!(matches!(
+    assert_matches!(LabelCatalog::from_yaml(""), Err(Error::EmptyCatalog));
+    assert_matches!(
         LabelCatalog::from_yaml("ko:\n  sources_title: a\nko:\n  sources_title: b\n"),
-        Err(Error::Yaml(..))
-    ));
+        Err(Error::Yaml(..)),
+    );
     assert_eq!(
         catalog(LABELS)
             .resolve("ko-KR", "en")

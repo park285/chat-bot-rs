@@ -2,6 +2,7 @@ use chatbot_features::types::MessageContext;
 use chatbot_media::ImageSource;
 use chatbot_platform::digest::log_ref;
 use chatbot_state::testsupport::logs::Logs;
+use std::assert_matches;
 
 use super::support::{Harness, USER, context};
 use crate::image::Origin;
@@ -51,7 +52,7 @@ async fn store_failures_are_logged_with_references_only() {
     let context = sentinel_context("store");
     let sources = [ImageSource::url(IMAGE_URL).expect("url")];
     let stored = harness.controller.remember(&context, &sources).await;
-    assert!(matches!(stored, Err(ObservedError::Sql(..))));
+    assert_matches!(stored, Err(ObservedError::Sql(..)));
     assert_redacted(&logs, "observed_image_store_failed", &context);
     harness.close().await;
 }
@@ -95,7 +96,7 @@ async fn anchorless_messages_are_not_remembered_or_logged() {
     let harness = Harness::new().await;
     let sources = [ImageSource::url(IMAGE_URL).expect("url")];
     let stored = harness.controller.remember(&context(USER), &sources).await;
-    assert!(matches!(stored, Err(ObservedError::AnchorKey)));
+    assert_matches!(stored, Err(ObservedError::AnchorKey));
     assert!(
         harness
             .controller

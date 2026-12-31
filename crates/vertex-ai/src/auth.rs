@@ -185,22 +185,6 @@ impl Tokens {
         }
     }
 
-    #[cfg(test)]
-    #[must_use]
-    pub const fn from_sdk(credentials: SdkCredentials) -> Self {
-        Self {
-            credentials,
-            fetch_timeout: FETCH_TIMEOUT,
-        }
-    }
-
-    #[cfg(test)]
-    #[must_use]
-    pub const fn with_fetch_timeout(mut self, fetch_timeout: Duration) -> Self {
-        self.fetch_timeout = fetch_timeout;
-        self
-    }
-
     pub async fn headers(&self) -> Result<HeaderMap, TokenError> {
         let started = Instant::now();
         let outcome = timeout(
@@ -251,7 +235,10 @@ fn has_non_empty_authorization(headers: &HeaderMap) -> bool {
         .and_then(|value| value.to_str().ok())
         .is_some_and(|raw| {
             let trimmed = raw.trim();
-            let credential = trimmed.strip_prefix("Bearer").unwrap_or(trimmed).trim();
+            let credential = trimmed.trim_prefix("Bearer").trim();
             !credential.is_empty()
         })
 }
+
+#[cfg(test)]
+mod tests;

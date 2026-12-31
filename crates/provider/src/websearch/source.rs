@@ -51,7 +51,7 @@ fn public_address(address: IpAddr, typed: &str) -> bool {
 }
 
 fn public_domain(domain: &str, typed: &str) -> bool {
-    let name = domain.strip_suffix('.').unwrap_or(domain);
+    let name = domain.trim_suffix('.');
     if name.len() > MAX_HOSTNAME_BYTES || (domain != typed && !domain.eq_ignore_ascii_case(typed)) {
         return false;
     }

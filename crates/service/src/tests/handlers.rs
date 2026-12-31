@@ -1,6 +1,7 @@
 mod help;
 
 use crate::staged::Outgoing;
+use std::assert_matches;
 use std::future::{Future, ready};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -491,18 +492,19 @@ fn job(body: &str, message_id: &str) -> Job {
 fn jobs_route_by_role_and_require_identity() {
     let metrics = Metrics::default();
     let body = r#"{"messageId":"m-1","room":"505","sender":"보낸이","userId":"12345","text":"hi","route":"chatbotrs"}"#;
-    assert!(
-        matches!(route_job(&metrics, &job(body, "m-1")), Routed::Primary(message) if message.canonical_message_id == "m-1")
+    assert_matches!(
+        route_job(&metrics, &job(body, "m-1")),
+        Routed::Primary(message) if message.canonical_message_id == "m-1",
     );
-    assert!(matches!(
+    assert_matches!(
         route_job(&metrics, &job(body, " ")),
         Routed::Rejected(Outcome::Permanent)
-    ));
+    );
     let unknown = body.replace("chatbotrs", "elsewhere");
-    assert!(matches!(
+    assert_matches!(
         route_job(&metrics, &job(&unknown, "m-1")),
         Routed::Rejected(_)
-    ));
+    );
 }
 
 #[test]
@@ -632,10 +634,10 @@ async fn long_text_that_cannot_be_restored_is_answered_once_and_not_retried() {
         text: "짧은 질문".to_owned(),
         ..IncomingMessage::default()
     };
-    assert!(matches!(
+    assert_matches!(
         restore.restore(&short, &mut meta(), shape).await,
         Restored::Unchanged
-    ));
+    );
     let long = IncomingMessage {
         message_type: "1".to_owned(),
         text: "가".repeat(PREVIEW_UNITS + 1),
@@ -645,10 +647,10 @@ async fn long_text_that_cannot_be_restored_is_answered_once_and_not_retried() {
         question: true,
         thread_preference: false,
     };
-    assert!(matches!(
+    assert_matches!(
         restore.restore(&long, &mut meta(), shape).await,
-        Restored::Failed(Outcome::Permanent)
-    ));
+        Restored::Failed(Outcome::Permanent),
+    );
     assert_eq!(
         bodies(&replies),
         [replies.message("bot.errors.long_text_unavailable", &[])]

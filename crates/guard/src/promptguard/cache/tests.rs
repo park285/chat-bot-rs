@@ -88,3 +88,9 @@ fn full_cache_evicts_the_oldest_entries_first() {
         .collect();
     assert_eq!(kept, (32_u32..64).collect::<Vec<_>>());
 }
+
+impl TtlCache {
+    pub fn entry_count(&self) -> usize {
+        self.entries.len()
+    }
+}

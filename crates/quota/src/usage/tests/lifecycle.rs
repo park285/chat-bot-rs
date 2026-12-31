@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::sync::Arc;
 
 use chatbot_session::{ThreadBinding, bind_reply_thread};
@@ -141,26 +142,23 @@ async fn blocked_reply_stays_blocked_and_refuses_delivery() {
     assert_eq!(blocked.state, ReplyState::Blocked);
     assert_eq!(answer_of(&blocked).artifact, None);
     let refused = fixture.deliver("message:blocked-1").await;
-    assert!(matches!(
+    assert_matches!(
         refused,
         Err(Error::Transition {
             state: Some(ReplyState::Blocked),
             ..
-        })
-    ));
+        }),
+    );
     let cleared = fixture.clear("message:blocked-1").await;
-    assert!(matches!(
+    assert_matches!(
         cleared,
         Err(Error::Transition {
             state: Some(ReplyState::Blocked),
             ..
-        })
-    ));
+        }),
+    );
     let missing = fixture.block("message:missing").await;
-    assert!(matches!(
-        missing,
-        Err(Error::Transition { state: None, .. })
-    ));
+    assert_matches!(missing, Err(Error::Transition { state: None, .. }));
     assert_eq!(fixture.daily_tokens().await, 0);
     fixture.state.close().await;
 }
@@ -216,9 +214,10 @@ async fn thread_binding_conflict_rolls_back_the_stage() {
     reply.thread_id = "thread-conflict".to_owned();
     answer_mut(&mut reply).active_session_id = "session-second".to_owned();
     let error = fixture.stage(reply).await.expect_err("binding conflict");
-    assert!(
-        matches!(error, Error::Binding(source) if source.is_thread_binding_permanent()),
-        "{error}"
+    assert_matches!(
+        error,
+        Error::Binding(source) if source.is_thread_binding_permanent(),
+        "{error}",
     );
     assert_eq!(
         fixture.scalar::<i64>(OUTBOX_ROWS, "message:conflict").await,
@@ -262,7 +261,7 @@ async fn delivery_fails_closed_without_a_reservation() {
         .deliver("unreserved")
         .await
         .expect_err("missing reservation");
-    assert!(matches!(error, Error::ReservationMissing), "{error}");
+    assert_matches!(error, Error::ReservationMissing, "{error}");
     assert_eq!(fixture.load("unreserved").await.state, ReplyState::Staged);
     fixture.state.close().await;
 }
@@ -344,10 +343,10 @@ async fn delivery_and_clear_require_matching_ownership_and_token_evidence() {
             .await
             .expect("stage");
         fixture.exec(mismatch, vec![]).await;
-        assert!(matches!(
+        assert_matches!(
             fixture.deliver("guarded").await,
             Err(Error::ReservationMissing)
-        ));
+        );
         assert_eq!(fixture.load("guarded").await.state, ReplyState::Staged);
         fixture
             .exec(

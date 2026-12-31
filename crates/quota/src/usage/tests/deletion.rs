@@ -1,4 +1,5 @@
 use sqlitedb::WriteOptions;
+use std::assert_matches;
 
 use super::{Fixture, LEDGER_ROWS, answer_mut, answer_of, answer_reply};
 use crate::usage::{
@@ -87,9 +88,9 @@ async fn prepare_preserves_and_commit_scrubs_every_reply_state() {
         .expect("prepare again");
     assert_eq!(snapshot(&fixture, SESSION).await, before);
     let refused = fixture.stage(session_reply("late", SESSION)).await;
-    assert!(matches!(refused, Err(Error::SessionDeletionInProgress)));
+    assert_matches!(refused, Err(Error::SessionDeletionInProgress));
     let allowed = fixture.repo.check_session_reply_allowed(SESSION).await;
-    assert!(matches!(allowed, Err(Error::SessionDeletionInProgress)));
+    assert_matches!(allowed, Err(Error::SessionDeletionInProgress));
     deletion(&fixture, "complete", SESSION)
         .await
         .expect("complete");
@@ -136,7 +137,7 @@ async fn staging_after_deletion_records_a_canceled_reply_without_usage() {
         .repo
         .check_session_reply_allowed("session-deleted")
         .await;
-    assert!(matches!(allowed, Err(Error::SessionDeleted)));
+    assert_matches!(allowed, Err(Error::SessionDeleted));
     let staged = fixture
         .stage(session_reply("after-delete", "session-deleted"))
         .await
@@ -156,7 +157,7 @@ async fn completion_requires_a_begun_deletion() {
     let error = deletion(&fixture, "complete", "never-prepared")
         .await
         .expect_err("missing");
-    assert!(matches!(error, Error::TombstoneMissing), "{error}");
+    assert_matches!(error, Error::TombstoneMissing, "{error}");
     fixture
         .repo
         .check_session_reply_allowed("")

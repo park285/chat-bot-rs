@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
@@ -276,10 +277,7 @@ async fn reads_waiting_past_the_deadline_expire() {
         tokio::time::timeout(past_deadline, repo.read(Window::Day)),
         tokio::time::advance(past_deadline * 2)
     );
-    assert!(
-        matches!(expired, Ok(Err(ReadError::Expired))),
-        "{expired:?}"
-    );
+    assert_matches!(expired, Ok(Err(ReadError::Expired)), "{expired:?}");
     tokio::time::resume();
     drop(releases);
     for reader in held {
@@ -303,9 +301,6 @@ async fn too_many_groups_exceed_display_limits() {
     }
     let repo = Repository::new(Arc::clone(&state.db));
     let limited = repo.read(Window::Day).await;
-    assert!(
-        matches!(limited, Err(ReadError::DisplayLimits)),
-        "{limited:?}"
-    );
+    assert_matches!(limited, Err(ReadError::DisplayLimits), "{limited:?}");
     state.close().await;
 }

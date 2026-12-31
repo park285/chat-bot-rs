@@ -1,4 +1,5 @@
 use chatbot_platform::errorchain::Chain;
+use std::assert_matches;
 
 use super::{API_KEY, WORKSPACE, ask, client, message_sse};
 use crate::{CompleteFailure, Invalid};
@@ -13,10 +14,10 @@ async fn claude_handles_refusal_stop_reason_and_status_errors() {
         .complete(&ask("test"), deadline(), None)
         .await
         .expect_err("refusal");
-    assert!(matches!(
+    assert_matches!(
         error.failure,
-        CompleteFailure::Validate(Invalid::Refused(ref cat)) if cat == "cyber"
-    ));
+        CompleteFailure::Validate(Invalid::Refused(ref cat)) if cat == "cyber",
+    );
     assert!(Chain(&error).to_string().contains("\"cyber\""));
 
     let max_tokens = r#"{"id":"m","type":"message","role":"assistant","model":"served","content":[{"type":"text","text":"cut"}],"stop_reason":"max_tokens","usage":{"input_tokens":5,"output_tokens":10}}"#;
@@ -25,10 +26,10 @@ async fn claude_handles_refusal_stop_reason_and_status_errors() {
         .complete(&ask("test"), deadline(), None)
         .await
         .expect_err("max_tokens");
-    assert!(matches!(
+    assert_matches!(
         error.failure,
-        CompleteFailure::Validate(Invalid::StopReason(ref reason)) if reason == "max_tokens"
-    ));
+        CompleteFailure::Validate(Invalid::StopReason(ref reason)) if reason == "max_tokens",
+    );
 
     let err_stub = Stub::start(vec![Reply::Respond {
         status: 529,

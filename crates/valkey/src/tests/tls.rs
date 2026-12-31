@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::num::NonZeroU32;
@@ -328,8 +329,9 @@ async fn untrusted_tls_fails_before_any_command_reaches_the_server() {
     let Err(error) = connect(&target, single_attempt(), &CancellationToken::new()).await else {
         panic!("a server certificate from an unknown issuer must be rejected");
     };
-    assert!(
-        matches!(error, BootstrapError::Exhausted { attempts: 1, .. }),
+    assert_matches!(
+        error,
+        BootstrapError::Exhausted { attempts: 1, .. },
         "{error}"
     );
     assert_eq!(server.commands(), Vec::<String>::new());

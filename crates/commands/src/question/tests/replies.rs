@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -206,7 +207,7 @@ async fn staging_without_identity_writes_nothing_and_never_announces_a_write() {
                 writes.fetch_add(1, Ordering::Relaxed);
             })
             .await;
-        assert!(matches!(staged, Err(Error::IdentityRequired)), "{staged:?}");
+        assert_matches!(staged, Err(Error::IdentityRequired), "{staged:?}");
     }
     assert_eq!(writes.into_inner(), 0);
     assert_eq!(
@@ -299,8 +300,9 @@ async fn loading_guards_answers_but_not_notices_behind_a_deleted_session() {
         Some(Content::Notice)
     );
     let guarded = fixture.replies.load_reply(&in_deleted("message:a")).await;
-    assert!(
-        matches!(guarded, Err(Error::Usage(usage::Error::SessionDeleted))),
+    assert_matches!(
+        guarded,
+        Err(Error::Usage(usage::Error::SessionDeleted)),
         "{guarded:?}"
     );
     let missing = fixture

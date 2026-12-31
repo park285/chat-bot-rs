@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -510,10 +511,10 @@ async fn forced_close_before_batch_release_cannot_confirm_settlement_on_retry() 
     let shared = fixture.shared(settings());
     let active = shared.tasks.token();
     let item = fixture.claim_one().await;
-    assert!(matches!(
+    assert_matches!(
         shared.close(Instant::now()).await,
         Err(crate::CloseError::Deadline { .. })
-    ));
+    );
     shared.release_cancelled([item]).await;
     drop(active);
     assert_eq!(

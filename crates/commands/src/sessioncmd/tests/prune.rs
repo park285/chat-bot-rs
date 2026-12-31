@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::time::{Duration, SystemTime};
 
 use chatbot_quota::usage::{Answer, Content, Reply, Tokens};
@@ -643,7 +644,7 @@ async fn assert_pending_blocks_eviction(fixture: &Fixture) {
         .resolve_question_session(&mut blocked)
         .await
         .expect_err("pending replies block eviction");
-    assert!(matches!(error, Error::MaxCount(2)), "{error}");
+    assert_matches!(error, Error::MaxCount(2), "{error}");
     assert_eq!(fixture.metadata_rows().await, 2);
 }
 

@@ -184,23 +184,11 @@ impl Store {
         }
     }
 
-    #[cfg(test)]
-    #[must_use]
-    pub fn with_clock(mut self, clock: Clock) -> Self {
-        self.clock = clock;
-        self
-    }
-
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn with_picker(mut self, picker: Picker) -> Self {
         self.picker = picker;
         self
-    }
-
-    #[cfg(test)]
-    pub fn flights_len(&self) -> usize {
-        self.flights.len()
     }
 
     pub fn stats(&self) -> super::cache::StatsSnapshot {
@@ -748,3 +736,6 @@ fn parse_content_type(raw: &str) -> Result<&'static str, Error> {
 fn db_error(context: &str, error: &sqlitedb::rusqlite::Error) -> Error {
     Error::Storage(format!("{context}: {error}", error = Chain(error)))
 }
+
+#[cfg(test)]
+mod tests;

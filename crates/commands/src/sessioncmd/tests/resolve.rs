@@ -1,5 +1,6 @@
 use chatbot_quota::usage::Error as ReplyError;
 use chatbot_session::SessionOwner;
+use std::assert_matches;
 
 use super::{Fixture, LIMITS, ROOM, USER, context};
 use crate::sessioncmd::Error;
@@ -85,8 +86,9 @@ async fn a_session_being_deleted_is_not_restored() {
         .snapshot_target(&context("thread-guard"))
         .await
         .expect_err("guarded");
-    assert!(
-        matches!(error, Error::Replies(ReplyError::SessionDeletionInProgress)),
+    assert_matches!(
+        error,
+        Error::Replies(ReplyError::SessionDeletionInProgress),
         "{error}"
     );
     assert_eq!(fixture.active().await.as_deref(), Some(selected.as_str()));
@@ -132,7 +134,7 @@ async fn question_scope_needs_a_thread_or_root_identity() {
         .resolve_question_session(&mut message)
         .await
         .expect_err("no identity");
-    assert!(matches!(error, Error::MissingThreadIdentity), "{error}");
+    assert_matches!(error, Error::MissingThreadIdentity, "{error}");
     assert_eq!(fixture.metadata_rows().await, 0);
     fixture.state.close().await;
 }

@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -459,10 +460,10 @@ async fn a_new_thread_cannot_be_redirected_while_a_draw_is_pending() {
     )
     .await;
     let quota = Enforcer::new(Arc::clone(&f.state.db), 4);
-    assert!(matches!(
+    assert_matches!(
         quota.reserve_draw(stale, None).await,
-        Err(chatbot_quota::Error::TargetChanged)
-    ));
+        Err(chatbot_quota::Error::TargetChanged),
+    );
     assert_value(&f, "SELECT count(*) FROM image_quota_usage", 0).await;
     f.close().await;
 }
@@ -493,7 +494,7 @@ async fn an_eviction_during_image_preparation_rejects_the_reservation_before_cha
         .reserve_draw(request, None)
         .await
         .expect_err("evicted");
-    assert!(matches!(error, chatbot_quota::Error::TargetChanged));
+    assert_matches!(error, chatbot_quota::Error::TargetChanged);
     assert_value(&f, "SELECT count(*) FROM draw_operations", 0).await;
     assert_value(&f, "SELECT count(*) FROM image_quota_usage", 0).await;
     f.close().await;
@@ -512,10 +513,10 @@ async fn draw_cannot_start_or_send_after_the_inbox_lease_expires_but_can_still_s
         let request = DrawRequest::new(&context, false, Duration::from_secs(600));
         if phase == 0 {
             super::expire_processing(&f).await;
-            assert!(matches!(
+            assert_matches!(
                 quota.reserve_draw(request, None).await,
-                Err(chatbot_quota::Error::ClaimLost)
-            ));
+                Err(chatbot_quota::Error::ClaimLost),
+            );
             assert_value(&f, "SELECT count(*) FROM draw_operations", 0).await;
         } else {
             expire_reserved(&f, &quota, request, phase == 2).await;
@@ -633,7 +634,7 @@ async fn staging_a_question_preserves_the_pending_image_target_before_reservatio
 }
 
 fn expect_lost(result: &Result<(), chatbot_quota::Error>) {
-    assert!(matches!(result, Err(chatbot_quota::Error::ClaimLost)));
+    assert_matches!(result, Err(chatbot_quota::Error::ClaimLost));
 }
 
 #[tokio::test]

@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::future::{Future, ready};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
@@ -137,10 +138,7 @@ async fn truncated_iris_result_is_not_served_from_the_projection() {
 async fn incomplete_iris_response_is_an_error_not_an_empty_result() {
     let setup = Setup::open(response(false, 1)).await;
     let found = setup.lookup.search_nickname_exact(ROOM, NAME).await;
-    assert!(
-        matches!(found, Err(LookupError::SearchIncomplete)),
-        "{found:?}"
-    );
+    assert_matches!(found, Err(LookupError::SearchIncomplete), "{found:?}");
     setup.close().await;
 }
 
@@ -219,10 +217,7 @@ async fn negative_lookup_error_falls_back_to_iris() {
 #[tokio::test]
 async fn incomplete_iris_response_is_never_written_through() {
     let (found, searches, writes) = search_with(Faulty::default(), false).await;
-    assert!(
-        matches!(found, Err(LookupError::SearchIncomplete)),
-        "{found:?}"
-    );
+    assert_matches!(found, Err(LookupError::SearchIncomplete), "{found:?}");
     assert_eq!((searches, writes), (1, 0));
 }
 

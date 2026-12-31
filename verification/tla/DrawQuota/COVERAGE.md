@@ -142,7 +142,7 @@ main `1404019cc` 동기화(2026-12-22)와 main `2d31949d1` 동기화(2026-12-23)
 별도 사본에서 만료 후 환불은 `DeliveredStaysCharged`, 한도 무시는 `WithinLimit`, 잘못된 재선점과 발송 분류는 각각 `SingleProviderCall`, 시작 시 사용량 훼손은 `UsageMatchesLedger`를 위반했습니다.
 다섯 변이 모두 종료 코드는 12였습니다.
 저장소 내 `DoubleRefund`는 정식 검사에서 따로 실행합니다.
-`crates/draw/src/controller/admit.rs`의 취소 시험, `tests/interrupt.rs`와 `crates/service/src/tests/recovery/draw.rs`에서 실제 트랜잭션과 중단 시점을 검사합니다.
+`crates/draw/src/controller/admit/tests.rs`의 취소 시험, `tests/interrupt.rs`와 `crates/service/src/tests/recovery/draw.rs`에서 실제 트랜잭션과 중단 시점을 검사합니다.
 
 0009를 적용할 때 구버전 예약·해제 행만으로는 검색 미실행을 확정할 수 없습니다.
 최초 대기열 거절이 입증된 경우를 제외하고 시도 이력이 있는 해당 수신함 행은 수동 검토 대상입니다.

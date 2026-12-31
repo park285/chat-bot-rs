@@ -128,8 +128,8 @@ fn loose_prose(input: &str) -> bool {
 fn looks_like_loose_latex(input: &str) -> bool {
     input
         .as_bytes()
-        .windows(2)
-        .any(|pair| pair[0] == b'\\' && pair[1].is_ascii_alphabetic())
+        .array_windows()
+        .any(|[slash, letter]| *slash == b'\\' && letter.is_ascii_alphabetic())
 }
 
 fn matching_parens(input: &str) -> HashMap<usize, usize> {

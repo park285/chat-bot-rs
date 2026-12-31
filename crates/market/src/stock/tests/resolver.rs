@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -196,10 +197,7 @@ async fn failed_market_never_publishes_a_partial_catalog() {
     stub.fail(None);
     tokio::time::advance(Duration::from_secs(1)).await;
     let retried = resolver.resolve("없는종목").await;
-    assert!(
-        matches!(retried, Err(ResolveError::NotFound)),
-        "{retried:?}"
-    );
+    assert_matches!(retried, Err(ResolveError::NotFound), "{retried:?}");
     assert_eq!(stub.calls(), 3 + CATALOG_MARKETS);
 }
 
@@ -243,16 +241,16 @@ async fn failed_load_is_shared_and_gates_retries_for_the_cooldown() {
     };
     assert!(Arc::ptr_eq(&first, &second));
     assert_eq!(stub.calls(), 1);
-    assert!(matches!(
+    assert_matches!(
         resolver.resolve("없는종목").await,
         Err(ResolveError::Catalog(_))
-    ));
+    );
     assert_eq!(stub.calls(), 1);
     tokio::time::advance(Duration::from_secs(1)).await;
-    assert!(matches!(
+    assert_matches!(
         resolver.resolve("없는종목").await,
         Err(ResolveError::Catalog(_))
-    ));
+    );
     assert_eq!(stub.calls(), 2);
 }
 
@@ -270,10 +268,7 @@ async fn expired_catalog_is_not_served_stale_after_a_failed_refresh() {
     tokio::time::advance(Duration::from_hours(24)).await;
     stub.fail(Some(Market::Kospi));
     let refreshed = resolver.resolve("만료 카탈로그 종목").await;
-    assert!(
-        matches!(refreshed, Err(ResolveError::Catalog(_))),
-        "{refreshed:?}"
-    );
+    assert_matches!(refreshed, Err(ResolveError::Catalog(_)), "{refreshed:?}");
 }
 
 #[test]
@@ -321,7 +316,7 @@ async fn oversized_catalog_is_rejected_as_unavailable() {
     let ResolveError::Catalog(catalog) = &error else {
         panic!("expected catalog error, got {error:?}");
     };
-    assert!(matches!(catalog.failure, CatalogFailure::TooLarge));
+    assert_matches!(catalog.failure, CatalogFailure::TooLarge);
     assert_eq!(catalog.market, Market::UsEtc);
     let generated = GenerateError::Snapshot(SnapshotError::Resolve(error));
     assert_eq!(generated.failure(), Failure::Unavailable);

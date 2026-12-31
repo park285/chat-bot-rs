@@ -92,8 +92,8 @@ impl CommitParams {
 
 fn exchange_groups(turns: &[Turn]) -> i64 {
     let starts = turns
-        .windows(2)
-        .filter(|pair| pair[0].exchange_id != pair[1].exchange_id)
+        .array_windows()
+        .filter(|[earlier, later]| earlier.exchange_id != later.exchange_id)
         .count();
     i64::try_from(starts + usize::from(!turns.is_empty())).unwrap_or(i64::MAX)
 }

@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -37,10 +38,10 @@ async fn emoticon_pack_sync_respond_and_manifest_bounds_hold() {
     );
     let now = Instant::now();
     let reply = emoticons.respond(&req("죽어", "r1", "u1", now)).await;
-    assert!(matches!(reply, Response::Image(_)), "{reply:?}");
+    assert_matches!(reply, Response::Image(_), "{reply:?}");
 
     let help = emoticons.respond(&req("목록", "r1", "u1", now)).await;
-    assert!(matches!(help, Response::Text(_)), "{help:?}");
+    assert_matches!(help, Response::Text(_), "{help:?}");
 
     let oversized = tempfile::tempdir().expect("oversized");
     let big_manifest = format!(
@@ -55,8 +56,8 @@ async fn emoticon_pack_sync_respond_and_manifest_bounds_hold() {
         RateLimiter::new(NonZeroUsize::new(1).expect("one"), Duration::from_secs(60)),
     );
     let first = limited.respond(&req("죽어", "r2", "u2", now)).await;
-    assert!(matches!(first, Response::Image(_)));
+    assert_matches!(first, Response::Image(_));
     let second = limited.respond(&req("죽어", "r2", "u2", now)).await;
-    assert!(matches!(second, Response::Text(_)));
+    assert_matches!(second, Response::Text(_));
     state.close().await;
 }
