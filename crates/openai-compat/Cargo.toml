@@ -17,6 +17,7 @@ chatbot-observability.workspace = true
 chatbot-platform.workspace = true
 chatbot-provider.workspace = true
 hyper.workspace = true
+llm.workspace = true
 regex.workspace = true
 reqwest = { workspace = true, features = ["rustls"] }
 serde = { workspace = true, features = ["derive"] }

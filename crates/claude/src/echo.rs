@@ -2,7 +2,7 @@ use chatbot_platform::jsonwrite::{self, Object};
 use serde_json::{Map, Value};
 
 use super::request;
-use super::stream::{Block, Message, text_of};
+use llm::anthropic::{Block, Message, text_of};
 
 pub fn message(message: &Message) -> String {
     let blocks: Vec<String> = message.content.iter().map(block).collect();

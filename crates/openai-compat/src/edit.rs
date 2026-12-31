@@ -9,11 +9,12 @@ use serde_json::Value;
 use super::error::{Error, InvalidRequest, Malformed};
 use super::image::{OUTPUT_FORMAT, OUTPUT_MIME_TYPE, decode_base64};
 use super::meter::Receipt;
-use super::stream::{EnvelopeView, Handler, refusal_from_code};
-use super::wire::{
+use super::stream::refusal_from_code;
+use chatbot_provider::ai::{ImageGenerationRequest, ImageGenerationResult, InputImage, TokenUsage};
+use llm::openai::stream::{EnvelopeView, Handler};
+use llm::openai::wire::{
     Checked, CheckedInt, CheckedText, deserialize_checked_int, deserialize_checked_text,
 };
-use chatbot_provider::ai::{ImageGenerationRequest, ImageGenerationResult, InputImage, TokenUsage};
 
 pub const EDIT_COMPLETED: &str = "image_edit.completed";
 
@@ -183,6 +184,8 @@ fn image_billing(details: Option<&Value>) -> Billing {
 
 impl Handler for EditStream<'_> {
     type Packet = EditCompleted;
+    type Error = Error;
+    const EVENTS: &'static [&'static str] = &[EDIT_COMPLETED];
 
     fn view(packet: &Self::Packet) -> EnvelopeView<'_> {
         EnvelopeView {
@@ -190,10 +193,6 @@ impl Handler for EditStream<'_> {
             delta: packet.delta.as_ref(),
             error: packet.error.as_ref(),
         }
-    }
-
-    fn handles(&self, kind: &str) -> bool {
-        kind == EDIT_COMPLETED
     }
 
     fn handle(&mut self, _: &str, event: Self::Packet) -> Result<bool, Error> {

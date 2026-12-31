@@ -2,7 +2,7 @@ use std::assert_matches;
 use std::time::Duration;
 
 use chatbot_observability::analytics::Provider;
-use gemini::DecodeError;
+use llm::gemini::DecodeError;
 use serde_json::json;
 
 use super::{GEMINI_KEY, MODEL, OK_CHUNK, Setup, ask, events, gemini, token_reply, tokens, vertex};

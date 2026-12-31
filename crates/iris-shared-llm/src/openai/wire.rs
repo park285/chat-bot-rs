@@ -3,6 +3,9 @@ use std::marker::PhantomData;
 
 use serde::de::value::MapAccessDeserializer;
 use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde_json::Value;
+
+use crate::Usage;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Text(pub Option<String>);
@@ -15,12 +18,6 @@ impl Text {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Count(pub Option<i64>);
-
-impl Count {
-    pub fn value(self) -> i64 {
-        self.0.unwrap_or_default()
-    }
-}
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Object<T>(pub Option<T>);
@@ -316,7 +313,7 @@ fn exact_integer(value: f64) -> Option<i64> {
     if !value.is_finite() || value.abs() > SAFE_INTEGER {
         return None;
     }
-    format!("{:.0}", value.trunc()).parse().ok()
+    crate::de::truncate_i64(value)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -328,73 +325,17 @@ impl<T> Default for Parts<T> {
     }
 }
 
-enum Slot<T> {
-    Value(T),
-    Null,
-    Invalid,
-}
-
-struct SlotVisitor<T>(PhantomData<T>);
-
-impl<'de, T: Deserialize<'de>> Visitor<'de> for SlotVisitor<T> {
-    type Value = Slot<T>;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("any JSON value")
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
-        T::deserialize(MapAccessDeserializer::new(map)).map(Slot::Value)
-    }
-
-    fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
-        Ok(Slot::Null)
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, sequence: A) -> Result<Self::Value, A::Error> {
-        LeafVisitor(Leaf::Text)
-            .visit_seq(sequence)
-            .map(|_| Slot::Invalid)
-    }
-
-    fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<Self::Value, E> {
-        Ok(Slot::Invalid)
-    }
-
-    fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<Self::Value, E> {
-        Ok(Slot::Invalid)
-    }
-
-    fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<Self::Value, E> {
-        Ok(Slot::Invalid)
-    }
-
-    fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<Self::Value, E> {
-        Ok(Slot::Invalid)
-    }
-
-    fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<Self::Value, E> {
-        Ok(Slot::Invalid)
-    }
-}
-
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for Slot<T> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_any(SlotVisitor(PhantomData))
-    }
-}
-
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Parts<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let Some(slots) = List::<Slot<T>>::deserialize(deserializer)?.0 else {
+        let Some(slots) = List::<Checked<T>>::deserialize(deserializer)?.0 else {
             return Ok(Self(None));
         };
         let mut parts = Vec::with_capacity(slots.len());
         for slot in slots {
             match slot {
-                Slot::Value(part) => parts.push(part),
-                Slot::Null => {}
-                Slot::Invalid => return Ok(Self(None)),
+                Checked::Valid(part) => parts.push(part),
+                Checked::Absent => {}
+                Checked::Invalid => return Ok(Self(None)),
             }
         }
         Ok(Self(Some(parts)))
@@ -505,110 +446,86 @@ impl<'de> Deserialize<'de> for Count {
     }
 }
 
-struct ObjectVisitor<T>(PhantomData<T>);
-
-impl<'de, T: Deserialize<'de>> Visitor<'de> for ObjectVisitor<T> {
-    type Value = Object<T>;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("any JSON value")
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
-        T::deserialize(MapAccessDeserializer::new(map)).map(|value| Object(Some(value)))
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, sequence: A) -> Result<Self::Value, A::Error> {
-        LeafVisitor(Leaf::Text)
-            .visit_seq(sequence)
-            .map(|_| Object(None))
-    }
-
-    fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<Self::Value, E> {
-        Ok(Object(None))
-    }
-
-    fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<Self::Value, E> {
-        Ok(Object(None))
-    }
-
-    fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<Self::Value, E> {
-        Ok(Object(None))
-    }
-
-    fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<Self::Value, E> {
-        Ok(Object(None))
-    }
-
-    fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<Self::Value, E> {
-        Ok(Object(None))
-    }
-
-    fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
-        Ok(Object(None))
-    }
-}
-
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_any(ObjectVisitor(PhantomData))
-    }
-}
-
-struct ListVisitor<T>(PhantomData<T>);
-
-impl<'de, T: Deserialize<'de>> Visitor<'de> for ListVisitor<T> {
-    type Value = List<T>;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("any JSON value")
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, mut sequence: A) -> Result<Self::Value, A::Error> {
-        let mut items = Vec::new();
-        while let Some(item) = sequence.next_element::<T>()? {
-            items.push(item);
-        }
-        Ok(List(Some(items)))
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
-        LeafVisitor(Leaf::Text).visit_map(map).map(|_| List(None))
-    }
-
-    fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<Self::Value, E> {
-        Ok(List(None))
-    }
-
-    fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<Self::Value, E> {
-        Ok(List(None))
-    }
-
-    fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<Self::Value, E> {
-        Ok(List(None))
-    }
-
-    fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<Self::Value, E> {
-        Ok(List(None))
-    }
-
-    fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<Self::Value, E> {
-        Ok(List(None))
-    }
-
-    fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
-        Ok(List(None))
+        Checked::<T>::deserialize(deserializer).map(|value| Self(value.into_option()))
     }
 }
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for List<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_any(ListVisitor(PhantomData))
+        deserialize_checked_list(deserializer).map(|value| Self(value.into_option()))
     }
 }
 
-pub fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Text>, D::Error> {
+fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Text>, D::Error> {
     Text::deserialize(deserializer).map(Some)
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct CompletedEvent {
+    #[serde(
+        rename = "type",
+        default,
+        deserialize_with = "deserialize_checked_text"
+    )]
+    pub kind: CheckedText,
+    #[serde(default)]
+    pub delta: Option<Value>,
+    #[serde(default)]
+    pub error: Option<Value>,
+    #[serde(default)]
+    pub response: Checked<CompletedResponse>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(bound(deserialize = "T: Deserialize<'de>, U: Deserialize<'de>"))]
+pub struct CompletedResponse<T = OutputItem, U = ResponseUsage> {
+    #[serde(default, deserialize_with = "deserialize_checked_text")]
+    pub model: CheckedText,
+    #[serde(default, deserialize_with = "present")]
+    pub status: Option<Text>,
+    #[serde(default)]
+    pub usage: Checked<U>,
+    #[serde(default, deserialize_with = "deserialize_checked_text")]
+    pub service_tier: CheckedText,
+    #[serde(default, deserialize_with = "deserialize_checked_list")]
+    pub output: CheckedList<Checked<T>>,
+    #[serde(default)]
+    pub(super) error: Checked<Coded>,
+    #[serde(default)]
+    pub(super) incomplete_details: Checked<Incomplete>,
+}
+
+impl<T, U> CompletedResponse<T, U> {
+    pub fn has_invalid_shape(&self) -> bool {
+        self.model.is_invalid()
+            || self.service_tier.is_invalid()
+            || self.usage.is_invalid()
+            || self.output.is_invalid()
+            || self
+                .output
+                .as_ref()
+                .is_some_and(|items| items.iter().any(Checked::is_invalid))
+    }
+
+    pub fn completed(&self) -> bool {
+        self.status
+            .as_ref()
+            .is_none_or(|status| status.as_str() == "completed")
+    }
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+pub(super) struct Coded {
+    #[serde(default, deserialize_with = "deserialize_checked_text")]
+    pub code: CheckedText,
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+pub(super) struct Incomplete {
+    #[serde(default, deserialize_with = "deserialize_checked_text")]
+    pub reason: CheckedText,
 }
 
 #[derive(Debug, Default, serde::Deserialize)]
@@ -623,6 +540,22 @@ pub struct ResponseUsage {
     pub input_tokens_details: Object<InputDetails>,
     #[serde(default)]
     pub output_tokens_details: Object<OutputDetails>,
+}
+
+impl From<&ResponseUsage> for Usage {
+    fn from(usage: &ResponseUsage) -> Self {
+        let input = usage.input_tokens_details.0.as_ref();
+        let output = usage.output_tokens_details.0.as_ref();
+        Self {
+            input: usage.input_tokens.0,
+            output: usage.output_tokens.0,
+            total: usage.total_tokens.0,
+            cached_input: input.and_then(|details| details.cached_tokens.0),
+            cache_write: input.and_then(|details| details.cache_write_tokens.0),
+            reasoning_output: output.and_then(|details| details.reasoning_tokens.0),
+            tool_use_input: None,
+        }
+    }
 }
 
 #[derive(Debug, Default, serde::Deserialize)]

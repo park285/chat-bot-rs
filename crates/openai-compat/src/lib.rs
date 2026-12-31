@@ -14,7 +14,6 @@ mod stream;
 #[cfg(test)]
 mod tests;
 mod text;
-mod wire;
 
 use std::future::Future;
 use std::sync::atomic::{AtomicU32, Ordering};

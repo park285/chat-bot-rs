@@ -1,18 +1,18 @@
 use std::num::NonZeroUsize;
 use std::time::SystemTime;
 
-use chatbot_platform::sse::Event;
+use llm::sse::named::Event;
 use reqwest::{RequestBuilder, Response};
 use serde::Deserialize;
 
 use super::error::{Error, Malformed};
-use super::stream::parse;
-use super::wire::{Object, Text};
 use chatbot_provider::ai::StatusError;
 use chatbot_provider::ai::attempt::{Probe, retry_after};
 use chatbot_provider::ai::exchange::{
     EventStream, StreamError, StreamLimits, read_error_body, transport_error,
 };
+use llm::openai::parse;
+use llm::openai::wire::{List, Object, Text};
 
 pub const ERROR_BODY_LIMIT: usize = 64 << 10;
 const REQUEST_ID: &str = "x-request-id";
@@ -43,7 +43,7 @@ pub struct ModerationDetails {
     #[serde(default)]
     pub moderation_stage: Text,
     #[serde(default)]
-    pub categories: super::wire::List<Text>,
+    pub categories: List<Text>,
 }
 
 #[derive(Default, Deserialize)]

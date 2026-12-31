@@ -396,6 +396,7 @@ dependencies = [
  "chatbot-platform",
  "chatbot-provider",
  "hyper",
+ "iris-shared-llm",
  "reqwest",
  "serde_json",
  "thiserror",
@@ -652,6 +653,7 @@ dependencies = [
  "chatbot-platform",
  "chatbot-provider",
  "hyper",
+ "iris-shared-llm",
  "regex",
  "reqwest",
  "serde",
@@ -697,6 +699,7 @@ dependencies = [
  "hyper",
  "iris-client-rs",
  "iris-shared-envutil",
+ "iris-shared-llm",
  "iris-shared-logging",
  "iris-shared-workercontract",
  "regex",
@@ -882,7 +885,7 @@ dependencies = [
  "hyper",
  "iris-client-rs",
  "iris-shared-envutil",
- "iris-shared-gemini",
+ "iris-shared-llm",
  "reqwest",
  "serde",
  "serde_json",
@@ -1851,18 +1854,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "iris-shared-gemini"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ab757661c9b6c0e5bb2455c93b4481fd1fd68eddfde923fcb18d4d26644d6fd"
-dependencies = [
- "http",
- "serde",
- "serde_json",
- "thiserror",
-]
-
-[[package]]
 name = "iris-shared-h3"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1933,6 +1924,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5c1ae94395f17f6fd559369e118fe79408e9bb3d499ae8c11f4e27a81f7e382f"
 dependencies = [
  "pulldown-cmark",
+]
+
+[[package]]
+name = "iris-shared-llm"
+version = "0.1.0"
+dependencies = [
+ "http",
+ "iris-shared-jsonv",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]

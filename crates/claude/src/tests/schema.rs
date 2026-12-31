@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use super::object;
 use crate::SchemaError;
-use crate::schema::{output_schema, type_unions_to_any_of};
+use llm::anthropic::{output_schema, type_unions_to_any_of};
 
 const BOT_SCHEMA: &str = include_str!("../../../../configs/schemas/bot.json");
 

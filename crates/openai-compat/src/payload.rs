@@ -2,6 +2,7 @@
 mod tests;
 
 use base64ct::{Base64, Encoding as _};
+use llm::openai::{request_body, text_format};
 use serde_json::{Map, Value, json};
 
 use super::Preset;
@@ -27,9 +28,7 @@ pub fn responses_body(
     let cacheable = mode == Mode::Stream && supports_explicit_prompt_cache(model);
     let adapted = Preset::adapt(request)?;
     let input = responses_input(adapted, &request.input_images, mode, cacheable);
-    let mut body = Map::new();
-    body.insert("model".into(), json!(model));
-    body.insert("input".into(), Value::Array(input));
+    let mut body = request_body(model, Value::Array(input));
     if mode == Mode::Stream {
         body.insert("temperature".into(), json!(1));
         body.insert("stream".into(), json!(true));
@@ -38,12 +37,7 @@ pub fn responses_body(
     if let Some(format) = &request.response_format {
         body.insert(
             "text".into(),
-            json!({"format": {
-                "type": "json_schema",
-                "name": format.name.trim(),
-                "schema": format.schema,
-                "strict": format.strict,
-            }}),
+            text_format(format.name.trim(), format.schema.clone(), format.strict),
         );
     }
     if let Some(effort) = preset.reasoning_effort(request) {

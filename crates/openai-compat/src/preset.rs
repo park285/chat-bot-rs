@@ -9,8 +9,7 @@ use std::fmt;
 use chatbot_observability::analytics::Billing;
 use serde::de::{Deserializer, Error as _, IgnoredAny, MapAccess, Visitor};
 
-use super::wire::OutputItem;
-use chatbot_provider::ai::TokenUsage;
+use llm::openai::wire::OutputItem;
 
 const TOOL_CALL_KEYS: [&str; 3] = ["tool_calls", "function_call", "tool_call"];
 const MESSAGE: &str = "message";
@@ -158,27 +157,6 @@ impl<'de> Visitor<'de> for KeyScan<'_> {
         }
         Ok(())
     }
-}
-
-pub fn token_usage(usage: Option<&super::wire::ResponseUsage>) -> TokenUsage {
-    let Some(usage) = usage else {
-        return TokenUsage::default();
-    };
-    let input = usage.input_tokens_details.0.as_ref();
-    let output = usage.output_tokens_details.0.as_ref();
-    TokenUsage {
-        input: usage.input_tokens.value(),
-        output: usage.output_tokens.value(),
-        total: usage.total_tokens.value(),
-        cached_input: input.map_or(0, |details| details.cached_tokens.value()),
-        cache_write: input.map_or(0, |details| details.cache_write_tokens.value()),
-        reasoning_output: output.map_or(0, |details| details.reasoning_tokens.value()),
-        tool_use_input: 0,
-    }
-}
-
-pub fn usage_reported(usage: Option<&super::wire::ResponseUsage>) -> bool {
-    usage.is_some_and(|usage| usage.input_tokens.0.is_some() && usage.output_tokens.0.is_some())
 }
 
 pub fn completed_search_calls(output: &[&OutputItem]) -> i64 {

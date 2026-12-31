@@ -1,8 +1,6 @@
-use super::{
-    billing, completed_search_calls, looks_like_tool_call_envelope, select_completion, token_usage,
-    usage_reported,
-};
-use crate::wire::{OutputItem, ResponseUsage};
+use super::{billing, completed_search_calls, looks_like_tool_call_envelope, select_completion};
+use crate::meter::Receipt;
+use llm::openai::wire::{OutputItem, ResponseUsage};
 
 fn items(json: &str) -> Vec<OutputItem> {
     serde_json::from_str(json).expect("items")
@@ -116,7 +114,9 @@ fn usage_coerces_numeric_fields() {
         r#"{"input_tokens":"10","output_tokens":5,"total_tokens":15,"input_tokens_details":{"cached_tokens":2,"cache_write_tokens":1},"output_tokens_details":{"reasoning_tokens":3}}"#,
     )
     .expect("usage");
-    let tokens = token_usage(Some(&usage));
+    let mut receipt = Receipt::default();
+    receipt.capture_usage(Some(&usage));
+    let tokens = receipt.usage;
     assert_eq!(
         (
             tokens.input,
@@ -127,10 +127,11 @@ fn usage_coerces_numeric_fields() {
         ),
         (10, 5, 2, 1, 3)
     );
-    assert!(usage_reported(Some(&usage)));
+    assert!(receipt.usage_reported);
     let partial: ResponseUsage =
         serde_json::from_str(r#"{"input_tokens":"x","output_tokens":5}"#).expect("usage");
-    assert!(!usage_reported(Some(&partial)));
+    receipt.capture_usage(Some(&partial));
+    assert!(!receipt.usage_reported);
 }
 
 #[test]

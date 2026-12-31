@@ -1,6 +1,6 @@
 use chatbot_observability::analytics::{Billing, Usage};
 use chatbot_platform::plaintext;
-use gemini::generate::{Candidate, Chunk, GroundingMetadata, ModalityCount, UsageMetadata};
+use llm::gemini::generate::{Candidate, Chunk, GroundingMetadata, ModalityCount, UsageMetadata};
 use serde_json::Value;
 
 use super::error::{CompleteError, CompleteFailure, Invalid, ProviderError};
@@ -196,9 +196,9 @@ impl Streamed {
     pub fn absorb(&mut self, chunk: &Chunk) -> Result<(), Invalid> {
         if let Some(usage) = &chunk.usage_metadata {
             self.counts.merge_counts(usage);
-            let tokens = token_usage(Some(&self.counts));
+            let (tokens, reported) = token_usage(&self.counts);
             self.result.usage = tokens;
-            self.result.usage_reported = self.counts.reported();
+            self.result.usage_reported = reported;
             self.result.usage_fields = chatbot_provider::ai::UsageFields {
                 original_input: if self.counts.prompt_token_count.is_some() {
                     chatbot_provider::ai::InputAccounting::Included
@@ -260,26 +260,12 @@ pub fn traffic_tier(traffic: &str) -> String {
     }
 }
 
-pub fn token_usage(usage: Option<&UsageMetadata>) -> TokenUsage {
-    let Some(usage) = usage else {
-        return TokenUsage::default();
-    };
-    let input = i64::from(usage.prompt_token_count.unwrap_or_default());
-    let output = i64::from(usage.candidates_token_count.unwrap_or_default());
-    let reasoning_output = i64::from(usage.thoughts_token_count.unwrap_or_default());
-    let tool_use_input = i64::from(usage.tool_use_prompt_token_count.unwrap_or_default());
-    let total = usage
-        .total_token_count
-        .map_or_else(|| usage.component_total(), i64::from);
-    TokenUsage {
-        input,
-        output,
-        total,
-        reasoning_output,
-        tool_use_input,
-        cached_input: usage.cached_content_token_count.unwrap_or_default().into(),
-        cache_write: 0,
-    }
+pub fn token_usage(metadata: &UsageMetadata) -> (TokenUsage, bool) {
+    let mut usage = metadata.usage();
+    usage
+        .total
+        .get_or_insert_with(|| metadata.component_total());
+    (chatbot_provider::ai::token_usage(usage), usage.reported())
 }
 
 pub const fn analytics_usage(usage: &TokenUsage, reported: bool) -> Usage {

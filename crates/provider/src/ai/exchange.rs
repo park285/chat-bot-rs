@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 
 use chatbot_observability::analytics::{Observation, Outcome, Recorder, Usage};
 use chatbot_platform::jsonstrict::{self, JsonObject};
-use chatbot_platform::sse::{self, Decoder, Event, Limits};
+use llm::sse::named::{self, Decoder, Event, Limits};
 use reqwest::Response;
 use serde::Deserialize;
 use thiserror::Error;
@@ -98,7 +98,7 @@ pub enum StreamError {
     #[error("response stream exceeds limit")]
     TooLarge,
     #[error("response stream frame exceeds limit")]
-    Frame(#[source] sse::Error),
+    Frame(#[source] named::Error),
     #[error("read response stream")]
     Transport(#[source] reqwest::Error),
 }

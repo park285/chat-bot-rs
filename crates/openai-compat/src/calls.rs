@@ -17,11 +17,11 @@ use super::error::{Error, Malformed};
 use super::exchange::{ERROR_BODY_LIMIT, Events, Rejection, log_refusal, send, transport};
 use super::image::ImageStream;
 use super::meter::{Meter, Receipt};
-use super::stream::{self, Handler, Order};
 use super::text::TextStream;
 use chatbot_provider::ai::attempt::{Abandonment, Probe};
 use chatbot_provider::ai::exchange::{BodyError, read_limited};
 use chatbot_provider::ai::{CompletionResult, Failure, ImageGenerationResult, StatusError};
+use llm::openai::stream::{Handler, Order};
 
 pub const JSON: &str = "application/json";
 const EVENT_STREAM: &str = "text/event-stream";
@@ -280,7 +280,7 @@ fn is_event_stream(response: &Response) -> bool {
 async fn drive(
     events: &mut Events<'_>,
     order: &mut Order,
-    handler: &mut impl Handler,
+    handler: &mut impl Handler<Error = Error>,
 ) -> Result<(), Error> {
     while let Some(event) = events.next().await? {
         order.dispatch(&event, handler)?;
@@ -307,7 +307,7 @@ struct TokenCount {
 }
 
 fn decode_token_count(body: &[u8]) -> Result<u64, Error> {
-    stream::parse::<TokenCount>(body)
+    llm::openai::parse::<TokenCount>(body)
         .and_then(|count| count.input_tokens)
         .and_then(|tokens| u64::try_from(tokens).ok())
         .ok_or(Error::Malformed(Malformed::TokenCount))

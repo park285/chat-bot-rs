@@ -38,6 +38,18 @@ const GPT56_PREFIX: &str = "gpt-5.6";
 const CLAUDE_PREFIX: &str = "claude-";
 const REASONING_HINTS: [&str; 3] = ["thinking", "reasoning", "codex"];
 
+pub fn token_usage(usage: ::llm::Usage) -> TokenUsage {
+    TokenUsage {
+        input: usage.input.unwrap_or_default(),
+        output: usage.output.unwrap_or_default(),
+        total: usage.total.unwrap_or_default(),
+        cached_input: usage.cached_input.unwrap_or_default(),
+        cache_write: usage.cache_write.unwrap_or_default(),
+        reasoning_output: usage.reasoning_output.unwrap_or_default(),
+        tool_use_input: usage.tool_use_input.unwrap_or_default(),
+    }
+}
+
 pub fn is_gpt56_family(model: &str) -> bool {
     normalized_model(model).starts_with(GPT56_PREFIX)
 }
