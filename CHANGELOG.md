@@ -6,6 +6,8 @@
 
 ## 미출시
 
+## r1.0.67 - 2026-12-31
+
 - 이미지를 빌드하는 Rust 공식 이미지를 1.101.0으로 올렸습니다. `rust-toolchain.toml`과 버전이 같아져 빌드할 때 컴파일러를 한 번 더 받지 않습니다. 실행 파일은 전에도 1.101.0으로 빌드했습니다.
 - 일일 사용량 조회와 긴 글 명령의 원장 읽기·저장이 실패하면 원인을 WARN 로그(`daily_usage_lookup_failed`, `long_text_ledger_load_failed`, `long_text_ledger_stage_failed`)에 남깁니다. 사용자에게 보내는 답장은 같습니다. Fallback delta: none.
 - 인라인 시험을 별도 파일로 옮기고 Rust 1.101 표준 API(`assert_matches!`, `DropGuard` 등)로 정리했습니다. 동작은 같습니다.
@@ -25,12 +27,3 @@
 - Vertex AI 위치를 `us`나 `eu`로 지정하면 `aiplatform.us.rep.googleapis.com` 형식의 다중 지역 주소로 요청합니다. 전에는 `us-aiplatform.googleapis.com` 형식이었습니다.
 - 웹훅 서버는 한 IP 주소의 HTTP/3 연결을 32개까지만 받습니다. 전체 한도는 전처럼 128개입니다.
 - Iris로 보내던 요청을 중간에 취소하면 스트림을 재설정합니다. Iris가 잘린 본문을 끝난 요청으로 받지 않습니다.
-
-## r1.0.64 - 2026-12-29
-
-- `WEB_SEARCH_MODE=anthropic_messages`를 없앴습니다. 이 값이 남아 있으면 시작을 거절하므로 배포 전에 `native`나 `disabled`로 바꿉니다. 이 방식만 쓰던 지표 `chat_bot_web_search_grounding_total`도 함께 없앴습니다.
-- 프롬프트 방어 규칙을 표준 정규식 엔진으로 해석합니다. 규칙 표기가 바뀌어 `policy_digest`가 달라집니다. `GUARD_RULEPACKS_DIR`로 넣은 규칙에서는 `\s`, `\w`, `\d`, `\b`가 Unicode 기준으로 동작합니다. `ſ`나 켈빈 기호가 든 문장에도 예외 규칙이 적용됩니다. base64로 잘게 나눈 문장은 조각이 검사 단어의 일부만 담아도 이어 붙여 검사합니다.
-- HTTP 경로는 정확히 일치할 때만 처리합니다. `//health`처럼 정리가 필요한 경로와 끝의 `/`를 뺀 `/admin`은 리다이렉트하지 않고 404로 응답합니다. `/%68ealth`처럼 퍼센트로 인코딩한 경로도 404입니다.
-- Vertex 인증 파일은 64KiB 이하의 일반 파일만 읽습니다.
-- 첨부 정보 JSON은 127단계까지만 중첩을 허용합니다.
-- 이관 0004를 적용하지 않은 상태 DB는 변환하지 않고 거절합니다. 그런 백업을 복원할 때는 r1.0.63으로 한 번 연 뒤 이 버전으로 엽니다.
