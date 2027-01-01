@@ -22,6 +22,12 @@ impl Receipt {
         }
     }
 
+    pub fn capture_usage(&mut self, usage: Option<&llm::openai::wire::ResponseUsage>) {
+        let usage = usage.map_or_default(llm::Usage::from);
+        self.usage = chatbot_provider::ai::token_usage(usage);
+        self.usage_reported = usage.input.is_some() && usage.output.is_some();
+    }
+
     pub fn adopt_model(&mut self, model: &str) {
         let model = model.trim();
         if !model.is_empty() {

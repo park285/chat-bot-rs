@@ -2,7 +2,6 @@ mod echo;
 mod error;
 mod request;
 mod response;
-mod schema;
 mod stream;
 #[cfg(test)]
 mod tests;
@@ -32,18 +31,18 @@ use chatbot_provider::ai::{
     Generator, InputTokenCounter, StatusError, TransportError,
 };
 use chatbot_provider::config::Anthropic;
-use stream::{Message, StreamFailure};
+use llm::anthropic::{API_VERSION, Message, lenient_integer};
+use response::Turn;
+use stream::StreamFailure;
 
 pub use error::{
     ClientError, CompleteError, CompleteFailure, CountError, ProviderError, RequestFailure,
 };
+pub use llm::anthropic::{AccumulateError, SchemaError};
 pub use request::{BuildError, Effort, EffortError};
 pub use response::Invalid;
-pub use schema::SchemaError;
-pub use stream::AccumulateError;
 
 const OPERATION: &str = "claude";
-const ANTHROPIC_VERSION: &str = "2026-10-21";
 const DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
 const GENERATION: &str = "generation";
 const COUNT_TOKENS: &str = "count_tokens";
@@ -92,7 +91,7 @@ struct Call<'a> {
     request: &'a CompletionRequest,
     params: &'a request::Params,
     body: Bytes,
-    turn: Option<&'a Message>,
+    turn: Option<&'a Turn>,
     last: bool,
     operation: &'a str,
     abandoned: &'a Mutex<Message>,
@@ -162,7 +161,7 @@ impl Client {
             provider: Provider::Anthropic,
             operation: GENERATION,
         };
-        let mut turn: Option<Message> = None;
+        let mut turn: Option<Turn> = None;
         let mut continuation = 0;
         loop {
             let abandoned = Mutex::default();
@@ -182,7 +181,7 @@ impl Client {
                 |probe| self.attempt(&call, probe),
             )
             .await
-            .map_err(|failed| unfinished(failed, call.turn, &take(&abandoned), &params.model))?;
+            .map_err(|failed| unfinished(failed, call.turn, take(&abandoned), &params.model))?;
             if turn.is_some() {
                 self.account_continuation(&params, &mut step, deadline)
                     .await;
@@ -191,7 +190,7 @@ impl Client {
                 Step::Done(result, _) => return Ok(*result),
                 Step::Paused(message) => {
                     params.messages.push(echo::message(&message));
-                    turn = Some(response::merge(turn.as_ref(), &message));
+                    turn = Some(response::merge(turn.as_ref(), message));
                     continuation += 1;
                 }
             }
@@ -240,9 +239,7 @@ impl Client {
     ) {
         let included = match step {
             Step::Done(_, Some(included)) => *included,
-            Step::Paused(message) if !message.usage.input_reported => {
-                response::total_input(&message.usage)
-            }
+            Step::Paused(message) if !message.usage.input_reported => message.usage.total_input(),
             Step::Done(_, None) | Step::Paused(_) => return,
         };
         let now = Instant::now();
@@ -342,7 +339,7 @@ impl Client {
         }
         let tokens = counted
             .get("input_tokens")
-            .and_then(stream::lenient_integer)
+            .and_then(lenient_integer)
             .ok_or(CountError::InvalidCount)?;
         u64::try_from(tokens).map_err(|_| CountError::InvalidCount)
     }
@@ -352,7 +349,7 @@ impl Client {
             .http
             .post(url.clone())
             .header(ACCEPT, "application/json")
-            .header("anthropic-version", ANTHROPIC_VERSION)
+            .header("anthropic-version", API_VERSION)
             .header(AUTHORIZATION, self.authorization.clone())
             .header(CONTENT_TYPE, "application/json");
         if let Some(workspace_id) = &self.workspace_id {
@@ -405,7 +402,7 @@ fn settle(
 ) -> Result<Step, CompleteError> {
     let model = call.params.model.as_str();
     if let Err(failure) = streamed {
-        let merged = response::merge(call.turn, &message);
+        let merged = response::merge(call.turn, message);
         let mut partial = response::partial(&merged, model);
         if call.turn.is_some() && !partial.usage_reported {
             partial.additional_cost_unknown = true;
@@ -415,13 +412,10 @@ fn settle(
     if response::paused(&message) && !call.last {
         return Ok(Step::Paused(message));
     }
-    let merged = response::merge(call.turn, &message);
+    let missing = (!message.usage.input_reported).then(|| message.usage.total_input());
+    let merged = response::merge(call.turn, message);
     match response::complete(call.request, &merged, model) {
-        (result, None) => {
-            let missing =
-                (!message.usage.input_reported).then(|| response::total_input(&message.usage));
-            Ok(Step::Done(Box::new(result), missing))
-        }
+        (result, None) => Ok(Step::Done(Box::new(result), missing)),
         (result, Some(invalid)) => Err(CompleteError::new(
             result,
             CompleteFailure::Validate(invalid),
@@ -437,9 +431,9 @@ fn trace_attempt(model: &str, message: &Message) {
         stop_reason = message.stop_reason.as_str(),
         input_tokens = usage.input,
         output_tokens = usage.output,
-        thinking_tokens = usage.thinking,
-        cache_read_tokens = usage.cache_read,
-        cache_write_tokens = usage.cache_creation,
+        thinking_tokens = usage.thinking.unwrap_or_default(),
+        cache_read_tokens = usage.cache_read.unwrap_or_default(),
+        cache_write_tokens = usage.cache_creation.unwrap_or_default(),
         web_search_requests = usage.web_search_requests,
         "llm_attempt_usage"
     );
@@ -452,9 +446,10 @@ fn timed_out() -> ProviderError {
 fn message_score(message: &Message) -> (u8, i64, i64, usize, bool) {
     let usage = &message.usage;
     let reported = u8::from(usage.input_reported) + u8::from(usage.output_reported);
-    let tokens = response::total_input(usage)
+    let tokens = usage
+        .total_input()
         .saturating_add(usage.output)
-        .saturating_add(usage.thinking);
+        .saturating_add(usage.thinking.unwrap_or_default());
     (
         reported,
         tokens,
@@ -477,8 +472,8 @@ fn take(slot: &Mutex<Message>) -> Message {
 
 fn unfinished(
     failed: Failed<CompleteError>,
-    turn: Option<&Message>,
-    abandoned: &Message,
+    turn: Option<&Turn>,
+    abandoned: Message,
     model: &str,
 ) -> CompleteError {
     let failure = match failed {

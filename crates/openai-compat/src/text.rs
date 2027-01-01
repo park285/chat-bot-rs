@@ -1,89 +1,34 @@
 #[cfg(test)]
 mod tests;
 
-use serde::Deserialize;
-use serde_json::Value;
+use llm::openai::parse;
+use llm::openai::wire::{Checked, CompletedEvent, CompletedResponse, OutputItem, output_items};
 
 use super::citations::{extract, strip_tracking_params};
 use super::error::{Error, Malformed};
 use super::meter::Receipt;
 use super::preset::{self, looks_like_tool_call_envelope, select_completion};
-use super::stream::{
-    Bounded, EnvelopeView, Handler, MAX_TEXT_BYTES, OUTPUT_TEXT_DELTA, RESPONSE_COMPLETED,
-    delta_text, parse,
-};
-use super::wire::{
-    Checked, CheckedList, CheckedText, OutputItem, ResponseUsage, Text, deserialize_checked_list,
-    deserialize_checked_text, output_items, present,
-};
+use super::stream::{Bounded, MAX_TEXT_BYTES};
 use chatbot_provider::ai::llm::OutputError;
 use chatbot_provider::ai::{Citation, CompletionResult};
+use llm::openai::stream::{
+    EnvelopeView, Handler, OUTPUT_TEXT_DELTA, RESPONSE_COMPLETED, delta_text,
+};
 
-const COMPLETED: &str = "completed";
 const REFUSAL: &str = "refusal";
 
-#[derive(Deserialize)]
-pub struct CompletedEvent {
-    #[serde(
-        rename = "type",
-        default,
-        deserialize_with = "deserialize_checked_text"
-    )]
-    pub kind: CheckedText,
-    #[serde(default)]
-    pub delta: Option<Value>,
-    #[serde(default)]
-    pub error: Option<Value>,
-    #[serde(default)]
-    pub response: Checked<CompletedResponse>,
-}
-
-#[derive(Deserialize)]
-pub struct CompletedResponse {
-    #[serde(default, deserialize_with = "deserialize_checked_text")]
-    pub model: CheckedText,
-    #[serde(default, deserialize_with = "present")]
-    pub status: Option<Text>,
-    #[serde(default)]
-    pub usage: Checked<ResponseUsage>,
-    #[serde(default, deserialize_with = "deserialize_checked_text")]
-    pub service_tier: CheckedText,
-    #[serde(default, deserialize_with = "deserialize_checked_list")]
-    pub output: CheckedList<Checked<OutputItem>>,
-}
-
-impl CompletedResponse {
-    pub fn has_invalid_shape(&self) -> bool {
-        self.model.is_invalid()
-            || self.service_tier.is_invalid()
-            || self.usage.is_invalid()
-            || self.output.is_invalid()
-            || self
-                .output
-                .as_ref()
-                .is_some_and(|items| items.iter().any(Checked::is_invalid))
-    }
-
-    fn capture(&self, receipt: &mut Receipt) -> Vec<&OutputItem> {
-        let items: Vec<_> = output_items(self.output.as_ref().map(Vec::as_slice)).collect();
-        let usage = self.usage.as_ref();
-        receipt.usage = preset::token_usage(usage);
-        receipt.usage_reported = preset::usage_reported(usage);
-        receipt.input_reported = usage.is_some_and(|usage| usage.input_tokens.0.is_some());
-        receipt.search_requests = preset::completed_search_calls(&items);
-        let (billing, unknown) =
-            preset::billing(self.service_tier.as_str().unwrap_or_default(), &items);
-        receipt.billing = billing;
-        receipt.additional_cost_unknown = unknown;
-        receipt.adopt_model(self.model.as_str().unwrap_or_default());
-        items
-    }
-
-    pub fn completed(&self) -> bool {
-        self.status
-            .as_ref()
-            .is_none_or(|status| status.as_str() == COMPLETED)
-    }
+fn capture<'a>(response: &'a CompletedResponse, receipt: &mut Receipt) -> Vec<&'a OutputItem> {
+    let items: Vec<_> = output_items(response.output.as_ref().map(Vec::as_slice)).collect();
+    let usage = response.usage.as_ref();
+    receipt.capture_usage(usage);
+    receipt.input_reported = usage.is_some_and(|usage| usage.input_tokens.0.is_some());
+    receipt.search_requests = preset::completed_search_calls(&items);
+    let (billing, unknown) =
+        preset::billing(response.service_tier.as_str().unwrap_or_default(), &items);
+    receipt.billing = billing;
+    receipt.additional_cost_unknown = unknown;
+    receipt.adopt_model(response.model.as_str().unwrap_or_default());
+    items
 }
 
 pub struct TextStream<'r> {
@@ -114,7 +59,7 @@ impl<'r> TextStream<'r> {
         if event.kind.as_str() != Some(RESPONSE_COMPLETED) || response.has_invalid_shape() {
             return Err(Error::Malformed(Malformed::Completed));
         }
-        let items = response.capture(self.receipt);
+        let items = capture(&response, self.receipt);
         if !response.completed() {
             return Err(Error::Malformed(Malformed::Completed));
         }
@@ -165,6 +110,8 @@ impl<'r> TextStream<'r> {
 
 impl Handler for TextStream<'_> {
     type Packet = CompletedEvent;
+    type Error = Error;
+    const EVENTS: &'static [&'static str] = &[OUTPUT_TEXT_DELTA, RESPONSE_COMPLETED];
 
     fn view(packet: &Self::Packet) -> EnvelopeView<'_> {
         EnvelopeView {
@@ -172,10 +119,6 @@ impl Handler for TextStream<'_> {
             delta: packet.delta.as_ref(),
             error: packet.error.as_ref(),
         }
-    }
-
-    fn handles(&self, kind: &str) -> bool {
-        matches!(kind, OUTPUT_TEXT_DELTA | RESPONSE_COMPLETED)
     }
 
     fn handle(&mut self, kind: &str, packet: Self::Packet) -> Result<bool, Error> {
@@ -191,7 +134,7 @@ impl Handler for TextStream<'_> {
         else {
             return;
         };
-        response.capture(self.receipt);
+        capture(&response, self.receipt);
         if response.output.is_absent() {
             self.receipt.additional_cost_unknown = true;
         }

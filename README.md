@@ -164,7 +164,7 @@ Iris 웹훅(Webhook) 기반의 카카오톡 챗봇 애플리케이션입니다.
 | 보안 가드레일 | 내장 promptguard v3(`crates/guard/src/promptguard`) + optional application rules-only overlay |
 | JSON 엔진 | `serde_json` (`shared-rs` `jsonv`) |
 
-> 공통 요청·응답·사용량·출처·오류 계약은 `crates/provider/src/ai`가 소유합니다. `crates/vertex-ai/src`와 `crates/claude/src`는 각 공급자의 native HTTP API를 직접 호출하며, `crates/openai-compat/src`는 OpenAI Responses 직접 전송과 OpenAI 이미지 생성·편집을 담당합니다. 일반 bot·session·prompt·websearch는 특정 공급자 구현 대신 공통 계약을 참조합니다.
+> `CHAT_PROVIDER`로 답변 생성 서비스를 선택합니다. `crates/provider/src/ai`가 봇의 요청·응답·사용량·출처·오류 계약을 정하고, `iris-shared-llm`이 공급자별 프로토콜과 SSE 해석을 맡습니다. `crates/vertex-ai/src`와 `crates/claude/src`는 각 공급자의 HTTP API를 직접 호출하며, `crates/openai-compat/src`는 OpenAI Responses 전송과 이미지 생성·편집을 담당합니다.
 
 ---
 
@@ -301,6 +301,8 @@ mute 중 해당 명령은 다운로드·모델 호출·안내 전송·outbox 변
 ---
 
 ## 개발 및 테스트 (Development & Tests)
+
+`iris-shared-llm` 0.1.0은 게시 전까지 `crates/iris-shared-llm`에 포함합니다. 별도의 `shared-rs` 체크아웃 없이 빌드할 수 있습니다. 사본은 직접 편집하지 않고 `shared-rs`의 `make llm-snapshot`으로 갱신합니다.
 
 동시 실행, 정산 기한과 복구 판단은 [실행 계약](docs/current/architecture/execution-partitions.md)과 [웹훅 운영 절차](docs/current/runbooks/webhook-inbox.md)를 참조하십시오. 특히 0009 적용 전에 이전 버전에서 처리 중이던 행을 점검하십시오. 전송 여부를 판별할 영수증이 없는 일부 행은 수동 검토로 전환되며 종단 처리와 함께 본문이 지워집니다.
 

@@ -2,13 +2,11 @@ use std::fmt;
 
 use chatbot_platform::jsonwrite::{self, Object};
 use chatbot_platform::plaintext;
-use serde_json::{Map, Value};
-
-use super::schema::{self, SchemaError};
 use chatbot_provider::ai::{
     CompletionRequest, ConversationError, Failure, InlineImageError, Message,
     REASONING_EFFORT_LOWEST, system_conversation,
 };
+use llm::anthropic::{SchemaError, output_config};
 
 const MAX_OUTPUT_TOKENS: u32 = 64_000;
 const MAX_CACHE_BREAKPOINTS: usize = 4;
@@ -125,14 +123,13 @@ pub fn build(
     let schema = request
         .response_format
         .as_ref()
-        .map(|format| schema::output_schema(&format.schema))
-        .transpose()
-        .map_err(BuildError::Schema)?;
+        .map(|format| &format.schema);
+    let config = output_config(effort.as_str(), schema).map_err(BuildError::Schema)?;
     Ok(Params {
         model: model.to_owned(),
         messages,
         system,
-        output_config: output_config(effort, schema.as_ref()),
+        output_config: (!config.is_empty()).then(|| serde_json::Value::Object(config).to_string()),
         tools: tools(request),
     })
 }
@@ -217,25 +214,6 @@ pub fn message(blocks: &[String], role: &str) -> String {
     message.string("role", role);
     message.close();
     out
-}
-
-fn output_config(effort: Effort, schema: Option<&Map<String, Value>>) -> Option<String> {
-    if effort == Effort::Unset && schema.is_none() {
-        return None;
-    }
-    let mut out = String::new();
-    let mut config = Object::open(&mut out);
-    if effort != Effort::Unset {
-        config.string("effort", effort.as_str());
-    }
-    if let Some(schema) = schema {
-        let mut format = Object::open(config.key("format"));
-        jsonwrite::write_object(format.key("schema"), schema);
-        format.string("type", "json_schema");
-        format.close();
-    }
-    config.close();
-    Some(out)
 }
 
 fn tools(request: &CompletionRequest) -> Option<String> {

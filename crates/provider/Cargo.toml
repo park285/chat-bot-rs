@@ -17,6 +17,7 @@ envutil.workspace = true
 http.workspace = true
 hyper.workspace = true
 iris-client.workspace = true
+llm.workspace = true
 logging.workspace = true
 regex.workspace = true
 reqwest = { workspace = true, features = ["rustls"] }

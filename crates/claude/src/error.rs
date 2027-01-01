@@ -5,10 +5,10 @@ use thiserror::Error;
 
 use super::request::{BuildError, EffortError};
 use super::response::Invalid;
-use super::stream::AccumulateError;
 use chatbot_provider::ai::DeadlineExceeded;
 use chatbot_provider::ai::exchange::{BodyError, StreamError};
 use chatbot_provider::ai::{CompletionResult, StatusError, TransportError};
+use llm::anthropic::AccumulateError;
 
 const PROVIDER_REQUEST_FAILED: &str = "claude provider request failed";
 

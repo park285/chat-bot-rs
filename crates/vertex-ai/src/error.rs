@@ -42,7 +42,7 @@ pub enum RequestFailure {
     #[error("read vertex ai response body")]
     Body(#[source] BodyError),
     #[error("decode vertex ai stream chunk")]
-    Chunk(#[source] gemini::DecodeError),
+    Chunk(#[source] llm::gemini::DecodeError),
     #[error("vertex ai stream exceeds limit")]
     StreamTooLarge,
     #[error("decode vertex ai token count")]

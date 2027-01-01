@@ -8,9 +8,9 @@ use chatbot_platform::weburl::{self, Authority};
 use regex::Regex;
 use url::{Url, form_urlencoded};
 
-use super::wire::OutputItem;
 use chatbot_provider::ai::Citation;
 use chatbot_provider::websearch::normalize_sources;
+use llm::openai::wire::OutputItem;
 
 const URL_CITATION: &str = "url_citation";
 const OUTPUT_TEXT: &str = "output_text";

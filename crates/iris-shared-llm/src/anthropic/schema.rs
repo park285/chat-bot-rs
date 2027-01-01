@@ -47,6 +47,26 @@ pub enum SchemaError {
     Unconstrained,
 }
 
+impl SchemaError {
+    pub const fn kind(&self) -> crate::ErrorKind {
+        crate::ErrorKind::InvalidRequest
+    }
+}
+
+pub fn output_config(effort: &str, schema: Option<&Members>) -> Result<Members, SchemaError> {
+    let mut config = Map::new();
+    if !effort.is_empty() {
+        config.insert("effort".to_owned(), Value::String(effort.to_owned()));
+    }
+    if let Some(schema) = schema {
+        let mut format = Map::new();
+        format.insert("schema".to_owned(), Value::Object(output_schema(schema)?));
+        format.insert("type".to_owned(), Value::String("json_schema".to_owned()));
+        config.insert("format".to_owned(), Value::Object(format));
+    }
+    Ok(config)
+}
+
 pub fn output_schema(schema: &Members) -> Result<Members, SchemaError> {
     if schema.is_empty() {
         return Err(SchemaError::Empty);

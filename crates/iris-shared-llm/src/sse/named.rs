@@ -1,7 +1,10 @@
 #[cfg(test)]
 mod tests;
 
+use std::fmt;
 use std::num::NonZeroUsize;
+
+use super::{Lines, field};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
@@ -49,13 +52,19 @@ enum State {
     Done,
 }
 
-#[derive(Debug)]
 pub struct Decoder {
-    buffer: Vec<u8>,
-    cursor: usize,
-    searched: usize,
+    lines: Lines,
     state: State,
     fields: Fields,
+}
+
+impl fmt::Debug for Decoder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Decoder")
+            .field("state", &self.state)
+            .field("limits", &self.fields.limits)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug)]
@@ -68,9 +77,7 @@ struct Fields {
 impl Decoder {
     pub const fn new(limits: Limits) -> Self {
         Self {
-            buffer: Vec::new(),
-            cursor: 0,
-            searched: 0,
+            lines: Lines::new(),
             state: State::Open,
             fields: Fields {
                 limits,
@@ -85,7 +92,7 @@ impl Decoder {
 
     pub fn feed(&mut self, chunk: &[u8]) {
         if self.state == State::Open {
-            self.buffer.extend_from_slice(chunk);
+            self.lines.bytes.extend_from_slice(chunk);
         }
     }
 
@@ -101,7 +108,7 @@ impl Decoder {
         }
         let next = self.scan();
         if !matches!(next, Ok(Some(_))) {
-            self.compact();
+            self.lines.discard(self.lines.cursor);
         }
         if next.is_err() {
             self.state = State::Done;
@@ -110,50 +117,26 @@ impl Decoder {
     }
 
     fn scan(&mut self) -> Result<Option<Event>, Error> {
-        while let Some(end) = self.next_line_end()? {
-            let start = self.cursor;
-            self.cursor = end + 1;
-            self.searched = self.cursor;
-            if let Some(event) = self.fields.apply(line(&self.buffer[start..end]))? {
+        let limit = self.fields.limits.event_bytes;
+        while let Some(range) = self.lines.next_line(limit) {
+            if let Some(event) = self.fields.apply(line(&self.lines.bytes[range]))? {
                 return Ok(Some(event));
             }
+        }
+        let tail = &self.lines.bytes[self.lines.cursor..];
+        if tail.len() >= limit {
+            return Err(Error::Line(limit));
         }
         if self.state != State::Closed {
             return Ok(None);
         }
         self.state = State::Done;
-        let start = self.cursor;
-        self.cursor = self.buffer.len();
-        if start < self.buffer.len()
-            && let Some(event) = self.fields.apply(line(&self.buffer[start..]))?
+        if !tail.is_empty()
+            && let Some(event) = self.fields.apply(line(tail))?
         {
             return Ok(Some(event));
         }
         Ok(self.fields.take())
-    }
-
-    fn next_line_end(&mut self) -> Result<Option<usize>, Error> {
-        let limit = self.fields.limits.event_bytes;
-        let window_end = self.buffer.len().min(self.cursor + limit);
-        if let Some(offset) = self.buffer[self.searched..window_end]
-            .iter()
-            .position(|byte| *byte == b'\n')
-        {
-            return Ok(Some(self.searched + offset));
-        }
-        self.searched = window_end;
-        if window_end - self.cursor >= limit {
-            return Err(Error::Line(limit));
-        }
-        Ok(None)
-    }
-
-    fn compact(&mut self) {
-        if self.cursor > 0 {
-            self.buffer.drain(..self.cursor);
-            self.searched -= self.cursor;
-            self.cursor = 0;
-        }
     }
 }
 
@@ -170,9 +153,8 @@ impl Fields {
         if line.first() == Some(&b':') {
             return Ok(());
         }
-        let (field, value) = line.split_once(|&byte| byte == b':').unwrap_or((line, &[]));
-        let value = value.trim_prefix(b" ");
-        match field {
+        let (name, value) = field(line);
+        match name {
             b"event" => self.set_type(value),
             b"data" => self.push_data(value),
             _ => Ok(()),

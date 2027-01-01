@@ -1,11 +1,11 @@
 use std::time::{Duration, Instant};
 
-use chatbot_platform::sse::Event;
+use llm::sse::named::Event;
 
 use crate::citations::strip_tracking_params;
 use crate::meter::Receipt;
-use crate::stream::Order;
 use crate::text::TextStream;
+use llm::openai::stream::Order;
 
 const BUDGET: Duration = Duration::from_secs(30);
 

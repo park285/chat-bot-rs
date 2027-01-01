@@ -1,10 +1,10 @@
-use chatbot_platform::sse::Event;
+use llm::sse::named::Event;
 
 use super::TextStream;
 use crate::error::Error;
 use crate::meter::Receipt;
-use crate::stream::Order;
 use chatbot_provider::ai::llm::OutputError;
+use llm::openai::stream::Order;
 
 fn event(data: String) -> Event {
     Event {

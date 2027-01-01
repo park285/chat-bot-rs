@@ -19,7 +19,6 @@ pub mod plaintext;
 pub mod publicip;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
-pub mod sse;
 pub mod useragent;
 pub mod valkey;
 pub mod weburl;

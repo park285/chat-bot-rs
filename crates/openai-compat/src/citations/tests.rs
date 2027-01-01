@@ -1,7 +1,7 @@
 use super::{extract, strip_tracking_param, strip_tracking_params};
 use crate::preset::select_completion;
-use crate::wire::OutputItem;
 use chatbot_provider::websearch::{MAX_SOURCE_TITLE_BYTES, MAX_SOURCE_URL_BYTES, MAX_SOURCES};
+use llm::openai::wire::OutputItem;
 
 #[test]
 fn tracking_parameters_are_removed_from_https_links() {

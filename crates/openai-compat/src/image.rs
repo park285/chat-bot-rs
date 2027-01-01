@@ -6,15 +6,15 @@ use serde_json::{Map, Value, json};
 use super::error::{Error, Malformed};
 use super::meter::Receipt;
 use super::payload::{Mode, input_image, input_message};
-use super::preset::{self, select_completion};
-use super::stream::{
-    Bounded, EnvelopeView, Handler, OUTPUT_TEXT_DELTA, RESPONSE_COMPLETED, delta_text,
-    refusal_from_code,
+use super::preset::select_completion;
+use super::stream::{Bounded, refusal_from_code};
+use chatbot_provider::ai::{ImageGenerationRequest, ImageGenerationResult};
+use llm::openai::stream::{
+    EnvelopeView, Handler, OUTPUT_TEXT_DELTA, RESPONSE_COMPLETED, delta_text,
 };
-use super::wire::{
+use llm::openai::wire::{
     Checked, CheckedText, Object, OutputItem, Parts, ResponseUsage, Text, deserialize_checked_text,
 };
-use chatbot_provider::ai::{ImageGenerationRequest, ImageGenerationResult};
 
 const ITEM_DONE: &str = "response.output_item.done";
 const IMAGE_CALL: &str = "image_generation_call";
@@ -41,13 +41,11 @@ pub fn body(request: &ImageGenerationRequest, model: &str) -> Value {
     if let Some(moderation) = &request.moderation {
         tool.insert("moderation".into(), json!(moderation));
     }
-    let mut body = Map::new();
-    body.insert("model".into(), json!(model));
+    let message = input_message(Mode::Stream, "user", Value::Array(content));
+    let mut body = llm::openai::request_body(model, Value::Array(vec![message]));
     body.insert("store".into(), json!(false));
     body.insert("stream".into(), json!(true));
     body.insert("parallel_tool_calls".into(), json!(false));
-    let message = input_message(Mode::Stream, "user", Value::Array(content));
-    body.insert("input".into(), Value::Array(vec![message]));
     body.insert("tools".into(), Value::Array(vec![Value::Object(tool)]));
     body.insert("tool_choice".into(), json!({ "type": "image_generation" }));
     if let Some(instructions) = &request.instructions {
@@ -173,9 +171,7 @@ impl<'r> ImageStream<'r> {
         if selection.provided || self.suppressed {
             self.text.clear();
         }
-        let usage = response.usage.0.as_ref();
-        self.receipt.usage = preset::token_usage(usage);
-        self.receipt.usage_reported = preset::usage_reported(usage);
+        self.receipt.capture_usage(response.usage.0.as_ref());
         self.receipt.adopt_model(response.model.as_str());
         if self.text.as_str().is_empty() {
             self.text.push(&selection.text)?;
@@ -245,6 +241,8 @@ fn completed_image(
 
 impl Handler for ImageStream<'_> {
     type Packet = ImageEvent;
+    type Error = Error;
+    const EVENTS: &'static [&'static str] = &[OUTPUT_TEXT_DELTA, ITEM_DONE, RESPONSE_COMPLETED];
 
     fn view(packet: &Self::Packet) -> EnvelopeView<'_> {
         EnvelopeView {
@@ -252,10 +250,6 @@ impl Handler for ImageStream<'_> {
             delta: packet.delta.as_ref(),
             error: packet.error.as_ref(),
         }
-    }
-
-    fn handles(&self, kind: &str) -> bool {
-        matches!(kind, OUTPUT_TEXT_DELTA | ITEM_DONE | RESPONSE_COMPLETED)
     }
 
     fn handle(&mut self, kind: &str, packet: Self::Packet) -> Result<bool, Error> {

@@ -12,11 +12,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use chatbot_observability::analytics::{self, Observation, Provider};
 use chatbot_platform::weburl;
-use gemini::endpoint::{API_KEY_HEADER, api_key_value, vertex_base_url};
-use gemini::generate::{Chunk, TokenCount};
-use gemini::sse::{Decoder, Limits};
-use gemini::{ApiError, DecodeError};
 use hyper::body::Bytes;
+use llm::gemini::endpoint::{API_KEY_HEADER, api_key_value, vertex_base_url};
+use llm::gemini::generate::{Chunk, TokenCount};
+use llm::gemini::{ApiError, DecodeError};
+use llm::sse::{Decoder, Limits};
 use reqwest::Response;
 use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
 use tokio::time::Instant;

@@ -1,4 +1,5 @@
 use chatbot_platform::errorchain::Chain;
+use llm::anthropic::Message;
 use serde_json::json;
 use std::assert_matches;
 
@@ -93,16 +94,16 @@ async fn malformed_events_fail_without_provider_detail() {
     );
 }
 
-fn accumulate(message: &mut crate::stream::Message, event: &serde_json::Value) {
+fn accumulate(message: &mut Message, event: &serde_json::Value) {
     message
-        .accumulate(event.as_object().expect("object"))
+        .accumulate(&mut event.as_object().expect("object").clone())
         .expect("valid event");
 }
 
 #[test]
 fn either_stop_flushes_pending_deltas_and_a_late_delta_is_not_lost() {
     for stop in ["content_block_stop", "message_stop"] {
-        let mut message = crate::stream::Message::default();
+        let mut message = Message::default();
         accumulate(
             &mut message,
             &json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":"a"}}),
@@ -121,7 +122,7 @@ fn either_stop_flushes_pending_deltas_and_a_late_delta_is_not_lost() {
 
 #[test]
 fn malformed_tool_delta_keeps_the_original_then_resets_on_the_next_stop() {
-    let mut message = crate::stream::Message::default();
+    let mut message = Message::default();
     accumulate(
         &mut message,
         &json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","input":{"previous":1}}}),

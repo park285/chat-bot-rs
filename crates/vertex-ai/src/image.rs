@@ -1,9 +1,9 @@
 use base64ct::{Base64, Encoding as _};
 use chatbot_observability::analytics::{Billing, ImageUsage, Observation};
 use chatbot_platform::mediatype::parse_media_type;
-use gemini::DecodeError;
-use gemini::generate::{Candidate, Chunk, ModalityCount, UsageMetadata};
 use hyper::body::Bytes;
+use llm::gemini::DecodeError;
+use llm::gemini::generate::{Candidate, Chunk, ModalityCount, UsageMetadata};
 use serde_json::{Map, Value, json};
 use thiserror::Error;
 use tokio::time::Instant;
@@ -316,9 +316,10 @@ fn metered_result(chunk: &Chunk, requested_model: &str) -> ImageGenerationResult
     } else {
         &chunk.model_version
     };
+    let (usage, usage_reported) = metadata.map_or_default(token_usage);
     ImageGenerationResult {
-        usage: token_usage(metadata),
-        usage_reported: metadata.is_some_and(UsageMetadata::reported),
+        usage,
+        usage_reported,
         billing: extract_billing(metadata),
         model: model.to_owned(),
         ..ImageGenerationResult::default()

@@ -1,11 +1,12 @@
-use chatbot_platform::sse::Event;
+use llm::sse::named::Event;
+use serde::Deserialize;
 use std::assert_matches;
 
-use super::{
-    Bounded, Deserialize, EnvelopeView, Handler, MAX_TEXT_BYTES, Order, Value, delta_text,
-    failure_code, refusal_from_code,
-};
+use super::{Bounded, MAX_TEXT_BYTES, refusal_from_code};
 use crate::error::Error;
+use llm::openai::failure_code;
+use llm::openai::stream::{EnvelopeView, Handler, Order, delta_text};
+use serde_json::Value;
 
 #[derive(Default)]
 struct Recorder {
@@ -15,13 +16,11 @@ struct Recorder {
 
 impl Handler for Recorder {
     type Packet = Envelope;
+    type Error = Error;
+    const EVENTS: &'static [&'static str] = &["response.output_text.delta", "response.completed"];
 
     fn view(packet: &Self::Packet) -> EnvelopeView<'_> {
         packet.view()
-    }
-
-    fn handles(&self, kind: &str) -> bool {
-        matches!(kind, "response.output_text.delta" | "response.completed")
     }
 
     fn handle(&mut self, kind: &str, _: Self::Packet) -> Result<bool, Error> {
