@@ -4,7 +4,7 @@ use chatbot_guard::promptguard::{BlockingGuard, Enforcement, Source};
 use chatbot_provider::ai::{Message, Role};
 use chatbot_session::Session;
 
-use super::ComposeError;
+use super::error::ComposeError;
 
 pub(super) async fn session_context(
     guard: &BlockingGuard,

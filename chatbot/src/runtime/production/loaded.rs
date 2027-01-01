@@ -8,9 +8,9 @@ use chatbot_provider::config::{self, Config, ImageProvider};
 use chatbot_session::prompt::SchemaStore;
 use serde_json::{Map, Value};
 
-use super::builder::Builder;
-use crate::runtime::Clients;
 use crate::runtime::error::StageError;
+use crate::runtime::{assets::Assets, clients::Clients};
+use chatbot_guard::promptguard::BlockingGuard;
 
 type Schema = Map<String, Value>;
 
@@ -29,15 +29,19 @@ pub(super) struct Loaded {
 }
 
 impl Loaded {
-    pub(super) fn read(builder: &Builder<'_>) -> Result<Self, StageError> {
-        let creator = creator(builder.config(), builder.clients())?;
-        let (schema, renderer) = structured(&builder.config().assets)?;
-        let assets = builder.assets();
+    pub(super) fn read(
+        config: &Config,
+        clients: &Clients,
+        assets: &Assets,
+        guard: &BlockingGuard,
+    ) -> Result<Self, StageError> {
+        let creator = creator(config, clients)?;
+        let (schema, renderer) = structured(&config.assets)?;
         let composer = Composer::new(
             Arc::clone(&assets.prompts),
             &assets.personas,
             assets.skills.developer_prompt(),
-            builder.guard().clone(),
+            guard.clone(),
         )
         .map_err(|error| {
             StageError::wrap(

@@ -4,9 +4,9 @@ use std::path::Path;
 use chatbot_platform::yamldoc::{UniqueMap, first_document};
 use serde::Deserialize;
 
-use super::renderer::normalize_locale;
-use super::text;
-use super::{Error, SearchStatus};
+use super::locale::normalize_locale;
+use super::normalize::text;
+use super::{error::Error, model::SearchStatus};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Labels {

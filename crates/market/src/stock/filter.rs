@@ -1,4 +1,4 @@
-use super::normalize::{is_separator, normalize_name, normalize_text, search_key};
+use super::normalize::{is_separator, normalize_name, normalize_text, normalized_search_key};
 use crate::market::{Market, SecurityType};
 use std::sync::LazyLock;
 
@@ -64,30 +64,21 @@ pub(super) enum Filter {
 
 impl Filter {
     pub(super) fn from_word(word: &str) -> Option<Self> {
-        let word = match word {
-            "예탁증서" => "dr",
-            "리츠" => "reit",
-            "신주인수권" => "워런트",
-            "코스피" => "kospi",
-            "코스닥" => "kosdaq",
-            "나스닥" => "nasdaq",
-            other => other,
-        };
         Some(match word {
             "adr" => Self::Product(Product::Adr),
-            "dr" => Self::Product(Product::Dr),
+            "dr" | "예탁증서" => Self::Product(Product::Dr),
             "etf" => Self::Product(Product::Etf),
             "etn" => Self::Product(Product::Etn),
-            "reit" => Self::Product(Product::Reit),
+            "reit" | "리츠" => Self::Product(Product::Reit),
             "인프라펀드" => Self::Product(Product::InfrastructureFund),
-            "워런트" => Self::Product(Product::Warrant),
+            "워런트" | "신주인수권" => Self::Product(Product::Warrant),
             "외국주식" => Self::Product(Product::ForeignStock),
             "주식" => Self::Equity,
             "보통주" => Self::Common,
             "우선주" => Self::Preferred,
-            "kospi" => Self::Market(Market::Kospi),
-            "kosdaq" => Self::Market(Market::Kosdaq),
-            "nasdaq" => Self::Market(Market::Nasdaq),
+            "kospi" | "코스피" => Self::Market(Market::Kospi),
+            "kosdaq" | "코스닥" => Self::Market(Market::Kosdaq),
+            "nasdaq" | "나스닥" => Self::Market(Market::Nasdaq),
             "nyse" => Self::Market(Market::Nyse),
             "amex" => Self::Market(Market::Amex),
             "kr_etc" => Self::Market(Market::KrEtc),
@@ -121,40 +112,42 @@ pub(super) fn explicit_name_filters(name: &str, symbol: &str) -> Vec<Filter> {
         .collect()
 }
 
-pub(super) fn bracketed(query: &str) -> SearchQuery {
+pub(super) fn bracketed(normalized: &str) -> Option<SearchQuery> {
     let mut filters = Vec::new();
-    let normalized = normalize_text(query);
-    let name = FILTER_GROUP.replace_all(
-        &normalized,
-        |group: &Captures<'_>| match Filter::from_word(group[1].trim()) {
-            Some(filter) => {
-                filters.push(filter);
-                String::new()
+    let name =
+        FILTER_GROUP.replace_all(normalized, |group: &Captures<'_>| {
+            match Filter::from_word(group[1].trim()) {
+                Some(filter) => {
+                    filters.push(filter);
+                    String::new()
+                }
+                None => group[0].to_owned(),
             }
-            None => group[0].to_owned(),
-        },
-    );
-    SearchQuery {
-        name: search_key(&name),
+        });
+    (!filters.is_empty()).then(|| SearchQuery {
+        name: normalized_search_key(name.into_owned()),
         terms: Vec::new(),
         filters,
-    }
+    })
 }
 
-pub(super) fn parse(query: &str) -> SearchQuery {
-    let normalized = normalize_text(query);
-    let words: Vec<&str> = words(&normalized).collect();
+pub(super) fn parse(normalized: &str) -> SearchQuery {
     let mut result = SearchQuery::default();
-    for word in &words {
-        match Filter::from_word(word) {
-            Some(filter) => result.filters.push(filter),
-            None => result.terms.push(search_key(word)),
+    let mut first_non_market = None;
+    for word in words(normalized) {
+        if let Some(filter) = Filter::from_word(word) {
+            if first_non_market.is_none() && !filter.is_market() {
+                first_non_market = Some((result.filters.len(), word));
+            }
+            result.filters.push(filter);
+        } else {
+            result.terms.push(normalized_search_key(word.to_owned()));
         }
     }
     if result.terms.is_empty()
-        && let Some(index) = result.filters.iter().position(|filter| !filter.is_market())
+        && let Some((index, word)) = first_non_market
     {
-        result.terms.push(search_key(words[index]));
+        result.terms.push(normalized_search_key(word.to_owned()));
         result.filters.remove(index);
     }
     strip_type_suffix(&mut result);
@@ -171,7 +164,7 @@ fn strip_type_suffix(query: &mut SearchQuery) {
             && !base.is_empty()
             && let Some(filter) = Filter::from_word(suffix)
         {
-            *last = base.to_owned();
+            last.truncate(base.len());
             query.filters.push(filter);
             return;
         }

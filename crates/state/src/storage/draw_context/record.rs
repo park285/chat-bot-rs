@@ -5,8 +5,11 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use super::keys::check_coordinates;
-use super::{MAX_FUTURE_SKEW, MAX_METADATA_BYTES, StateError, check_image, truncate_prompt};
+use super::error::StateError;
+use super::validation::{
+    MAX_COORDINATION_FIELD_BYTES, MAX_FUTURE_SKEW, MAX_METADATA_BYTES, check_image, limit,
+    truncate_prompt,
+};
 
 #[derive(Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
@@ -28,6 +31,23 @@ pub struct RecordMeta {
     pub room_type: String,
     pub room_link_id: String,
     pub user_id: String,
+}
+
+pub fn check_coordinates(meta: &RecordMeta) -> Result<(), StateError> {
+    if meta.room_id.trim().is_empty() || meta.user_id.trim().is_empty() {
+        return Err(StateError::CoordinationKey);
+    }
+    [
+        ("room ID bytes", meta.room_id.as_str()),
+        ("thread ID bytes", meta.thread_id.as_str()),
+        ("observed thread ID bytes", meta.observed_thread_id.as_str()),
+        ("chat log ID bytes", meta.chat_log_id.as_str()),
+        ("room type bytes", meta.room_type.as_str()),
+        ("room link ID bytes", meta.room_link_id.as_str()),
+        ("user ID bytes", meta.user_id.as_str()),
+    ]
+    .into_iter()
+    .try_for_each(|(kind, value)| limit(kind, value.trim().len(), MAX_COORDINATION_FIELD_BYTES))
 }
 
 pub struct Decoded {
@@ -64,7 +84,7 @@ pub fn encode_metadata(
         stored_at: rfc3339(now).ok_or(StateError::Encoding)?,
     };
     let raw = serde_json::to_vec(&record).map_err(|_| StateError::Encoding)?;
-    super::limit("metadata bytes", raw.len(), MAX_METADATA_BYTES)?;
+    limit("metadata bytes", raw.len(), MAX_METADATA_BYTES)?;
     Ok(raw)
 }
 
@@ -74,7 +94,7 @@ pub fn decode(
     metadata_json: &[u8],
     now: SystemTime,
 ) -> Result<Decoded, StateError> {
-    super::limit("metadata bytes", metadata_json.len(), MAX_METADATA_BYTES)?;
+    limit("metadata bytes", metadata_json.len(), MAX_METADATA_BYTES)?;
     let record: RecordMetadata = jsonstrict::from_slice(metadata_json)
         .map_err(|_| StateError::Invalid("malformed record"))?;
     let stored_at = parse_time(&record.stored_at)

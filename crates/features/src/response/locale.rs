@@ -1,3 +1,7 @@
+use std::borrow::Cow;
+
+use chatbot_platform::plaintext;
+
 type Ranges = &'static [(u32, u32)];
 
 const HANGUL: Ranges = &[
@@ -61,6 +65,21 @@ const HAN: Ranges = &[
     (0x30000, 0x3134A),
     (0x31350, 0x33479),
 ];
+
+pub(super) fn normalize_locale(locale: &str) -> Cow<'_, str> {
+    if !locale
+        .bytes()
+        .any(|byte| !byte.is_ascii() || byte.is_ascii_uppercase() || byte == b'_')
+    {
+        return Cow::Borrowed(locale);
+    }
+    let lower = plaintext::lower(locale);
+    if lower.contains('_') {
+        Cow::Owned(lower.replace('_', "-"))
+    } else {
+        Cow::Owned(lower)
+    }
+}
 
 pub fn resolve_locale(input: &str) -> &'static str {
     let input = input.trim();

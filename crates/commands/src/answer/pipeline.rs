@@ -21,7 +21,14 @@ use super::engine::{Engine, Generated};
 use super::guarded;
 use super::memory::Memory;
 use super::output::{Output, OutputError, Presenter, validate};
-use super::{Controller, MAX_VISION_IMAGE_BYTES, MAX_VISION_IMAGES, Question, Runtime, Staging};
+use super::{
+    controller::Controller,
+    runtime::{Question, Runtime, Staging},
+};
+
+pub const MAX_VISION_IMAGES: usize = chatbot_media::MAX_MEDIA_COUNT;
+
+pub const MAX_VISION_IMAGE_BYTES: usize = chatbot_media::MAX_IMAGE_BYTES;
 
 static PRESENTATION: Offload = Offload::new(16 << 10, 2);
 

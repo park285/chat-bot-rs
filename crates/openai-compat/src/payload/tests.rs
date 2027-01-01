@@ -1,8 +1,8 @@
 use base64ct::{Base64, Encoding as _};
 use serde_json::{Value, json};
 
+use super::Preset;
 use super::{Mode, data_url, responses_body, supports_explicit_prompt_cache};
-use crate::Preset;
 use chatbot_provider::ai::{
     CompletionRequest, InputImage, Message, ResponseFormat, Role, WebSearch,
 };

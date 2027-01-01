@@ -2,7 +2,7 @@ use chatbot_platform::jsonstrict::nullable;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use thiserror::Error;
 
-use super::MAX_MEDIA_COUNT;
+use super::limits::MAX_MEDIA_COUNT;
 use super::media_ref::MediaRef;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]

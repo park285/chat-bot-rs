@@ -2,7 +2,6 @@ mod budget;
 mod correction;
 mod media;
 
-use std::fmt;
 use std::sync::Arc;
 
 use chatbot_features::persona::PersonaId;
@@ -12,37 +11,20 @@ use chatbot_provider::ai::{
     CompletionRequest, CompletionResult, Failure, Message, VideoProcessing, provider_failure,
 };
 use chatbot_session::prompt::GenerationProtection;
-use chatbot_session::{Session, SessionRevision, StoreError};
+use chatbot_session::{Session, SessionRevision};
 use tokio::time::{Instant, timeout_at};
 
 use super::context::insert_context;
-use super::failure::GenerationFailure;
+use super::failure::{GenerationFailure, LoadError};
 use super::guarded;
 use super::memory::Memory;
-use super::{Controller, DEPENDENCY_TIMEOUT, Question, Runtime};
+use super::{
+    controller::Controller,
+    runtime::{Question, Runtime},
+};
+use std::time::Duration;
 
-#[derive(Debug)]
-pub enum LoadError {
-    Store(StoreError),
-    Deadline,
-}
-
-impl fmt::Display for LoadError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Store(_) | Self::Deadline => formatter.write_str("load answer session"),
-        }
-    }
-}
-
-impl std::error::Error for LoadError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Store(source) => Some(source),
-            Self::Deadline => Some(&chatbot_provider::ai::DeadlineExceeded),
-        }
-    }
-}
+pub const DEPENDENCY_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug)]
 pub enum ComposeFailure {

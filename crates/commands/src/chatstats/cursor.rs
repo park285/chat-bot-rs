@@ -1,9 +1,5 @@
-mod delivery;
-mod notices;
-
-pub(super) use notices::{NoticeSet, PriorNotices};
-
-pub(super) use delivery::{Delivery, DeliveryChange, PendingDelivery, Receipt, Resume};
+pub(super) mod delivery;
+pub(super) mod notices;
 
 use std::fmt;
 use std::sync::Arc;
@@ -14,7 +10,7 @@ use sqlitedb::rusqlite::{self, OptionalExtension, params};
 use sqlitedb::{WriteError, WriteOptions};
 use tokio::time::Instant;
 
-use super::Scope;
+use super::scope::Scope;
 
 const LOAD_SQL: &str = include_str!("queries/load_cursor.sql");
 

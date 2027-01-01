@@ -3,7 +3,7 @@ mod tests;
 
 use std::fmt;
 
-use super::{Message, Role};
+use super::message::{Message, Role};
 
 const APPLICATION_INVARIANTS_LABEL: &str = "[APPLICATION INVARIANTS]";
 const DEVELOPER_INSTRUCTIONS_LABEL: &str = "[DEVELOPER INSTRUCTIONS]";

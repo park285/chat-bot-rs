@@ -693,6 +693,77 @@ async fn largest_accepted_manifest_compiles_and_answers_within_budget() {
     state.close().await;
 }
 
+fn limited_images(store: Store) -> crate::Emoticons {
+    crate::Emoticons::new(
+        store,
+        crate::RateLimiter::new(std::num::NonZeroUsize::MIN, Duration::from_secs(60)),
+    )
+}
+
+fn image_request() -> crate::Request {
+    crate::Request {
+        pack: "packcon",
+        query: "죽어".to_owned(),
+        sub_arg: String::new(),
+        room: "room".to_owned(),
+        user: "user".to_owned(),
+        at: Instant::now(),
+    }
+}
+
+#[tokio::test]
+async fn missing_blob_then_failed_reload_does_not_consume_an_image_request() {
+    let (state, store) = sample_store(Settings {
+        stat_interval: Duration::from_secs(60),
+        ..Settings::default()
+    })
+    .await;
+    let images = limited_images(store);
+    let request = image_request();
+    images
+        .store()
+        .prepare(request.pack, &request.query)
+        .await
+        .unwrap();
+    remove_pack(&state).await;
+    state
+        .exec("DELETE FROM emoticon_blobs", vec![])
+        .await
+        .unwrap();
+    assert_matches!(images.respond(&request).await, crate::Response::Text(_));
+    sync_fixture_pack(&state.db, &sample_pack()).await;
+    assert_matches!(images.respond(&request).await, crate::Response::Image(_));
+    state.close().await;
+}
+
+#[tokio::test]
+async fn cancellation_while_selecting_returns_only_the_unhanded_image_slot() {
+    let (state, store) = sample_store(Settings {
+        stat_interval: Duration::from_secs(60),
+        ..Settings::default()
+    })
+    .await;
+    let images = limited_images(store);
+    let request = image_request();
+    images
+        .store()
+        .prepare(request.pack, &request.query)
+        .await
+        .unwrap();
+    {
+        let mut selecting = std::pin::pin!(images.respond(&request));
+        tokio::select! {
+            biased;
+            reply = &mut selecting => panic!("unexpected immediate reply: {reply:?}"),
+            () = std::future::ready(()) => {}
+        }
+        assert_matches!(images.respond(&request).await, crate::Response::Text(reply) if reply.failure_log == "send_emoticon_rate_limit_failed");
+    }
+    assert_matches!(images.respond(&request).await, crate::Response::Image(_));
+    assert_matches!(images.respond(&request).await, crate::Response::Text(reply) if reply.failure_log == "send_emoticon_rate_limit_failed");
+    state.close().await;
+}
+
 #[tokio::test]
 async fn live_image_replacement_within_stat_interval_reloads_and_serves_new_image() {
     let state = TempState::open().await;
@@ -712,14 +783,7 @@ async fn live_image_replacement_within_stat_interval_reloads_and_serves_new_imag
     updated.files.insert("images/004.jpg".to_owned(), jpeg(99));
     sync_fixture_pack(&state.db, &updated).await;
 
-    let request = crate::Request {
-        pack: "packcon",
-        query: "죽어".to_owned(),
-        sub_arg: String::new(),
-        room: "room".to_owned(),
-        user: "user".to_owned(),
-        at: Instant::now(),
-    };
+    let request = image_request();
     let crate::Response::Image(image) = emoticons.respond(&request).await else {
         panic!("stale blob must trigger reload and return updated image");
     };

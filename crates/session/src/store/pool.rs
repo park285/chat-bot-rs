@@ -7,8 +7,9 @@ use tokio::time::{Instant, sleep_until, timeout_at};
 use workercontract::{AdmissionResult, AttemptOutcome, DiscardReason};
 
 use super::super::memoryv2::ContextError;
-use super::claims::{Admission, Claim, Front, after};
+use super::claims::{Admission, Front, after};
 use super::error::{CloseError, CompactError};
+use super::holds::Claim;
 use super::{COMPACTION_JOB_KIND, Shared};
 
 impl Shared {

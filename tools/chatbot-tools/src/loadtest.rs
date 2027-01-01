@@ -16,7 +16,6 @@ use self::tally::{End, Measurement, Run, Tally};
 use crate::flags::{self, Flag, Nanos, Options};
 use crate::h3::{self, Target};
 
-const BODY_LIMIT: usize = 1 << 20;
 const MAX_CONCURRENCY: i64 = 4096;
 
 struct LoadOptions {
@@ -104,31 +103,23 @@ impl Options for LoadOptions {
     }
 }
 
-struct Plan {
-    url: String,
-    transport: String,
-    duration: Duration,
-    concurrency: usize,
-    timeout: Duration,
-}
-
 enum Transport {
     H3(Arc<iris_h3::Client>, Target),
     Http1(reqwest::Client, url::Url),
 }
 
 pub fn main(args: &[String]) -> ExitCode {
-    let options = match crate::parse_flags::<LoadOptions>(args) {
+    let options = match flags::parse_flags::<LoadOptions>(args) {
         Ok((options, _)) => options,
         Err(code) => return code,
     };
-    let outcome = validate(&options).and_then(|plan| {
-        let transport = transport(&options, &plan)?;
+    let outcome = validate(&options).and_then(|(plan, timeout)| {
+        let transport = transport(&options)?;
         tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
             .map_err(|error| format!("start runtime: {error}", error = Chain(&error)))
-            .map(|runtime| runtime.block_on(run(plan, transport)))
+            .map(|runtime| runtime.block_on(run(plan, timeout, transport)))
     });
     match outcome {
         Ok(code) => code,
@@ -139,7 +130,7 @@ pub fn main(args: &[String]) -> ExitCode {
     }
 }
 
-fn validate(options: &LoadOptions) -> Result<Plan, String> {
+fn validate(options: &LoadOptions) -> Result<(Run<'_>, Duration), String> {
     if options.url.is_empty() {
         return Err("-url is required".to_owned());
     }
@@ -157,37 +148,37 @@ fn validate(options: &LoadOptions) -> Result<Plan, String> {
         .timeout
         .positive()
         .ok_or_else(|| "-timeout must be positive".to_owned())?;
-    Ok(Plan {
-        url: options.url.clone(),
-        transport: options.transport.clone(),
+    let plan = Run {
+        url: &options.url,
+        transport: &options.transport,
         duration,
         concurrency: usize::try_from(options.concurrency)
             .map_err(|_| "-concurrency is out of range".to_owned())?,
-        timeout,
-    })
+    };
+    Ok((plan, timeout))
 }
 
-fn transport(options: &LoadOptions, plan: &Plan) -> Result<Transport, String> {
-    match plan.transport.as_str() {
+fn transport(options: &LoadOptions) -> Result<Transport, String> {
+    match options.transport.as_str() {
         "h3" | "http3" => {
             if options.ca.is_empty() {
                 return Err("-ca is required for h3".to_owned());
             }
             let config = h3::client_config(Path::new(&options.ca))?;
             let target =
-                Target::parse(&plan.url).map_err(|error| format!("create request: {error}"))?;
+                Target::parse(&options.url).map_err(|error| format!("create request: {error}"))?;
             let client = target.client(config, &options.server_name);
             Ok(Transport::H3(Arc::new(client), target))
         }
-        "http1" | "http" => http1(options, &plan.url),
+        "http1" | "http" => http1(options),
         name => Err(format!("unsupported transport: {name}")),
     }
 }
 
-fn http1(options: &LoadOptions, url: &str) -> Result<Transport, String> {
+fn http1(options: &LoadOptions) -> Result<Transport, String> {
     let mut builder = reqwest::Client::builder().http1_only();
     if !options.ca.is_empty() {
-        let pem = crate::read_bounded_file(Path::new(&options.ca), h3::MAX_CA_BYTES)
+        let pem = crate::input::read_bounded_file(Path::new(&options.ca), h3::MAX_CA_BYTES)
             .map_err(|error| format!("read ca: {error}", error = Chain(&error)))?;
         let roots = reqwest::Certificate::from_pem_bundle(&pem)
             .ok()
@@ -195,7 +186,7 @@ fn http1(options: &LoadOptions, url: &str) -> Result<Transport, String> {
             .ok_or_else(|| "ca file has no PEM certificates".to_owned())?;
         builder = builder.tls_certs_only(roots);
     }
-    let mut target = url::Url::parse(url)
+    let mut target = url::Url::parse(&options.url)
         .map_err(|error| format!("create request: {error}", error = Chain(&error)))?;
     if !options.server_name.is_empty() {
         let host = target.host_str().unwrap_or_default();
@@ -217,7 +208,7 @@ fn http1(options: &LoadOptions, url: &str) -> Result<Transport, String> {
         .map_err(|error| format!("build HTTP/1 client: {error}", error = Chain(&error)))
 }
 
-async fn run(plan: Plan, transport: Transport) -> ExitCode {
+async fn run(plan: Run<'_>, timeout: Duration, transport: Transport) -> ExitCode {
     let transport = Arc::new(transport);
     let tally = Arc::new(Mutex::new(Tally::default()));
     let started = Instant::now();
@@ -225,7 +216,6 @@ async fn run(plan: Plan, transport: Transport) -> ExitCode {
     let mut workers = tokio::task::JoinSet::new();
     for _ in 0..plan.concurrency {
         let (transport, tally) = (Arc::clone(&transport), Arc::clone(&tally));
-        let timeout = plan.timeout;
         workers.spawn(async move {
             while Instant::now() < stop {
                 let measured = measure(&transport, timeout).await;
@@ -242,13 +232,7 @@ async fn run(plan: Plan, transport: Transport) -> ExitCode {
         client.close().await;
     }
     let tally = tally.lock().unwrap_or_else(PoisonError::into_inner);
-    let run = Run {
-        transport: &plan.transport,
-        url: &plan.url,
-        duration: plan.duration,
-        concurrency: plan.concurrency,
-    };
-    for line in tally.summary(&run, elapsed) {
+    for line in tally.summary(&plan, elapsed) {
         println!("{line}");
     }
     if worker_errors > 0 {
@@ -303,10 +287,10 @@ async fn h3_exchange(
     let request = Request::builder()
         .method(Method::GET)
         .uri(target.uri.clone())
-        .body(())
+        .body(http_body_util::Empty::<bytes::Bytes>::new())
         .map_err(|error| format!("create request: {error}", error = Chain(&error)))?;
     let mut response = client
-        .send(request.map(|()| http_body_util::Empty::<bytes::Bytes>::new()))
+        .send(request)
         .await
         .map_err(|error| Chain(&error).to_string())?;
     measured.headers = Some((start.elapsed(), response.head.status));

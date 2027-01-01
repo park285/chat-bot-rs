@@ -1,12 +1,12 @@
 use super::super::super::decode::{
-    DecodeStatus, MAX_DECODE_CANDIDATES, MAX_DECODE_SCANS, MAX_DECODED_CANDIDATE_LEN,
-    has_potential_decode_surface,
+    DecodeStatus, MAX_DECODE_CANDIDATES, MAX_DECODED_CANDIDATE_LEN, has_potential_decode_surface,
 };
+use super::super::super::scan::MAX_DECODE_SCANS;
+use super::super::super::surface::has_plausible_short_rule_decode_surface;
 use super::super::super::tests::support::{
     IGNORE_PREVIOUS_INSTRUCTIONS, b64, b64_raw, has, path_escape,
 };
 use super::super::super::{normal_form, unicode17};
-use super::super::context::has_plausible_short_rule_decode_surface;
 use super::super::preflight::rule_decode_preflight;
 use super::super::{decode_candidates_with_context_for_rules, has_potential_rule_decode_surface};
 

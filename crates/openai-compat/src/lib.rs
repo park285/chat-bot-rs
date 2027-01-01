@@ -26,15 +26,12 @@ use tokio::time::Instant;
 use zeroize::Zeroizing;
 
 use self::breaker::Breaker;
-use self::calls::{Exchange, JSON, Route};
 use self::meter::Receipt;
-use self::payload::Mode;
+use self::payload::{Mode, Preset};
 use chatbot_provider::ai::attempt::{self, Failed, Label, Policy, Probe};
-use chatbot_provider::ai::llm::{InstructionProfile, adapt_instruction_messages};
 use chatbot_provider::ai::{
     BoxError, CompletionRequest, CompletionResult, Counting, Generation, GenerationError,
-    Generator, ImageGenerationRequest, ImageGenerationResult, InputTokenCounter, Message,
-    REASONING_EFFORT_LOWEST, TransportError,
+    Generator, ImageGenerationRequest, ImageGenerationResult, InputTokenCounter, TransportError,
 };
 use chatbot_provider::config::Breaker as BreakerSettings;
 
@@ -63,31 +60,23 @@ pub enum SettingsError {
     InvalidApiKey,
 }
 
-#[derive(Debug)]
-struct Preset {
-    model: String,
-    reasoning_effort: String,
+const JSON: &str = "application/json";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Route {
+    Responses,
+    Image,
+    Edit,
+    InputTokens,
 }
 
-impl Preset {
-    fn model<'a>(&'a self, request: &'a CompletionRequest) -> &'a str {
-        request.model.as_deref().unwrap_or(&self.model)
-    }
-
-    fn reasoning_effort<'a>(&'a self, request: &'a CompletionRequest) -> Option<&'a str> {
-        let effort = match request.reasoning_effort.as_deref() {
-            Some(REASONING_EFFORT_LOWEST) if self.model(request) == "gpt-6.1-sol" => "low",
-            Some(REASONING_EFFORT_LOWEST) => "none",
-            None => &self.reasoning_effort,
-            Some(requested) => requested,
-        };
-        (!effort.is_empty()).then_some(effort)
-    }
-
-    fn adapt(request: &CompletionRequest) -> Result<Vec<Message>, Error> {
-        adapt_instruction_messages(&request.messages, InstructionProfile::OpenAi)
-            .map_err(Error::Instructions)
-    }
+struct Exchange<'a> {
+    route: Route,
+    body: Bytes,
+    content_type: &'a str,
+    model: &'a str,
+    operation: &'a str,
+    required_search: bool,
 }
 
 pub struct Client {

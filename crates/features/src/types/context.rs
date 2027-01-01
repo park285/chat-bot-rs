@@ -3,12 +3,13 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use chatbot_inbox::Outcome;
+use chatbot_session::SessionPlan;
 use chatbot_state::storage::draw_context::{Scope, record::RecordMeta};
 use chatbot_state::storage::webhook_inbox::CommandEffect;
 use tokio::time::Instant;
 
-use super::{ExecutionPartition, IncomingMentionTarget, IncomingMessage, SessionPlan};
-use crate::mentions;
+use super::{execution_partition::ExecutionPartition, transport::IncomingMessage};
+use crate::mentions::{self, IncomingMentionTarget};
 
 const GRAFTED_THREAD_SCOPE: i64 = 2;
 
@@ -94,7 +95,7 @@ impl MessageContext {
     pub async fn record_generation_rejection(&self) {
         if let Some(claim) = &self.inbox_claim
             && let Err(error) = claim
-                .provider_rejected(super::Finalization::deadline())
+                .provider_rejected(super::finalization::Finalization::deadline())
                 .await
         {
             tracing::warn!(

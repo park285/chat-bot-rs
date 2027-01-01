@@ -2,7 +2,26 @@ use chatbot_provider::ai::attempt::Probe;
 use chatbot_provider::ai::exchange::{EventStream, StreamError};
 use llm::anthropic::{AccumulateError, Error, decode_event, text_of};
 
-use super::Progress;
+use super::response;
+use chatbot_provider::ai::exchange::Meter;
+use llm::anthropic::Message;
+
+pub struct Progress {
+    pub(super) meter: Meter,
+    pub(super) message: Message,
+}
+
+impl Progress {
+    pub(super) fn record(&mut self) {
+        let searches = self.message.usage.web_search_requests;
+        self.meter.observe(|observation| {
+            observation.search_requests = searches;
+            observation.additional_cost_unknown = searches > 0;
+        });
+        self.meter
+            .set_usage(response::analytics_usage(&self.message.usage));
+    }
+}
 
 #[derive(Debug)]
 pub enum StreamFailure {

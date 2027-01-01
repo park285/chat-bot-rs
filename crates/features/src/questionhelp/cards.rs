@@ -1,6 +1,6 @@
 use chatbot_platform::digest::sha256_hex;
 
-use super::{CatalogCard, Error};
+use super::{catalog::CatalogCard, error::Error};
 
 pub(super) type Asset = (&'static str, &'static [u8]);
 

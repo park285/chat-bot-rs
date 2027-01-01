@@ -4,8 +4,8 @@ use chatbot_session::messages;
 use templates::{Entry, Key, Scope};
 use templates_sqlite::{Operation, SqliteStore};
 
-use super::cli::Invocation;
 use super::error::BoxError;
+use super::invocation::Invocation;
 use super::report;
 
 const USAGE: &str = "templates init|check|status|operation ID|set BASE ID ACTOR REASON KEY FILE [ROOM]|rollback BASE ID ACTOR REASON TARGET";

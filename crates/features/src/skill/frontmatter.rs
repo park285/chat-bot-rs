@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
-use super::{Definition, FileError};
+use super::{definition::Definition, error::FileError};
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]

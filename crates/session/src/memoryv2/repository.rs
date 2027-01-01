@@ -3,39 +3,24 @@ mod catalog;
 mod commit;
 mod error;
 mod load;
+mod parts;
 mod queries;
 
 use std::sync::Arc;
 
-use serde::Serialize;
 use sqlitedb::WriteOptions;
 use sqlitedb::rusqlite::params;
 use tokio::time::Instant;
 
-use super::codec::encode;
-use super::memtypes::{RecentMeta, RequestUsage, Snapshot};
+use super::memtypes::{RecentMeta, Snapshot};
 use chatbot_state::storage::statedb::{StateDb, Tx};
 
+pub use append::AppendParams;
 pub use catalog::{CATALOG_SESSIONS_PER_OWNER, CatalogTouch, touch_session_catalog};
 pub use commit::{CommitParams, CompactedBatch, SEGMENTS_MAX_LEN};
 pub use error::ContextError;
 
 pub const DEFAULT_RECENT_EMERGENCY_CEILING: i64 = 400;
-
-#[cfg_attr(test, derive(Default))]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AppendParams {
-    pub sid: String,
-    pub room_id: String,
-    pub user_id: String,
-    pub idempotency_key: String,
-    pub prompt: String,
-    pub answer: String,
-    pub usage: RequestUsage,
-    pub model: String,
-    pub ttl_seconds: i64,
-    pub persona: Option<String>,
-}
 
 pub struct Repository {
     pub(crate) db: Arc<StateDb>,
@@ -148,27 +133,5 @@ pub fn prune_expired(tx: &Tx<'_>, limit: usize) -> Result<usize, ContextError> {
     }
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
     tx.execute(queries::PRUNE_CONTEXT_PARTS, params![limit, tx.now_ms()])
-        .map_err(|source| ContextError::sql(&source))
-}
-
-fn save_part(tx: &Tx<'_>, sid: &str, part: &str, body: &str) -> Result<(), ContextError> {
-    tx.execute(queries::SAVE_PART, params![sid, part, body])
-        .map(drop)
-        .map_err(|source| ContextError::sql(&source))
-}
-
-fn save_json_part<T: Serialize>(
-    tx: &Tx<'_>,
-    sid: &str,
-    part: &str,
-    value: &T,
-) -> Result<(), ContextError> {
-    let body = encode(value).map_err(|_| ContextError::Unsupported)?;
-    save_part(tx, sid, part, &body)
-}
-
-fn refresh_expiry(tx: &Tx<'_>, sid: &str, seconds: i64) -> Result<(), ContextError> {
-    tx.execute(queries::REFRESH_EXPIRY, params![sid, seconds, tx.now_ms()])
-        .map(drop)
         .map_err(|source| ContextError::sql(&source))
 }

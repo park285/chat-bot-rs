@@ -10,10 +10,9 @@ use super::error::{CandleError, SnapshotError};
 use super::indicators::{CandlePoint, period_returns, price_range};
 use super::market_state::{MarketState, state_at};
 use super::resolver::SymbolResolver;
-use super::snapshot_model::{PriceChange, Snapshot, SnapshotParts};
+use super::snapshot_model::{PriceChange, Snapshot, SnapshotParts, TARGET_CANDLES};
 use crate::market::{Candle, CandlePage, Code, Currency, Market, Price};
 
-pub(super) const TARGET_CANDLES: usize = 253;
 pub(super) const MAX_CANDLE_PAGES: usize = 4;
 pub(super) const CANDLE_PAGE_SIZE: u16 = 200;
 
@@ -284,8 +283,8 @@ fn candle_point(raw: &Candle, currency: Currency) -> Result<CandlePoint, CandleE
         return Err(CandleError::CurrencyMismatch);
     }
     let field = |name: &'static str, text: &str, positive: bool| {
-        decimal::parse(text, positive)
-            .map(|parsed| parsed.value)
+        decimal::parse_parts(text, positive)
+            .map(|(value, _, _)| value)
             .map_err(|error| CandleError::Decimal(name, error))
     };
     let point = CandlePoint {

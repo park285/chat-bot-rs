@@ -3,7 +3,7 @@ use chatbot_session::prompt::Store;
 
 use crate::persona::Registry;
 
-use super::SetupError;
+use super::error::SetupError;
 
 const SYSTEM: &str = "bot.system";
 const STRUCTURED_SYSTEM: &str = "bot.structured.system";

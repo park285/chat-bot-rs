@@ -8,7 +8,6 @@ use http::{Method, Request};
 use crate::h3::{self, Target};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
-const BODY_LIMIT: usize = 4096;
 
 pub fn main(args: &[String]) -> ExitCode {
     if !args.is_empty() {
@@ -17,9 +16,7 @@ pub fn main(args: &[String]) -> ExitCode {
         );
         return ExitCode::from(2);
     }
-    let outcome = crate::block_on(run())
-        .map_err(|error| format!("start runtime: {error}", error = Chain(&error)));
-    crate::finish(outcome.and_then(|outcome| outcome))
+    crate::console::finish(crate::console::block_on(run()))
 }
 
 fn env(key: &str) -> String {
@@ -27,7 +24,8 @@ fn env(key: &str) -> String {
 }
 
 async fn run() -> Result<(), String> {
-    let base_url = env("IRIS_BASE_URL").trim_end_matches('/').to_owned();
+    let base_url = env("IRIS_BASE_URL");
+    let base_url = base_url.trim_end_matches('/');
     let ca_file = env("IRIS_H3_CA_FILE");
     let server_name = env("IRIS_H3_SERVER_NAME");
     if base_url.is_empty() || ca_file.is_empty() {
@@ -40,30 +38,18 @@ async fn run() -> Result<(), String> {
     let request = Request::builder()
         .method(Method::GET)
         .uri(target.uri.clone())
-        .body(())
+        .body(Vec::new())
         .map_err(|error| format!("create /ready request: {error}", error = Chain(&error)))?;
-    let exchange = async {
-        let connection = target.connect(&config, &server_name).await?;
-        let mut response = h3::send_once(connection, request, bytes::Bytes::new()).await?;
-        let body = h3::read_prefix(&mut response, BODY_LIMIT).await;
-        Ok::<_, iris_h3::Error>((h3::status(&response), body))
-    };
-    let (status, body) = tokio::time::timeout(TIMEOUT, exchange)
-        .await
-        .map_err(|_| {
-            format!(
-                "GET /ready over HTTP/3: timed out after {}",
-                envutil::duration::format(TIMEOUT)
-            )
-        })?
-        .map_err(|error| format!("GET /ready over HTTP/3: {error}", error = Chain(&error)))?;
+    let (status, body) = target
+        .smoke(&config, &server_name, request, TIMEOUT, "GET /ready")
+        .await?;
     let body =
         body.map_err(|error| format!("read response body: {error}", error = Chain(&error)))?;
     let text = h3::trimmed(&body);
     if status != http::StatusCode::OK {
         return Err(format!("GET /ready status={} body={text}", status.as_u16()));
     }
-    crate::print_line(&format!(
+    crate::console::print_line(&format!(
         "HTTP/3 /ready ok: status={} body={text}",
         status.as_u16()
     ))

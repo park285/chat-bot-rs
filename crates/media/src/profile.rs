@@ -5,6 +5,7 @@ mod display;
 mod history;
 mod lookup;
 mod media;
+mod names;
 mod nicksearch;
 mod projection;
 mod render;
@@ -30,6 +31,7 @@ pub use render::{
     WHO_TRUNCATED_NOTE, render_designated_list, render_designated_search, render_nick_search,
     render_who_messages, sort_nick_search_matches, truncate_who_reply,
 };
-pub use roster::{DEFAULT_HISTORY_LIMIT, MAX_HISTORY_LIMIT, RoomNames, Roster};
+pub use roster::{DEFAULT_HISTORY_LIMIT, MAX_HISTORY_LIMIT, Roster};
 
 pub use chatbot_platform::digest::log_ref;
+pub use names::RoomNames;

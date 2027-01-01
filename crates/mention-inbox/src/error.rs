@@ -2,7 +2,7 @@ use sqlitedb::WriteError;
 use sqlitedb::rusqlite;
 use thiserror::Error as DeriveError;
 
-use super::MAX_MARKDOWN_CHARS;
+use super::limits::MAX_MARKDOWN_CHARS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, DeriveError)]
 pub enum Invalid {

@@ -1,7 +1,5 @@
 use chatbot_platform::plaintext;
 
-use super::{Client, CommentPicker, ReportError};
-
 const TIME_LABEL_BYTES: usize = "00:00".len();
 
 #[derive(Debug, Clone, PartialEq)]
@@ -68,26 +66,5 @@ impl Report {
             .as_bytes()
             .get(..TIME_LABEL_BYTES)
             .map(plaintext::lossy_string)
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct Reporter {
-    client: Client,
-    comments: Option<CommentPicker>,
-}
-
-impl Reporter {
-    pub const fn new(client: Client, comments: Option<CommentPicker>) -> Self {
-        Self { client, comments }
-    }
-
-    pub async fn report(&self) -> Result<String, ReportError> {
-        let report = self.client.fetch().await.map_err(ReportError)?;
-        let comment = self
-            .comments
-            .as_ref()
-            .and_then(|comments| comments.pick(report.average_temp()));
-        Ok(report.format(comment))
     }
 }

@@ -63,7 +63,7 @@ fn newlines(bytes: &[u8]) -> usize {
 
 fn block_comment_end(source: &[u8], from: usize, line: usize) -> Result<usize, String> {
     source[from..]
-        .windows(2)
+        .array_windows::<2>()
         .position(|pair| pair == b"*/")
         .map(|offset| from + offset + 2)
         .ok_or_else(|| format!("unterminated SQL comment at line {line}"))

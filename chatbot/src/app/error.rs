@@ -6,9 +6,7 @@ use chatbot_platform::errorchain::Chain;
 use chatbot_state::storage::webhook_inbox;
 use thiserror::Error as DeriveError;
 
-use super::close::CloseError;
-
-pub(super) type FormatCause = fn(&dyn fmt::Display, &mut fmt::Formatter<'_>) -> fmt::Result;
+use super::close::{CloseError, FormatCause};
 
 #[derive(Debug, DeriveError)]
 pub enum StartFailure {

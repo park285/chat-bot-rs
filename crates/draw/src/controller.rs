@@ -22,13 +22,14 @@ use thiserror::Error;
 pub use request::{Base, Command};
 
 use super::creator::Creator;
-use super::state::{StateError, StateStore, has_reusable_scope};
+use super::state::{StateStore, has_reusable_scope};
 use chatbot_features::types::{
     GuardReporter, HandoffGuard, ImageDownloadResult, JobRuntime, Locker, MessageContext,
     PolicyReplier, QueueNotifier, ReplyPolicy, ReplySender,
 };
+use chatbot_state::storage::draw_context::StateError;
 
-use super::DEPENDENCY_TIMEOUT;
+use super::limits::DEPENDENCY_TIMEOUT;
 const SYSTEM_KEY: &str = "image_generation.system";
 const REFRESH_KEY: &str = "image_generation.edit_refresh_user";
 

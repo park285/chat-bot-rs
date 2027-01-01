@@ -1,7 +1,11 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use super::{Activation, ActiveSelection, SessionError, SessionOwner, active_selection};
+use super::{
+    catalog::{Activation, ActiveSelection, active_selection},
+    error::SessionError,
+    owner::SessionOwner,
+};
 use chatbot_state::storage::statedb::Tx;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

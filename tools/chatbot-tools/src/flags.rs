@@ -3,6 +3,7 @@ use std::time::Duration;
 
 #[cfg(test)]
 mod tests;
+use std::process::ExitCode;
 
 pub struct Flag {
     pub name: &'static str,
@@ -113,4 +114,17 @@ pub fn duration(value: &str) -> Result<Nanos, String> {
 
 pub fn int(value: &str) -> Result<i64, String> {
     value.parse().map_err(|_| "parse error".to_owned())
+}
+
+pub fn parse_flags<O: Options>(args: &[String]) -> Result<Parsed<O>, ExitCode> {
+    parse(args).map_err(|exit| match exit {
+        Exit::Help(text) => {
+            eprint!("{text}");
+            ExitCode::SUCCESS
+        }
+        Exit::Usage(text) => {
+            eprint!("{text}");
+            ExitCode::from(2)
+        }
+    })
 }

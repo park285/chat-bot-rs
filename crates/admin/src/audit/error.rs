@@ -1,7 +1,7 @@
 use sqlitedb::rusqlite;
 use thiserror::Error as DeriveError;
 
-use super::InvalidCursor;
+use super::cursor::InvalidCursor;
 
 #[derive(Debug, DeriveError)]
 pub enum Error {

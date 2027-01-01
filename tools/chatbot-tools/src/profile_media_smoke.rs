@@ -21,8 +21,8 @@ pub struct ProfileCase {
 }
 
 pub fn parse_case(raw: &str) -> Result<ProfileCase, String> {
-    let parts: Vec<&str> = raw.trim().split(':').collect();
-    let [room, user] = parts.as_slice() else {
+    let mut parts = raw.trim().split(':');
+    let (Some(room), Some(user), None) = (parts.next(), parts.next(), parts.next()) else {
         return Err("want roomID:userID".to_owned());
     };
     let positive = |text: &str| text.trim().parse::<i64>().ok().filter(|id| *id > 0);
@@ -73,13 +73,11 @@ impl Options for SmokeOptions {
 }
 
 pub fn main(args: &[String]) -> ExitCode {
-    let options = match crate::parse_flags::<SmokeOptions>(args) {
+    let options = match flags::parse_flags::<SmokeOptions>(args) {
         Ok((options, _)) => options,
         Err(code) => return code,
     };
-    let outcome = crate::block_on(run(options))
-        .map_err(|error| format!("start runtime: {error}", error = Chain(&error)));
-    crate::finish(outcome.and_then(|outcome| outcome))
+    crate::console::finish(crate::console::block_on(run(options)))
 }
 
 async fn run(options: SmokeOptions) -> Result<(), String> {
@@ -205,7 +203,7 @@ async fn run_case(
         .download_profile_media(&profile_url)
         .await
         .map_err(|error| format!("download profile media: {error}", error = Chain(&error)))?;
-    crate::print_line(&format!(
+    crate::console::print_line(&format!(
         "case={number} members={} has_query={} size={} mime={} signature={}",
         members.members.len(),
         parsed.query().is_some_and(|query| !query.trim().is_empty()),

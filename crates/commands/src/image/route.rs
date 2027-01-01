@@ -4,7 +4,7 @@ use chatbot_features::types::MessageContext;
 use chatbot_inbox::Processing;
 use chatbot_media::{ImageSource, InvalidImageSource, MAX_MEDIA_COUNT, validate_image_source_set};
 
-use super::{
+use super::notice::{
     DOWNLOAD_FAILED, DRAW_REFERENCE_UNAVAILABLE, IMAGE_REFERENCE_UNAVAILABLE, MULTIPLE_REFERENCES,
     Notice,
 };

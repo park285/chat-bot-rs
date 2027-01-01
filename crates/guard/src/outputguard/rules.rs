@@ -2,7 +2,7 @@ use std::sync::LazyLock;
 
 use regex::RegexSet;
 
-use super::{Evaluation, ReasonCode};
+use super::evaluation::{Evaluation, ReasonCode};
 
 struct Rule {
     id: &'static str,

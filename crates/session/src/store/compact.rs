@@ -8,8 +8,8 @@ use super::super::memoryv2::memtypes::{RecentMeta, Snapshot};
 use super::super::memoryv2::{
     CommitParams, ContextError, PrefixTargets, TriggerDecision, choose_prefix_to_compact,
 };
-use super::claims::CommitHold;
 use super::error::CompactError;
+use super::holds::CommitHold;
 use super::stages::{self, Batch, Omitted};
 use super::{CompactionTarget, Shared};
 use crate::SessionRevision;

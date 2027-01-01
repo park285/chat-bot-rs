@@ -208,15 +208,7 @@ pub fn bar(count: u64, max: u64) -> String {
 
 pub fn grouped(value: u64) -> String {
     let digits = value.to_string();
-    let head = match digits.len() % 3 {
-        0 => 3,
-        rest => rest,
-    };
     let mut text = String::with_capacity(digits.len() + digits.len() / 3);
-    text.push_str(&digits[..head.min(digits.len())]);
-    for chunk in digits.as_bytes()[head.min(digits.len())..].chunks(3) {
-        text.push(',');
-        text.push_str(std::str::from_utf8(chunk).unwrap_or_default());
-    }
+    chatbot_platform::numeric::push_grouped_integer(&mut text, &digits);
     text
 }

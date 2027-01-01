@@ -1,6 +1,7 @@
 mod context;
 mod event_query;
 mod execution_partition;
+mod finalization;
 mod job;
 mod kst;
 mod lock_scope;
@@ -18,7 +19,7 @@ pub use context::ReplyReceipt;
 pub use context::{MessageContext, OutboundThread, ReplyAddress, ReplyTarget};
 pub use event_query::{event_cursor, event_limit};
 pub use execution_partition::{ExecutionLane, ExecutionPartition, ExecutionPartitionKey};
-pub use job::Finalization;
+pub use finalization::Finalization;
 pub use job::{ChildJob, JobFuture, JobOutcome, JobRun, JobRuntime, JobSettle, PaidWork};
 pub use kst::{KST, date_only, in_kst, kst_date};
 pub use lock_scope::{LockScope, Locker};

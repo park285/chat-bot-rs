@@ -1,3 +1,4 @@
+use chatbot_state::storage::statedb::Tx;
 use sqlitedb::rusqlite::params;
 
 use super::super::budget::estimate_tokens;
@@ -6,9 +7,8 @@ use super::super::memtypes::{RecentMeta, RequestUsage, Role, Timestamp, Turn};
 use super::catalog::{CatalogTouch, touch_session_catalog};
 use super::error::ContextError;
 use super::load::{Window, matches_window, valid_recent_counters};
+use super::parts::{refresh_expiry, save_json_part, save_part};
 use super::queries::{INSERT_RECENT_ITEMS, READ_APPEND_WINDOW};
-use super::{AppendParams, refresh_expiry, save_json_part, save_part};
-use chatbot_state::storage::statedb::Tx;
 
 struct WindowRow {
     owner: bool,
@@ -157,4 +157,19 @@ pub(super) fn append(
         return Err(ContextError::Owner);
     }
     Ok(true)
+}
+
+#[cfg_attr(test, derive(Default))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppendParams {
+    pub sid: String,
+    pub room_id: String,
+    pub user_id: String,
+    pub idempotency_key: String,
+    pub prompt: String,
+    pub answer: String,
+    pub usage: RequestUsage,
+    pub model: String,
+    pub ttl_seconds: i64,
+    pub persona: Option<String>,
 }

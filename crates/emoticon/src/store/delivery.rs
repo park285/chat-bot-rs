@@ -4,7 +4,8 @@ use sqlitedb::WriteOptions;
 use sqlitedb::rusqlite::{Connection, OptionalExtension, params};
 use tokio_util::bytes::Bytes;
 
-use super::{Error, SelectedImage, Store};
+use super::{SelectedImage, Store};
+use crate::error::Error;
 use chatbot_features::irisreply::image_reply_command;
 use chatbot_features::types::{ImageReplyCommand, MessageContext, ReplyReceipt};
 

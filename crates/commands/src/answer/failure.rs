@@ -14,8 +14,30 @@ use chatbot_provider::youtube;
 use chatbot_session::prompt::ProtectionError;
 use chatbot_session::{CompactError, StoreError};
 
-use super::engine::LoadError;
 use super::video::VideoError;
+
+#[derive(Debug)]
+pub enum LoadError {
+    Store(StoreError),
+    Deadline,
+}
+
+impl fmt::Display for LoadError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Store(_) | Self::Deadline => formatter.write_str("load answer session"),
+        }
+    }
+}
+
+impl Error for LoadError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Store(source) => Some(source),
+            Self::Deadline => Some(&DeadlineExceeded),
+        }
+    }
+}
 
 pub const GENERATION_FAILED: &str = "bot.errors.generation_failed";
 pub const VIDEO_GENERATION_FAILED: &str = "bot.errors.video_generation_failed";

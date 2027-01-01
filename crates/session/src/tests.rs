@@ -82,7 +82,7 @@ impl Fixture {
     ) -> Result<(), SessionError> {
         let [room_id, user_id] = owner.owned();
         let session_id = session_id.to_owned();
-        super::write(&self.state.db, deadline, move |tx| {
+        crate::writes::write(&self.state.db, deadline, move |tx| {
             super::delete_owned_session(tx, SessionOwner::new(&room_id, &user_id), &session_id)
         })
         .await
@@ -94,7 +94,7 @@ impl Fixture {
         deadline: Option<tokio::time::Instant>,
     ) -> Result<(), SessionError> {
         let activation = self.catalog.activation();
-        super::write(&self.state.db, deadline, move |tx| {
+        crate::writes::write(&self.state.db, deadline, move |tx| {
             activation.load(tx, &binding)
         })
         .await

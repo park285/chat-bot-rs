@@ -1,7 +1,7 @@
 use chatbot_platform::key::escape_key_part;
 
+use super::error::StateError;
 use super::record::RecordMeta;
-use super::{MAX_COORDINATION_FIELD_BYTES, StateError, limit};
 
 const KEY_PREFIX: &str = "bot:draw:state:";
 const THREAD_SCOPE: &str = "thread:";
@@ -66,21 +66,4 @@ pub fn scope_keys<'a>(source: impl Into<Scope<'a>>) -> Result<Vec<String>, State
         ))]);
     }
     Ok(vec![key(ROOM_ROOT_SCOPE)])
-}
-
-pub fn check_coordinates(meta: &RecordMeta) -> Result<(), StateError> {
-    if meta.room_id.trim().is_empty() || meta.user_id.trim().is_empty() {
-        return Err(StateError::CoordinationKey);
-    }
-    [
-        ("room ID bytes", meta.room_id.as_str()),
-        ("thread ID bytes", meta.thread_id.as_str()),
-        ("observed thread ID bytes", meta.observed_thread_id.as_str()),
-        ("chat log ID bytes", meta.chat_log_id.as_str()),
-        ("room type bytes", meta.room_type.as_str()),
-        ("room link ID bytes", meta.room_link_id.as_str()),
-        ("user ID bytes", meta.user_id.as_str()),
-    ]
-    .into_iter()
-    .try_for_each(|(kind, value)| limit(kind, value.trim().len(), MAX_COORDINATION_FIELD_BYTES))
 }

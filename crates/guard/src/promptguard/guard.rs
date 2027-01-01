@@ -4,10 +4,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use cache::flight::SyncFlight;
-
 use chatbot_platform::digest::sha256_hex;
 
-use super::DEFAULT_RULEPACKS;
 use super::cache::TtlCache;
 use super::digest::policy_digest;
 use super::engine::Engine;
@@ -22,6 +20,22 @@ use super::types::{
 
 #[cfg(test)]
 mod tests;
+
+pub const DEFAULT_RULEPACKS: [(&str, &str); 4] = [
+    (
+        "injection-en.yml",
+        include_str!("rulepacks/injection-en.yml"),
+    ),
+    (
+        "injection-ja.yml",
+        include_str!("rulepacks/injection-ja.yml"),
+    ),
+    (
+        "injection-ko.yml",
+        include_str!("rulepacks/injection-ko.yml"),
+    ),
+    ("policy.yml", include_str!("rulepacks/policy.yml")),
+];
 
 pub const DEFAULT_CACHE_MAX_SIZE: usize = 10_000;
 pub const DEFAULT_CACHE_TTL: Duration = Duration::from_hours(1);

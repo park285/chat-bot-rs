@@ -3,8 +3,8 @@ use std::num::NonZeroU32;
 use chatbot_emoticon::parse::Command;
 use iris_client::{QueryRecentMessagesRequest, RecentMessage};
 
-use super::REPLY_HEADING;
-use crate::chatstats::Scope;
+use super::reply_format::REPLY_HEADING;
+use crate::chatstats::scope::Scope;
 
 pub const PAGE_LIMIT: usize = 1000;
 pub const MAX_LOOKBACK_SECONDS: i64 = 7 * 24 * 60 * 60;

@@ -27,17 +27,7 @@ use chatbot_inbox::{Outcome, Processing};
 use super::command::CommandStage;
 use super::scope::Attribution;
 
-pub use admission::SettingsError;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LaneSettings {
-    pub workers: usize,
-    pub queue_capacity: usize,
-    pub cleanup_timeout: Duration,
-    pub finalize_concurrency: usize,
-    pub finalize_capacity: usize,
-}
-
+pub use admission::{LaneSettings, SettingsError};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 #[error("stop {lane} pool: close deadline exceeded")]
 pub struct CloseError {

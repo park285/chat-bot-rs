@@ -2,7 +2,7 @@ use tiny_skia::{
     FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Rect, Stroke, StrokeDash, Transform,
 };
 
-use super::RenderError;
+use super::super::error::RenderError;
 use super::card::{HEIGHT, WIDTH};
 use super::font::{Clip, Fonts};
 use super::scene::{Bounds, Op, Point, Rgba, TextRun};

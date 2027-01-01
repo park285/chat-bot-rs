@@ -1,7 +1,9 @@
 mod checksql;
+mod console;
 mod control_smoke;
 mod flags;
 mod h3;
+mod input;
 mod loadtest;
 mod profile_media_smoke;
 mod webhook_smoke;
@@ -10,12 +12,9 @@ mod wire;
 #[cfg(test)]
 mod tests;
 
-use chatbot_platform::errorchain::Chain;
-
-use std::fs::File;
-use std::future::Future;
-use std::io::{self, Read, Write};
-use std::path::Path;
+pub use console::{finish, print_line};
+pub use flags::parse_flags;
+pub use input::{read_bounded, read_bounded_file};
 use std::process::ExitCode;
 
 const COMMANDS: &str = "check-sql, http3-control-smoke, http3-webhook-smoke, iris-profile-media-smoke, http3-loadtest, wire";
@@ -39,56 +38,4 @@ fn main() -> ExitCode {
 fn usage_exit() -> ExitCode {
     eprintln!("usage: chatbot-tools <command> [flags]\ncommands: {COMMANDS}");
     ExitCode::from(2)
-}
-
-pub fn parse_flags<O: flags::Options>(args: &[String]) -> Result<flags::Parsed<O>, ExitCode> {
-    flags::parse(args).map_err(|exit| match exit {
-        flags::Exit::Help(text) => {
-            eprint!("{text}");
-            ExitCode::SUCCESS
-        }
-        flags::Exit::Usage(text) => {
-            eprint!("{text}");
-            ExitCode::from(2)
-        }
-    })
-}
-
-pub fn block_on<F: Future>(future: F) -> io::Result<F::Output> {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map(|runtime| runtime.block_on(future))
-}
-
-pub fn finish(outcome: Result<(), String>) -> ExitCode {
-    match outcome {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(message) => {
-            eprintln!("{message}");
-            ExitCode::FAILURE
-        }
-    }
-}
-
-pub fn read_bounded_file(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
-    read_bounded(File::open(path)?, limit)
-}
-
-pub fn read_bounded(reader: impl Read, limit: u64) -> io::Result<Vec<u8>> {
-    let mut data = Vec::new();
-    reader
-        .take(limit.saturating_add(1))
-        .read_to_end(&mut data)?;
-    if u64::try_from(data.len()).unwrap_or(u64::MAX) > limit {
-        return Err(io::Error::other(format!("input exceeds {limit} bytes")));
-    }
-    Ok(data)
-}
-
-pub fn print_line(line: &str) -> Result<(), String> {
-    let mut out = io::stdout().lock();
-    writeln!(out, "{line}")
-        .and_then(|()| out.flush())
-        .map_err(|error| format!("write stdout: {error}", error = Chain(&error)))
 }

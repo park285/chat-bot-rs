@@ -1,5 +1,6 @@
 use std::time::SystemTime;
 
+use chatbot_platform::mention_digest::{ClaimState, ItemState, Resolution};
 use chatbot_state::storage::statedb::{Tx, unix_ms};
 use iris_client::REPLY_AUTOMATIC_REPLAY_HORIZON;
 use sqlitedb::rusqlite::{OptionalExtension, params};
@@ -9,7 +10,7 @@ use super::super::queries::{
     COMPLETE_CLAIM, COMPLETE_ITEMS, FAIL_CLAIM, FAIL_ITEMS, READ_CLAIM_ITEMS, READ_CLAIM_STATE,
     RECORD_SEND_FAILURE,
 };
-use super::super::{ClaimState, ItemState, MAX_DELIVERY_ATTEMPTS, Resolution, SendFailure};
+use super::super::{limits::MAX_DELIVERY_ATTEMPTS, model::SendFailure};
 use super::{StateRepository, claim_key};
 use crate::lock::ClaimLocks;
 

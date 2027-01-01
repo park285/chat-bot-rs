@@ -2,6 +2,13 @@ use time::OffsetDateTime;
 
 use crate::market::{Code, Currency, Market, SecurityType};
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Resolution {
+    pub symbol: String,
+    pub name: String,
+    pub market: Market,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listing {
     pub symbol: String,

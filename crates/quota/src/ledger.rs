@@ -9,7 +9,7 @@ use sqlitedb::rusqlite::{OptionalExtension, params};
 use super::queries::{
     EXPIRE_DRAWS, GET_USAGE, READ_INBOX_DRAWS, REFUND_USAGE, RESERVE_USAGE, SELECT_DUE_DRAWS,
 };
-use super::{DrawState, Error};
+use super::{error::Error, model::DrawState};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Reserved {

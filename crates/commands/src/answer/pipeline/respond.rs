@@ -7,8 +7,8 @@ use chatbot_platform::digest::log_ref;
 use tokio::time::{Instant, timeout_at};
 
 use super::Inquiry;
-use crate::answer::engine::{ComposeFailure, LoadError};
-use crate::answer::failure::GenerationFailure;
+use crate::answer::engine::ComposeFailure;
+use crate::answer::failure::{GenerationFailure, LoadError};
 use crate::answer::memory::Memory;
 use crate::answer::{Controller, Runtime};
 

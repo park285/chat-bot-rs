@@ -1,11 +1,113 @@
+use std::fmt;
+use std::sync::Arc;
+use tokio::task::JoinError;
+
 use thiserror::Error;
 use time::OffsetDateTime;
 
 use super::decimal::DecimalError;
 use super::market_state::SessionError;
-use super::render::RenderError;
-use super::resolver::{AmbiguousError, CatalogFailure, ResolveError};
 use super::snapshot_model::InvalidSnapshot;
+use super::{data::Resolution, limits::MAX_CATALOG_ENTRIES};
+use crate::market::Market;
+use std::error::Error as StdError;
+
+#[derive(Debug, Error)]
+pub enum RenderError {
+    #[error("load stock card fonts: font data is invalid")]
+    Font,
+    #[error("allocate stock card canvas")]
+    Canvas,
+    #[error("encode summary card PNG")]
+    Encode(#[source] Box<dyn StdError + Send + Sync>),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+pub enum QueryError {
+    #[error("stock query is empty")]
+    Empty,
+    #[error("stock query is too long")]
+    TooLong,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error("stock name is ambiguous: {query:?} ({total} candidates)")]
+pub struct AmbiguousError {
+    pub query: String,
+    pub candidates: Vec<Resolution>,
+    pub total: usize,
+}
+
+#[derive(Debug)]
+pub enum CatalogFailure {
+    Provider(DataError),
+    TooLarge,
+    Build(JoinError),
+}
+
+#[derive(Debug)]
+pub struct CatalogError {
+    pub market: Market,
+    pub failure: CatalogFailure,
+}
+
+impl fmt::Display for CatalogError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "refresh stock catalog: load {} stock catalog",
+            self.market
+        )?;
+        match &self.failure {
+            CatalogFailure::Provider(_) => Ok(()),
+            CatalogFailure::TooLarge => {
+                write!(formatter, ": catalog exceeds {MAX_CATALOG_ENTRIES} entries")
+            }
+            CatalogFailure::Build(_) => formatter.write_str(": build catalog index"),
+        }
+    }
+}
+
+impl std::error::Error for CatalogError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match &self.failure {
+            CatalogFailure::Provider(error) => Some(error),
+            CatalogFailure::Build(error) => Some(error),
+            CatalogFailure::TooLarge => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum ResolveError {
+    Query(QueryError),
+    NotFound,
+    Ambiguous(AmbiguousError),
+    Catalog(Arc<CatalogError>),
+    Search(Arc<JoinError>),
+}
+
+impl fmt::Display for ResolveError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Query(_) => formatter.write_str("validate stock query"),
+            Self::NotFound => formatter.write_str("stock is not found"),
+            Self::Ambiguous(error) => error.fmt(formatter),
+            Self::Catalog(_) => formatter.write_str("resolve from stock catalog"),
+            Self::Search(_) => formatter.write_str("search stock catalog"),
+        }
+    }
+}
+
+impl std::error::Error for ResolveError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Query(error) => Some(error),
+            Self::Catalog(error) => Some(error.as_ref()),
+            Self::Search(error) => Some(error.as_ref()),
+            Self::NotFound | Self::Ambiguous(_) => None,
+        }
+    }
+}
 
 #[derive(Debug, Error)]
 #[error("{source}")]
@@ -90,7 +192,7 @@ pub enum GenerateError {
     #[error("render stock cards")]
     Render(#[source] RenderError),
     #[error("render stock cards")]
-    RenderTask(#[source] tokio::task::JoinError),
+    RenderTask(#[source] JoinError),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

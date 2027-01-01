@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use super::MessageContext;
+use super::context::MessageContext;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, strum::Display, strum::IntoStaticStr)]
 #[strum(const_into_str, serialize_all = "snake_case")]

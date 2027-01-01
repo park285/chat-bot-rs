@@ -78,7 +78,7 @@ pub fn stop_writer(writer: &str) -> Result<(), String> {
         })
         .map_err(|error| format!("check fixture incumbent and requested action: {error}"))?;
     drop(handle);
-    crate::print_line(&format!(
+    crate::console::print_line(&format!(
         "fixture {writer} verified: pid={pid} start_ticks={ticks} term_sent=true"
     ))
 }

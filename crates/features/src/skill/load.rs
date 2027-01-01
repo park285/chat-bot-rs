@@ -3,8 +3,10 @@ use std::io::Read;
 use std::path::Path;
 
 use super::{
-    Definition, Error, FILE_NAME, FileError, MAX_SKILL_COUNT, MAX_SKILL_FILE_BYTES, Registry,
-    frontmatter, validate_name,
+    FILE_NAME, MAX_SKILL_COUNT, MAX_SKILL_FILE_BYTES, Registry,
+    definition::{Definition, validate_name},
+    error::{Error, FileError},
+    frontmatter,
 };
 
 pub(super) fn load_dir(raw_dir: &str) -> Result<Registry, Error> {

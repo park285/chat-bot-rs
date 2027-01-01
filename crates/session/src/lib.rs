@@ -4,20 +4,17 @@ mod id;
 pub mod memoryv2;
 pub mod messages;
 mod metadata;
+mod owner;
 pub mod planning;
 pub mod prompt;
 mod queries;
 mod store;
 mod thread_binding;
 mod turn_messages;
+mod writes;
 
 #[cfg(test)]
 mod tests;
-
-use sqlitedb::WriteOptions;
-use tokio::time::Instant;
-
-use chatbot_state::storage::statedb::{StateDb, Tx};
 
 pub use catalog::{
     Activation, ActiveSelection, PruneRule, PruneScan, PruneSet, active_selection,
@@ -34,6 +31,7 @@ pub use metadata::{
     reset_session_memory,
 };
 pub use metadata::{metadata_by_ids, turn_applied};
+pub use owner::SessionOwner;
 pub use planning::SessionPlan;
 pub use store::{
     COMPACTION_JOB_KIND, CloseError, CompactError, CompactionSettings, ConfigError, Exchange,
@@ -48,37 +46,3 @@ pub use turn_messages::{
     Session, SessionRevision, Turn, context_messages, context_messages_for_persona,
     normalize_turn_messages, recent_context_messages,
 };
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SessionOwner<'a> {
-    pub room_id: &'a str,
-    pub user_id: &'a str,
-}
-
-impl<'a> SessionOwner<'a> {
-    pub const fn new(room_id: &'a str, user_id: &'a str) -> Self {
-        Self { room_id, user_id }
-    }
-
-    fn trimmed(self) -> [String; 2] {
-        [self.room_id, self.user_id].map(|part| part.trim().to_owned())
-    }
-
-    pub(crate) fn owned(self) -> [String; 2] {
-        [self.room_id, self.user_id].map(str::to_owned)
-    }
-}
-
-async fn write<T, F>(db: &StateDb, deadline: Option<Instant>, apply: F) -> Result<T, SessionError>
-where
-    F: FnOnce(&Tx<'_>) -> Result<T, SessionError> + Send + 'static,
-    T: Send + 'static,
-{
-    let options = WriteOptions {
-        deadline,
-        ..WriteOptions::default()
-    };
-    db.write(options, apply)
-        .await
-        .map_err(SessionError::from_write)
-}

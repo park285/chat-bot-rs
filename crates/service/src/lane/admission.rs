@@ -5,7 +5,14 @@ use thiserror::Error;
 use tokio::time::Instant;
 use workercontract::{MAX_CONFIGURED_WORKERS, MAX_QUEUE_CAPACITY_ITEMS};
 
-use super::LaneSettings;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LaneSettings {
+    pub workers: usize,
+    pub queue_capacity: usize,
+    pub cleanup_timeout: Duration,
+    pub finalize_concurrency: usize,
+    pub finalize_capacity: usize,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum SettingsError {

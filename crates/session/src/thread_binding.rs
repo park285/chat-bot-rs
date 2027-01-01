@@ -9,7 +9,7 @@ use super::queries::{
     BIND_THREAD_STATE, DELETE_IMPLICIT_THREAD_BINDING, EVICT_THREAD_BINDINGS,
     INSERT_THREAD_BINDING, PROMOTE_THREAD_BINDING, RESOLVE_THREAD,
 };
-use super::{SessionOwner, write};
+use super::{owner::SessionOwner, writes::write};
 use chatbot_state::storage::statedb::{Tx, unix_ms};
 
 pub const THREAD_BINDINGS_PER_OWNER: i64 = 200;

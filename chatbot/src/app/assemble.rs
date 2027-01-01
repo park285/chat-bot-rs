@@ -30,7 +30,10 @@ use super::metrics::Exposition;
 use super::readiness::{self, Checks, Readiness, ReadyCache};
 use super::routes::Table;
 use super::serve::Servers;
-use super::{App, CleanupFailure, Parts, Settings, StartError, StartFailure};
+use super::{
+    App, Parts, Settings,
+    error::{CleanupFailure, StartError, StartFailure},
+};
 
 struct Core {
     db: Arc<StateDb>,

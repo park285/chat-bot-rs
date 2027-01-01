@@ -6,7 +6,7 @@ use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::{FontRef, GlyphId, MetadataProvider};
 use tiny_skia::PathBuilder;
 
-use super::RenderError;
+use super::super::error::RenderError;
 
 const REGULAR: &[u8] = include_bytes!("../assets/fonts/Pretendard-Regular.ttf");
 const SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Pretendard-SemiBold.ttf");

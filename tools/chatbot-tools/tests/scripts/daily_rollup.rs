@@ -56,6 +56,8 @@ def write(fd, data):
             log.write(b"late-line\n")
         return real_write(fd, data)
     if len(calls) == 2:
+        return real_write(fd, data)
+    if len(calls) == 3:
         return real_write(fd, data[: len(data) // 2])
     raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
 
@@ -127,6 +129,10 @@ fn assert_snapshot_survives_failure_after_truncation(patch: &str, remaining_log:
     let outcome = rollup_with_patched_writes(dir.path(), &log, patch);
     assert_eq!(read_text(&log), remaining_log);
     assert_staging_reported(dir.path(), &outcome, &content);
+    if !remaining_log.is_empty() {
+        let staged = staging_dirs(dir.path());
+        assert_eq!(read_text(&staged[0].join("bot.log.tail")), "late-line\n");
+    }
 }
 
 fn assert_staging_reported(dir: &Path, outcome: &Outcome, content: &str) {
@@ -233,6 +239,33 @@ fn rollup_is_refused_while_another_run_holds_the_lock() {
     assert!(!outcome.ok(), "{}", outcome.output);
     assert!(outcome.contains("already running"), "{}", outcome.output);
     assert_eq!(read_text(&log), "line\n");
+}
+
+#[test]
+fn rollup_holds_the_writer_lock_until_the_log_is_truncated() {
+    let dir = temp_dir();
+    let log = dir.path().join("logs/bot.log");
+    write_file(&log, "before\n", 0o600);
+    let patch = r#"import fcntl
+import os
+
+truncate = os.ftruncate
+
+def check_lock(fd, length):
+    with open(os.environ["ROLLUP_TEST_LOG"], "ab") as writer:
+        try:
+            fcntl.flock(writer, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return truncate(fd, length)
+        writer.write(b"lost-line\n")
+        raise AssertionError("writer can append before truncate")
+
+os.ftruncate = check_lock
+"#;
+    let outcome = rollup_with_patched_writes(dir.path(), &log, patch);
+    assert!(outcome.ok(), "{}", outcome.output);
+    assert_eq!(archived_text(&dir.path().join(ARCHIVE)), "before\n");
+    assert_eq!(read_text(&log), "");
 }
 
 #[test]

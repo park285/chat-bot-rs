@@ -3,15 +3,18 @@ use std::time::Duration;
 
 use iris_client::TransportKind;
 
-use super::ai::Chat;
+use super::ai::{Chat, ChatProvider};
 use super::reader::Reader;
 use super::workers::Draw;
-use super::{ChatProvider, Secret, at_least_one, failed, non_zero};
+use super::{
+    checks::{at_least_one, failed, non_zero},
+    secret::Secret,
+};
 
 pub const DEFAULT_GEMINI_IMAGE_MODEL: &str = "gemini-nano-banana-3";
 pub const DEFAULT_GEMINI_IMAGE_SIZE: &str = "2K";
 pub const DEFAULT_IMAGE_THINKING_LEVEL: &str = "medium";
-pub const DEFAULT_IMAGE_GENERATION_MODEL: &str = super::DEFAULT_CHAT_MODEL;
+pub const DEFAULT_IMAGE_GENERATION_MODEL: &str = super::defaults::DEFAULT_CHAT_MODEL;
 pub const DEFAULT_IMAGE_EDIT_MODEL: &str = "gpt-image-2";
 pub const DEFAULT_IMAGE_GENERATION_SIZE: &str = "1024x1536";
 pub const DEFAULT_IMAGE_GENERATION_QUALITY: &str = "high";

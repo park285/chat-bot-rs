@@ -5,9 +5,9 @@ use chatbot_platform::errorchain::Chain;
 use chatbot_state::storage::statedb;
 use chatbot_state::storage::webhook_inbox::resolve_dead;
 
-use super::cli::{Invocation, finish_state};
 use super::flags::{Kind, Spec};
 use super::report;
+use super::{invocation::Invocation, shutdown::finish_state};
 
 pub(super) const COMMAND: &str = "resolve-webhook-inbox-dead";
 pub(super) const DECISIVE_IDS: usize = 9;

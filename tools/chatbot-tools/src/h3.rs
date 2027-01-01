@@ -7,10 +7,13 @@ use chatbot_platform::errorchain::Chain;
 use http::{Request, StatusCode, Uri};
 use iris_h3::{ClientConfig, ClientOptions, QuicSettings, Response};
 
-use crate::read_bounded_file;
+use crate::input::read_bounded_file;
 
 pub const MAX_CA_BYTES: u64 = 1 << 20;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+const SMOKE_BODY_LIMIT: usize = 4096;
+
+pub type SmokeResponse = (StatusCode, Result<Vec<u8>, iris_h3::Error>);
 
 pub struct Target {
     pub uri: Uri,
@@ -41,6 +44,33 @@ impl Target {
         options.server_name = (!server_name.is_empty()).then(|| server_name.to_owned());
         options.handshake_timeout = Some(HANDSHAKE_TIMEOUT);
         iris_h3::Client::new(config, options)
+    }
+
+    pub async fn smoke(
+        &self,
+        config: &ClientConfig,
+        server_name: &str,
+        request: Request<Vec<u8>>,
+        timeout: Duration,
+        operation: &str,
+    ) -> Result<SmokeResponse, String> {
+        let exchange = async {
+            let (parts, body) = request.into_parts();
+            let request = Request::from_parts(parts, ());
+            let connection = self.connect(config, server_name).await?;
+            let mut response = send_once(connection, request, Bytes::from(body)).await?;
+            let read = read_prefix(&mut response, SMOKE_BODY_LIMIT).await;
+            Ok::<_, iris_h3::Error>((response.head.status, read))
+        };
+        tokio::time::timeout(timeout, exchange)
+            .await
+            .map_err(|_| {
+                format!(
+                    "{operation} over HTTP/3: timed out after {}",
+                    envutil::duration::format(timeout)
+                )
+            })?
+            .map_err(|error| format!("{operation} over HTTP/3: {error}", error = Chain(&error)))
     }
 
     pub async fn connect(
@@ -91,10 +121,6 @@ pub async fn read_prefix(response: &mut Response, limit: usize) -> Result<Vec<u8
         data.extend_from_slice(&chunk[..take]);
     }
     Ok(data)
-}
-
-pub const fn status(response: &Response) -> StatusCode {
-    response.head.status
 }
 
 pub fn trimmed(body: &[u8]) -> String {

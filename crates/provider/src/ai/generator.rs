@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use super::{CompletionRequest, CompletionResult};
+use super::{request::CompletionRequest, response::CompletionResult};
 
 pub type Generation<'a> =
     Pin<Box<dyn Future<Output = Result<CompletionResult, GenerationError>> + Send + 'a>>;
@@ -66,11 +66,11 @@ pub struct GenerationError {
 impl GenerationError {
     pub fn rejected(&self) -> bool {
         !self.prior_work
-            && self.result.usage == super::TokenUsage::default()
+            && self.result.usage == chatbot_observability::analytics::TokenUsage::default()
             && self.result.text.is_empty()
             && self.result.web_search_calls == 0
             && !self.result.additional_cost_unknown
-            && super::provider_status(self).is_some_and(super::StatusError::rejected)
+            && super::error::provider_status(self).is_some_and(super::error::StatusError::rejected)
     }
 
     pub const fn mark_prior_work(&mut self) {

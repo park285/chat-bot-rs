@@ -63,6 +63,9 @@ trait Mergeable: Ranked {
 }
 
 fn upsert<T: Mergeable>(prefix: &str, items: &mut Vec<T>, patches: &[T::Patch]) {
+    if patches.is_empty() {
+        return;
+    }
     let mut sequence = items
         .iter()
         .map(|entry| parse_id_sequence(&entry.item().id))
@@ -71,7 +74,7 @@ fn upsert<T: Mergeable>(prefix: &str, items: &mut Vec<T>, patches: &[T::Patch]) 
     for patch in patches {
         let base = T::base(patch);
         let target = base.target_id.as_deref();
-        let index = if let Some(index) = locate(items, &keys, target, &T::patch_key(patch)) {
+        let index = if let Some(index) = locate(items, &keys, target, patch) {
             let entry = &mut items[index];
             entry.assign_extra(patch);
             touch(entry.item_mut(), base);
@@ -111,14 +114,15 @@ fn locate<T: Mergeable>(
     items: &[T],
     keys: &[String],
     target_id: Option<&str>,
-    key: &str,
+    patch: &T::Patch,
 ) -> Option<usize> {
     let target = target_id.map_or("", str::trim);
     if target.is_empty() {
+        let key = T::patch_key(patch);
         items
             .iter()
             .zip(keys)
-            .position(|(entry, entry_key)| entry.item().status == STATUS_ACTIVE && entry_key == key)
+            .position(|(entry, stored)| entry.item().status == STATUS_ACTIVE && *stored == key)
     } else {
         items.iter().position(|entry| entry.item().id == target)
     }
@@ -129,14 +133,9 @@ fn next_id(prefix: &str, sequence: i64) -> String {
 }
 
 fn parse_id_sequence(id: &str) -> i64 {
-    let trimmed = id.trim();
-    if !trimmed.contains('_') {
-        return 0;
-    }
-    trimmed
-        .rsplit('_')
-        .next()
-        .and_then(|last| last.parse::<i64>().ok())
+    id.trim()
+        .rsplit_once('_')
+        .and_then(|(_, last)| last.parse::<i64>().ok())
         .unwrap_or(0)
 }
 

@@ -2,7 +2,10 @@ use chatbot_platform::errorchain::Chain;
 use chatbot_platform::jsonstrict::{self, JsonObject, nullable};
 use serde::Deserialize;
 
-use super::{Error, MAX_MANIFEST_CATEGORIES, MAX_MANIFEST_ITEMS};
+use super::{
+    error::Error,
+    limits::{MAX_MANIFEST_CATEGORIES, MAX_MANIFEST_ITEMS},
+};
 
 #[derive(Default, Deserialize)]
 pub struct Manifest {

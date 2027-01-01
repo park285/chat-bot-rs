@@ -3,7 +3,10 @@ use std::time::Duration;
 
 use super::reader::Reader;
 use super::shared::MIN_TOKEN_BYTES;
-use super::{Secret, at_least_one, non_zero};
+use super::{
+    checks::{at_least_one, non_zero},
+    secret::Secret,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, strum::EnumString)]
 #[strum(serialize_all = "snake_case")]

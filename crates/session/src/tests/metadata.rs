@@ -1,11 +1,12 @@
+use crate::writes::write;
 use sqlitedb::rusqlite::types::Value;
 
 use super::super::memoryv2::memtypes::Timestamp;
 use super::super::metadata::{TurnCountApplyResult, increment_turn_count_once, truncate_preview};
 use super::super::{
     SessionError, SessionOwner, allocate_seq, prune_turn_applications_before, reset_session_memory,
-    write,
 };
+
 use super::{Fixture, OWNER, ROOM, USER, metadata, sid};
 use chatbot_state::storage::statedb::StateDb;
 use chatbot_state::testsupport::text;

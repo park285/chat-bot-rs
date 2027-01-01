@@ -7,8 +7,7 @@ use sqlitedb::rusqlite::{self, Connection, params};
 use tokio::time::Instant;
 
 use super::{CursorError, SummaryCursors, write_options};
-use crate::chatstats::MAX_LOOKBACK_SECONDS;
-use crate::chatstats::summary::MAX_JOB_DURATION;
+use crate::chatstats::summary::{limits::MAX_JOB_DURATION, loader::MAX_LOOKBACK_SECONDS};
 
 const SAVE: &str = include_str!("../queries/save_notice.sql");
 const READ: &str = include_str!("../queries/read_notices.sql");

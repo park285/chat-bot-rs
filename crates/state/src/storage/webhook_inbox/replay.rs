@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use chatbot_platform::digest::sha256_hex;
-use iris_client::webhook::SetOnceNonceStore;
+use iris_client::webhook::{BoxError, SetOnceNonceStore};
 use sqlitedb::WriteOptions;
 use sqlitedb::rusqlite::params;
 use tokio::sync::oneshot;
@@ -11,7 +11,7 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 
 use super::queries::{INSERT_NONCE, PRUNE_NONCE};
 use super::store::sql_count;
-use super::{BoxError, Error, SCOPE};
+use super::{admission::SCOPE, error::Error};
 use crate::storage::statedb::{StateDb, Tx, duration_ms};
 
 const MAX_BATCH: usize = 32;

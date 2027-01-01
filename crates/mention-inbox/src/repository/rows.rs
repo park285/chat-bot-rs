@@ -3,7 +3,7 @@ use chatbot_state::storage::statedb::from_unix_ms;
 use sqlitedb::rusqlite::types::Type;
 use sqlitedb::rusqlite::{self, Row};
 
-use super::super::{Claim, Item};
+use super::super::model::{Claim, Item};
 
 fn time_at(row: &Row<'_>, index: usize) -> rusqlite::Result<std::time::SystemTime> {
     row.get(index).map(from_unix_ms)

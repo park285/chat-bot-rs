@@ -7,7 +7,7 @@ use redis::aio::{ConnectionManager, ConnectionManagerConfig};
 use tokio::time::{Instant, sleep_until, timeout_at};
 use tokio_util::sync::CancellationToken;
 
-use super::Valkey;
+use super::client::Valkey;
 use super::target::{ConfigError, Target};
 
 pub const CONNECTION_TIMEOUT: Duration = Duration::from_secs(5);

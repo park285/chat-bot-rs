@@ -119,7 +119,7 @@ impl<P: Ports> chatbot_draw::Runtime for Handle<P> {
     }
 
     async fn send_guarded_mention(&self, context: &MessageContext, guard: &dyn HandoffGuard) {
-        let nickname = super::canonical_nickname(&self.lookup, context).await;
+        let nickname = crate::mention::canonical_nickname(&self.lookup, context).await;
         self.replies
             .send_mention(
                 Handoff {

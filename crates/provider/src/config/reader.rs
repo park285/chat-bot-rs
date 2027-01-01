@@ -7,7 +7,7 @@ use envutil::Env;
 
 use zeroize::Zeroizing;
 
-use super::Secret;
+use super::secret::Secret;
 
 use chatbot_platform::errorchain::Chain;
 

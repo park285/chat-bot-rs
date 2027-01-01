@@ -1,6 +1,6 @@
 use time::Month;
 
-use super::{Estimate, OVERFLOW, priced_sum, utc_midnight_ms};
+use super::estimate::{Estimate, OVERFLOW, priced_sum, utc_midnight_ms};
 use chatbot_observability::analytics::{ImageUsage, Observation, Provider};
 use chatbot_platform::sqlite::from_unix_ms;
 

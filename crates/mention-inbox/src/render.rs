@@ -3,13 +3,17 @@ use std::fmt::Write as _;
 use std::hash::BuildHasher;
 use std::time::{Duration, SystemTime};
 
+use chatbot_platform::mention_digest::MAX_CLAIM_ITEMS;
 use chatbot_platform::plaintext::{
     MAX_DISPLAY_NAME_CHARS, MAX_DISPLAY_NAME_SCAN_BYTES, display_name,
 };
 use thiserror::Error;
 
 use super::link::{LinkError, SourceLink};
-use super::{Claim, Item, MAX_CLAIM_ITEMS, MAX_MARKDOWN_CHARS};
+use super::{
+    limits::MAX_MARKDOWN_CHARS,
+    model::{Claim, Item},
+};
 
 const UNKNOWN_SENDER: &str = "알 수 없는 사용자";
 const MARKDOWN_SPECIAL: &[char] = &[

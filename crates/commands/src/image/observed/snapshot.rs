@@ -3,7 +3,7 @@ use chatbot_platform::key::escape_key_part;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use super::KEY_PREFIX;
+pub const KEY_PREFIX: &str = "bot:observed:image:v2:{records}:";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 #[error("observed image anchor key unavailable")]

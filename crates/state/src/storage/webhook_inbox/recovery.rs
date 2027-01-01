@@ -1,53 +1,29 @@
-use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
+use chatbot_platform::inbox_status::{OUTCOME_UNKNOWN, PERMANENT_FAILURE};
 use serde_json::Value;
 use sqlitedb::WriteOptions;
 use sqlitedb::rusqlite::{Params, params};
 use tokio::time::Instant;
 
+use super::positions::{FIRST, Position, Positions};
 use super::queries::{
     APPLY_INBOX_RECOVERY, CLASSIFY_INBOX, SELECT_EXPIRED_INBOX, SELECT_STALE_CLAIM,
     SELECT_STALE_INBOX,
 };
+use super::reconciler::{DrawEvidence, RecoveryReconciler};
+use super::repository::maintenance;
 use super::store::{ClaimRef, fenced, json_list, sql_count, update_metadata};
-use super::{BoxError, Error, OUTCOME_UNKNOWN, PERMANENT_FAILURE, Repository, SCOPE};
+use super::{admission::SCOPE, error::Error, repository::Repository};
 use crate::storage::delivery::{CLEAR_REPLY, apply_summary};
 use crate::storage::statedb::{Tx, unix_ms};
 
 const STALE_REASON: &str = "inbox age exceeded";
 
 type Candidate = (i64, String, i64);
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Position {
-    after_ms: i64,
-    after_id: i64,
-    before_ms: i64,
-}
 
 type RecoveryPage = (RecoveryResult, Option<Position>);
-const FIRST: Position = Position {
-    after_ms: i64::MIN,
-    after_id: 0,
-    before_ms: i64::MAX,
-};
-
-#[derive(Default)]
-pub(super) struct Positions {
-    expired: Mutex<Option<Position>>,
-    stale: Mutex<Option<Position>>,
-}
-
-impl Positions {
-    const fn for_scan(&self, candidates: &Candidates) -> Option<&Mutex<Option<Position>>> {
-        match candidates {
-            Candidates::Expired { .. } => Some(&self.expired),
-            Candidates::StaleBefore { .. } => Some(&self.stale),
-            Candidates::Claim(_) => None,
-        }
-    }
-}
 
 const METADATA_GROUPS: [(&str, bool); 6] = [
     ("processing lease expired", true),
@@ -57,20 +33,6 @@ const METADATA_GROUPS: [(&str, bool); 6] = [
     (STALE_REASON, false),
     (PERMANENT_FAILURE, false),
 ];
-
-pub trait RecoveryReconciler: Send + Sync {
-    fn reconcile_inbox_draws(
-        &self,
-        tx: &Tx<'_>,
-        message_ids: &[String],
-    ) -> Result<DrawEvidence, BoxError>;
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DrawEvidence {
-    pub states: BTreeMap<String, String>,
-    pub blocked: Vec<String>,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExpiredClaims {
@@ -93,6 +55,16 @@ pub struct RecoveryResult {
 impl RecoveryResult {
     pub const fn count(&self) -> usize {
         self.retried + self.dead + self.completed + self.stale
+    }
+}
+
+impl Positions {
+    const fn for_scan(&self, candidates: &Candidates) -> Option<&Mutex<Option<Position>>> {
+        match candidates {
+            Candidates::Expired { .. } => Some(&self.expired),
+            Candidates::StaleBefore { .. } => Some(&self.stale),
+            Candidates::Claim(_) => None,
+        }
     }
 }
 
@@ -216,13 +188,6 @@ impl Repository {
             *cursor.lock().unwrap_or_else(PoisonError::into_inner) = next;
         }
         Ok(result)
-    }
-}
-
-pub(super) const fn maintenance(deadline: Option<Instant>) -> WriteOptions {
-    WriteOptions {
-        priority: sqlitedb::Priority::Normal,
-        deadline,
     }
 }
 

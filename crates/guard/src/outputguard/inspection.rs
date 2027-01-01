@@ -3,10 +3,11 @@ use std::collections::HashSet;
 
 use crate::guardtext::{self, EMBEDDED_CONTEXT_RADIUS_BYTES};
 
+use super::evaluation::{Evaluation, ReasonCode};
 use super::protected::ProtectedIndex;
+use super::rules;
 use super::surfaces::{self, TextSurfaces};
 use super::work::{self, Exhausted, Work};
-use super::{Evaluation, ReasonCode, rules};
 
 const BASE_INSPECTION_UNITS: usize = 1 << 29;
 const OUTPUT_NORMALIZE_PASSES: usize = 16;

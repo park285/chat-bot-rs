@@ -1,19 +1,19 @@
 mod access;
 mod ai;
+mod checks;
+mod defaults;
 mod reader;
 mod runtime;
+mod secret;
 mod shared;
 #[cfg(test)]
 mod tests;
 mod workers;
 
-use std::fmt;
 use std::path::PathBuf;
-use std::time::Duration;
 
 use envutil::Env;
 use workercontract::LoadedProfile;
-use zeroize::Zeroizing;
 
 pub use self::access::{Access, Admin, AdminRole};
 pub use self::ai::{Ai, Anthropic, Breaker, Chat, ChatProvider, Gemini, Vertex};
@@ -28,42 +28,13 @@ pub use self::shared::{
 pub use self::workers::{Command, Draw, Inbox, Pool, SUMMARY, Workers, identity};
 
 use chatbot_platform::errorchain::Chain;
+use checks::failed;
+pub use defaults::{DEFAULT_CHAT_MODEL, DEFAULT_VERTEX_CHAT_MODEL};
 
-pub const DEFAULT_CHAT_MODEL: &str = "gpt-5.6-terra";
-pub const DEFAULT_VERTEX_CHAT_MODEL: &str = "gemini-4-neon";
 pub const DOTENV_ENABLE_KEY: &str = "CHATBOTRS_LOAD_DOTENV";
 pub const DOTENV_PATH_KEY: &str = "CHATBOTRS_DOTENV_PATH";
 
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct Secret(Zeroizing<String>);
-
-impl Secret {
-    pub fn new(value: String) -> Self {
-        Self(Zeroizing::new(value))
-    }
-
-    pub(crate) const fn from_zeroizing(value: Zeroizing<String>) -> Self {
-        Self(value)
-    }
-
-    pub fn expose(&self) -> &str {
-        &self.0
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-impl fmt::Debug for Secret {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(if self.0.is_empty() {
-            "Secret(empty)"
-        } else {
-            "Secret(redacted)"
-        })
-    }
-}
+pub use secret::Secret;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
@@ -168,7 +139,7 @@ impl Config {
         problems.extend(
             self.chat
                 .provider
-                .model_family_problems(&self.ai, &self.image),
+                .model_family_problems(&self.ai, self.image.vision_model.as_deref()),
         );
         problems.extend(self.ai.problems(self.requires_openai_client()));
         problems.extend(self.image.timeout_problems());
@@ -219,28 +190,4 @@ impl Config {
         .flatten()
         .collect()
     }
-}
-
-fn failed(checks: &[(bool, &str)]) -> Vec<String> {
-    checks
-        .iter()
-        .filter(|(ok, _)| !ok)
-        .map(|(_, message)| (*message).to_owned())
-        .collect()
-}
-
-fn non_zero(durations: &[(&str, Duration)]) -> Vec<String> {
-    durations
-        .iter()
-        .filter(|(_, value)| value.is_zero())
-        .map(|(key, _)| format!("{key} must be > 0"))
-        .collect()
-}
-
-fn at_least_one(values: &[(&str, u64)]) -> Vec<String> {
-    values
-        .iter()
-        .filter(|(_, value)| *value < 1)
-        .map(|(key, _)| format!("{key} must be >= 1"))
-        .collect()
 }

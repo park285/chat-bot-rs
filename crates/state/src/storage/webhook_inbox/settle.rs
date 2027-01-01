@@ -1,17 +1,15 @@
 use std::time::SystemTime;
 
 use super::queries::READ_COMMAND_EFFECT;
+use chatbot_platform::inbox_status::DeadReason;
 use sqlitedb::rusqlite::OptionalExtension;
 use sqlitedb::{Priority, WriteOptions};
 use tokio::time::Instant;
 
 use super::recovery::{Candidates, RecoveryResult};
-use super::store::{self, Change, ClaimRef, Step};
-use super::{DeadReason, Error, Item, Repository};
+use super::store::{self, Change, ClaimRef, Step, dead_change, truncate};
+use super::{admission::Item, error::Error, repository::Repository};
 use crate::storage::statedb::unix_ms;
-
-const MAX_ERROR_CHARS: usize = 1000;
-const EXHAUSTED_REASON: &str = "max attempts exhausted";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Settlement<'a> {
@@ -151,20 +149,6 @@ fn dead_reason(
     terminal.or_else(|| {
         (max_attempts > 0 && attempts >= max_attempts).then_some(DeadReason::MaxAttempts)
     })
-}
-
-pub(super) fn dead_change(detail: &str) -> Change {
-    let detail = truncate(detail);
-    let reason = if detail.is_empty() {
-        EXHAUSTED_REASON.to_owned()
-    } else {
-        detail.clone()
-    };
-    change(Step::ManualReview(reason), Some(detail), false)
-}
-
-fn truncate(detail: &str) -> String {
-    detail.trim().chars().take(MAX_ERROR_CHARS).collect()
 }
 
 const fn stale_transition(recovered: RecoveryResult) -> Result<Transition, Error> {

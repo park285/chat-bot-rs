@@ -2,93 +2,19 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
-
 use chatbot_platform::errorchain::Chain;
 use chatbot_platform::plaintext;
 use chatbot_platform::yamldoc::UniqueMap;
+use serde::Deserialize;
 
 use super::super::policy::{CompiledPolicy, SegmentKind, View};
 use super::compile::compile_rules;
 use super::lint::lint_rulepack;
-use super::{CompiledRule, RULEPACK_VERSION, check_unique_ids};
+use super::raw::{RawPolicy, RawRulepack};
+use super::{limits::RULEPACK_VERSION, rule::CompiledRule};
 
 const KIND_POLICY: &str = "policy";
 const KIND_RULES: &str = "rules";
-
-#[derive(Debug, Default)]
-pub struct Present<T> {
-    pub present: bool,
-    pub value: T,
-}
-
-impl<'de, T: Deserialize<'de> + Default> Deserialize<'de> for Present<T> {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Option::<T>::deserialize(deserializer).map(|value| Self {
-            present: true,
-            value: value.unwrap_or_default(),
-        })
-    }
-}
-
-#[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RawRulepack {
-    #[serde(default)]
-    pub version: Option<i64>,
-    #[serde(default)]
-    pub kind: Present<String>,
-    #[serde(default)]
-    pub policy: Present<RawPolicy>,
-    #[serde(default)]
-    pub rules: Present<Vec<RawRule>>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RawPolicy {
-    #[serde(default)]
-    pub review_threshold: Option<f64>,
-    #[serde(default)]
-    pub block_threshold: Option<f64>,
-    #[serde(default)]
-    pub min_block_families: Option<i64>,
-    #[serde(default)]
-    pub segment_multipliers: Option<UniqueMap<f64>>,
-    #[serde(default)]
-    pub view_multipliers: Option<UniqueMap<f64>>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RawRule {
-    #[serde(default)]
-    pub id: String,
-    #[serde(default)]
-    pub family: String,
-    #[serde(default, rename = "type")]
-    pub rule_type: String,
-    #[serde(default)]
-    pub action: String,
-    #[serde(default)]
-    pub view: String,
-    #[serde(default)]
-    pub segments: Vec<String>,
-    #[serde(default)]
-    pub pattern: String,
-    #[serde(default)]
-    pub phrases: Vec<String>,
-    #[serde(default)]
-    pub weight: f64,
-    #[serde(default)]
-    pub match_mode: String,
-    #[serde(default)]
-    pub max_occurrences: i64,
-    #[serde(default)]
-    pub exclude: Vec<String>,
-    #[serde(default)]
-    pub sentence_break: i64,
-}
 
 impl RawPolicy {
     fn entries(map: Option<&UniqueMap<f64>>) -> Vec<(String, f64)> {
@@ -384,4 +310,16 @@ pub fn load_rulepacks(
     let overlay = compile_overlay(&overlay_files)
         .map_err(|error| format!("load configured V3 overlay: {error}"))?;
     combine(set, overlay).map_err(|error| format!("combine V3 sets: {error}"))
+}
+
+pub(super) fn check_unique_ids<'r>(
+    seen: &mut HashSet<String>,
+    rules: impl IntoIterator<Item = &'r CompiledRule>,
+) -> Result<(), String> {
+    for rule in rules {
+        if !seen.insert(rule.id.clone()) {
+            return Err(format!("duplicate rule id {:?}", rule.id));
+        }
+    }
+    Ok(())
 }

@@ -9,6 +9,10 @@ use std::time::{Duration, Instant};
 
 use cache::flight::{FlightOptions, SingleFlight};
 use cache::sieve::{Limits, SieveCache};
+use chatbot_observability::{
+    emoticon::Observer,
+    labels::{CachePath, LoadOutcome},
+};
 use chatbot_platform::errorchain::Chain;
 use chatbot_state::storage::statedb::StateDb;
 use sqlitedb::rusqlite::OptionalExtension;
@@ -18,7 +22,8 @@ use super::catalog::{Candidates, Catalog, CategoryRecord, ItemRecord, Scope, nor
 use super::import::is_safe_pack_name;
 use super::reply::format_catalog;
 use super::{
-    CachePath, DEFAULT_MAX_CACHE_BYTES, DEFAULT_MAX_CACHE_ENTRIES, Error, LoadOutcome, Observer,
+    error::Error,
+    limits::{DEFAULT_MAX_CACHE_BYTES, DEFAULT_MAX_CACHE_ENTRIES},
 };
 
 const MAX_REMEMBERED_PICKS: usize = 512;

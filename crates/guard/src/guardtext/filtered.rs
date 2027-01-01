@@ -1,13 +1,14 @@
 use super::base64::{self, decode_readable};
 use super::contribution::{
     Reading, contextual_match_surface, contextual_window_contribution,
-    embedded_context_contributes, looks_like_embedded_base64,
-    matching_contextual_decoded_contribution, matching_decoded_contribution_details,
-    protected_decoded_contribution,
+    embedded_context_contributes, matching_contextual_decoded_contribution,
+    matching_decoded_contribution_details, protected_decoded_contribution,
 };
-use super::decode::{DecodeResult, MAX_DECODE_SCANS, MAX_DECODED_CANDIDATE_LEN, Span};
+use super::data_uri::declared_non_text_data_payload;
+use super::decode::{DecodeResult, MAX_DECODED_CANDIDATE_LEN};
 use super::escapes::{self, SHORT_HEX_PAYLOAD};
-use super::semantic::declared_non_text_data_payload;
+use super::scan::{MAX_DECODE_SCANS, Span};
+use super::surface::looks_like_embedded_base64;
 use super::work::{MAX_PROTECTED_DECODE_TRIES, Session, SpanContextSeen};
 
 const MIN_PROTECTED_BASE64_LEN: usize = 4;

@@ -6,8 +6,8 @@ use chatbot_inbox::Outcome;
 use chatbot_session::messages::Catalog;
 
 use super::analytics::Analytics;
-use super::chat_id;
 use super::failure::Failure;
+use super::scope::chat_id;
 use super::summary::Summarizer;
 use super::volume::{member_stats_request, render_volume};
 

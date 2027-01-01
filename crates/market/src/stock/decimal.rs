@@ -52,7 +52,7 @@ pub(super) struct Parsed {
     pub(super) exact: Exact,
 }
 
-pub(super) fn parse(text: &str, positive: bool) -> Result<Parsed, DecimalError> {
+pub(super) fn parse_parts(text: &str, positive: bool) -> Result<(f64, &str, &str), DecimalError> {
     let text = text.trim();
     if text.len() > MAX_DECIMAL_BYTES {
         return Err(DecimalError::TooLong);
@@ -68,6 +68,11 @@ pub(super) fn parse(text: &str, positive: bool) -> Result<Parsed, DecimalError> 
     if positive && value <= 0.0 {
         return Err(DecimalError::NotPositive);
     }
+    Ok((value, integer, fraction))
+}
+
+pub(super) fn parse(text: &str, positive: bool) -> Result<Parsed, DecimalError> {
+    let (value, integer, fraction) = parse_parts(text, positive)?;
     let digits: Vec<u8> = integer
         .bytes()
         .chain(fraction.bytes())

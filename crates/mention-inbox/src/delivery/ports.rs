@@ -1,13 +1,17 @@
 use std::future::Future;
 use std::time::SystemTime;
 
-use crate::{Claim, Digest, Error, Item, SendFailure, StateRepository};
+use crate::{
+    Claim, Item, SendFailure,
+    error::Error,
+    repository::{Digest, StateRepository},
+};
 use chatbot_features::irisreply::{
     DeliveryError, DeliveryOutcome, ReplyTransport, Sender, TextReply,
 };
 
 pub trait Store: Sync {
-    fn claim_locks(&self) -> super::ClaimLocks;
+    fn claim_locks(&self) -> crate::lock::ClaimLocks;
 
     fn load_active_claim(
         &self,
@@ -52,7 +56,7 @@ pub trait Store: Sync {
 }
 
 impl Store for StateRepository {
-    fn claim_locks(&self) -> super::ClaimLocks {
+    fn claim_locks(&self) -> crate::lock::ClaimLocks {
         self.locks.clone()
     }
 

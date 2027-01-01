@@ -1,17 +1,18 @@
-use std::io::Write;
 use std::path::PathBuf;
 
 use chatbot_platform::errorchain::Chain;
 use chatbot_provider::config::Config;
-use chatbot_state::storage::statedb::{self, StateDb};
-use tokio_util::sync::CancellationToken;
+use chatbot_state::storage::statedb;
 
 use super::assembly::Assembly;
-use super::environment::{Environment, Loaded};
+use super::environment::Loaded;
 use super::flags::{FlagSet, Kind, Parsed, Rejection, Spec};
 use super::providers::{self, Endpoints};
-use super::serve::{self, Logging};
-use super::{backup, clients, emoticon_sync, probe, report, resolve};
+use super::serve;
+use super::{
+    backup, clients, emoticon_sync, invocation::Invocation, probe, report, resolve,
+    shutdown::finish_state,
+};
 
 const DEFAULT_PROGRAM: &str = "chat-bot";
 const CHECK_WORKER_PROFILE: &str = "check-worker-profile";
@@ -36,67 +37,6 @@ pub(super) const FLAGS: &[Spec] = &[
         usage: "빈 상태 DB에 fresh 원장을 기록하고 종료",
     },
 ];
-
-pub struct Invocation<'a> {
-    pub args: Vec<String>,
-    pub environment: Environment,
-    pub stdout: &'a mut (dyn Write + Send),
-    pub stderr: &'a mut (dyn Write + Send),
-    pub shutdown: CancellationToken,
-    pub logging: Logging,
-}
-
-impl Invocation<'_> {
-    pub(super) fn subcommand(
-        &mut self,
-        name: &str,
-        specs: &'static [Spec],
-        args: &[String],
-    ) -> Option<Parsed> {
-        let set = FlagSet { name, specs };
-        let message = match set.parse(args) {
-            Ok(parsed) if parsed.rest.is_empty() => return Some(parsed),
-            Ok(_) => set.usage(),
-            Err(rejection) => set.report(&rejection),
-        };
-        let _ = self.stderr.write_all(message.as_bytes());
-        None
-    }
-
-    pub(super) fn write_report(&mut self, stage: &str, bytes: &[u8], on_success: u8) -> u8 {
-        if let Err(error) = self
-            .stdout
-            .write_all(bytes)
-            .and_then(|()| self.stdout.flush())
-        {
-            report::stage(self.stderr, stage, &error);
-            return 1;
-        }
-        on_success
-    }
-
-    pub(super) fn state_path(&self) -> PathBuf {
-        self.environment
-            .plain()
-            .path("STATE_DB_PATH")
-            .unwrap_or_default()
-    }
-}
-
-pub(super) async fn finish_state<R: sqlitedb::Role, T>(
-    db: StateDb<R>,
-    outcome: Result<T, String>,
-) -> Result<T, String> {
-    let closed = db.close().await.map_err(|error| Chain(&error).to_string());
-    match (outcome, closed) {
-        (Ok(value), Ok(())) => Ok(value),
-        (Err(error), Ok(())) => Err(error),
-        (Ok(_), Err(error)) => Err(format!(
-            "operation completed, close state database: {error}"
-        )),
-        (Err(first), Err(second)) => Err(format!("{first}\nclose state database: {second}")),
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Mode {

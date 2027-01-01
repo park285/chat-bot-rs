@@ -75,10 +75,10 @@ async fn connection(acceptor: TlsAcceptor, stream: tokio::net::TcpStream) {
 }
 
 fn acceptor() -> Result<TlsAcceptor, String> {
-    let certificates = CertificateDer::pem_file_iter(Path::new(super::CERT_FILE))
+    let certificates = CertificateDer::pem_file_iter(Path::new(super::files::CERT_FILE))
         .and_then(Iterator::collect::<Result<Vec<_>, _>>)
         .map_err(|error| format!("load certificate: {error}", error = Chain(&error)))?;
-    let key = PrivateKeyDer::from_pem_file(Path::new(super::KEY_FILE))
+    let key = PrivateKeyDer::from_pem_file(Path::new(super::files::KEY_FILE))
         .map_err(|error| format!("load key: {error}", error = Chain(&error)))?;
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let mut config = rustls::ServerConfig::builder_with_provider(provider)

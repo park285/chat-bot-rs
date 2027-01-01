@@ -10,8 +10,8 @@ use tokio::time::Instant;
 
 use super::failure::{DeliveryError, ReplyKind};
 use super::policy::{PollPolicy, RetryPolicy};
-use super::transport::{ReplyTransport, TransportError};
-use super::{DeliveryOutcome, FailureClass, QUESTION_REPLY, Unconfirmed};
+use super::transport::{FailureClass, ReplyTransport, TransportError};
+use super::{DeliveryOutcome, QUESTION_REPLY, Unconfirmed};
 
 struct PhaseTimer<'a> {
     tracker: Option<&'a Tracker>,

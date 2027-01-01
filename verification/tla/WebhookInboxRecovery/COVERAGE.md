@@ -70,7 +70,7 @@ SQL의 기준 경로는 `crates/state/src/storage/webhook_inbox/queries/`, Rust 
 
 | 동작 | 한 단계에 해당하는 소스 지점 |
 |---|---|
-| `Claim` | `crates/webhook-inbox/src/consume.rs`의 poll → `crates/state/src/storage/webhook_inbox.rs:Repository::claim` → `crates/state/src/storage/webhook_inbox/store.rs:claim`이 한 트랜잭션에서 `claim_candidates.sql`과 `claim_inbox.sql`을 실행한다. 파티션별로 `pending`·`processing` 행 중 `min(id)`인 선두가 `pending`일 때만 선점하고, `attempts`를 1 올리며 새 토큰(16바이트 난수)과 lease를 쓴다. `available_at`, 배치 한도, 빈 슬롯은 추상화해 언제든 선점할 수 있게 둔다. |
+| `Claim` | `crates/webhook-inbox/src/consume.rs`의 poll → `crates/state/src/storage/webhook_inbox/repository.rs:Repository::claim` → `crates/state/src/storage/webhook_inbox/store.rs:claim`이 한 트랜잭션에서 `claim_candidates.sql`과 `claim_inbox.sql`을 실행한다. 파티션별로 `pending`·`processing` 행 중 `min(id)`인 선두가 `pending`일 때만 선점하고, `attempts`를 1 올리며 새 토큰(16바이트 난수)과 lease를 쓴다. `available_at`, 배치 한도, 빈 슬롯은 추상화해 언제든 선점할 수 있게 둔다. |
 | `EvidenceProgress` | `0009_inbox_command_effect.sql`의 뷰, 질문 발송함, `chat_summary_deliveries`, 그림 원장, 팩콘 영수증을 추상화합니다. 저장한 답변은 `waiting`, 결과가 확인되지 않은 생성·발송은 `started`, 살아 있는 그림 예약은 `live`입니다. 수신자가 확인된 그림과 로컬에서 마칠 수 있는 답변·요약은 `done`입니다. 확정 거절은 `permanent`입니다. 미발송이 확인된 작업은 `started`에서 `none`으로, 세션과 함께 취소된 답변은 이전 증거에서 `done`으로 [바뀝니다](#미실행-정산과-증거-전이). |
 | `HandlerDone` | `crates/webhook-inbox/src/processing.rs`가 상위 작업과 등록된 자식 결과를 합칩니다. 결과 불명이 우선합니다. `crates/webhook-inbox/src/item.rs`는 실행 결과와 정산을 분리합니다. `crates/state/src/storage/webhook_inbox/settle.rs::command_decision`은 생성 증거가 불명확하거나 후속 저장이 남은 성공 보고를 검토 대상으로 바꿉니다. 작업 통계와 분석 기록은 정산에서 확정한 결과를 사용합니다. 증거마다 나올 수 있는 결과는 [아래](#증거별-보고-결과)에 정리했습니다. |
 | `NotRun` | 처리기가 돌지 않은 경우다. 큐 거절이나 종료로 처리기가 돌지 않았으면 `crates/webhook-inbox/src/settle.rs`가 `Settlement::Unattempted`로 바꾼다(`unattempted`). claim 커밋 뒤 종료가 시작되면 `crates/webhook-inbox/src/consume.rs`의 `dispatch_claimed`가 남은 행을 띄우지 않고 `release_cancelled`로 `finalize(…, Outcome::Shutdown, false)`를 불러 같은 `unattempted` 정산을 한다. 강제 종료나 반납 대기 시간 초과면 정산 없이 lease 회수로 넘어간다. `crates/webhook-inbox/src/item.rs`의 `run`에서 큐 대기 시간이 이미 지났거나 대기 중 만료되면 `stale`이다. |
@@ -85,7 +85,7 @@ SQL의 기준 경로는 `crates/state/src/storage/webhook_inbox/queries/`, Rust 
   디코드 전이가 실패하면 claim 전체가 되돌려져 행은 시도 수 그대로 `pending`에 남는다.
   "동작 하나가 트랜잭션 하나"라는 모델 가정과 맞는다.
   이 모델은 디코드 실패를 다루지 않는다.
-- claim future가 결과를 받기 전에 버려지면 `ReleaseGuard`가 `release_claim_token.sql`을 높은 우선순위로 실행하고, 커밋 결과가 불명이면 같은 토큰으로 반납한다(`crates/state/src/storage/webhook_inbox.rs`).
+- claim future가 결과를 받기 전에 버려지면 `ReleaseGuard`가 `release_claim_token.sql`을 높은 우선순위로 실행하고, 커밋 결과가 불명이면 같은 토큰으로 반납한다(`crates/state/src/storage/webhook_inbox/repository.rs`).
   반납이 실패하면 lease 회수가 처리한다.
   모델 밖이다.
 - `crates/provider/src/config/workers.rs`는 프로필에 없는 worker를 0으로 더한다.

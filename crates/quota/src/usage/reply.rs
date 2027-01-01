@@ -2,7 +2,7 @@ use std::str::FromStr;
 
 use sqlitedb::rusqlite::{self, Row};
 
-use super::error::Error;
+use super::{error::Error, state::ReplyState};
 use chatbot_features::artifact::{self, Format, Prepared};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -95,27 +95,6 @@ pub struct Reply {
     pub rich_text: bool,
     pub reply_text: String,
     pub content: Content,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::IntoStaticStr, strum::EnumString)]
-#[strum(const_into_str, serialize_all = "snake_case")]
-pub enum ReplyState {
-    Staged,
-    Delivered,
-    Blocked,
-    Finalized,
-    Canceled,
-}
-
-impl ReplyState {
-    pub const fn is_terminal(self) -> bool {
-        matches!(self, Self::Blocked | Self::Finalized | Self::Canceled)
-    }
-
-    pub(super) fn parse(raw: &str) -> Result<Self, Error> {
-        raw.parse()
-            .map_err(|_| Error::Corrupt("unknown reply state"))
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -288,7 +267,11 @@ impl StoredRow {
     }
 
     pub(super) fn into_stored(self) -> Result<StoredReply, Error> {
-        let state = ReplyState::parse(self.state.trim())?;
+        let state: ReplyState = self
+            .state
+            .trim()
+            .parse()
+            .map_err(|_| Error::Corrupt("unknown reply state"))?;
         let content = match self.kind.trim() {
             "notice" => Content::Notice,
             "answer" => Content::Answer(Box::new(Answer {

@@ -9,7 +9,7 @@ use thiserror::Error;
 use tokio::time::{Instant, timeout_at};
 
 use super::route::Sources;
-use super::{Controller, DOWNLOAD_FAILED, FILE_ANALYSIS_UNSUPPORTED_KEY, Runtime};
+use super::{Controller, FILE_ANALYSIS_UNSUPPORTED_KEY, Runtime, notice::DOWNLOAD_FAILED};
 use crate::answer::{ImagePreparation, PreparedImage};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, strum::IntoStaticStr)]

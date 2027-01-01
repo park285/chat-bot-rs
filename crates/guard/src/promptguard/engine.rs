@@ -1,14 +1,34 @@
-use crate::guardtext::has_independent_rule_regions;
+use crate::guardtext::{WorkUnits, has_independent_rule_regions};
 
 use super::aggregate::AggregatePrefilter;
-use super::decoded::RegionWork;
 use super::evaluation::mark_incomplete;
 use super::matching::MatchContext;
 use super::policy::CompiledPolicy;
 use super::proof::DecodeLiteralFilter;
 use super::rulepack::{CompiledRule, RequiredLiteralFilter, attach_required_literal_filter};
-use super::scan::required_literal_context_chars;
 use super::types::Evaluation;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RegionWork {
+    pub budget: WorkUnits,
+    pub normalized_segments: usize,
+    pub rule_matches: usize,
+    pub classified_readings: usize,
+    pub proof_visits: usize,
+    pub coupled_decodes: usize,
+    pub witness_paths: usize,
+    pub graph_program_bytes: usize,
+}
+
+fn required_literal_context_chars(rules: &[CompiledRule]) -> usize {
+    rules
+        .iter()
+        .flat_map(|rule| rule.required_literal_groups.iter().flatten())
+        .map(|literal| literal.chars().count())
+        .max()
+        .unwrap_or(0)
+        .saturating_sub(1)
+}
 
 #[derive(Debug)]
 pub struct Engine {

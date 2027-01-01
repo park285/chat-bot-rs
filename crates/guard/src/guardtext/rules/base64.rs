@@ -1,19 +1,21 @@
 use std::collections::HashSet;
 
 use super::super::base64::{self as b64, decode_readable};
-use super::super::contribution::{contextual_match_surface, looks_like_embedded_base64};
-use super::super::decode::{self, Span, replace_span};
-use super::super::escapes;
+use super::super::contribution::contextual_match_surface;
+use super::super::data_uri::declared_non_text_data_payload;
+use super::super::decode;
 use super::super::filtered::{
     Charge, EmbeddedMode, SpanPolicy, Spans, append_embedded_span, base64_alphabet_end,
     base64_prefix_excludes, base64_unreadable_prefix, http_url_path_base64_segments,
 };
-use super::super::semantic::declared_non_text_data_payload;
-use super::super::work::{Session, SpanContextSeen};
-use super::context::{
-    MAX_SHORT_BASE64_CANDIDATE_LEN, MIN_REGION_INTERIOR_BASE64_LEN, MIN_SHORT_BASE64_LEN,
+use super::super::scan::{Span, replace_span};
+use super::super::surface::{
+    MAX_SHORT_BASE64_CANDIDATE_LEN, MIN_SHORT_BASE64_LEN, has_decodable_short_rule_decode_surface,
+    looks_like_embedded_base64,
 };
-use super::hex::short_rule_hex_spans;
+use super::super::work::{Session, SpanContextSeen};
+
+const MIN_REGION_INTERIOR_BASE64_LEN: usize = 8;
 
 const SHORT_POLICY: SpanPolicy = SpanPolicy {
     charge: Charge::PerAttempt,
@@ -196,28 +198,4 @@ fn append_matching_short_span(session: &mut Session<'_>, out: &mut ShortSpans<'_
     if nested_short_context_may_contribute(session, input, span, &decoded) {
         out.spans.list.push(span);
     }
-}
-
-pub fn has_decodable_short_rule_decode_surface(input: &str) -> bool {
-    if escapes::contains_hex_fold(input)
-        && short_rule_hex_spans(input)
-            .iter()
-            .any(|span| span.end > span.start)
-    {
-        return true;
-    }
-    b64::candidates(input)
-        .filter(|candidate| candidate.len() >= MIN_SHORT_BASE64_LEN)
-        .any(|candidate| {
-            let value = candidate.value(input);
-            if value.len() > MAX_SHORT_BASE64_CANDIDATE_LEN {
-                looks_like_embedded_base64(value)
-            } else {
-                decode_readable(value).is_some()
-            }
-        })
-}
-
-pub fn plausible_short_base64_value(value: &str) -> bool {
-    looks_like_embedded_base64(value) || decode_readable(value).is_some()
 }

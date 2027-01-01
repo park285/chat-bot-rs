@@ -11,19 +11,7 @@ pub(super) fn grouped_decimal(value: &str) -> String {
     };
     let mut grouped = String::with_capacity(value.len() + integer.len() / 3 + 1);
     grouped.push_str(sign);
-    if integer.is_ascii() {
-        let lead = match integer.len() % 3 {
-            0 => 3.min(integer.len()),
-            lead => lead,
-        };
-        grouped.push_str(&integer[..lead]);
-        for start in (lead..integer.len()).step_by(3) {
-            grouped.push(',');
-            grouped.push_str(&integer[start..start + 3]);
-        }
-    } else {
-        grouped.push_str(integer);
-    }
+    chatbot_platform::numeric::push_grouped_integer(&mut grouped, integer);
     if let Some(fraction) = fraction {
         grouped.push('.');
         grouped.push_str(fraction);

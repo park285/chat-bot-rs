@@ -3,7 +3,7 @@ use std::io;
 
 use thiserror::Error as DeriveError;
 
-use super::{
+use super::limits::{
     FILE_NAME, MAX_DEVELOPER_PROMPT_BYTES, MAX_SKILL_COUNT, MAX_SKILL_DESCRIPTION_BYTES,
     MAX_SKILL_FILE_BYTES, MAX_SKILL_INSTRUCTION_BYTES, MAX_SKILL_NAME_BYTES,
 };

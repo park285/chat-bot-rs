@@ -2,14 +2,18 @@ use std::borrow::Cow;
 use std::fmt::{NumBuffer, Write as _};
 use std::path::Path;
 
-use chatbot_platform::plaintext;
 use chatbot_platform::yamldoc::first_document;
 use chatbot_provider::youtube;
 use serde::Deserialize;
 
 use super::citations::compact_sources;
-use super::text;
-use super::{AssistantResponse, Error, LabelCatalog, Labels, SearchStatus};
+use super::locale::normalize_locale;
+use super::normalize::text;
+use super::{
+    error::Error,
+    labels::{LabelCatalog, Labels},
+    model::{AssistantResponse, SearchStatus},
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Section {
@@ -267,20 +271,5 @@ fn append_sources(
         for (index, video) in videos.iter().enumerate() {
             write!(output, "\n{}. <{video}>", index + 1).expect("writing to a String cannot fail");
         }
-    }
-}
-
-pub(super) fn normalize_locale(locale: &str) -> Cow<'_, str> {
-    if !locale
-        .bytes()
-        .any(|byte| !byte.is_ascii() || byte.is_ascii_uppercase() || byte == b'_')
-    {
-        return Cow::Borrowed(locale);
-    }
-    let lower = plaintext::lower(locale);
-    if lower.contains('_') {
-        Cow::Owned(lower.replace('_', "-"))
-    } else {
-        Cow::Owned(lower)
     }
 }

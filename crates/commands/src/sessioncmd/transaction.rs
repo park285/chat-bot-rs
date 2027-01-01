@@ -12,7 +12,7 @@ use chatbot_session::{
 use chatbot_state::storage::statedb::{Tx, unix_ms};
 use sqlitedb::rusqlite::Connection;
 
-use super::Error;
+use super::error::Error;
 
 pub(super) struct NewSession {
     pub room_id: String,

@@ -4,7 +4,7 @@ use std::path::Path;
 use chatbot_platform::yamldoc::first_document;
 use serde::Deserialize;
 
-use super::CommentsError;
+use super::error::CommentsError;
 
 #[derive(Default, Deserialize)]
 struct RawConfig {

@@ -5,8 +5,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::task::{JoinHandle, JoinSet};
 
-use super::tally::{End, Measurement};
-use super::{BODY_LIMIT, Transport, finish_workers, measure};
+use super::tally::{BODY_LIMIT, End, Measurement};
+use super::{Transport, finish_workers, measure};
 
 async fn server(status: u16, size: usize, delay: Duration) -> (Transport, JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");

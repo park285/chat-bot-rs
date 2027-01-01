@@ -1,6 +1,7 @@
 mod claims;
 mod compact;
 mod error;
+mod holds;
 mod pool;
 mod pre_generation;
 mod settings;
@@ -20,7 +21,7 @@ use workercontract::{
     WorkerTotals,
 };
 
-use super::SessionError;
+use super::error::SessionError;
 use super::memoryv2::memtypes::{BudgetPolicy, RequestUsage};
 use super::memoryv2::{
     AppendParams, Budget, DEFAULT_RECENT_EMERGENCY_CEILING, MemoryGuard, PatchGenerator,

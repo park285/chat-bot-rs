@@ -9,11 +9,11 @@ use chatbot_state::storage::statedb::unix_ms;
 use iris_client::{MemberInfo, RoomEventRecord};
 
 use super::analytics::{Analytics, EventPage};
-use super::chat_id;
 use super::controller::{Controller, Runtime};
 use super::events::{EVENT_PAGE_LIMIT, KstDay, MAX_TOTAL_EVENTS, Tally};
 use super::failure::{Failure, StatsError, redacted};
 use super::render::{ChatStatsReport, render_chat_stats};
+use super::scope::chat_id;
 
 pub const NICKNAME_HISTORY_LIMIT: NonZeroUsize = match NonZeroUsize::new(50) {
     Some(limit) => limit,
@@ -24,19 +24,11 @@ const USAGE: &str = "사용법: !채팅 @닉네임";
 const INVALID_MENTION: &str = "멘션 대상의 userId를 확인할 수 없습니다.";
 const TARGET_ROLE: &str = "target";
 
-fn min_event_id(records: &[RoomEventRecord]) -> i64 {
-    records
-        .iter()
-        .map(|record| record.id)
-        .filter(|id| *id > 0)
-        .min()
-        .unwrap_or_default()
-}
-
 enum Next {
     Before(i64),
     Done,
     Capped(i64),
+    Truncated,
 }
 
 struct EventScan {
@@ -49,24 +41,32 @@ struct EventScan {
 impl EventScan {
     fn absorb(&mut self, mut page: Vec<RoomEventRecord>, before: i64) -> Result<Next, StatsError> {
         page.truncate(EVENT_PAGE_LIMIT);
+        let full = page.len() == EVENT_PAGE_LIMIT;
+        page.retain(|record| record.id > 0 && (before == 0 || record.id < before));
+        if !page.is_sorted_by(|newer, older| newer.id > older.id) {
+            page.sort_unstable_by_key(|record| std::cmp::Reverse(record.id));
+            page.dedup_by_key(|record| record.id);
+        }
         let take = page.len().min(MAX_TOTAL_EVENTS - self.seen);
+        let Some(last) = page[..take].last() else {
+            return Ok(Next::Done);
+        };
         for record in &page[..take] {
             self.tally
                 .record(record, self.user_id, self.today)
                 .map_err(StatsError::MissingTime)?;
         }
         self.seen += take;
-        let oldest = min_event_id(&page);
-        if page.len() < EVENT_PAGE_LIMIT {
+        if take < page.len() {
+            return Ok(Next::Truncated);
+        }
+        if !full {
             return Ok(Next::Done);
         }
-        if self.seen >= MAX_TOTAL_EVENTS {
-            return Ok(Next::Capped(oldest));
+        if self.seen == MAX_TOTAL_EVENTS {
+            return Ok(Next::Capped(last.id));
         }
-        if oldest == 0 || (before > 0 && oldest >= before) {
-            return Ok(Next::Done);
-        }
-        Ok(Next::Before(oldest))
+        Ok(Next::Before(last.id))
     }
 }
 
@@ -174,6 +174,7 @@ impl<R: Runtime, A: Analytics, L: Lookup> Controller<R, A, L> {
             match scan.absorb(page, before)? {
                 Next::Before(next) => before = next,
                 Next::Done => return Ok((scan.tally, false)),
+                Next::Truncated => return Ok((scan.tally, true)),
                 Next::Capped(oldest) => {
                     let older = self.has_older(room, user, oldest).await;
                     return Ok((scan.tally, older));
@@ -195,9 +196,6 @@ impl<R: Runtime, A: Analytics, L: Lookup> Controller<R, A, L> {
     }
 
     async fn has_older(&self, room: i64, user: i64, oldest: i64) -> bool {
-        if oldest == 0 {
-            return false;
-        }
         let probe = EventPage {
             chat_id: room,
             user_id: user,
@@ -205,7 +203,9 @@ impl<R: Runtime, A: Analytics, L: Lookup> Controller<R, A, L> {
             before: oldest,
         };
         match self.sources.analytics.user_events_before(probe).await {
-            Ok(page) => !page.is_empty(),
+            Ok(page) => page
+                .iter()
+                .any(|record| record.id > 0 && record.id < oldest),
             Err(error) => {
                 let error = redacted(&format!(
                     "check room events before cap {oldest}: {error}",

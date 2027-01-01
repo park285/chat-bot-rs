@@ -3,6 +3,7 @@ mod base64;
 mod confusables;
 mod context;
 mod contribution;
+mod data_uri;
 mod decode;
 mod escapes;
 mod filtered;
@@ -14,7 +15,9 @@ mod normalize;
 mod oversize;
 mod regions;
 mod rules;
+mod scan;
 mod semantic;
+mod surface;
 mod unicode17;
 mod work;
 
