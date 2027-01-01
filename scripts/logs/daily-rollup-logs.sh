@@ -66,6 +66,7 @@ snapshot_and_truncate_log() {
 
   python3 - "${log_file}" "${tmp_file}" <<'PY'
 import errno
+import fcntl
 import os
 import stat
 import sys
@@ -80,7 +81,19 @@ source_may_be_truncated = 78
 def write_all(fd, data):
     view = memoryview(data)
     while view:
-        view = view[os.write(fd, view):]
+        written = os.write(fd, view)
+        if written == 0:
+            raise OSError(errno.EIO, "short write")
+        view = view[written:]
+
+
+def copy_exact(source, destination, size):
+    while size:
+        chunk = os.read(source, min(1024 * 1024, size))
+        if not chunk:
+            raise OSError(errno.EIO, "log shortened during rollup")
+        write_all(destination, chunk)
+        size -= len(chunk)
 
 
 flags = os.O_RDWR | os.O_APPEND
@@ -111,35 +124,46 @@ try:
             pass
         os.fchmod(tmp_fd, stat.S_IMODE(st.st_mode))
 
-        remaining = st.st_size
-        os.lseek(log_fd, 0, os.SEEK_SET)
-        while remaining > 0:
-            chunk = os.read(log_fd, min(1024 * 1024, remaining))
-            if not chunk:
-                break
-            write_all(tmp_fd, chunk)
-            remaining -= len(chunk)
+        copy_exact(log_fd, tmp_fd, st.st_size)
+        os.fsync(tmp_fd)
     finally:
         os.close(tmp_fd)
 
-    tail_chunks = []
-    while True:
-        chunk = os.read(log_fd, 1024 * 1024)
-        if not chunk:
-            break
-        tail_chunks.append(chunk)
-
+    fcntl.flock(log_fd, fcntl.LOCK_EX)
     current = os.fstat(log_fd)
-    if not stat.S_ISREG(current.st_mode) or current.st_nlink != 1:
+    if current.st_nlink != 1:
         sys.exit(unsafe_links)
+    if not os.path.samestat(current, os.stat(log_file, follow_symlinks=False)):
+        sys.exit(skip)
+    remaining = current.st_size - st.st_size
+    if remaining < 0:
+        raise OSError(errno.EIO, "log shortened during rollup")
 
+    tail_fd = None
     try:
-        os.ftruncate(log_fd, 0)
-        for chunk in tail_chunks:
-            write_all(log_fd, chunk)
-    except OSError as exc:
-        print(f"{log_file}: {exc}", file=sys.stderr)
-        sys.exit(source_may_be_truncated)
+        if remaining:
+            tail_fd = os.open(tmp_file + ".tail", os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+            copy_exact(log_fd, tail_fd, remaining)
+            os.fsync(tail_fd)
+            os.lseek(tail_fd, 0, os.SEEK_SET)
+        directory = os.open(os.path.dirname(tmp_file), os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+        if os.fstat(log_fd).st_size != current.st_size:
+            raise OSError(errno.EBUSY, "log changed while locked")
+        try:
+            os.ftruncate(log_fd, 0)
+            if tail_fd is not None:
+                copy_exact(tail_fd, log_fd, remaining)
+            os.fsync(log_fd)
+        except OSError as exc:
+            print(f"{log_file}: {exc}", file=sys.stderr)
+            sys.exit(source_may_be_truncated)
+    finally:
+        if tail_fd is not None:
+            os.close(tail_fd)
 finally:
     os.close(log_fd)
 PY
