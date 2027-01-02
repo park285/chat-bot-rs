@@ -5,6 +5,7 @@ use std::mem::DropGuard;
 use std::sync::{Mutex, PoisonError};
 
 use chatbot_observability::analytics::{self, Observation};
+use hyper::body::Bytes;
 use reqwest::Response;
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE};
 use serde::Deserialize;
@@ -16,7 +17,7 @@ use super::exchange::{ERROR_BODY_LIMIT, Events, Rejection, log_refusal, send, tr
 use super::image::ImageStream;
 use super::meter::{Meter, Receipt};
 use super::text::TextStream;
-use super::{Client, Exchange, JSON, Route};
+use super::{Client, JSON};
 use chatbot_provider::ai::attempt::{Abandonment, Probe};
 use chatbot_provider::ai::exchange::{BodyError, read_limited};
 use chatbot_provider::ai::{CompletionResult, Failure, ImageGenerationResult, StatusError};
@@ -25,6 +26,14 @@ use llm::openai::stream::{Handler, Order};
 const EVENT_STREAM: &str = "text/event-stream";
 const EDIT_ERROR_BODY_LIMIT: usize = 4 << 10;
 const TOKEN_COUNT_LIMIT: usize = 4 << 10;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route {
+    Responses,
+    Image,
+    Edit,
+    InputTokens,
+}
 
 impl Route {
     pub const fn transport(self) -> &'static str {
@@ -84,6 +93,15 @@ impl Route {
 }
 
 const MODERATION_BLOCKED: &str = "moderation_blocked";
+
+pub struct Exchange<'a> {
+    pub route: Route,
+    pub body: Bytes,
+    pub content_type: &'a str,
+    pub model: &'a str,
+    pub operation: &'a str,
+    pub required_search: bool,
+}
 
 impl Exchange<'_> {
     const fn cost_unknown(&self) -> bool {

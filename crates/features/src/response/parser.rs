@@ -1,7 +1,6 @@
 use chatbot_platform::jsonstrict::{self, JsonObject};
 use serde::Deserialize;
 
-use super::normalize::text;
 use super::{
     error::{Error, Invalid},
     model::{Artifact, AssistantResponse, Mode, Source},
@@ -80,17 +79,17 @@ fn decode(raw: &str) -> Result<RawResponse, Error> {
 }
 
 fn build_response(raw: RawResponse) -> Result<AssistantResponse, Error> {
-    let mode = text(raw.response_mode);
+    let mode = raw.response_mode.unwrap_or_default();
     let mode = mode.trim();
     let mut response = AssistantResponse {
         response_mode: Mode::parse(mode)
             .ok_or_else(|| Error::ParseValidation(Invalid::Mode(mode.to_owned())))?,
-        answer_body: text(raw.answer_body),
+        answer_body: raw.answer_body.unwrap_or_default(),
         artifact: raw.artifact.map(|JsonObject(artifact)| Artifact {
-            format: text(artifact.format),
-            file_name: text(artifact.file_name),
-            language: text(artifact.language),
-            content: text(artifact.content),
+            format: artifact.format.unwrap_or_default(),
+            file_name: artifact.file_name.unwrap_or_default(),
+            language: artifact.language.unwrap_or_default(),
+            content: artifact.content.unwrap_or_default(),
         }),
         search_status: None,
         sources: raw
@@ -99,8 +98,8 @@ fn build_response(raw: RawResponse) -> Result<AssistantResponse, Error> {
             .into_iter()
             .map(|source| {
                 source.map_or_default(|JsonObject(source)| Source {
-                    title: text(source.title),
-                    url: text(source.url),
+                    title: source.title.unwrap_or_default(),
+                    url: source.url.unwrap_or_default(),
                 })
             })
             .collect(),

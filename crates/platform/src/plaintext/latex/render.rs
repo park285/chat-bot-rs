@@ -1,7 +1,6 @@
 use super::expression::parse_math;
 
-pub(super) const DELIMITERS: [(&str, &str); 4] =
-    [("\\[", "\\]"), ("\\(", "\\)"), ("$$", "$$"), ("$", "$")];
+const DELIMITERS: [(&str, &str); 4] = [("\\[", "\\]"), ("\\(", "\\)"), ("$$", "$$"), ("$", "$")];
 
 pub fn render_latex(input: &str) -> String {
     let body = input.trim();
@@ -13,7 +12,7 @@ pub fn render_latex(input: &str) -> String {
         .map_or_else(|| input.to_owned(), |value| value.text)
 }
 
-pub(super) fn strip_delimiters(body: &str) -> Option<&str> {
+fn strip_delimiters(body: &str) -> Option<&str> {
     let Some((open, close)) = DELIMITERS
         .into_iter()
         .find(|(open, _)| body.starts_with(open))

@@ -11,7 +11,7 @@ use super::error::ObservedError;
 use super::snapshot::{MessageSnapshot, store_key};
 use super::stamp;
 
-pub(super) const MAX_IMAGE_CLOCK_SKEW: Duration = Duration::from_mins(2);
+const MAX_IMAGE_CLOCK_SKEW: Duration = Duration::from_mins(2);
 
 const YEAR_ONE_UNIX: i64 = -62_135_596_800;
 

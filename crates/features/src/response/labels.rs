@@ -5,7 +5,6 @@ use chatbot_platform::yamldoc::{UniqueMap, first_document};
 use serde::Deserialize;
 
 use super::locale::normalize_locale;
-use super::normalize::text;
 use super::{error::Error, model::SearchStatus};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -31,12 +30,12 @@ impl From<Option<RawLabels>> for Labels {
             return Self::default();
         };
         Self {
-            sources_title: text(raw.sources_title),
-            input_videos_title: text(raw.input_videos_title),
+            sources_title: raw.sources_title.unwrap_or_default(),
+            input_videos_title: raw.input_videos_title.unwrap_or_default(),
             search_status: raw.search_status.map_or_default(|map| {
                 map.0
                     .into_iter()
-                    .map(|(key, value)| (key, text(value)))
+                    .map(|(key, value)| (key, value.unwrap_or_default()))
                     .collect()
             }),
         }

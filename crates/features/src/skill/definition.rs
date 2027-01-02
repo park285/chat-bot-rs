@@ -7,7 +7,7 @@ use super::limits::{
     MAX_SKILL_DESCRIPTION_BYTES, MAX_SKILL_INSTRUCTION_BYTES, MAX_SKILL_NAME_BYTES,
 };
 
-pub(super) static SKILL_NAME: LazyLock<Regex> = LazyLock::new(|| {
+static SKILL_NAME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^[a-z0-9]+(?:-[a-z0-9]+)*$").expect("skill name pattern compiles")
 });
 

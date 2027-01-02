@@ -19,17 +19,15 @@ pub enum ConversationError {
     EndsWithAssistant,
 }
 
-pub(super) const PADDING_CHUNK: usize = 32;
+const PADDING_CHUNK: usize = 32;
 
-pub(super) const PADDING_BLOCK: usize = 16 * PADDING_CHUNK;
+const PADDING_BLOCK: usize = 16 * PADDING_CHUNK;
 
-pub(super) fn whitespace(block: &[u8; PADDING_CHUNK]) -> bool {
+fn whitespace(block: &[u8; PADDING_CHUNK]) -> bool {
     block.map(|byte| matches!(byte, b' ' | b'\t'..=b'\r')) == [true; PADDING_CHUNK]
 }
 
-pub(super) fn repeated_padding<'a>(
-    mut blocks: impl Iterator<Item = &'a [u8; PADDING_BLOCK]>,
-) -> usize {
+fn repeated_padding<'a>(mut blocks: impl Iterator<Item = &'a [u8; PADDING_BLOCK]>) -> usize {
     let Some(first) = blocks.next() else {
         return 0;
     };
@@ -39,7 +37,7 @@ pub(super) fn repeated_padding<'a>(
     (1 + blocks.take_while(|block| *block == first).count()) * PADDING_BLOCK
 }
 
-pub(super) fn trim_turn(text: &str) -> &str {
+fn trim_turn(text: &str) -> &str {
     if text.len() < PADDING_CHUNK {
         return text.trim();
     }
