@@ -28,9 +28,9 @@ use super::wire::{
     WireCandlePage, WireKrCalendar, WireListedStock, WirePrice, WireStockInfo, WireUsCalendar,
 };
 
-pub(super) const MAX_CANDLE_COUNT: u16 = 200;
+const MAX_CANDLE_COUNT: u16 = 200;
 
-pub(super) const MAX_SYMBOLS_PER_REQUEST: usize = 200;
+const MAX_SYMBOLS_PER_REQUEST: usize = 200;
 
 pub const DEFAULT_BASE_URL: &str = "https://openapi.tossinvest.com";
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);

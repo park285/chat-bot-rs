@@ -26,6 +26,7 @@ use tokio::time::Instant;
 use zeroize::Zeroizing;
 
 use self::breaker::Breaker;
+use self::calls::{Exchange, Route};
 use self::meter::Receipt;
 use self::payload::{Mode, Preset};
 use chatbot_provider::ai::attempt::{self, Failed, Label, Policy, Probe};
@@ -61,23 +62,6 @@ pub enum SettingsError {
 }
 
 const JSON: &str = "application/json";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Route {
-    Responses,
-    Image,
-    Edit,
-    InputTokens,
-}
-
-struct Exchange<'a> {
-    route: Route,
-    body: Bytes,
-    content_type: &'a str,
-    model: &'a str,
-    operation: &'a str,
-    required_search: bool,
-}
 
 pub struct Client {
     preset: Preset,

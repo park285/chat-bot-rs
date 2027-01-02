@@ -5,7 +5,3 @@ pub(super) fn trim_in_place(text: &mut String) {
         text.drain(..leading);
     }
 }
-
-pub(super) fn text(value: Option<String>) -> String {
-    value.unwrap_or_default()
-}

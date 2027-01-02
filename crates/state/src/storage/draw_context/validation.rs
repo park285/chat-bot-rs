@@ -8,11 +8,11 @@ pub(super) const MAX_METADATA_BYTES: usize = 64 << 10;
 
 pub(super) const MAX_COORDINATION_FIELD_BYTES: usize = 1024;
 
-pub(super) const MAX_MIME_TYPE_BYTES: usize = 128;
+const MAX_MIME_TYPE_BYTES: usize = 128;
 
 pub(super) const MAX_FUTURE_SKEW: Duration = Duration::from_mins(2);
 
-pub(super) const MAX_PROMPT_CHARS: usize = 4000;
+const MAX_PROMPT_CHARS: usize = 4000;
 
 pub fn truncate_prompt(prompt: &str) -> String {
     match prompt.char_indices().nth(MAX_PROMPT_CHARS) {

@@ -12,8 +12,8 @@ use super::super::queries::{
     ACTIVE_CLAIM_WINDOW, CLAIM_ITEMS, COUNT_DUE, IGNORE_EXPIRED, IGNORE_RECENT, INSERT_CLAIM,
     SELECT_DUE,
 };
-use super::{Capture, Observation, ReturnWindow};
-use crate::ClaimResult;
+use super::{Capture, Observation};
+use chatbot_platform::mention_digest::ClaimResult;
 
 const REPLY_THREAD_SCOPE: i64 = 2;
 
@@ -23,6 +23,12 @@ fn ms_before(time: SystemTime, window: Duration) -> i64 {
 
 fn sql_count(count: usize) -> i64 {
     i64::try_from(count).unwrap_or(i64::MAX)
+}
+
+pub(super) struct ReturnWindow {
+    expired_before_ms: i64,
+    cutoff_ms: i64,
+    claim_limit: usize,
 }
 
 impl ReturnWindow {

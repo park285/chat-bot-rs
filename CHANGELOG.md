@@ -12,6 +12,7 @@
 - `/ready/runtime`의 `dependencies.valkey` 항목, `chat_bot_valkey_*` 지표, 로그 이벤트 `queue_full_notice_*`와 `question_help_card_limit_failed`가 없어졌습니다. 이 항목을 요구하지 않는 Iris Console을 먼저 배포해야 합니다.
 - `iris-client-rs`를 Git 커밋 대신 crates.io의 0.5.0으로 받습니다. 소스는 같습니다.
 - `iris-shared-llm`을 저장소 안의 사본 대신 crates.io의 0.1.0으로 받습니다. 소스는 같습니다.
+- 타입과 구현을 같은 모듈로 모으고 공개 범위를 줄였습니다. 답장과 저장 형식은 같습니다.
 
 ## r1.0.70 - 2027-01-02
 

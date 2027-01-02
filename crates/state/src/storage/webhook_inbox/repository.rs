@@ -1,4 +1,4 @@
-use std::mem;
+use std::mem::DropGuard;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -18,7 +18,7 @@ use super::store::{AdmissionRow, AdmitAbort, ClaimBatch};
 use super::{positions, store};
 use crate::storage::statedb::{StateDb, duration_ms};
 
-pub(super) const CLAIM_RELEASE_TIMEOUT: Duration = Duration::from_secs(5);
+const CLAIM_RELEASE_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InboxPolicy {
@@ -176,10 +176,9 @@ impl Repository {
             return Ok(ClaimResult::default());
         }
         let token = claim_token()?;
-        let guard = ReleaseGuard {
-            db: Some(Arc::clone(&self.db)),
-            token: token.clone(),
-        };
+        let guard = DropGuard::new((Arc::clone(&self.db), token.clone()), |(db, token)| {
+            release_abandoned(db, token);
+        });
         let batch = ClaimBatch {
             token,
             lease_ms: duration_ms(self.policy.lease),
@@ -194,12 +193,12 @@ impl Repository {
                 store::claim(tx, &batch)
             })
             .await;
-        let token = guard.disarm();
+        let (db, token) = DropGuard::dismiss(guard);
         match outcome {
             Ok(claimed) => Ok(claimed),
             Err(WriteError::CommitUnknown(source)) => Err(Error::ClaimUnknown {
                 source,
-                release: release_token(&self.db, token).await.err().map(Box::new),
+                release: release_token(&db, token).await.err().map(Box::new),
             }),
             Err(other) => Err(Error::from_write(other)),
         }
@@ -240,7 +239,7 @@ pub fn stable_ordering_key(message: &Message) -> String {
     }
 }
 
-pub(super) fn ordering_digest(value: &str) -> String {
+fn ordering_digest(value: &str) -> String {
     format!("sha256:{}", sha256_hex(value.as_bytes()))
 }
 
@@ -252,40 +251,22 @@ pub(super) fn claim_token() -> Result<String, Error> {
     Ok(hex(&bytes))
 }
 
-pub(super) struct ReleaseGuard {
-    db: Option<Arc<StateDb>>,
-    token: String,
+fn release_abandoned(db: Arc<StateDb>, token: String) {
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        tracing::warn!("webhook_inbox_claim_dropped_outside_runtime");
+        return;
+    };
+    runtime.spawn(async move {
+        if let Err(error) = release_token(&db, token).await {
+            tracing::warn!(
+                error = &error as &(dyn std::error::Error + 'static),
+                "webhook_inbox_claim_release_failed"
+            );
+        }
+    });
 }
 
-impl ReleaseGuard {
-    fn disarm(mut self) -> String {
-        self.db = None;
-        mem::take(&mut self.token)
-    }
-}
-
-impl Drop for ReleaseGuard {
-    fn drop(&mut self) {
-        let Some(db) = self.db.take() else {
-            return;
-        };
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-            tracing::warn!("webhook_inbox_claim_dropped_outside_runtime");
-            return;
-        };
-        let token = mem::take(&mut self.token);
-        runtime.spawn(async move {
-            if let Err(error) = release_token(&db, token).await {
-                tracing::warn!(
-                    error = &error as &(dyn std::error::Error + 'static),
-                    "webhook_inbox_claim_release_failed"
-                );
-            }
-        });
-    }
-}
-
-pub(super) async fn release_token(db: &StateDb, token: String) -> Result<usize, Error> {
+async fn release_token(db: &StateDb, token: String) -> Result<usize, Error> {
     let options = WriteOptions {
         priority: Priority::High,
         deadline: Some(Instant::now() + CLAIM_RELEASE_TIMEOUT),

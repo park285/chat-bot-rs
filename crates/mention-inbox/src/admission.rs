@@ -19,6 +19,7 @@ use chatbot_platform::mention_digest::{
     AdmissionMetrics, ClaimResult, PolicyPhase, PolicyScope, RecordResult, Resolution,
 };
 use input::Admission;
+use window::ReturnWindow;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Observation {
@@ -216,11 +217,6 @@ impl webhook_inbox::AdmissionRecorder for AdmissionRecorder {
     }
 }
 
-struct ReturnWindow {
-    expired_before_ms: i64,
-    cutoff_ms: i64,
-    claim_limit: usize,
-}
 struct Capture<'a> {
     locks: &'a ClaimLocks,
     tx: &'a Tx<'a>,
