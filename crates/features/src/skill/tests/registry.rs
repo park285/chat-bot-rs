@@ -1,7 +1,7 @@
-use super::super::{
-    Definition, MAX_DEVELOPER_PROMPT_BYTES, MAX_SKILL_COUNT, MAX_SKILL_DESCRIPTION_BYTES,
-    MAX_SKILL_INSTRUCTION_BYTES, MAX_SKILL_NAME_BYTES, Registry,
-};
+use super::super::{Definition, MAX_DEVELOPER_PROMPT_BYTES, MAX_SKILL_COUNT, Registry};
+use crate::skill::limits::MAX_SKILL_DESCRIPTION_BYTES;
+use crate::skill::limits::MAX_SKILL_INSTRUCTION_BYTES;
+use crate::skill::limits::MAX_SKILL_NAME_BYTES;
 
 fn max_sized(index: usize) -> Definition {
     Definition {

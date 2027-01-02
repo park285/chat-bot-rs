@@ -2,15 +2,16 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use thiserror::Error;
 use tokio::sync::{Mutex, Semaphore};
-use tokio::task::JoinError;
 use tokio::time::Instant;
 
 use super::aliases::{AliasError, Aliases};
 use super::catalog::Catalog;
-use super::data::Listing;
-use super::error::DataError;
+use super::data::{Listing, Resolution};
+use super::error::{
+    AmbiguousError, CatalogError, CatalogFailure, DataError, QueryError, ResolveError,
+};
+use super::limits::MAX_CATALOG_ENTRIES;
 use super::normalize::{
     MAX_QUERY_CHARS, MAX_SYMBOL_BYTES, is_direct_symbol_query, normalize_name, search_key,
 };
@@ -18,7 +19,6 @@ use crate::market::Market;
 
 const CATALOG_TTL: Duration = Duration::from_hours(24);
 const CATALOG_FAILURE_COOLDOWN: Duration = Duration::from_secs(1);
-pub const MAX_CATALOG_ENTRIES: usize = 100_000;
 pub const MAX_AMBIGUOUS_CANDIDATES: usize = 5;
 const MAX_CONCURRENT_SEARCHES: usize = 2;
 pub(super) const CATALOG_MARKETS: [Market; 7] = [
@@ -30,13 +30,6 @@ pub(super) const CATALOG_MARKETS: [Market; 7] = [
     Market::Amex,
     Market::UsEtc,
 ];
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Resolution {
-    pub symbol: String,
-    pub name: String,
-    pub market: Market,
-}
 
 pub trait CatalogSource: Send + Sync {
     fn list_stocks(
@@ -57,94 +50,6 @@ impl<T: CatalogSource> CatalogSource for Arc<T> {
 pub trait SymbolResolver: Send + Sync {
     fn resolve(&self, query: &str)
     -> impl Future<Output = Result<Resolution, ResolveError>> + Send;
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
-pub enum QueryError {
-    #[error("stock query is empty")]
-    Empty,
-    #[error("stock query is too long")]
-    TooLong,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Error)]
-#[error("stock name is ambiguous: {query:?} ({total} candidates)")]
-pub struct AmbiguousError {
-    pub query: String,
-    pub candidates: Vec<Resolution>,
-    pub total: usize,
-}
-
-#[derive(Debug)]
-pub enum CatalogFailure {
-    Provider(DataError),
-    TooLarge,
-    Build(JoinError),
-}
-
-#[derive(Debug)]
-pub struct CatalogError {
-    pub market: Market,
-    pub failure: CatalogFailure,
-}
-
-impl fmt::Display for CatalogError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "refresh stock catalog: load {} stock catalog",
-            self.market
-        )?;
-        match &self.failure {
-            CatalogFailure::Provider(_) => Ok(()),
-            CatalogFailure::TooLarge => {
-                write!(formatter, ": catalog exceeds {MAX_CATALOG_ENTRIES} entries")
-            }
-            CatalogFailure::Build(_) => formatter.write_str(": build catalog index"),
-        }
-    }
-}
-
-impl std::error::Error for CatalogError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match &self.failure {
-            CatalogFailure::Provider(error) => Some(error),
-            CatalogFailure::Build(error) => Some(error),
-            CatalogFailure::TooLarge => None,
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-pub enum ResolveError {
-    Query(QueryError),
-    NotFound,
-    Ambiguous(AmbiguousError),
-    Catalog(Arc<CatalogError>),
-    Search(Arc<JoinError>),
-}
-
-impl fmt::Display for ResolveError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Query(_) => formatter.write_str("validate stock query"),
-            Self::NotFound => formatter.write_str("stock is not found"),
-            Self::Ambiguous(error) => error.fmt(formatter),
-            Self::Catalog(_) => formatter.write_str("resolve from stock catalog"),
-            Self::Search(_) => formatter.write_str("search stock catalog"),
-        }
-    }
-}
-
-impl std::error::Error for ResolveError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Query(error) => Some(error),
-            Self::Catalog(error) => Some(error.as_ref()),
-            Self::Search(error) => Some(error.as_ref()),
-            Self::NotFound | Self::Ambiguous(_) => None,
-        }
-    }
 }
 
 pub fn validate_query(query: &str) -> Result<(), QueryError> {

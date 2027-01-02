@@ -4,9 +4,11 @@ pub mod llm;
 pub mod transport;
 
 mod context_window;
+mod conversation;
 mod error;
 mod generator;
 mod message;
+mod model_family;
 mod request;
 mod response;
 #[cfg(test)]
@@ -22,7 +24,8 @@ pub use generator::{
     BoxError, Counting, Estimating, Generation, GenerationError, Generator, InputTokenCounter,
     VideoEstimator,
 };
-pub use message::{Conversation, ConversationError, Message, Role, system_conversation};
+
+pub use conversation::{Conversation, ConversationError, system_conversation};
 pub use request::{
     CompletionRequest, ImageGenerationRequest, InlineImageError, InputImage,
     REASONING_EFFORT_LOWEST, ResponseFormat, Video, VideoClip, VideoProcessing, WebSearch,
@@ -32,11 +35,8 @@ pub use response::{
     Citation, CompletionResult, ImageGenerationResult, InputAccounting, UsageFields,
 };
 
-use chatbot_platform::plaintext;
-
-const GPT56_PREFIX: &str = "gpt-5.6";
-const CLAUDE_PREFIX: &str = "claude-";
-const REASONING_HINTS: [&str; 3] = ["thinking", "reasoning", "codex"];
+pub use message::{Message, Role};
+pub use model_family::{is_claude_family, is_gpt56_family, model_uses_reasoning_budget};
 
 pub fn token_usage(usage: ::llm::Usage) -> TokenUsage {
     TokenUsage {
@@ -48,24 +48,4 @@ pub fn token_usage(usage: ::llm::Usage) -> TokenUsage {
         reasoning_output: usage.reasoning_output.unwrap_or_default(),
         tool_use_input: usage.tool_use_input.unwrap_or_default(),
     }
-}
-
-pub fn is_gpt56_family(model: &str) -> bool {
-    normalized_model(model).starts_with(GPT56_PREFIX)
-}
-
-pub fn is_claude_family(model: &str) -> bool {
-    normalized_model(model).starts_with(CLAUDE_PREFIX)
-}
-
-pub fn model_uses_reasoning_budget(model: &str) -> bool {
-    let normalized = normalized_model(model);
-    !normalized.is_empty()
-        && (normalized.starts_with(GPT56_PREFIX)
-            || normalized.starts_with(CLAUDE_PREFIX)
-            || REASONING_HINTS.iter().any(|hint| normalized.contains(hint)))
-}
-
-fn normalized_model(model: &str) -> String {
-    plaintext::lower(model.trim())
 }

@@ -1,8 +1,11 @@
 use chatbot_platform::jsonstrict::{self, JsonObject};
 use serde::Deserialize;
 
-use super::text;
-use super::{Artifact, AssistantResponse, Error, Invalid, Mode, Source};
+use super::normalize::text;
+use super::{
+    error::{Error, Invalid},
+    model::{Artifact, AssistantResponse, Mode, Source},
+};
 
 #[derive(Default, Deserialize)]
 struct RawResponse {

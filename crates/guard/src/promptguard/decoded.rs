@@ -3,12 +3,12 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::guardtext::{
-    DecodeStatus, RegionContext, RegionExpansion, RegionStep, RuleRegionDecoder, WorkUnits,
+    DecodeStatus, RegionContext, RegionExpansion, RegionStep, RuleRegionDecoder,
     prepare_rule_input, reading_needs_region_context, region_end_is_stable, rule_decode_inputs,
     rule_region_context,
 };
 
-use super::engine::Engine;
+use super::engine::{Engine, RegionWork};
 use super::evaluation::{EvaluationState, mark_incomplete};
 use super::graph::{
     DecodedRegion, Path, PathNode, Readings, SourcePart, Thread, ViewGraph, build_view_graph,
@@ -24,18 +24,6 @@ mod tests;
 
 type RuleBest = Vec<(usize, Vec<Match>)>;
 type KeptReadings = (Readings, usize);
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct RegionWork {
-    pub budget: WorkUnits,
-    pub normalized_segments: usize,
-    pub rule_matches: usize,
-    pub classified_readings: usize,
-    pub proof_visits: usize,
-    pub coupled_decodes: usize,
-    pub witness_paths: usize,
-    pub graph_program_bytes: usize,
-}
 
 #[derive(Debug)]
 struct RegionHits {

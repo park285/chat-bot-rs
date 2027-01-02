@@ -5,25 +5,13 @@ mod paint;
 mod scene;
 mod text;
 
-use std::error::Error as StdError;
+use super::error::RenderError;
 use std::fmt;
-
-use thiserror::Error;
 
 pub(super) use scene::Op;
 
 use super::snapshot_model::Snapshot;
 use font::Fonts;
-
-#[derive(Debug, Error)]
-pub enum RenderError {
-    #[error("load stock card fonts: font data is invalid")]
-    Font,
-    #[error("allocate stock card canvas")]
-    Canvas,
-    #[error("encode summary card PNG")]
-    Encode(#[source] Box<dyn StdError + Send + Sync>),
-}
 
 #[derive(Clone)]
 pub struct Renderer {

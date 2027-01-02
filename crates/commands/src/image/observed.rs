@@ -20,11 +20,10 @@ pub use self::error::ObservedError;
 pub use self::record::Record;
 pub use self::snapshot::{AnchorKeyUnavailable, MessageSnapshot, key, lookup_key, store_key};
 pub use chatbot_platform::key::escape_key_part;
+pub use snapshot::KEY_PREFIX;
 
 pub const TTL: Duration = Duration::from_hours(72);
-pub const KEY_PREFIX: &str = "bot:observed:image:v2:{records}:";
 const DEFAULT_RECORD_CAPACITY: i64 = 10_000;
-const MAX_IMAGE_CLOCK_SKEW: Duration = Duration::from_mins(2);
 
 const UPSERT_SQL: &str = include_str!("observed/queries/upsert_observed.sql");
 const TRIM_SQL: &str = include_str!("observed/queries/trim_observed_sources.sql");

@@ -4,10 +4,11 @@ use iris_client::EVENT_TYPE_MEMBER_NICKNAME_UPDATED;
 use thiserror::Error;
 
 use crate::{
-    Claim, ClaimState, Item, ItemState, MAX_CLAIM_ITEMS, MAX_MARKDOWN_CHARS, canonical_positive_id,
-    claim_id, markdown_sha256,
+    Claim, Item, MAX_MARKDOWN_CHARS,
+    identity::{canonical_positive_id, claim_id, markdown_sha256},
 };
 use chatbot_features::types::{IncomingMessage, MessageContext};
+use chatbot_platform::mention_digest::{ClaimState, ItemState, MAX_CLAIM_ITEMS};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum Rejection {

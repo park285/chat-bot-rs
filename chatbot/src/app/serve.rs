@@ -11,7 +11,10 @@ use tokio_util::sync::CancellationToken;
 use super::close::Step;
 use super::ingress::{self, Ingress};
 use super::listener::{self, Diagnostics, Listening, ShutdownError};
-use super::{Addresses, App, BindError, RunError, RunFailure};
+use super::{
+    Addresses, App,
+    error::{BindError, RunError, RunFailure},
+};
 
 #[derive(Default)]
 pub(super) struct Servers {

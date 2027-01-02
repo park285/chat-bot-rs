@@ -1,10 +1,45 @@
 use super::super::base64::{self as b64, is_base64_char};
-use super::super::decode::MIN_BASE64_CANDIDATE_LEN;
+use super::super::decode::{self, MIN_BASE64_CANDIDATE_LEN};
 use super::super::escapes;
+use super::super::normalize::normalize_encoding_syntax;
+use super::super::surface::{
+    MIN_SHORT_BASE64_LEN, has_plausible_short_rule_decode_surface, plausible_short_base64_value,
+};
 use super::super::{normal_form, unicode17};
-use super::base64::plausible_short_base64_value;
-use super::context::MIN_SHORT_BASE64_LEN;
-use super::space::MIN_SPLIT_PART_LEN;
+use super::space::{MIN_SPLIT_PART_LEN, normalize_single_space_base64};
+
+pub(super) fn normalized_rule_decode_input(input: &str, needed: bool) -> String {
+    if !needed {
+        return String::new();
+    }
+    let normalized = normalize_encoding_syntax(input);
+    if normalized == input {
+        return String::new();
+    }
+    normalized
+}
+
+pub fn has_potential_rule_decode_surface(input: &str) -> bool {
+    let preflight = rule_decode_preflight(input);
+    if preflight.potential {
+        return true;
+    }
+    if !preflight.may_expose_token() {
+        return false;
+    }
+    let normalized = normalized_rule_decode_input(input, preflight.needs_normalization);
+    if !normalized.is_empty()
+        && (decode::has_potential_decode_surface(&normalized)
+            || has_plausible_short_rule_decode_surface(&normalized))
+    {
+        return true;
+    }
+    preflight.may_join_split_tokens()
+        && matches!(
+            normalize_single_space_base64(input),
+            std::borrow::Cow::Owned(_)
+        )
+}
 
 #[derive(Default)]
 pub(super) struct Preflight {

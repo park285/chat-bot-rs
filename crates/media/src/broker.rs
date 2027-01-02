@@ -1,6 +1,7 @@
 use std::future::Future;
 
 use chatbot_platform::digest::sha256_hex;
+use chatbot_platform::offload::Offload;
 use iris_client::{MediaChunkRequest, MediaChunkResponse};
 
 use super::chunk::{
@@ -8,8 +9,10 @@ use super::chunk::{
     validate_chunk_response,
 };
 use super::error::{FetchError, MediaError};
+use super::limits::{BROKER_TIMEOUT, INLINE_MEDIA_WORK_BYTES};
 use super::media_ref::MediaRef;
-use super::{BROKER_TIMEOUT, MEDIA_WORK};
+
+pub static MEDIA_WORK: Offload = Offload::new(INLINE_MEDIA_WORK_BYTES, 4);
 
 pub trait ChunkFetcher: Sync {
     fn fetch_chunk(

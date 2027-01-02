@@ -4,7 +4,8 @@ use super::super::policy::CompiledPolicy;
 use super::super::segments::TextSegment;
 use super::super::types::Decision;
 use super::compile::compile_rules;
-use super::load::{RawRule, decode_dir, decode_file};
+use super::load::{decode_dir, decode_file};
+use super::raw::RawRule;
 use super::{RulepackSource, load_rulepacks};
 
 #[test]

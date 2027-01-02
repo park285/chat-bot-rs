@@ -5,10 +5,10 @@ use chatbot_platform::plaintext;
 use super::super::pattern::{self, Pattern};
 use super::super::policy::{KindSet, SegmentKind, View};
 use super::super::program::DecodeProgram;
-use super::load::RawRule;
+use super::raw::RawRule;
 use super::{
-    Action, CompiledRule, LiteralGroups, MAX_RULE_OCCURRENCES, MAX_SENTENCE_BREAK_CHARS, MatchMode,
-    RuleType,
+    limits::{MAX_RULE_OCCURRENCES, MAX_SENTENCE_BREAK_CHARS},
+    rule::{Action, CompiledRule, LiteralGroups, MatchMode, RuleType},
 };
 
 struct Selectors {

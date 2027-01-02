@@ -1,11 +1,11 @@
 use std::collections::HashMap;
 
-use super::Resolution;
 use super::aliases::{Aliases, unique};
-use super::data::Listing;
+use super::data::{Listing, Resolution};
 use super::filter::{Filter, Product, SearchQuery, bracketed, explicit_name_filters, parse};
 use super::normalize::{
-    Key, MAX_SYMBOL_BYTES, is_symbol, normalize_name, search_key, symbol_variant_key,
+    Key, MAX_SYMBOL_BYTES, is_symbol, normalize_name, normalize_text, normalized_search_key,
+    search_key, symbol_variant_key,
 };
 use crate::market::{Market, SecurityType};
 
@@ -72,11 +72,16 @@ impl Catalog {
     }
 
     pub(super) fn search<'a>(&'a self, query: &str, aliases: &'a Aliases) -> Vec<&'a Resolution> {
-        let exact = self.select(self.by_symbol.get(&normalize_name(query)), &[]);
+        let normalized = normalize_text(query);
+        let compact = normalized
+            .contains(char::is_whitespace)
+            .then(|| normalized.split_whitespace().collect::<String>());
+        let symbol = compact.as_deref().unwrap_or(&normalized);
+        let exact = self.select(self.by_symbol.get(symbol), &[]);
         if !exact.is_empty() {
             return exact;
         }
-        let key = search_key(query);
+        let key = normalized_search_key(compact.unwrap_or_else(|| normalized.clone()));
         let by_alias = aliases.by_name(&key);
         if !by_alias.is_empty() {
             return by_alias.iter().collect();
@@ -85,21 +90,20 @@ impl Catalog {
         if !named.is_empty() {
             return named;
         }
-        let grouped = bracketed(query);
-        if !grouped.filters.is_empty() {
+        if let Some(grouped) = bracketed(&normalized) {
             let qualified = self.qualified(&grouped);
             if !qualified.is_empty() {
                 return qualified;
             }
         }
-        self.search_parsed(&parse(query), aliases)
+        self.search_parsed(parse(&normalized), aliases)
     }
 
-    fn search_parsed(&self, parsed: &SearchQuery, aliases: &Aliases) -> Vec<&Resolution> {
+    fn search_parsed(&self, parsed: SearchQuery, aliases: &Aliases) -> Vec<&Resolution> {
         if parsed.name.is_empty() {
             return Vec::new();
         }
-        let qualified = self.qualified(parsed);
+        let qualified = self.qualified(&parsed);
         if !qualified.is_empty() {
             return qualified;
         }
@@ -114,23 +118,21 @@ impl Catalog {
         if characters.next().is_some() && characters.next().is_none() && parsed.filters.is_empty() {
             return Vec::new();
         }
-        self.scan(parsed, aliases.by_name(&parsed.name))
+        self.scan(parsed, aliases)
     }
 
-    fn scan(&self, parsed: &SearchQuery, aliased: &[Resolution]) -> Vec<&Resolution> {
-        let alternatives: Vec<Vec<Key>> =
-            std::iter::once(parsed.terms.iter().cloned().map(Key::new).collect())
-                .chain(
-                    aliased
-                        .iter()
-                        .map(|alias| vec![Key::new(search_key(&alias.name))]),
-                )
-                .collect();
-        let candidates = self
+    fn scan(&self, parsed: SearchQuery, aliases: &Aliases) -> Vec<&Resolution> {
+        let terms: Vec<Key> = parsed.terms.into_iter().map(Key::new).collect();
+        let alternatives: Vec<Key> = aliases
+            .by_name(&parsed.name)
+            .iter()
+            .map(|alias| Key::new(search_key(&alias.name)))
+            .collect();
+        let candidates: Vec<&Resolution> = self
             .entries
             .iter()
             .filter(|entry| {
-                entry.matches_filters(&parsed.filters) && entry.matches_names(&alternatives)
+                entry.matches_filters(&parsed.filters) && entry.matches_names(&terms, &alternatives)
             })
             .map(|entry| &entry.resolution)
             .collect();
@@ -138,13 +140,20 @@ impl Catalog {
     }
 
     fn qualified(&self, query: &SearchQuery) -> Vec<&Resolution> {
-        let mut candidates = self.select(self.by_symbol.get(&query.name), &query.filters);
-        candidates.extend(self.select(self.by_name.get(&query.name), &query.filters));
-        unique(candidates)
+        let indices = self
+            .by_symbol
+            .get(&query.name)
+            .into_iter()
+            .chain(self.by_name.get(&query.name));
+        self.select(indices, &query.filters)
     }
 
-    fn select(&self, indices: Option<&Vec<usize>>, filters: &[Filter]) -> Vec<&Resolution> {
-        let candidates = indices
+    fn select<'a>(
+        &self,
+        indices: impl IntoIterator<Item = &'a Vec<usize>>,
+        filters: &[Filter],
+    ) -> Vec<&Resolution> {
+        let candidates: Vec<&Resolution> = indices
             .into_iter()
             .flatten()
             .filter_map(|index| self.entries.get(*index))
@@ -156,13 +165,10 @@ impl Catalog {
 }
 
 impl Entry {
-    fn matches_names(&self, alternatives: &[Vec<Key>]) -> bool {
-        alternatives.iter().any(|terms| {
-            !terms.is_empty()
-                && self
-                    .names
-                    .iter()
-                    .any(|name| terms.iter().all(|term| name.contains_term(term)))
+    fn matches_names(&self, terms: &[Key], alternatives: &[Key]) -> bool {
+        self.names.iter().any(|name| {
+            terms.iter().all(|term| name.contains_term(term))
+                || alternatives.iter().any(|alias| name.contains_term(alias))
         })
     }
 

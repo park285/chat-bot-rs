@@ -3,16 +3,13 @@ mod loaded;
 
 use std::sync::Arc;
 
-use chatbot_market::integrations::hangang::Reporter;
 use chatbot_observability::health::ProbeError;
 use chatbot_quota::InboxDrawReconciler;
 use chatbot_service::assembly::Service;
-use chatbot_service::ports::Ports;
-use chatbot_valkey::ttlwindow::ValkeyStore;
 use tokio::time::Instant;
 
 use super::assembly::{Assembly, AssemblyError, Core, Foundation};
-use super::clients::{Clients, StockCards};
+use super::clients::Clients;
 use super::workers;
 use crate::app::Drain;
 
@@ -21,15 +18,7 @@ use loaded::Loaded;
 
 pub struct Production;
 
-pub struct Bot;
-
-impl Ports for Bot {
-    type Iris = iris_client::Client;
-    type Hangang = Reporter;
-    type Stock = Arc<StockCards>;
-    type Windows = ValkeyStore;
-    type Cards = ValkeyStore;
-}
+pub use builder::Bot;
 
 impl Assembly for Production {
     type Dispatcher = Service<Bot>;
@@ -47,7 +36,12 @@ pub(super) async fn assemble(
     clients: &Clients,
 ) -> Result<Core<Service<Bot>>, AssemblyError> {
     let builder = Builder::new(foundation, clients);
-    let loaded = Loaded::read(&builder)?;
+    let loaded = Loaded::read(
+        &foundation.config,
+        clients,
+        &foundation.assets,
+        builder.guard(),
+    )?;
     let memory = builder.memory()?;
     match builder.service(loaded, &memory) {
         Ok(service) => Ok(core(foundation, service, memory)),

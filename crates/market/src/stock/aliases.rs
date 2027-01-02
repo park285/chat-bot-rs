@@ -6,8 +6,10 @@ use chatbot_platform::jsonstrict::{self, JsonObject};
 use serde::Deserialize;
 use thiserror::Error;
 
-use super::Resolution;
-use super::normalize::{MAX_QUERY_CHARS, MAX_SYMBOL_BYTES, is_symbol, normalize_name, search_key};
+use super::data::Resolution;
+use super::normalize::{
+    MAX_QUERY_CHARS, MAX_SYMBOL_BYTES, is_symbol, normalize_name, normalized_search_key,
+};
 use crate::market::Market;
 
 const SCHEMA_VERSION: i64 = 2;
@@ -146,7 +148,7 @@ impl Aliases {
     fn from_index(index: AliasIndex) -> Self {
         let mut aliases = Self::default();
         for (alias, candidates) in index {
-            let key = search_key(&alias);
+            let key = normalized_search_key(alias);
             for candidate in &candidates {
                 aliases
                     .by_symbol
@@ -192,13 +194,13 @@ fn alias_index(rulepack: &Rulepack) -> Result<AliasIndex, AliasError> {
             reason,
         })?;
         let symbol_key = normalize_name(&resolution.symbol);
-        if symbols.contains(&symbol_key) {
+        let name = (normalize_name(&rule.name) != symbol_key).then_some(&rule.name);
+        if !symbols.insert(symbol_key) {
             return Err(AliasError::DuplicateSymbol {
                 index: rule_index,
                 symbol: resolution.symbol,
             });
         }
-        let name = (normalize_name(&rule.name) != symbol_key).then_some(&rule.name);
         for raw in name.into_iter().chain(&rule.aliases) {
             let entry = index.entry(normalize_name(raw)).or_default();
             if entry
@@ -213,7 +215,6 @@ fn alias_index(rulepack: &Rulepack) -> Result<AliasIndex, AliasError> {
             }
             entry.push(resolution.clone());
         }
-        symbols.insert(symbol_key);
     }
     for symbol in &symbols {
         index.remove(symbol);

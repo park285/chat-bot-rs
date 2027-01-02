@@ -1,20 +1,30 @@
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
+use chatbot_features::types::{ImageDownloadResult, MessageContext};
 use chatbot_platform::digest::{sha256, sha256_hex, sha256_parts};
 use chatbot_quota::DrawOperation;
-use chatbot_state::storage::draw_context::record::{Decoded, RecordMeta, decode, encode_metadata};
+use chatbot_state::storage::draw_context::{
+    StateError,
+    record::{Decoded, RecordMeta, decode, encode_metadata},
+};
 use chatbot_state::storage::draw_context::{check_coordinates, check_image, limit, scope_keys};
 use chatbot_state::storage::statedb::{StateDb, Tx, duration_ms, unix_ms};
 use sqlitedb::WriteOptions;
 use sqlitedb::rusqlite::{Connection, Row, params};
 use tokio_util::bytes::Bytes;
 
-use super::{
-    ImageState, MAX_RECORDS, MAX_STORE_KEYS, MAX_TOTAL_ENCODED_BYTES, MAX_USER_ENCODED_BYTES,
-    MAX_USER_RECORDS, STATE_TTL, StateError,
-};
-use chatbot_features::types::{ImageDownloadResult, MessageContext};
+pub const STATE_TTL: Duration = Duration::from_hours(24);
+
+pub(super) const MAX_STORE_KEYS: usize = 2;
+
+pub(super) const MAX_USER_RECORDS: usize = 8;
+
+pub(super) const MAX_USER_ENCODED_BYTES: usize = 112 << 20;
+
+pub(super) const MAX_RECORDS: usize = 2000;
+
+pub(super) const MAX_TOTAL_ENCODED_BYTES: usize = 256 << 20;
 
 const INSERT_BLOB: &str = include_str!("queries/insert_draw_blob.sql");
 const UPSERT: &str = include_str!("queries/upsert_draw_state.sql");
@@ -99,7 +109,7 @@ impl StateStore {
         operation: &DrawOperation,
     ) -> Result<(), StateError> {
         let now = (self.clock)();
-        let deadline = tokio::time::Instant::now() + super::super::DEPENDENCY_TIMEOUT;
+        let deadline = tokio::time::Instant::now() + super::super::limits::DEPENDENCY_TIMEOUT;
         let prepared = Prepared::encode(state, meta, now).await?;
         let (meta, operation, clock) = (meta.clone(), operation.clone(), self.clock);
         let options = WriteOptions {
@@ -413,4 +423,12 @@ pub fn prune_expired(tx: &Tx<'_>, limit: usize) -> Result<usize, StateError> {
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
     tx.execute(PRUNE, params![limit, tx.now_ms()])
         .map_err(StateError::sql("prune draw state"))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImageState {
+    pub prompt: String,
+    pub image: ImageDownloadResult,
+    pub edit_count: u32,
+    pub stored_at: SystemTime,
 }

@@ -4,7 +4,7 @@ use std::pin::Pin;
 use chatbot_guard::promptguard::CheckError;
 use tokio_util::bytes::Bytes;
 
-use super::MessageContext;
+use super::context::MessageContext;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MentionTarget {

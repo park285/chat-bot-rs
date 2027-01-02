@@ -21,10 +21,11 @@ use super::render_summary_reply;
 use super::speaker_nicknames;
 use crate::chatstats::analytics::Analytics;
 use crate::chatstats::controller::{Controller, Runtime, policy};
-use crate::chatstats::cursor::{
-    CursorUpdate, CursorWrite, Delivery, DeliveryChange, NoticeSet, PendingDelivery, PriorNotices,
-    Receipt, Resume,
+use crate::chatstats::cursor::delivery::{
+    Delivery, DeliveryChange, PendingDelivery, Receipt, Resume,
 };
+use crate::chatstats::cursor::notices::{NoticeSet, PriorNotices};
+use crate::chatstats::cursor::{CursorUpdate, CursorWrite};
 use crate::chatstats::failure::{Failure, SummaryError, redacted};
 use crate::chatstats::{Scope, chat_id};
 

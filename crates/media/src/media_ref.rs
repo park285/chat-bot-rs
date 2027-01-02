@@ -3,7 +3,7 @@ use iris_client::webhook::{MESSAGE_TYPE_FILE, MESSAGE_TYPE_MULTI_PHOTO, MESSAGE_
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use super::{MAX_CHUNK_BYTES, MAX_MEDIA_COUNT, MEDIA_REF_VERSION};
+use super::limits::{MAX_CHUNK_BYTES, MAX_MEDIA_COUNT, MEDIA_REF_VERSION};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MediaKind {

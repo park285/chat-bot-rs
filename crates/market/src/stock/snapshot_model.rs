@@ -3,8 +3,9 @@ use time::OffsetDateTime;
 
 use super::indicators::{CandlePoint, PeriodReturns};
 use super::market_state::MarketState;
-use super::snapshot::TARGET_CANDLES;
 use crate::market::{Currency, Market};
+
+pub(super) const TARGET_CANDLES: usize = 253;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PriceChange {

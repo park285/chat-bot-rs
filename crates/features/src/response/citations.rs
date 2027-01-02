@@ -15,7 +15,7 @@ use chatbot_provider::websearch::MAX_SOURCES;
 use regex::Regex;
 use url::Url;
 
-use super::Source;
+use super::model::Source;
 
 const MAX_SOURCE_LABEL_CHARS: usize = 40;
 const OPEN_URL: &str = "(https://";

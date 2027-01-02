@@ -5,8 +5,8 @@ use chatbot_platform::plaintext;
 use hyper::body::Bytes;
 use serde_json::{Map, Value};
 
-use super::Message;
 use super::attempt::Policy;
+use super::message::Message;
 
 pub const REASONING_EFFORT_LOWEST: &str = "lowest";
 

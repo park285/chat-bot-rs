@@ -8,12 +8,14 @@ mod emoticon_sync;
 mod environment;
 mod error;
 mod flags;
+mod invocation;
 mod probe;
 mod production;
 mod providers;
 mod report;
 mod resolve;
 mod serve;
+mod shutdown;
 mod templates;
 #[cfg(test)]
 mod tests;
@@ -21,8 +23,9 @@ mod workers;
 
 pub use assembly::{Assembly, AssemblyError, Core, Foundation};
 pub use assets::Assets;
-pub use cli::{Invocation, execute};
+pub use cli::execute;
 pub use clients::{Clients, StockCards};
 pub use environment::Environment;
+pub use invocation::Invocation;
 pub use production::{Bot, Production};
 pub use serve::Logging;

@@ -17,8 +17,12 @@ use super::lock::ClaimLocks;
 use super::queries::{
     LOAD_ACTIVE_CLAIM, LOAD_CLAIM, LOAD_CLAIM_ITEMS, PREPARE_CLAIM, RECORD_DELIVERY_START,
 };
-use super::{Claim, ClaimState, Item, MAX_CLAIM_ITEMS, MAX_MARKDOWN_CHARS, RepositoryMetrics};
+use super::{
+    limits::MAX_MARKDOWN_CHARS,
+    model::{Claim, Item},
+};
 
+use chatbot_platform::mention_digest::{ClaimState, MAX_CLAIM_ITEMS, RepositoryMetrics};
 pub use prune::PruneSettings;
 use rows::{claim_row, item_row};
 
@@ -67,14 +71,6 @@ impl StateRepository {
             metrics,
             locks: ClaimLocks::default(),
         }
-    }
-
-    pub fn admission_recorder(
-        &self,
-        policy: &super::Policy,
-        metrics: Arc<dyn super::AdmissionMetrics>,
-    ) -> Result<super::AdmissionRecorder, Error> {
-        super::AdmissionRecorder::new(policy, metrics, self.locks.clone())
     }
 
     async fn write<T, F>(&self, apply: F) -> Result<T, Error>

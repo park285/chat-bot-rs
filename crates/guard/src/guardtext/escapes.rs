@@ -3,7 +3,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::base64::is_readable_bytes;
-use super::decode::{MAX_DECODE_SCANS, Span};
+use super::scan::{MAX_DECODE_SCANS, Span};
 use super::{html, unicode17};
 
 const MAX_HTML_ENTITY_NAME_BYTES: usize = 31;

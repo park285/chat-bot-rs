@@ -8,7 +8,10 @@ use chatbot_quota::usage::{ReplyState, StoredReply};
 use tokio::time::Instant;
 
 use super::memory::Memory;
-use super::{Controller, Outgoing, Question, Runtime};
+use super::{
+    controller::Controller,
+    runtime::{Outgoing, Question, Runtime},
+};
 
 pub const fn should_mention(kind: CommandKind, answer: bool) -> bool {
     answer && matches!(kind, CommandKind::Ask | CommandKind::AskImage)

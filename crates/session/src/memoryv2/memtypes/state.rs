@@ -1,7 +1,8 @@
+use chatbot_platform::jsonstrict::nullable;
 use serde::{Deserialize, Serialize};
 
+use super::deserialize::{nullable_elements, nullable_objects, optional_object};
 use super::timestamp::Timestamp;
-use super::{nullable, nullable_elements, nullable_objects, optional_object};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, strum::IntoStaticStr)]
 #[strum(const_into_str, serialize_all = "snake_case")]

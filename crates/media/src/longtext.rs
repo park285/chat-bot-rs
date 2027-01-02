@@ -9,30 +9,16 @@ use std::time::Duration;
 use iris_client::{RoomEventRecord, RoomEventsQuery};
 use reqwest::Client;
 use reqwest::redirect::Policy;
-use thiserror::Error;
 use tokio::time::{Instant, timeout_at};
 
 use self::download::{attachment_url, fetch_verified_text};
-use self::payload::{Attachment, SourceIdentity, SourcePayload};
+use self::payload::{Attachment, SourceIdentity, SourcePayload, TEXT_MESSAGE_TYPE};
 use crate::{ClientError, FetchError, VerifiedUrl, media_http_client};
 use chatbot_features::types::IncomingMessage;
 
 pub const PREVIEW_UNITS: usize = 3999;
-pub const MAX_BYTES: usize = 256 << 10;
+pub use self::download::{LongTextError, MAX_BYTES};
 pub const RESOLVE_TIMEOUT: Duration = Duration::from_secs(15);
-const TEXT_MESSAGE_TYPE: &str = "1";
-
-#[derive(Debug, Error)]
-pub enum LongTextError {
-    #[error("long text source unavailable or mismatched")]
-    Source(#[source] Option<FetchError>),
-    #[error("long text attachment invalid")]
-    Attachment,
-    #[error("long text download failed")]
-    Download(#[source] Option<FetchError>),
-    #[error("long text content invalid or incomplete")]
-    Content,
-}
 
 pub trait EventReader: Sync {
     fn room_events(

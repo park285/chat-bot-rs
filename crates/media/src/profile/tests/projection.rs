@@ -1,3 +1,5 @@
+use crate::profile::projection::write::NEGATIVE_QUERY_MAX_CHARS;
+use crate::profile::projection::write::NEGATIVE_QUERY_ROOM_CAP;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -5,7 +7,6 @@ use chatbot_state::storage::statedb::unix_ms;
 use chatbot_state::testsupport::TempState;
 use sqlitedb::rusqlite::types::Value as SqlValue;
 
-use super::super::projection::{NEGATIVE_QUERY_MAX_CHARS, NEGATIVE_QUERY_ROOM_CAP};
 use super::super::{
     HistoryEntry, NicknameMatch, NicknameProjection, ProjectionError, ProjectionStore,
     SearchSnapshot,

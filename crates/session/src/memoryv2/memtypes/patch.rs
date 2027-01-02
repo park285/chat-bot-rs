@@ -1,6 +1,7 @@
+use chatbot_platform::jsonstrict::nullable;
 use serde::{Deserialize, Serialize};
 
-use super::{nullable, nullable_elements, nullable_objects, optional_object};
+use super::deserialize::{nullable_elements, nullable_objects, optional_object};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Patch {

@@ -2,7 +2,7 @@ use chatbot_platform::civil::civil_from_days;
 use chatbot_platform::plaintext::strip_bidi_controls;
 use time::OffsetDateTime;
 
-use super::roster::RoomNames;
+use super::names::RoomNames;
 use chatbot_features::types::in_kst;
 
 const MILLISECOND_EPOCH_THRESHOLD: i64 = 1_000_000_000_000;

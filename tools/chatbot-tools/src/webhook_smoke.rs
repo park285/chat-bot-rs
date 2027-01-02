@@ -2,7 +2,6 @@ use std::io;
 use std::path::Path;
 use std::process::ExitCode;
 
-use bytes::Bytes;
 use chatbot_platform::errorchain::Chain;
 use chatbot_platform::jsonstrict::JsonObject;
 use http::header::CONTENT_TYPE;
@@ -14,7 +13,6 @@ use crate::flags::{self, Flag, Nanos, Options};
 use crate::h3::{self, Target};
 
 const STDIN_LIMIT: u64 = 1 << 20;
-const BODY_LIMIT: usize = 4096;
 
 struct WebhookOptions {
     url: String,
@@ -93,13 +91,11 @@ impl Options for WebhookOptions {
 }
 
 pub fn main(args: &[String]) -> ExitCode {
-    let options = match crate::parse_flags::<WebhookOptions>(args) {
+    let options = match flags::parse_flags::<WebhookOptions>(args) {
         Ok((options, _)) => options,
         Err(code) => return code,
     };
-    let outcome = crate::block_on(run(options))
-        .map_err(|error| format!("start runtime: {error}", error = Chain(&error)));
-    crate::finish(outcome.and_then(|outcome| outcome))
+    crate::console::finish(crate::console::block_on(run(options)))
 }
 
 async fn run(options: WebhookOptions) -> Result<(), String> {
@@ -115,23 +111,21 @@ async fn run(options: WebhookOptions) -> Result<(), String> {
     if token.is_empty() {
         return Err(format!("{} is required", options.token_env));
     }
-    let body = crate::read_bounded(io::stdin().lock(), STDIN_LIMIT)
+    let body = crate::input::read_bounded(io::stdin().lock(), STDIN_LIMIT)
         .map_err(|error| format!("read stdin: {error}", error = Chain(&error)))?;
     let message_id = message_id(&body, &options.message_id)?;
     let config = h3::client_config(Path::new(&options.ca))?;
     let target = Target::parse(&options.url).map_err(|error| format!("create request: {error}"))?;
     let request = signed(&target, &message_id, token, body)?;
-    let outcome = tokio::time::timeout(
-        timeout,
-        post(&target, &config, &options.server_name, request),
-    )
-    .await
-    .map_err(|_| {
-        format!(
-            "POST webhook over HTTP/3: timed out after {}",
-            envutil::duration::format(timeout)
+    let outcome = target
+        .smoke(
+            &config,
+            &options.server_name,
+            request,
+            timeout,
+            "POST webhook",
         )
-    })??;
+        .await?;
     report(&message_id, outcome)
 }
 
@@ -153,27 +147,7 @@ fn signed(
     Ok(request)
 }
 
-type Outcome = (http::StatusCode, Result<Vec<u8>, iris_h3::Error>);
-
-async fn post(
-    target: &Target,
-    config: &iris_h3::ClientConfig,
-    server_name: &str,
-    request: Request<Vec<u8>>,
-) -> Result<Outcome, String> {
-    let (parts, body) = request.into_parts();
-    let request = Request::from_parts(parts, ());
-    let sent = async {
-        let connection = target.connect(config, server_name).await?;
-        let mut response = h3::send_once(connection, request, Bytes::from(body)).await?;
-        let read = h3::read_prefix(&mut response, BODY_LIMIT).await;
-        Ok::<_, iris_h3::Error>((h3::status(&response), read))
-    };
-    sent.await
-        .map_err(|error| format!("POST webhook over HTTP/3: {error}", error = Chain(&error)))
-}
-
-fn report(message_id: &str, (status, body): Outcome) -> Result<(), String> {
+fn report(message_id: &str, (status, body): h3::SmokeResponse) -> Result<(), String> {
     let body = body.map_err(|error| format!("read response: {error}", error = Chain(&error)))?;
     let text = h3::trimmed(&body);
     if !status.is_success() {
@@ -182,7 +156,7 @@ fn report(message_id: &str, (status, body): Outcome) -> Result<(), String> {
             status.as_u16()
         ));
     }
-    crate::print_line(&format!(
+    crate::console::print_line(&format!(
         "HTTP/3 webhook ok: status={} message_id={message_id} body={text}",
         status.as_u16()
     ))

@@ -4,19 +4,24 @@ use super::admission::contextual_admission_candidate;
 use super::base64::is_readable_str;
 use super::contribution::{
     Reading, contextual_window_contribution, embedded_context_contributes,
-    has_plausible_short_decode_surface, matching_contextual_decoded_contribution,
-    matching_decoded_contribution_details, protected_decoded_contribution,
+    matching_contextual_decoded_contribution, matching_decoded_contribution_details,
+    protected_decoded_contribution,
 };
 use super::decode::{
     self, DecodeResult, DecodeStatus, Family, FamilyKind, MAX_DECODE_CANDIDATES, MAX_DECODE_DEPTH,
-    MAX_DECODE_SCANS, MAX_DECODED_CANDIDATE_LEN, MAX_DECODED_TOTAL_BYTES, Span, round_robin,
+    MAX_DECODED_CANDIDATE_LEN, MAX_DECODED_TOTAL_BYTES, round_robin,
 };
 use super::escapes::{self, HEX_PAYLOAD};
 use super::filtered::{self, DecodePlan};
 use super::normalize::normalize_encoding_syntax;
 use super::oversize::bounded_standard_transform_candidates;
+use super::scan::Span;
 use super::semantic::{self, merge_semantic_candidates};
-use super::work::{Contribute, EmbeddedMatcher, Matchers, Session, SpanContextSeen, Work};
+use super::surface::has_plausible_short_decode_surface;
+use super::work::{
+    Contribute, EmbeddedMatcher, Matchers, Session, SpanContextSeen, Work,
+    consume_context_decode_scan,
+};
 
 pub const EMBEDDED_CONTEXT_RADIUS_BYTES: usize = 384;
 
@@ -245,15 +250,6 @@ impl<'m> ContextDecoder<'m> {
         }
         self.result()
     }
-}
-
-pub(super) fn consume_context_decode_scan(scans: &mut usize, status: &mut DecodeStatus) -> bool {
-    if *scans >= MAX_DECODE_SCANS {
-        *status |= DecodeStatus::SCAN_LIMIT;
-        return false;
-    }
-    *scans += 1;
-    true
 }
 
 fn classify_candidate_contribution(

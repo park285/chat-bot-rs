@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::expression::{Parser, parse_math};
-use super::render_latex;
+use super::render::render_latex;
 use crate::plaintext::unicode::contains_prose_letter;
 
 static LATEX_COMMAND: LazyLock<Regex> =

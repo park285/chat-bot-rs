@@ -7,7 +7,7 @@ use sqlitedb::rusqlite::{self, Connection, params_from_iter};
 use tokio::time::Instant;
 
 use super::support::{message, now_unix};
-use crate::chatstats::cursor::NoticeSet;
+use crate::chatstats::cursor::notices::NoticeSet;
 use crate::chatstats::{Scope, SelectedMessages, SummaryCursors};
 
 fn deadline() -> Instant {

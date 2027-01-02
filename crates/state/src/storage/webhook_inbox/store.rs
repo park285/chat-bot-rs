@@ -7,14 +7,14 @@ use sqlitedb::rusqlite::types::ValueRef;
 use sqlitedb::rusqlite::{Connection, OptionalExtension, params};
 use tokio_util::bytes::Bytes;
 
+use super::admission::{AdmissionWrite, AfterCommit, ClaimResult, Item, SCOPE};
+use super::error::Error;
 use super::queries::{
     ADMIT_INBOX, CLAIM_CANDIDATES, CLAIM_INBOX, COMPLETE_INBOX, COUNT_CLAIM_METADATA,
     DEFER_INBOX_UNTIL, INSERT_METADATA, MANUAL_REVIEW_INBOX, PARTITION_HEADS,
     PRUNE_INBOX_COMPLETED, PRUNE_INBOX_MANUAL_REVIEW, RELEASE_CLAIM_TOKEN, RELEASE_INBOX_AT,
     UPDATE_RETRY_ERRORS,
 };
-use super::settle::dead_change;
-use super::{AdmissionWrite, AfterCommit, ClaimResult, Error, Item, SCOPE};
 use crate::storage::statedb::{Tx, from_unix_ms, unix_ms};
 
 const DECODE_FAILURE_DETAIL: &str = "webhook inbox payload decode failed";
@@ -233,6 +233,9 @@ fn require_metadata(tx: &Tx<'_>, ids: &[i64]) -> Result<(), Error> {
     }
 }
 
+const MAX_ERROR_CHARS: usize = 1000;
+const EXHAUSTED_REASON: &str = "max attempts exhausted";
+
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct ClaimRef {
     pub(super) id: i64,
@@ -261,6 +264,24 @@ pub(super) struct Change {
     pub(super) step: Step,
     pub(super) detail: Option<String>,
     pub(super) retry: bool,
+}
+
+pub(super) fn dead_change(detail: &str) -> Change {
+    let detail = truncate(detail);
+    let reason = if detail.is_empty() {
+        EXHAUSTED_REASON.to_owned()
+    } else {
+        detail.clone()
+    };
+    Change {
+        step: Step::ManualReview(reason),
+        detail: Some(detail),
+        retry: false,
+    }
+}
+
+pub(super) fn truncate(detail: &str) -> String {
+    detail.trim().chars().take(MAX_ERROR_CHARS).collect()
 }
 
 pub(super) fn transition(tx: &Tx<'_>, claim: &ClaimRef, change: &Change) -> Result<(), Error> {

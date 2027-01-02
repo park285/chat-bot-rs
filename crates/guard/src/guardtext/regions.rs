@@ -4,15 +4,14 @@ use std::rc::Rc;
 
 use super::admission::contextual_admission_details;
 use super::base64::{decode_readable, is_base64_char, is_encoded_value_byte, is_readable_str};
-use super::decode::{
-    DecodeStatus, MAX_DECODE_SCANS, Span, has_explicit_decode_syntax, replace_span,
-};
+use super::decode::{DecodeStatus, has_explicit_decode_syntax};
 use super::escapes::{self, SHORT_HEX_PAYLOAD};
 use super::filtered::{DecodePlan, filtered_base64_spans};
 use super::normalize::normalize_encoding_syntax;
 use super::rules::{
     has_potential_rule_decode_surface, normalize_single_space_base64, short_rule_base64_spans,
 };
+use super::scan::{MAX_DECODE_SCANS, Span, replace_span};
 use super::work::{
     EVERY_READING, Matchers, REGION_CONTEXT_BYTES, Session, Share, SpanContextSeen, Work, WorkUnits,
 };

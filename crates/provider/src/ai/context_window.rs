@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 
-use super::{CLAUDE_PREFIX, GPT56_PREFIX, normalized_model};
+use super::model_family::{CLAUDE_PREFIX, GPT56_PREFIX, normalized_model};
 
 const GPT56_WINDOW: u64 = 257_000;
 const CLAUDE_WINDOW: u64 = 300_000;

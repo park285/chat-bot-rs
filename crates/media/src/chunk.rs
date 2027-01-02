@@ -1,8 +1,9 @@
+use chatbot_platform::mediatype::MAX_IMAGE_BYTES;
 use iris_client::{MediaChunkRequest, MediaChunkResponse};
 
 use super::error::MediaError;
+use super::limits::MAX_FILE_BYTES;
 use super::media_ref::{MediaKind, MediaRef};
-use super::{MAX_FILE_BYTES, MAX_IMAGE_BYTES};
 
 const MAX_MIME_BYTES: usize = 128;
 const SHA256_HEX_LEN: usize = 64;

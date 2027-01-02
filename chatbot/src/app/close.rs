@@ -230,6 +230,8 @@ impl fmt::Display for CloseFailure {
     }
 }
 
+pub(super) type FormatCause = fn(&dyn fmt::Display, &mut fmt::Formatter<'_>) -> fmt::Result;
+
 #[derive(Debug)]
 pub struct CloseError {
     failures: Vec<CloseFailure>,
@@ -243,7 +245,7 @@ impl CloseError {
     pub(super) fn fmt_causes(
         &self,
         formatter: &mut fmt::Formatter<'_>,
-        cause: super::error::FormatCause,
+        cause: FormatCause,
     ) -> fmt::Result {
         formatter.write_str("close app: ")?;
         for (index, failure) in self.failures.iter().enumerate() {

@@ -3,10 +3,11 @@ use std::time::Duration;
 
 use tokio::time::{Instant, sleep, sleep_until};
 
-use super::claims::{Claim, after};
+use super::claims::after;
 use super::error::StoreError;
+use super::holds::Claim;
 use super::{CompactionTarget, Shared, Store, required};
-use crate::SessionRevision;
+use crate::turn_messages::SessionRevision;
 
 const START_POLL: Duration = Duration::from_millis(20);
 
@@ -93,13 +94,13 @@ impl Shared {
         deadline: Instant,
     ) -> Result<bool, StoreError> {
         if Instant::now() >= deadline {
-            return Err(StoreError::Compact(super::CompactError::Timeout));
+            return Err(StoreError::Compact(super::error::CompactError::Timeout));
         }
         let (meta, summary_version) = self
             .repo
             .budget_metadata(sid)
             .await
-            .map_err(|error| StoreError::Compact(super::CompactError::Storage(error)))?;
+            .map_err(|error| StoreError::Compact(super::error::CompactError::Storage(error)))?;
         let revision = SessionRevision::new(&meta, summary_version);
         if request
             .revision

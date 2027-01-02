@@ -1,59 +1,22 @@
-mod write;
+mod error;
+mod model;
+pub(super) mod write;
 
 use std::future::Future;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use chatbot_state::storage::statedb::{StateDb, Tx, unix_ms};
-use sqlitedb::rusqlite::{self, params};
-use sqlitedb::{WriteError, WriteOptions};
-use thiserror::Error;
+use sqlitedb::WriteOptions;
+use sqlitedb::rusqlite::params;
 
-use super::history::NicknameMatch;
+pub use error::ProjectionError;
+pub use model::SearchSnapshot;
+use write::ADVANCE_PROJECTION_HEAD;
 
 const NEGATIVE_LOOKUP: &str = include_str!("queries/negative_lookup.sql");
-const ADVANCE_PROJECTION_HEAD: &str = include_str!("queries/advance_projection_head.sql");
 const DELETE_NEGATIVE_QUERIES_BY_ROOM: &str =
     include_str!("queries/delete_negative_queries_by_room.sql");
-
-pub const NEGATIVE_QUERY_TTL: Duration = Duration::from_mins(5);
-pub const NEGATIVE_QUERY_MAX_CHARS: usize = 100;
-pub const NEGATIVE_QUERY_ROOM_CAP: i64 = 256;
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SearchSnapshot {
-    pub complete: bool,
-    pub durable_head: i64,
-    pub query: String,
-    pub matches: Vec<NicknameMatch>,
-}
-
-#[derive(Debug, Error)]
-pub enum ProjectionError {
-    #[error("nickname projection unavailable")]
-    Unavailable(#[from] sqlitedb::Error),
-    #[error("{0}")]
-    Sql(&'static str, #[source] rusqlite::Error),
-    #[error("nickname projection commit outcome unknown")]
-    CommitUnknown(#[source] rusqlite::Error),
-}
-
-impl ProjectionError {
-    const fn sql(action: &'static str) -> impl FnOnce(rusqlite::Error) -> Self {
-        move |source| Self::Sql(action, source)
-    }
-
-    fn from_write(error: WriteError<Self>) -> Self {
-        match error {
-            WriteError::NotStarted(source) | WriteError::RolledBack(source) => {
-                Self::Unavailable(source)
-            }
-            WriteError::Aborted(source) => source,
-            WriteError::Expired => Self::Unavailable(sqlitedb::Error::Deadline),
-            WriteError::CommitUnknown(source) => Self::CommitUnknown(source),
-        }
-    }
-}
 
 pub trait ProjectionStore: Sync {
     fn negative_lookup(

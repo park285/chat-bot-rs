@@ -11,7 +11,7 @@ use super::queries::{
     INCREMENT_TURN_COUNT, INSERT_TURN_APPLICATION, NEXT_SEQ, PRUNE_TURN_APPLICATIONS_BEFORE,
     RESET_TURN_COUNT, TURN_TARGET_EXISTS, UPSERT_METADATA,
 };
-use super::{SessionOwner, write};
+use super::{owner::SessionOwner, writes::write};
 use chatbot_state::storage::statedb::{StateDb, Tx, unix_ms};
 
 const PREVIEW_MAX_CHARS: usize = 40;

@@ -1,15 +1,17 @@
+mod estimate;
 mod image;
 
 use std::time::SystemTime;
 
-use time::{Date, Month};
+use time::Month;
 
 use chatbot_observability::analytics::{Observation, Provider};
 use chatbot_platform::sqlite::from_unix_ms;
+pub use estimate::{Estimate, utc_midnight_ms};
+use estimate::{OVERFLOW, priced_sum};
 
 const UNPRICED: &str = "unpriced";
 const UNPRICED_TIER: &str = "unpriced-tier";
-const OVERFLOW: &str = "overflow";
 const SEARCH_NANODOLLARS: i64 = 10_000_000;
 const VERTEX_FLASH_MODEL: &str = "gemini-3.8-flash";
 const VERTEX_FLASH_SINCE_MS: i64 = utc_midnight_ms(2026, Month::September, 13);
@@ -102,13 +104,6 @@ const GEMINI_API_CARBON_PRICES: &[TokenPrice] = &[
     ),
 ];
 
-pub const fn utc_midnight_ms(year: i32, month: Month, day: u8) -> i64 {
-    match Date::from_calendar_date(year, month, day) {
-        Ok(date) => date.midnight().assume_utc().unix_timestamp() * 1000,
-        Err(_) => panic!("price table date is not a calendar date"),
-    }
-}
-
 const fn gemini_price(
     model: &'static str,
     since_ms: i64,
@@ -124,23 +119,6 @@ const fn gemini_price(
         output,
         long_context_above: 0,
         version,
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Estimate {
-    pub nanodollars: Option<i64>,
-    pub complete: bool,
-    pub version: String,
-}
-
-impl Estimate {
-    fn unpriced(version: impl Into<String>) -> Self {
-        Self {
-            nanodollars: None,
-            complete: false,
-            version: version.into(),
-        }
     }
 }
 
@@ -242,14 +220,6 @@ fn openai_billing(observation: &Observation, cost: i64, mut version: String) -> 
         complete,
         version,
     }
-}
-
-fn priced_sum(parts: &[(i64, i64)]) -> Option<i64> {
-    parts.iter().try_fold(0_i64, |cost, &(quantity, rate)| {
-        quantity
-            .checked_mul(rate)
-            .and_then(|amount| cost.checked_add(amount))
-    })
 }
 
 fn token_rates(observation: &Observation) -> Rates {

@@ -1,9 +1,8 @@
-use std::fmt;
-use std::io;
+use std::{fmt, io};
 
 use reqwest::StatusCode;
 
-use super::MAX_RESPONSE_BYTES;
+pub(super) const MAX_RESPONSE_BYTES: u64 = 2 << 20;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {

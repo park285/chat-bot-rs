@@ -19,7 +19,7 @@ use super::metrics::Exposition;
 use super::readiness::{self, Readiness};
 use super::routes::{Route, Table};
 use super::settings::Settings;
-use super::{BindError, address, response};
+use super::{address, error::BindError, response};
 
 pub(super) type WebhookHandler = Handler<Inbox, ReplayStore>;
 

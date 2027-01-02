@@ -20,7 +20,3 @@ pub use types::{
     Candle, CandlePage, Code, Currency, IntegratedHours, KrMarketDay, ListedStock, Market, Price,
     SecurityType, Session, StockInfo, UsMarketDay,
 };
-
-const MAX_RESPONSE_BYTES: u64 = 16 << 20;
-const MAX_CANDLE_COUNT: u16 = 200;
-const MAX_SYMBOLS_PER_REQUEST: usize = 200;

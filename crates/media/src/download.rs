@@ -16,8 +16,8 @@ use thiserror::Error;
 use tokio_util::bytes::Bytes;
 use url::{Host, ParseError};
 
-use super::MAX_IMAGE_BYTES;
 use chatbot_features::types::ImageDownloadResult;
+use chatbot_platform::mediatype::MAX_IMAGE_BYTES;
 
 pub const IMAGE_DOWNLOAD_TIMEOUT: Duration = REFERENCED_IMAGE_DOWNLOAD_TIMEOUT;
 pub const IMAGE_DOWNLOAD_ALLOWED_SUFFIXES: [&str; 2] = [".kakao.com", ".kakaocdn.net"];

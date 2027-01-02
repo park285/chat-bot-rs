@@ -3,9 +3,23 @@ use chatbot_platform::mediatype::parse_media_type;
 use reqwest::Client;
 
 use super::payload::Attachment;
-use super::{LongTextError, MAX_BYTES};
+use crate::FetchError;
 use crate::{DownloadError, DownloadLimit, VerifiedUrl, download_verified_with_client};
+use thiserror::Error;
 
+pub const MAX_BYTES: usize = 256 << 10;
+
+#[derive(Debug, Error)]
+pub enum LongTextError {
+    #[error("long text source unavailable or mismatched")]
+    Source(#[source] Option<FetchError>),
+    #[error("long text attachment invalid")]
+    Attachment,
+    #[error("long text download failed")]
+    Download(#[source] Option<FetchError>),
+    #[error("long text content invalid or incomplete")]
+    Content,
+}
 const ORIGIN: &str = "https://dn-m.talk.kakao.com";
 const MAX_PATH_BYTES: usize = 1024;
 const TEXT_SUFFIX: &str = ".txt";

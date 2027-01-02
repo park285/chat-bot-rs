@@ -5,8 +5,8 @@ use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqA
 use chatbot_platform::errorchain::Chain;
 use chatbot_platform::plaintext;
 
-use super::Action;
-use super::load::RawRulepack;
+use super::raw::RawRulepack;
+use super::rule::Action;
 
 const PROBE_MARKER: &str = "promptguard-pattern-style-probe";
 const GENERIC_BLOCKED_PHRASES: [&str; 8] = [

@@ -1,7 +1,8 @@
 use super::contribution::protected_decoded_contribution;
 use super::decode::{
-    self, DecodeStatus, FamilyKind, MAX_DECODE_CANDIDATES, MAX_DECODED_CANDIDATE_LEN, Span,
+    self, DecodeStatus, FamilyKind, MAX_DECODE_CANDIDATES, MAX_DECODED_CANDIDATE_LEN,
 };
+use super::scan::Span;
 use super::work::Contribute;
 
 pub(super) const OVERSIZED_TRANSFORM_CONTEXT_CHARS: usize = 256;

@@ -4,7 +4,7 @@ use std::sync::{Arc, OnceLock};
 
 use chatbot_platform::plaintext::lower;
 
-use super::Error;
+use super::error::Error;
 use super::reply::{category_inline_list, format_category};
 use super::root::clean_relative;
 use super::summary::{CatalogSummary, CategorySummary, KeySummary};

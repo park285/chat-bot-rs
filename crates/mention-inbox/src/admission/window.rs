@@ -12,16 +12,10 @@ use super::super::queries::{
     ACTIVE_CLAIM_WINDOW, CLAIM_ITEMS, COUNT_DUE, IGNORE_EXPIRED, IGNORE_RECENT, INSERT_CLAIM,
     SELECT_DUE,
 };
-use super::{Capture, Observation};
+use super::{Capture, Observation, ReturnWindow};
 use crate::ClaimResult;
 
 const REPLY_THREAD_SCOPE: i64 = 2;
-
-pub(super) struct ReturnWindow {
-    expired_before_ms: i64,
-    cutoff_ms: i64,
-    claim_limit: usize,
-}
 
 fn ms_before(time: SystemTime, window: Duration) -> i64 {
     time.checked_sub(window).map_or(i64::MIN, unix_ms)

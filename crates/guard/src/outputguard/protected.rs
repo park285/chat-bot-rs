@@ -4,8 +4,13 @@ use std::ops::Range;
 use crate::guardtext;
 
 use super::fragments::Fragments;
+use super::surfaces;
 use super::work::{self, Exhausted, Work};
-use super::{InvalidProtectedTexts, surfaces};
+use thiserror::Error;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[error("outputguard: invalid protected texts")]
+pub struct InvalidProtectedTexts;
 
 const MAX_PROTECTED_TEXTS: usize = 16;
 const MAX_PROTECTED_TEXT_BYTES: usize = 64 << 10;

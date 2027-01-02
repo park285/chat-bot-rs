@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 use tokio_util::bytes::Bytes;
 
-use super::cli::Invocation;
+use super::invocation::Invocation;
 use super::report;
 
 pub(super) const COMMAND: &str = "probe-ready-runtime";

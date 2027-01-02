@@ -1,5 +1,6 @@
 use std::time::SystemTime;
 
+use chatbot_features::types::date_only;
 use chatbot_state::storage::statedb::{StateDb, Tx, unix_ms};
 use sqlitedb::WriteOptions;
 use sqlitedb::rusqlite::{Params, params};
@@ -7,7 +8,7 @@ use tokio::time::Instant;
 
 use super::ledger::{expire_draws, select_due_draws};
 use super::queries::{PRUNE_DRAWS, PRUNE_USAGE};
-use super::{Error, date_only, kst_today};
+use super::{day::kst_today, error::Error};
 
 pub async fn expire_due_draw_claims(
     db: &StateDb,

@@ -66,6 +66,7 @@ snapshot_and_truncate_log() {
 
   python3 - "${log_file}" "${tmp_file}" <<'PY'
 import errno
+import fcntl
 import os
 import stat
 import sys
@@ -75,12 +76,25 @@ skip = 75
 empty = 76
 unsafe_links = 77
 source_may_be_truncated = 78
+tail_attempts = 100
 
 
 def write_all(fd, data):
     view = memoryview(data)
     while view:
-        view = view[os.write(fd, view):]
+        written = os.write(fd, view)
+        if written == 0:
+            raise OSError(errno.EIO, "short write")
+        view = view[written:]
+
+
+def copy_exact(source, destination, size):
+    while size:
+        chunk = os.read(source, min(1024 * 1024, size))
+        if not chunk:
+            raise OSError(errno.EIO, "log shortened during rollup")
+        write_all(destination, chunk)
+        size -= len(chunk)
 
 
 flags = os.O_RDWR | os.O_APPEND
@@ -111,35 +125,51 @@ try:
             pass
         os.fchmod(tmp_fd, stat.S_IMODE(st.st_mode))
 
-        remaining = st.st_size
-        os.lseek(log_fd, 0, os.SEEK_SET)
-        while remaining > 0:
-            chunk = os.read(log_fd, min(1024 * 1024, remaining))
-            if not chunk:
-                break
-            write_all(tmp_fd, chunk)
-            remaining -= len(chunk)
+        copy_exact(log_fd, tmp_fd, st.st_size)
+        os.fsync(tmp_fd)
     finally:
         os.close(tmp_fd)
 
-    tail_chunks = []
-    while True:
-        chunk = os.read(log_fd, 1024 * 1024)
-        if not chunk:
-            break
-        tail_chunks.append(chunk)
-
+    fcntl.flock(log_fd, fcntl.LOCK_EX)
     current = os.fstat(log_fd)
-    if not stat.S_ISREG(current.st_mode) or current.st_nlink != 1:
+    if current.st_nlink != 1:
         sys.exit(unsafe_links)
-
     try:
-        os.ftruncate(log_fd, 0)
-        for chunk in tail_chunks:
-            write_all(log_fd, chunk)
-    except OSError as exc:
-        print(f"{log_file}: {exc}", file=sys.stderr)
-        sys.exit(source_may_be_truncated)
+        named = os.stat(log_file, follow_symlinks=False)
+    except FileNotFoundError:
+        sys.exit(skip)
+    if not os.path.samestat(current, named):
+        sys.exit(skip)
+
+    tail_fd = os.open(tmp_file + ".tail", os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        directory = os.open(os.path.dirname(tmp_file), os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+        remaining = 0
+        for _ in range(tail_attempts):
+            grown = os.fstat(log_fd).st_size - st.st_size - remaining
+            if grown < 0:
+                raise OSError(errno.EIO, "log shortened during rollup")
+            if grown == 0:
+                break
+            copy_exact(log_fd, tail_fd, grown)
+            os.fsync(tail_fd)
+            remaining += grown
+        else:
+            raise OSError(errno.EBUSY, "log kept growing during rollup")
+        os.lseek(tail_fd, 0, os.SEEK_SET)
+        try:
+            os.ftruncate(log_fd, 0)
+            copy_exact(tail_fd, log_fd, remaining)
+            os.fsync(log_fd)
+        except OSError as exc:
+            print(f"{log_file}: {exc}", file=sys.stderr)
+            sys.exit(source_may_be_truncated)
+    finally:
+        os.close(tail_fd)
 finally:
     os.close(log_fd)
 PY
@@ -231,7 +261,9 @@ archive_one_log() {
   tar -C "${tmp_dir}" -czf "${archive_tmp}" -- "${base}" || die "archive compression failed; preserved staging at ${tmp_dir}"
   chown --no-dereference --reference="${tmp_file}" "${archive_tmp}" || true
   chmod 0640 "${archive_tmp}" || true
+  sync "${archive_tmp}" || die "archive sync failed; preserved staging at ${tmp_dir}"
   publish_archive "${archive_tmp}" "${archive_path}" || die "archive publish failed; preserved staging at ${tmp_dir}"
+  sync "${ARCHIVE_DIR}" || die "archive directory sync failed; preserved staging at ${tmp_dir}"
   rm -rf "${tmp_dir}"
   echo "archived: ${log_file} -> ${archive_path}"
 }

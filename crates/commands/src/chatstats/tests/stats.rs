@@ -175,10 +175,29 @@ async fn stalled_paging_stops_without_truncation() {
     let state = TempState::open().await;
     let mut parts = Parts::new(state.db.clone());
     parts.analytics.mode = Events::Stalled;
+    parts.analytics.events = text_events(EVENT_PAGE_LIMIT, |_| now_ms());
     let controller = parts.build();
-    let (_, truncated) = controller.scan_events(1, 2).await.expect("scan");
+    let (tally, truncated) = controller.scan_events(1, 456).await.expect("scan");
+    assert_eq!(tally.total.messages, 500);
     assert!(!truncated);
     assert_eq!(locked(&controller.sources.analytics.pages).len(), 2);
+}
+
+#[tokio::test]
+async fn overlapping_event_pages_count_each_message_once_at_the_cap_and_at_the_end() {
+    let state = TempState::open().await;
+    for count in [501, 1000, 10_000, 10_001] {
+        let mut parts = Parts::new(state.db.clone());
+        parts.analytics.events = text_events(count, |_| now_ms());
+        parts.analytics.mode = Events::Overlap;
+        let controller = parts.build();
+        let (tally, truncated) = controller.scan_events(1, 456).await.expect("scan");
+        assert_eq!(
+            usize::try_from(tally.total.messages).unwrap(),
+            count.min(10_000)
+        );
+        assert_eq!(truncated, count > 10_000);
+    }
 }
 
 #[tokio::test]

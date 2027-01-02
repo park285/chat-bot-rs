@@ -4,11 +4,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use templates_sqlite::{OfflineStore, Operation, Snapshot, SqliteStore};
 
+use templates::LegacyParam as Param;
 use templates::{Bundle, Contract, Entry, Key, Scope, Spec};
 use thiserror::Error;
 
 use super::specs::{OPTIONAL, REQUIRED};
-use super::{Catalog, MissingKey, Node, Param, Table};
+use super::{
+    Catalog, MissingKey,
+    node::{Node, Table},
+};
 
 const CONTRACT: &str = "chatbot/ko/v1";
 const TEMPLATE_FAILED: &str = "bot.errors.template_failed";
@@ -313,7 +317,9 @@ impl Catalog {
 
     pub fn get_if_present(&self, room: &str, key: &str, params: &[Param<'_>]) -> Option<String> {
         let Some(published) = &self.published else {
-            return self.lookup(key).map(|text| super::fill(text, params));
+            return self
+                .lookup(key)
+                .map(|text| templates::fill_legacy(text, params));
         };
         let source = published.text(room, key)?;
         if !source.contains('{') {

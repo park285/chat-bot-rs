@@ -2,15 +2,13 @@ use std::cell::RefCell;
 
 use super::super::admission::contextual_admission_candidate;
 use super::super::contribution::Reading;
-use super::super::decode::{self, DecodeResult, DecodeStatus, MAX_DECODED_CANDIDATE_LEN, Span};
-use super::super::normalize::normalize_encoding_syntax;
+use super::super::decode::{DecodeResult, DecodeStatus, MAX_DECODED_CANDIDATE_LEN};
 use super::super::regions::RuleRegionDecoder;
+use super::super::scan::Span;
 use super::super::semantic::{decode_semantic_rule_input, merge_semantic_candidates};
 use super::super::work::{Contribute, EmbeddedMatcher, Matchers, OversizedMatcher, Work};
-use super::context::{
-    Proof, RuleRoots, decode_rule_context, has_plausible_short_rule_decode_surface,
-};
-use super::preflight::rule_decode_preflight;
+use super::context::{Proof, RuleRoots, decode_rule_context};
+use super::preflight::{normalized_rule_decode_input, rule_decode_preflight};
 use super::space::normalize_single_space_base64;
 
 #[derive(Clone, Copy)]
@@ -20,39 +18,6 @@ pub struct RuleCallbacks<'a> {
     pub oversized_would_block: OversizedMatcher<'a>,
     pub candidate_would_block: Contribute<'a>,
     pub input_cannot_contribute: Contribute<'a>,
-}
-
-fn normalized_rule_decode_input(input: &str, needed: bool) -> String {
-    if !needed {
-        return String::new();
-    }
-    let normalized = normalize_encoding_syntax(input);
-    if normalized == input {
-        return String::new();
-    }
-    normalized
-}
-
-pub fn has_potential_rule_decode_surface(input: &str) -> bool {
-    let preflight = rule_decode_preflight(input);
-    if preflight.potential {
-        return true;
-    }
-    if !preflight.may_expose_token() {
-        return false;
-    }
-    let normalized = normalized_rule_decode_input(input, preflight.needs_normalization);
-    if !normalized.is_empty()
-        && (decode::has_potential_decode_surface(&normalized)
-            || has_plausible_short_rule_decode_surface(&normalized))
-    {
-        return true;
-    }
-    preflight.may_join_split_tokens()
-        && matches!(
-            normalize_single_space_base64(input),
-            std::borrow::Cow::Owned(_)
-        )
 }
 
 pub const fn decoded_candidate_fits_budget(candidate: &str) -> bool {

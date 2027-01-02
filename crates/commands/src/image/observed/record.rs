@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use chatbot_features::types::{MessageContext, in_kst};
 use chatbot_media::{ImageSource, InvalidImageSource, validate_image_source_set};
 use chatbot_platform::jsonstrict;
@@ -5,10 +7,11 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
+use super::error::ObservedError;
+use super::snapshot::{MessageSnapshot, store_key};
 use super::stamp;
 
-use super::snapshot::{MessageSnapshot, store_key};
-use super::{MAX_IMAGE_CLOCK_SKEW, ObservedError};
+pub(super) const MAX_IMAGE_CLOCK_SKEW: Duration = Duration::from_mins(2);
 
 const YEAR_ONE_UNIX: i64 = -62_135_596_800;
 

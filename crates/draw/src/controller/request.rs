@@ -1,8 +1,8 @@
 use chatbot_media::ImageSource;
 use chatbot_provider::ai::Message;
 
-use crate::state::truncate_prompt;
 use chatbot_features::types::ImageDownloadResult;
+use chatbot_state::storage::draw_context::truncate_prompt;
 
 pub(super) const REFRESH_AFTER_EDITS: u32 = 4;
 pub(super) const CONTEXT_MESSAGES: usize = 8;

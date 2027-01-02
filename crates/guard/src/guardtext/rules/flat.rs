@@ -3,8 +3,8 @@ use super::super::decode::{DecodeResult, DecodeStatus, has_explicit_decode_synta
 use super::super::normal_form;
 use super::super::normalize::normalize_encoding_syntax;
 use super::super::work::{EVERY_READING, FlatVisitor, Matchers, Work};
-use super::api::has_potential_rule_decode_surface;
 use super::context::new_rule_context_decoder;
+use super::preflight::has_potential_rule_decode_surface;
 
 fn flat_reading_input_supported(input: &str) -> bool {
     !has_explicit_decode_syntax(input) && input.bytes().any(|byte| !is_encoded_value_byte(byte))

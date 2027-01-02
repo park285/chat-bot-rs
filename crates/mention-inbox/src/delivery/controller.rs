@@ -5,7 +5,6 @@ use std::time::SystemTime;
 use chatbot_media::profile::Lookup;
 use tokio::sync::Semaphore;
 
-use super::DeliveryMetrics;
 use super::ports::{DigestSender, Store};
 use super::retry::{prepare_expired, retry_expired};
 use super::validation::{
@@ -13,11 +12,16 @@ use super::validation::{
 };
 use crate::lock::ClaimLocks;
 use crate::{
-    AccessPolicy, Claim, ClaimState, Digest, Error, Item, PolicyPhase, SendResult,
-    client_request_id, render_digest, short_claim_id,
+    Claim, Item,
+    error::Error,
+    identity::{client_request_id, short_claim_id},
+    policy::AccessPolicy,
+    render::render_digest,
+    repository::Digest,
 };
 use chatbot_features::irisreply::{DeliveryError, TextReply};
 use chatbot_features::types::{IncomingMessage, MarkdownReplyCommand, MessageContext};
+use chatbot_platform::mention_digest::{ClaimState, DeliveryMetrics, PolicyPhase, SendResult};
 
 pub const MAX_CLAIM_RELOADS: usize = 8;
 pub const MAX_CONCURRENT_RENDERS: usize = 4;

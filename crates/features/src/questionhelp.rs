@@ -1,12 +1,12 @@
 mod cards;
 mod catalog;
+mod error;
 #[cfg(test)]
 mod tests;
 
-use thiserror::Error as DeriveError;
-
 pub use cards::Card;
 pub use catalog::{Catalog, CatalogCard, Entry};
+pub use error::Error;
 
 const CATALOG_JSON: &str = include_str!("questionhelp/assets/catalog.json");
 
@@ -47,12 +47,4 @@ impl Help {
     pub fn plaintext(&self) -> &str {
         &self.plaintext
     }
-}
-
-#[derive(Debug, DeriveError)]
-pub enum Error {
-    #[error("parse question help catalog")]
-    Parse(#[source] serde_json::Error),
-    #[error("{0}")]
-    Invalid(String),
 }

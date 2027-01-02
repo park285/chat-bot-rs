@@ -1,4 +1,4 @@
-use super::strip_bidi_controls;
+use super::bidi::strip_bidi_controls;
 
 pub const MAX_DISPLAY_NAME_CHARS: usize = 80;
 pub const MAX_DISPLAY_NAME_SCAN_BYTES: usize = 4096;

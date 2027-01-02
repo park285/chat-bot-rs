@@ -3,6 +3,7 @@ pub mod observed;
 mod download;
 mod job;
 mod lookup;
+mod notice;
 mod route;
 
 #[cfg(test)]
@@ -12,7 +13,7 @@ use chatbot_media::{Assembler, ChunkFetcher, ContentTypeError, DownloadError, Do
 
 use chatbot_features::types::{
     GuardReporter, ImageDownloadResult, JobOutcome, JobRuntime, Locker, MessageContext,
-    PolicyReplier, QueueNotifier, ReplyPolicy,
+    PolicyReplier, QueueNotifier,
 };
 use chatbot_guard::promptguard::BlockingGuard;
 use chatbot_inbox::{Outcome, Processing};
@@ -28,6 +29,10 @@ pub use route::{Incoming, Intent, Origin, Sources, url_sources};
 
 use self::observed::StateStore;
 use crate::answer::{Ask, ImagePreparation};
+pub use notice::{
+    DOWNLOAD_FAILED, DRAW_REFERENCE_UNAVAILABLE, IMAGE_REFERENCE_UNAVAILABLE, MULTIPLE_REFERENCES,
+    Notice, USAGE,
+};
 
 pub const DEPENDENCY_TIMEOUT: Duration = Duration::from_secs(10);
 pub const JOB_KIND: &str = "image";
@@ -99,39 +104,6 @@ pub enum SetupError {
     Timeout(&'static str),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Notice {
-    pub key: &'static str,
-    pub failure_log: &'static str,
-}
-
-impl Notice {
-    const fn new(key: &'static str, failure_log: &'static str) -> Self {
-        Self { key, failure_log }
-    }
-
-    const fn policy(self) -> ReplyPolicy {
-        ReplyPolicy::new(self.failure_log)
-    }
-}
-
-pub const USAGE: Notice = Notice::new("bot.image.usage", "send_image_usage_message_failed");
-pub const DOWNLOAD_FAILED: Notice = Notice::new(
-    "bot.image.download_failed",
-    "send_image_download_failure_message_failed",
-);
-pub const MULTIPLE_REFERENCES: Notice = Notice::new(
-    "bot.draw.multiple_references_unsupported",
-    "send_draw_multiple_references_unsupported_failed",
-);
-pub const IMAGE_REFERENCE_UNAVAILABLE: Notice = Notice::new(
-    "bot.image.reference_unavailable",
-    "send_image_reference_unavailable_message_failed",
-);
-pub const DRAW_REFERENCE_UNAVAILABLE: Notice = Notice::new(
-    "bot.draw.reference_unavailable",
-    "send_draw_reference_unavailable_message_failed",
-);
 pub const FILE_ANALYSIS_UNSUPPORTED_KEY: &str = "bot.image.file_analysis_unsupported";
 
 pub struct Controller<R: Runtime, F = iris_client::Client> {

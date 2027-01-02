@@ -33,7 +33,7 @@ use chatbot_provider::ai::{
 use chatbot_provider::config::Anthropic;
 use llm::anthropic::{API_VERSION, Message, lenient_integer};
 use response::Turn;
-use stream::StreamFailure;
+use stream::{Progress, StreamFailure};
 
 pub use error::{
     ClientError, CompleteError, CompleteFailure, CountError, ProviderError, RequestFailure,
@@ -360,23 +360,6 @@ impl Client {
             .send()
             .await
             .map_err(|error| ProviderError::Transport(transport_error(OPERATION, &error)))
-    }
-}
-
-struct Progress {
-    meter: Meter,
-    message: Message,
-}
-
-impl Progress {
-    fn record(&mut self) {
-        let searches = self.message.usage.web_search_requests;
-        self.meter.observe(|observation| {
-            observation.search_requests = searches;
-            observation.additional_cost_unknown = searches > 0;
-        });
-        self.meter
-            .set_usage(response::analytics_usage(&self.message.usage));
     }
 }
 

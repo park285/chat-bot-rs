@@ -22,6 +22,7 @@ mod types;
 mod tests;
 
 pub use blocking::BlockingGuard;
+pub use guard::DEFAULT_RULEPACKS;
 pub use guard::{
     Config, DEFAULT_CACHE_MAX_SIZE, DEFAULT_CACHE_TTL, DEFAULT_MAX_INPUT_BYTES, Guard, OnEvaluation,
 };
@@ -29,22 +30,3 @@ pub use types::{
     Blocked, BlockedError, CheckError, CheckRequest, Decision, Enforcement, Evaluation,
     EvaluationEvent, LoadError, Match, PartsCheckRequest, Source,
 };
-
-pub const DEFAULT_RULEPACKS: [(&str, &str); 4] = [
-    (
-        "injection-en.yml",
-        include_str!("promptguard/rulepacks/injection-en.yml"),
-    ),
-    (
-        "injection-ja.yml",
-        include_str!("promptguard/rulepacks/injection-ja.yml"),
-    ),
-    (
-        "injection-ko.yml",
-        include_str!("promptguard/rulepacks/injection-ko.yml"),
-    ),
-    (
-        "policy.yml",
-        include_str!("promptguard/rulepacks/policy.yml"),
-    ),
-];

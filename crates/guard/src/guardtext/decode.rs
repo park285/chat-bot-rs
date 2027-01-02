@@ -1,17 +1,17 @@
 use std::collections::{HashSet, VecDeque};
 use std::ops::{BitOr, BitOrAssign};
 
-use super::base64::{self, Candidate};
+use super::base64;
+use super::data_uri::declared_non_text_data_payload;
 use super::escapes::{self, HEX_PAYLOAD};
-use super::{html, semantic};
+use super::html;
+use super::scan::{MAX_DECODE_SCANS, SPAN_CONTEXT_DEDUP_MIN_INPUT_BYTES, Span};
 
 pub(super) const MAX_DECODE_CANDIDATES: usize = 24;
 pub(super) const MIN_BASE64_CANDIDATE_LEN: usize = 20;
 pub(super) const MAX_DECODED_CANDIDATE_LEN: usize = 8 << 10;
 pub(super) const MAX_DECODED_TOTAL_BYTES: usize = 64 << 10;
 pub(super) const MAX_DECODE_DEPTH: usize = 2;
-pub(super) const MAX_DECODE_SCANS: usize = 256;
-pub(super) const SPAN_CONTEXT_DEDUP_MIN_INPUT_BYTES: usize = 1 << 10;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct DecodeStatus(u8);
@@ -73,40 +73,6 @@ impl DecodeResult {
             candidates,
             ..Self::default()
         }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) struct Span {
-    pub start: usize,
-    pub end: usize,
-}
-
-impl Span {
-    pub const fn new(start: usize, end: usize) -> Self {
-        Self { start, end }
-    }
-
-    pub const fn len(self) -> usize {
-        self.end - self.start
-    }
-
-    pub fn of(self, input: &str) -> &str {
-        &input[self.start..self.end]
-    }
-
-    pub const fn overlaps(self, other: Self) -> bool {
-        self.start < other.end && other.start < self.end
-    }
-
-    pub const fn crosses_boundary_of(self, replacement: Self) -> bool {
-        self.overlaps(replacement) && (self.start < replacement.start || self.end > replacement.end)
-    }
-}
-
-impl From<Candidate> for Span {
-    fn from(candidate: Candidate) -> Self {
-        Self::new(candidate.start, candidate.end)
     }
 }
 
@@ -211,7 +177,7 @@ pub(super) fn has_potential_decode_surface(input: &str) -> bool {
     has_explicit_decode_syntax(input)
         || base64::candidates(input).any(|candidate| {
             candidate.len() >= MIN_BASE64_CANDIDATE_LEN
-                && !semantic::declared_non_text_data_payload(input, candidate.start)
+                && !declared_non_text_data_payload(input, candidate.start)
         })
 }
 
@@ -223,9 +189,7 @@ pub(super) fn base64_spans_at_least(input: &str, minimum: usize) -> Vec<Span> {
         if spans.len() > MAX_DECODE_SCANS {
             break;
         }
-        if candidate.len() < minimum
-            || semantic::declared_non_text_data_payload(input, candidate.start)
-        {
+        if candidate.len() < minimum || declared_non_text_data_payload(input, candidate.start) {
             continue;
         }
         if dedup && !seen_values.insert(candidate.value(input)) {
@@ -306,15 +270,4 @@ pub(super) fn decode_candidates(input: &str) -> DecodeResult {
         }
     }
     expansion.result
-}
-
-pub(super) fn replace_span(input: &str, span: Span, decoded: &str) -> String {
-    if span.start > span.end || span.end > input.len() {
-        return input.to_owned();
-    }
-    let mut output = String::with_capacity(input.len() - span.len() + decoded.len());
-    output.push_str(&input[..span.start]);
-    output.push_str(decoded);
-    output.push_str(&input[span.end..]);
-    output
 }

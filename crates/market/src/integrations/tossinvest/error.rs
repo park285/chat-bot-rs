@@ -2,8 +2,9 @@ use std::fmt;
 
 use reqwest::StatusCode;
 
-use super::MAX_RESPONSE_BYTES;
 use super::limiter::Throttled;
+
+pub(super) const MAX_RESPONSE_BYTES: u64 = 16 << 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ErrorKind {

@@ -7,8 +7,8 @@ use chatbot_state::storage::webhook_inbox::EffectClaim;
 use sqlitedb::rusqlite::{self, params};
 use tokio::time::Instant;
 
-use super::{CursorError, CursorUpdate, Scope, SummaryCursors, owned_key, write_options};
-use crate::chatstats::SelectedMessages;
+use super::{CursorError, CursorUpdate, SummaryCursors, owned_key, write_options};
+use crate::chatstats::{scope::Scope, summary::loader::SelectedMessages};
 
 const READ: &str = include_str!("../queries/read_deliveries.sql");
 const PREPARE: &str = include_str!("../queries/prepare_delivery.sql");

@@ -6,7 +6,10 @@ use std::time::Duration;
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
 
-use super::{CheckError, CheckRequest, Enforcement, Evaluation, Guard, PartsCheckRequest, Source};
+use super::{
+    guard::Guard,
+    types::{CheckError, CheckRequest, Enforcement, Evaluation, PartsCheckRequest, Source},
+};
 
 #[cfg(test)]
 mod tests;

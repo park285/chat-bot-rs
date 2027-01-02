@@ -1,8 +1,9 @@
 use super::super::context::{ContextDecoder, Entry};
 use super::super::decode::{
-    DecodeStatus, MAX_DECODE_CANDIDATES, MAX_DECODE_SCANS, MAX_DECODED_CANDIDATE_LEN,
-    MAX_DECODED_TOTAL_BYTES, Span, decode_candidates,
+    DecodeStatus, MAX_DECODE_CANDIDATES, MAX_DECODED_CANDIDATE_LEN, MAX_DECODED_TOTAL_BYTES,
+    decode_candidates,
 };
+use super::super::scan::{MAX_DECODE_SCANS, Span};
 use super::super::work::{EVERY_READING, MAX_PROTECTED_CONTEXT_BYTES, Matchers, Work};
 use super::super::{
     DecodeResult, EMBEDDED_CONTEXT_RADIUS_BYTES, decode_candidates_with_context_for_protected,

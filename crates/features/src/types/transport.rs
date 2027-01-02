@@ -1,6 +1,7 @@
 use std::time::SystemTime;
 
-use super::{ExecutionPartition, IncomingMentionTarget};
+use super::execution_partition::ExecutionPartition;
+use crate::mentions::IncomingMentionTarget;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct IncomingMessage {

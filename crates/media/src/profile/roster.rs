@@ -2,8 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroUsize;
 
 use super::designated::Index;
-
-pub type RoomNames = HashMap<String, String>;
+use super::names::RoomNames;
 
 pub const DEFAULT_HISTORY_LIMIT: NonZeroUsize = NonZeroUsize::new(50).expect("50 is non-zero");
 pub const MAX_HISTORY_LIMIT: NonZeroUsize = NonZeroUsize::new(1000).expect("1000 is non-zero");

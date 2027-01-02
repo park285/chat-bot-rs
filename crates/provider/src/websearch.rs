@@ -8,10 +8,10 @@ use chatbot_platform::plaintext;
 
 use crate::ai::Citation;
 
+pub use source::MAX_SOURCE_URL_BYTES;
 pub use source::valid_source_url;
 
 pub const MAX_SOURCES: usize = 4;
-pub const MAX_SOURCE_URL_BYTES: usize = 2048;
 pub const MAX_SOURCE_TITLE_BYTES: usize = 256;
 
 const FALLBACK_TITLE: &str = "Source";

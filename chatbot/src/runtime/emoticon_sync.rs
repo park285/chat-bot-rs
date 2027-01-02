@@ -6,9 +6,9 @@ use chatbot_platform::errorchain::Chain;
 use chatbot_state::storage::statedb;
 use serde::Serialize;
 
-use super::cli::{Invocation, finish_state};
 use super::flags::{Kind, Spec};
 use super::report;
+use super::{invocation::Invocation, shutdown::finish_state};
 
 pub(super) const COMMAND: &str = "sync-emoticons";
 

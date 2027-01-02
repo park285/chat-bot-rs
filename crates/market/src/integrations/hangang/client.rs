@@ -8,7 +8,10 @@ use reqwest::StatusCode;
 use serde::Deserialize;
 use tokio_util::bytes::Bytes;
 
-use super::{ClientError, FetchError, MAX_RESPONSE_BYTES, Report, StationTemp};
+use super::{
+    error::{ClientError, FetchError, MAX_RESPONSE_BYTES},
+    report::{Report, StationTemp},
+};
 
 const STATION_ORDER: [&str; 5] = ["선유", "노량진", "안양천", "중랑천", "탄천"];
 

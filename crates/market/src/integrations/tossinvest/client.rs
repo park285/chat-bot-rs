@@ -1,14 +1,13 @@
 use std::fmt;
+use std::sync::{MutexGuard, PoisonError};
 use std::time::Duration;
 
+use chatbot_platform::jsonstrict::JsonObject;
+use chatbot_platform::useragent::KAKAOTALK_ANDROID;
 use reqwest::header::{
     ACCEPT, ACCEPT_ENCODING, AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE, HeaderValue, USER_AGENT,
 };
 use reqwest::{Method, StatusCode, Url, redirect};
-use std::sync::{MutexGuard, PoisonError};
-
-use chatbot_platform::jsonstrict::JsonObject;
-use chatbot_platform::useragent::KAKAOTALK_ANDROID;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use tokio::sync::Mutex;
@@ -17,8 +16,8 @@ use tokio_util::bytes::Bytes;
 use zeroize::Zeroizing;
 
 use super::error::{
-    ApiError, ClientError, DecodeError, Error, ErrorKind, InvalidRequest, TokenError,
-    TransportError,
+    ApiError, ClientError, DecodeError, Error, ErrorKind, InvalidRequest, MAX_RESPONSE_BYTES,
+    TokenError, TransportError,
 };
 use super::limiter::{Limiters, header_text};
 use super::operation::{ApiGroup, ReadOperation, TOKEN_PATH};
@@ -28,7 +27,10 @@ use super::wire::{
     self, ApiErrorResponse, Envelope, OAuthErrorResponse, Objects, TokenResponse, Validate,
     WireCandlePage, WireKrCalendar, WireListedStock, WirePrice, WireStockInfo, WireUsCalendar,
 };
-use super::{MAX_CANDLE_COUNT, MAX_RESPONSE_BYTES, MAX_SYMBOLS_PER_REQUEST};
+
+pub(super) const MAX_CANDLE_COUNT: u16 = 200;
+
+pub(super) const MAX_SYMBOLS_PER_REQUEST: usize = 200;
 
 pub const DEFAULT_BASE_URL: &str = "https://openapi.tossinvest.com";
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);

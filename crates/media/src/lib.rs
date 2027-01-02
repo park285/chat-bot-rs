@@ -2,6 +2,7 @@ mod broker;
 mod chunk;
 mod download;
 mod error;
+mod limits;
 pub mod longtext;
 mod marker;
 mod media_ref;
@@ -10,10 +11,6 @@ pub mod profile;
 mod source;
 #[cfg(test)]
 pub(crate) mod tests;
-
-use std::time::Duration;
-
-use chatbot_platform::offload::Offload;
 
 pub use broker::{Assembler, ChunkFetcher, Media};
 pub use download::{
@@ -30,12 +27,8 @@ pub use marker::{
 pub use media_ref::{InvalidMediaRef, MediaKind, MediaRef, MediaRefParts};
 pub use source::{ImageSource, InvalidImageSource, validate_image_source_set};
 
-pub const MEDIA_REF_VERSION: i64 = 1;
-pub const MAX_CHUNK_BYTES: usize = 512 * 1024;
 pub use chatbot_platform::mediatype::MAX_IMAGE_BYTES;
-pub const MAX_FILE_BYTES: usize = 30 * 1024 * 1024;
-pub const MAX_MEDIA_COUNT: usize = 10;
-pub const BROKER_TIMEOUT: Duration = Duration::from_secs(30);
-pub const INLINE_MEDIA_WORK_BYTES: usize = 64 << 10;
-
-static MEDIA_WORK: Offload = Offload::new(INLINE_MEDIA_WORK_BYTES, 4);
+pub use limits::{
+    BROKER_TIMEOUT, INLINE_MEDIA_WORK_BYTES, MAX_CHUNK_BYTES, MAX_FILE_BYTES, MAX_MEDIA_COUNT,
+    MEDIA_REF_VERSION,
+};

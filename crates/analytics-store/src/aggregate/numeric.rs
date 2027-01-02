@@ -1,6 +1,6 @@
 use std::fmt;
 
-use super::AggregateError;
+use super::error::AggregateError;
 
 const MIN_SIG_DIGITS: i64 = 16;
 const MAX_DISPLAY_SCALE: i64 = 1000;

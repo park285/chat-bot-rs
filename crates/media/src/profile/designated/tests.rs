@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use super::{Index, search_key};
-use crate::profile::roster::RoomNames;
+use crate::profile::RoomNames;
 
 const ROOM: &str = "18219201472247343";
 const NAME: &str = "고정이";

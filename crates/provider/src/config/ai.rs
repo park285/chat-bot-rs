@@ -4,9 +4,10 @@ use std::ops::RangeInclusive;
 use std::time::Duration;
 
 use super::reader::Reader;
-use super::runtime::Image;
 use super::{
-    DEFAULT_CHAT_MODEL, DEFAULT_VERTEX_CHAT_MODEL, Secret, at_least_one, failed, non_zero,
+    checks::{at_least_one, failed, non_zero},
+    defaults::{DEFAULT_CHAT_MODEL, DEFAULT_VERTEX_CHAT_MODEL},
+    secret::Secret,
 };
 use crate::ai::attempt::Policy;
 use crate::ai::{is_claude_family, is_gpt56_family};
@@ -42,7 +43,7 @@ impl ChatProvider {
         }
     }
 
-    pub(super) fn model_family_problems(self, ai: &Ai, image: &Image) -> Vec<String> {
+    pub(super) fn model_family_problems(self, ai: &Ai, vision_model: Option<&str>) -> Vec<String> {
         let wants_claude = match self {
             Self::OpenAi => false,
             Self::Anthropic => true,
@@ -50,7 +51,7 @@ impl ChatProvider {
         };
         let settings = [
             ("CHAT_MODEL", Some(ai.chat_model.as_str())),
-            ("IMAGE_VISION_MODEL", image.vision_model.as_deref()),
+            ("IMAGE_VISION_MODEL", vision_model),
         ];
         settings
             .into_iter()

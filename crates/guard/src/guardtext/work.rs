@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
-use super::decode::{DecodeStatus, SPAN_CONTEXT_DEDUP_MIN_INPUT_BYTES, Span};
+use super::decode::DecodeStatus;
+use super::scan::{MAX_DECODE_SCANS, SPAN_CONTEXT_DEDUP_MIN_INPUT_BYTES, Span};
 
 pub(super) const MAX_PROTECTED_DECODE_TRIES: usize = 1 << 18;
 pub(super) const MAX_PROTECTED_DECODE_BYTES: usize = 4 << 20;
@@ -232,4 +233,13 @@ impl SpanContextSeen {
         entry.push((before.into(), after.into()));
         false
     }
+}
+
+pub(super) fn consume_context_decode_scan(scans: &mut usize, status: &mut DecodeStatus) -> bool {
+    if *scans >= MAX_DECODE_SCANS {
+        *status |= DecodeStatus::SCAN_LIMIT;
+        return false;
+    }
+    *scans += 1;
+    true
 }

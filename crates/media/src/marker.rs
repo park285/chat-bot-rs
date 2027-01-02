@@ -6,9 +6,9 @@ use serde::Deserialize;
 use serde::de::{Deserializer as _, Error as _, IgnoredAny, MapAccess, Visitor};
 use thiserror::Error;
 
+use super::limits::{MAX_MEDIA_COUNT, MEDIA_REF_VERSION};
 use super::media_ref::{MediaKind, MediaRef, MediaRefParts, canonical_positive_decimal};
 use super::source::ImageSource;
-use super::{MAX_MEDIA_COUNT, MEDIA_REF_VERSION};
 use chatbot_features::types::IncomingMessage;
 
 const DIRECT_KEY: &str = "media";

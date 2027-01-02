@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -31,33 +32,33 @@ pub(super) const fn is_separator(character: char) -> bool {
 }
 
 pub(super) fn normalize_name(name: &str) -> String {
-    normalize_text(name)
-        .chars()
-        .filter(|character| !character.is_whitespace())
-        .collect()
+    let mut name = normalize_text(name);
+    name.retain(|character| !character.is_whitespace());
+    name
 }
 
 pub(super) fn search_key(name: &str) -> String {
-    let key: String = normalize_text(name)
-        .chars()
-        .filter(|character| !is_separator(*character))
-        .collect();
-    LEVERAGE
-        .replace_all(&key, |factor: &Captures<'_>| {
-            let factor = &factor[0];
-            let factor = factor.trim_suffix('배');
-            let factor = factor.trim_suffix('x');
-            let factor = factor.trim_prefix('+');
-            format!("{factor}x")
-        })
-        .into_owned()
+    normalized_search_key(normalize_text(name))
+}
+
+pub(super) fn normalized_search_key(mut key: String) -> String {
+    key.retain(|character| !is_separator(character));
+    match LEVERAGE.replace_all(&key, |factor: &Captures<'_>| {
+        let factor = factor[0]
+            .trim_suffix('배')
+            .trim_suffix('x')
+            .trim_prefix('+');
+        format!("{factor}x")
+    }) {
+        Cow::Borrowed(_) => key,
+        Cow::Owned(replaced) => replaced,
+    }
 }
 
 pub(super) fn symbol_variant_key(symbol: &str) -> String {
-    normalize_text(symbol)
-        .chars()
-        .filter(|character| !character.is_whitespace() && !matches!(character, '.' | '-' | '/'))
-        .collect()
+    let mut key = normalize_text(symbol);
+    key.retain(|character| !character.is_whitespace() && !matches!(character, '.' | '-' | '/'));
+    key
 }
 
 pub(super) fn is_symbol(text: &str) -> bool {
@@ -95,7 +96,7 @@ pub(super) struct Key {
 
 impl Key {
     pub(super) fn new(text: String) -> Self {
-        let factors = LEVERAGE
+        let factors: Vec<Range<usize>> = LEVERAGE
             .find_iter(&text)
             .map(|found| found.range())
             .collect();

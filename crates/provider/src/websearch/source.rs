@@ -7,7 +7,7 @@ use chatbot_platform::publicip::is_public_ip;
 use chatbot_platform::weburl::{self, Authority};
 use url::{Host, Url};
 
-use super::MAX_SOURCE_URL_BYTES;
+pub const MAX_SOURCE_URL_BYTES: usize = 2048;
 
 const MAX_HOSTNAME_BYTES: usize = 253;
 const MAX_LABEL_BYTES: usize = 63;

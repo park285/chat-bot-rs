@@ -18,7 +18,7 @@ use time::format_description::well_known::Rfc2822;
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep_until};
 
-use super::{provider_status, provider_transport};
+use super::error::{provider_status, provider_transport};
 pub use chatbot_observability::analytics::attempt::{Attempt, Ended, Label, Observer};
 
 const RETRYABLE_STATUSES: [u16; 6] = [408, 429, 500, 502, 503, 504];
@@ -422,7 +422,7 @@ where
             (Failed::Provider(error), Some(progress)) => (
                 retry_delay(error, self.failures, progress),
                 progress.refused(error)
-                    || provider_transport(error).is_some_and(super::TransportError::unsent),
+                    || provider_transport(error).is_some_and(super::error::TransportError::unsent),
             ),
             _ => (None, false),
         };

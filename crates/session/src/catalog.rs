@@ -16,7 +16,7 @@ use super::queries::{
     PRUNE_CATALOG_INDEX, REFRESH_PINNED_CONTEXT_EXPIRY, SET_PINNED,
 };
 use super::thread_binding::{ThreadBinding, bind_explicit_thread};
-use super::{SessionOwner, write};
+use super::{owner::SessionOwner, writes::write};
 use chatbot_state::storage::statedb::{StateDb, Tx, unix_ms};
 
 #[derive(Clone, Debug, PartialEq, Eq)]

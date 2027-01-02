@@ -5,7 +5,10 @@ use std::time::Duration;
 use logging::{LogLevel, Policy};
 
 use super::reader::Reader;
-use super::{Secret, at_least_one, failed, non_zero};
+use super::{
+    checks::{at_least_one, failed, non_zero},
+    secret::Secret,
+};
 
 pub const MIN_TOKEN_BYTES: usize = 32;
 const DEFAULT_GUARD_CACHE_SIZE: usize = 10_000;

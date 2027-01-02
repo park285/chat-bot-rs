@@ -29,16 +29,28 @@ use chatbot_state::storage::userprefs;
 use chatbot_valkey::ttlwindow::ValkeyStore;
 use serde_json::{Map, Value};
 
-use super::Bot;
 use super::loaded::Loaded;
 use crate::app::Origin;
+use crate::runtime::assembly::Foundation;
+use crate::runtime::assets::Assets;
+use crate::runtime::clients::{Clients, StockCards};
 use crate::runtime::error::StageError;
-use crate::runtime::{Assets, Clients};
+use chatbot_market::integrations::hangang::Reporter;
+use chatbot_service::ports::Ports;
 
+pub struct Bot;
+
+impl Ports for Bot {
+    type Iris = iris_client::Client;
+    type Hangang = Reporter;
+    type Stock = Arc<StockCards>;
+    type Windows = ValkeyStore;
+    type Cards = ValkeyStore;
+}
 const GUARD_PERMIT_WAIT: Duration = Duration::from_secs(10);
 
 pub(super) struct Builder<'a> {
-    foundation: &'a super::Foundation,
+    foundation: &'a Foundation,
     clients: &'a Clients,
     guard: BlockingGuard,
 }
@@ -51,7 +63,7 @@ fn created<E: std::error::Error + Send + Sync + 'static>(error: E) -> StageError
 }
 
 impl<'a> Builder<'a> {
-    pub(super) fn new(foundation: &'a super::Foundation, clients: &'a Clients) -> Self {
+    pub(super) fn new(foundation: &'a Foundation, clients: &'a Clients) -> Self {
         let concurrency = std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
         let guard = BlockingGuard::new(Arc::clone(&clients.guard), concurrency, GUARD_PERMIT_WAIT);
         Self {
@@ -61,15 +73,11 @@ impl<'a> Builder<'a> {
         }
     }
 
-    pub(super) fn config(&self) -> &Config {
+    fn config(&self) -> &Config {
         &self.foundation.config
     }
 
-    pub(super) const fn clients(&self) -> &Clients {
-        self.clients
-    }
-
-    pub(super) const fn assets(&self) -> &Assets {
+    const fn assets(&self) -> &Assets {
         &self.foundation.assets
     }
 

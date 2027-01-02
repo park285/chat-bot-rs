@@ -48,7 +48,7 @@ impl Options for CheckOptions {
 }
 
 pub fn main(args: &[String]) -> ExitCode {
-    let options = match crate::parse_flags::<CheckOptions>(args) {
+    let options = match crate::flags::parse_flags::<CheckOptions>(args) {
         Ok((options, _)) => options,
         Err(code) => return code,
     };
@@ -289,7 +289,7 @@ fn walk(root: &Path, rel: &Path, sources: &mut Sources) -> Result<(), String> {
 }
 
 fn read_source(root: &Path, rel: &str) -> Result<String, String> {
-    let data = crate::read_bounded_file(&root.join(rel), MAX_FILE_BYTES)
+    let data = crate::input::read_bounded_file(&root.join(rel), MAX_FILE_BYTES)
         .map_err(|error| format!("read SQL scan input: {rel}: {error}", error = Chain(&error)))?;
     Ok(String::from_utf8_lossy_owned(data))
 }

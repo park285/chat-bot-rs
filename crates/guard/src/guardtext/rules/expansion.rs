@@ -1,17 +1,14 @@
 use super::super::base64::{self as b64, decode_readable, is_encoded_value_byte, is_readable_str};
 use super::super::context::{ContextCandidate, ContextDecoder, Entry};
-use super::super::contribution::{Reading, looks_like_embedded_base64};
-use super::super::decode::{
-    DecodeStatus, FamilyKind, MAX_DECODE_DEPTH, MAX_DECODE_SCANS, MAX_DECODED_CANDIDATE_LEN, Span,
-    replace_span,
-};
+use super::super::contribution::Reading;
+use super::super::decode::{DecodeStatus, FamilyKind, MAX_DECODE_DEPTH, MAX_DECODED_CANDIDATE_LEN};
 use super::super::escapes;
-use super::base64::plausible_short_base64_value;
-use super::context::{
+use super::super::scan::{MAX_DECODE_SCANS, Span, replace_span};
+use super::super::surface::{
     MAX_SHORT_BASE64_CANDIDATE_LEN, MIN_SHORT_BASE64_LEN, has_plausible_short_rule_decode_surface,
-    short_rule_candidate_contribution,
+    looks_like_embedded_base64, plausible_short_base64_value, short_rule_hex_spans,
 };
-use super::hex::short_rule_hex_spans;
+use super::fast_path::short_rule_candidate_contribution;
 
 fn plausible_rule_expansion_base64(value: &str) -> bool {
     if value.len() < MIN_SHORT_BASE64_LEN {

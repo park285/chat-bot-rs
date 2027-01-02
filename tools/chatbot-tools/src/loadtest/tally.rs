@@ -3,7 +3,7 @@ use std::time::Duration;
 use envutil::duration::format;
 use http::StatusCode;
 
-use super::BODY_LIMIT;
+pub(super) const BODY_LIMIT: usize = 1 << 20;
 
 #[cfg(test)]
 mod tests;

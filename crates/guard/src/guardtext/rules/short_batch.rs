@@ -1,8 +1,9 @@
 use super::super::admission::contextual_admission_candidate;
 use super::super::base64 as b64;
 use super::super::context::{ContextDecoder, Entry};
-use super::super::decode::{self, DecodeStatus, Span};
-use super::base64::has_decodable_short_rule_decode_surface;
+use super::super::decode::{self, DecodeStatus};
+use super::super::scan::Span;
+use super::super::surface::has_decodable_short_rule_decode_surface;
 
 pub(super) struct ShortReading {
     pub span: Span,

@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use chatbot_platform::jsonstrict;
 use serde::Deserialize;
 
-use super::Error;
+use super::error::Error;
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(default)]

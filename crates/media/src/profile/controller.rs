@@ -4,7 +4,6 @@ use std::sync::Arc;
 
 use chatbot_session::messages::Catalog;
 
-use super::log_ref;
 use super::lookup::{Lookup, LookupError};
 use super::media::{MediaDownloader, PROFILE_MEDIA_LIMIT, PROFILE_MEDIA_TIMEOUT};
 use super::roster::Roster;
@@ -14,6 +13,7 @@ use chatbot_features::types::{
     ImageDownloadResult, ImageReplyCommand, IncomingMentionTarget, MessageContext, PolicyReplier,
     ReplyPolicy,
 };
+use chatbot_platform::digest::log_ref;
 
 pub trait Runtime: PolicyReplier + MediaDownloader {
     fn send_profile_image(

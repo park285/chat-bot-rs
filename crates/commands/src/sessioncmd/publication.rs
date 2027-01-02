@@ -12,7 +12,7 @@ use sqlitedb::{Priority, WriteOptions};
 use tokio::time::Instant;
 
 use super::transaction::{self, NewSession};
-use super::{Controller, Error, Runtime, owner};
+use super::{controller::Controller, error::Error, runtime::Runtime};
 
 impl<R: Runtime> Controller<R> {
     pub async fn record_draw(
@@ -190,4 +190,8 @@ fn publish_draw(
         plan.activation.publish(tx, owner, session_id)?;
     }
     Ok(())
+}
+
+pub(super) fn owner(context: &MessageContext) -> SessionOwner<'_> {
+    SessionOwner::new(&context.room_id, &context.user_id)
 }

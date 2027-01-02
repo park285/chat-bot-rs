@@ -3,7 +3,7 @@ use chatbot_platform::jsonstrict::{self, nullable};
 use iris_client::{RoomEventRecord, RoomEventsQuery};
 use serde::Deserialize;
 
-use super::TEXT_MESSAGE_TYPE;
+pub(super) const TEXT_MESSAGE_TYPE: &str = "1";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, rename_all = "camelCase")]

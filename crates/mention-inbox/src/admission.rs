@@ -9,14 +9,16 @@ use chatbot_state::storage::webhook_inbox::{self, AdmissionWrite, AfterCommit, B
 use iris_client::webhook::Message;
 use sqlitedb::rusqlite::params;
 
-use super::delivery::ClaimLocks;
 use super::error::{Error, Invalid};
+use super::lock::ClaimLocks;
 use super::policy::{Normalized, Policy};
 use super::queries::CAPTURE_ITEM;
-use super::{AdmissionMetrics, ClaimResult, PolicyPhase, PolicyScope, RecordResult, Resolution};
 
+use super::repository::StateRepository;
+use chatbot_platform::mention_digest::{
+    AdmissionMetrics, ClaimResult, PolicyPhase, PolicyScope, RecordResult, Resolution,
+};
 use input::Admission;
-use window::ReturnWindow;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Observation {
@@ -72,6 +74,15 @@ pub struct AdmissionRecorder {
     metrics: Arc<dyn AdmissionMetrics>,
 }
 
+impl StateRepository {
+    pub fn admission_recorder(
+        &self,
+        policy: &Policy,
+        metrics: Arc<dyn AdmissionMetrics>,
+    ) -> Result<AdmissionRecorder, Error> {
+        AdmissionRecorder::new(policy, metrics, self.locks.clone())
+    }
+}
 impl AdmissionRecorder {
     pub(super) fn new(
         policy: &Policy,
@@ -205,6 +216,11 @@ impl webhook_inbox::AdmissionRecorder for AdmissionRecorder {
     }
 }
 
+struct ReturnWindow {
+    expired_before_ms: i64,
+    cutoff_ms: i64,
+    claim_limit: usize,
+}
 struct Capture<'a> {
     locks: &'a ClaimLocks,
     tx: &'a Tx<'a>,

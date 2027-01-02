@@ -1,8 +1,10 @@
 use std::sync::Arc;
 
 use cache::sieve::{Admit as CacheAdmit, EvictionReport, InsertOptions, Limits, SieveCache};
-
-use super::{CachePath, Eviction, Lookup, Observer};
+use chatbot_observability::{
+    emoticon::Observer,
+    labels::{CachePath, Eviction, Lookup},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Key {

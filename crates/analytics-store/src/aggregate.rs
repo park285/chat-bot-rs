@@ -1,11 +1,11 @@
+mod error;
 pub mod numeric;
 
 use std::collections::{BTreeMap, HashMap};
 
-use thiserror::Error;
-
 use super::pricing::TokenPrice;
 use super::snapshot::{Aggregate, Group, Metrics, Millis, Point};
+pub use error::AggregateError;
 
 const GROUP_ROW_LIMIT: usize = 65;
 const REQUEST_OPERATION: &str = "request";
@@ -14,14 +14,6 @@ const OPENAI: &str = "openai";
 const MAX_COST_HALVES: u128 = 18_446_744_073_709_551_614;
 const PERCENTILE: f64 = 0.95;
 const DATE_BIN_ORIGIN_MS: i64 = 946_684_800_000;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
-pub enum AggregateError {
-    #[error("analytics total exceeds int64")]
-    Range,
-    #[error("format analytics average")]
-    Average,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {

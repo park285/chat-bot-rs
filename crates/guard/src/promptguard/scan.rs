@@ -412,13 +412,3 @@ fn run_overlaps_literal(run: &str, literal: &str) -> bool {
                 || (head.chars().count() >= minimum && literal.ends_with(head))
         })
 }
-
-pub fn required_literal_context_chars(rules: &[CompiledRule]) -> usize {
-    rules
-        .iter()
-        .flat_map(|rule| rule.required_literal_groups.iter().flatten())
-        .map(|literal| literal.chars().count())
-        .max()
-        .unwrap_or(0)
-        .saturating_sub(1)
-}

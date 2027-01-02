@@ -78,6 +78,7 @@ pub enum Events {
     Paged,
     Endless,
     Stalled,
+    Overlap,
     Oversized,
     Failing,
 }
@@ -138,10 +139,15 @@ impl FakeAnalytics {
                 };
                 Ok(descending_ids(start - 1, page.limit))
             }
-            Events::Stalled => Ok(descending_ids(
-                i64::try_from(page.limit).unwrap_or(1),
-                page.limit,
-            )),
+            Events::Stalled => Ok(self.events.clone()),
+            Events::Overlap => Ok(self
+                .events
+                .iter()
+                .rev()
+                .filter(|event| page.before == 0 || event.id <= page.before)
+                .take(page.limit)
+                .cloned()
+                .collect()),
             Events::Oversized => {
                 let start = if page.before <= 0 {
                     1_000_000

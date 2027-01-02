@@ -1,10 +1,18 @@
+use std::time::Duration;
+
 use chatbot_state::storage::statedb::{Tx, duration_ms};
 use sqlitedb::rusqlite::params;
 
-use super::{
-    ADVANCE_PROJECTION_HEAD, NEGATIVE_QUERY_MAX_CHARS, NEGATIVE_QUERY_ROOM_CAP, NEGATIVE_QUERY_TTL,
-    ProjectionError, SearchSnapshot,
-};
+use super::{error::ProjectionError, model::SearchSnapshot};
+
+pub(super) const ADVANCE_PROJECTION_HEAD: &str =
+    include_str!("../queries/advance_projection_head.sql");
+
+pub const NEGATIVE_QUERY_TTL: Duration = Duration::from_mins(5);
+
+pub const NEGATIVE_QUERY_MAX_CHARS: usize = 100;
+
+pub const NEGATIVE_QUERY_ROOM_CAP: i64 = 256;
 
 const DELETE_NEGATIVE_QUERY: &str = include_str!("../queries/delete_negative_query.sql");
 const UPSERT_NEGATIVE_QUERY: &str = include_str!("../queries/upsert_negative_query.sql");

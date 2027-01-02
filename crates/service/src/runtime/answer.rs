@@ -5,7 +5,7 @@ use chatbot_features::types::MessageContext;
 use chatbot_inbox::Outcome;
 use chatbot_observability::labels::ThreadBindingCode;
 use chatbot_platform::digest::log_ref;
-use chatbot_quota::usage::{self, Content, ReplyState, StoredReply};
+use chatbot_quota::usage::{self, Content, QuestionSettlement, ReplyState, StoredReply};
 use chatbot_state::storage::webhook_inbox::CommandEffect;
 use tokio_util::task::TaskTracker;
 
@@ -17,7 +17,7 @@ use super::super::core::Handle;
 use super::super::mention::canonical_nickname;
 use super::super::ports::Ports;
 use super::super::reply::Replies;
-use super::{GENERATION_FAILED_KEY, QuestionSettlement};
+use super::GENERATION_FAILED_KEY;
 
 fn canceled_with_session(stored: &StoredReply) -> bool {
     stored.state == ReplyState::Canceled

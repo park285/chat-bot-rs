@@ -1,7 +1,9 @@
 mod generate;
 mod job;
-mod loader;
+pub(super) mod limits;
+pub(super) mod loader;
 mod prompt;
+mod reply_format;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,6 +15,7 @@ use chatbot_session::prompt::Store;
 
 use super::cursor::SummaryCursors;
 
+pub(super) use limits::MAX_JOB_DURATION;
 pub use loader::{
     MAX_LOOKBACK_SECONDS, MessageFilter, PAGE_LIMIT, SelectedMessages, is_useful_message,
     recent_messages_request, select_messages,
@@ -22,18 +25,9 @@ pub use prompt::{
     MAX_MESSAGE_INPUT_BYTES, MAX_PROMPT_MESSAGES_BYTES, MAX_SPEAKER_INPUT_BYTES, MESSAGE_CHARS,
     OMITTED_CONTENT, PromptMessage, SPEAKER_CHARS, SourceMessage, prompt_messages_json,
 };
+pub use reply_format::render_summary_reply;
 
-const REPLY_HEADING: &str = "✅ 채팅 ";
-const SEPARATOR: &str = "════════════════════";
-pub(super) const MAX_JOB_DURATION: Duration = Duration::from_hours(24);
 pub const FINISH_RESERVE: Duration = Duration::from_secs(30);
-
-pub fn render_summary_reply(count: usize, summary: &str) -> String {
-    format!(
-        "{REPLY_HEADING}{count}건의 요약 완료\n\n{SEPARATOR}\n\n\n{}\n\n{SEPARATOR}",
-        summary.trim()
-    )
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct JobLimits {

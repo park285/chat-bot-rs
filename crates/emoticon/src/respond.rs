@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use chatbot_observability::emoticon::Observer;
 use chatbot_platform::background::Task;
 use chatbot_state::storage::statedb::StateDb;
 
@@ -11,7 +12,7 @@ use super::reply::{
     format_rate_limited, format_unknown, format_unknown_with_inline, sanitize_query,
 };
 use super::store::{SelectedImage, Settings, Store};
-use super::{Error, Observer, PACK_PACKCON};
+use super::{error::Error, limits::PACK_PACKCON};
 
 const NOT_READY: &str = "이모티콘 데이터가 아직 준비되지 않았습니다.";
 const LOAD_FAILED: &str = "이모티콘을 불러오지 못했습니다. 잠시 후 다시 시도해주세요.";
@@ -119,21 +120,24 @@ impl Emoticons {
                 format_rate_limited(selection.command(), self.limiter.limit(), retry_after);
             return text(message, "send_emoticon_rate_limit_failed");
         }
-        match self.store.select(&selection, &request.room).await {
-            Ok(image) => Response::Image(image),
-            Err(Error::MissingBlob) => self.retry_image_after_reload(request, lookup).await,
-            Err(error) => self.failure(request, lookup, &error).await,
-        }
-    }
-
-    async fn retry_image_after_reload(&self, request: &Request, lookup: &str) -> Response {
-        let selection = match self.store.prepare(request.pack, lookup).await {
-            Ok(selection) => selection,
-            Err(error) => return self.failure(request, lookup, &error).await,
+        let admission =
+            std::mem::DropGuard::new(request, |request| self.release_unsent_image(request));
+        let selected = match self.store.select(&selection, &request.room).await {
+            Err(Error::MissingBlob) => match self.store.prepare(request.pack, lookup).await {
+                Ok(fresh) => self.store.select(&fresh, &request.room).await,
+                Err(error) => Err(error),
+            },
+            result => result,
         };
-        match self.store.select(&selection, &request.room).await {
-            Ok(image) => Response::Image(image),
-            Err(error) => self.failure(request, lookup, &error).await,
+        match selected {
+            Ok(image) => {
+                std::mem::DropGuard::dismiss(admission);
+                Response::Image(image)
+            }
+            Err(error) => {
+                drop(admission);
+                self.failure(request, lookup, &error).await
+            }
         }
     }
 

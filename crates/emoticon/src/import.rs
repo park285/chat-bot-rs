@@ -15,7 +15,10 @@ use super::catalog::{Catalog, CategoryRecord, ItemRecord};
 use super::manifest::Manifest;
 use super::root::{PackRoot, clean_relative, content_type, read_bounded};
 use super::transcode;
-use super::{Error, MAX_IMAGE_BYTES, MAX_MANIFEST_BYTES};
+use super::{
+    error::Error,
+    limits::{MAX_IMAGE_BYTES, MAX_MANIFEST_BYTES},
+};
 
 const MANIFEST_FILE: &str = "manifest.json";
 const MAX_PACK_NAME_BYTES: usize = 64;

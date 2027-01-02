@@ -9,6 +9,8 @@ use chatbot_session::prompt::{PromptError, ProtectionError};
 use super::display::without_queries;
 use super::events::MissingEventTime;
 
+pub const PENDING_SUMMARY_KEY: &str = "bot.chat_summary.delivery_pending";
+
 pub type BoxError = Box<dyn Error + Send + Sync>;
 
 pub fn redacted(error: &impl fmt::Display) -> String {
@@ -121,7 +123,7 @@ impl Failure {
         catalog: &chatbot_session::messages::Catalog,
         room: &str,
     ) -> &'static str {
-        let key = super::PENDING_SUMMARY_KEY;
+        let key = PENDING_SUMMARY_KEY;
         if matches!(self, Self::DeliveryPending)
             && catalog
                 .get_if_present(room, key, &[])

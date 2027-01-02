@@ -6,7 +6,7 @@ use super::queries::{
     INBOX_READY_SNAPSHOT, READ_ACTIVE_BACKLOG_SNAPSHOT, READ_TERMINAL_BACKLOG_SNAPSHOT,
 };
 use super::store::row_count;
-use super::{Error, Repository, SCOPE};
+use super::{admission::SCOPE, error::Error, repository::Repository};
 use crate::storage::statedb::unix_ms;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -3,7 +3,7 @@ use sqlitedb::WriteError;
 use sqlitedb::rusqlite;
 use thiserror::Error;
 
-use super::AnchorKeyUnavailable;
+use super::snapshot::AnchorKeyUnavailable;
 
 #[derive(Debug, Error)]
 pub enum ObservedError {

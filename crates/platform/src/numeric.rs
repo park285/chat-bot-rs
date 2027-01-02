@@ -10,6 +10,21 @@ const INTEGER_BITS: u64 = 64;
 const TEXT_BYTES: usize = 32;
 const TWO_POW_32: f64 = 4_294_967_296.0;
 
+pub fn push_grouped_integer(output: &mut String, integer: &str) {
+    if !integer.is_ascii() {
+        output.push_str(integer);
+        return;
+    }
+    let (lead, groups) = integer.as_bytes().as_rchunks::<3>();
+    output.push_str(&integer[..lead.len()]);
+    for (index, group) in groups.iter().enumerate() {
+        if index != 0 || !lead.is_empty() {
+            output.push(',');
+        }
+        output.extend(group.iter().copied().map(char::from));
+    }
+}
+
 pub fn format_g(value: f64) -> String {
     if value.is_nan() {
         return "NaN".to_owned();

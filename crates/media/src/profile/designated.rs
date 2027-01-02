@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use super::roster::RoomNames;
+use super::names::RoomNames;
 
 #[cfg(test)]
 mod tests;

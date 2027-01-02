@@ -5,7 +5,7 @@ use super::display::{
     designated_name_line, display_nickname, format_history_timestamp, history_display_value,
 };
 use super::history::{HistoryEntry, NicknameMatch, latest_timestamp};
-use super::roster::RoomNames;
+use super::names::RoomNames;
 
 pub const MAX_WHO_REPLY_CHARS: usize = 65_536;
 pub const WHO_TRUNCATED_NOTE: &str = "\n\n메시지 길이 제한으로 일부 이력을 생략했습니다.";

@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use super::{MAX_CLAIM_ITEMS, PolicyScope};
 use chatbot_features::types::normalize_string_set;
+use chatbot_platform::mention_digest::{MAX_CLAIM_ITEMS, PolicyScope};
 
 #[cfg_attr(test, derive(Default))]
 #[derive(Clone, Debug, PartialEq, Eq)]

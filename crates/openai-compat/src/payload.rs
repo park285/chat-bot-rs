@@ -5,10 +5,36 @@ use base64ct::{Base64, Encoding as _};
 use llm::openai::{request_body, text_format};
 use serde_json::{Map, Value, json};
 
-use super::Preset;
 use super::error::Error;
-use chatbot_provider::ai::{CompletionRequest, InputImage, Message, Role};
+use chatbot_provider::ai::llm::{InstructionProfile, adapt_instruction_messages};
+use chatbot_provider::ai::{CompletionRequest, InputImage, Message, REASONING_EFFORT_LOWEST, Role};
 
+#[derive(Debug)]
+pub struct Preset {
+    pub(super) model: String,
+    pub(super) reasoning_effort: String,
+}
+
+impl Preset {
+    pub(super) fn model<'a>(&'a self, request: &'a CompletionRequest) -> &'a str {
+        request.model.as_deref().unwrap_or(&self.model)
+    }
+
+    fn reasoning_effort<'a>(&'a self, request: &'a CompletionRequest) -> Option<&'a str> {
+        let effort = match request.reasoning_effort.as_deref() {
+            Some(REASONING_EFFORT_LOWEST) if self.model(request) == "gpt-6.1-sol" => "low",
+            Some(REASONING_EFFORT_LOWEST) => "none",
+            None => &self.reasoning_effort,
+            Some(requested) => requested,
+        };
+        (!effort.is_empty()).then_some(effort)
+    }
+
+    fn adapt(request: &CompletionRequest) -> Result<Vec<Message>, Error> {
+        adapt_instruction_messages(&request.messages, InstructionProfile::OpenAi)
+            .map_err(Error::Instructions)
+    }
+}
 const INPUT_TEXT: &str = "input_text";
 const EXPLICIT: &str = "explicit";
 const WEB_SEARCH: &str = "web_search";

@@ -5,6 +5,7 @@ mod reconciler;
 mod retention;
 mod usage;
 
+use chatbot_features::types::date_only;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -12,7 +13,7 @@ use chatbot_state::storage::statedb::unix_ms;
 use chatbot_state::testsupport::{TempState, text};
 use sqlitedb::rusqlite::types::Value;
 
-use super::{DrawOperation, DrawRequest, Enforcer, Error, date_only, kst_today};
+use super::{DrawOperation, DrawRequest, Enforcer, Error, kst_today};
 use chatbot_features::types::{RoomId, UserId};
 
 const ROOM: &str = "draw-operation-room";

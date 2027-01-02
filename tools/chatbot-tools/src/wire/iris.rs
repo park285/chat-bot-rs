@@ -28,8 +28,12 @@ pub async fn serve() -> Result<(), String> {
     let address: SocketAddr = ADDRESS
         .parse()
         .map_err(|error| format!("serve Iris fixture: {error}", error = Chain(&error)))?;
-    let mut options =
-        ServerOptions::new(address, super::CERT_FILE, super::KEY_FILE, MAX_CONNECTIONS);
+    let mut options = ServerOptions::new(
+        address,
+        super::files::CERT_FILE,
+        super::files::KEY_FILE,
+        MAX_CONNECTIONS,
+    );
     options.body_read_timeout = Some(BODY_READ_TIMEOUT);
     let server = Server::bind(&options)
         .map_err(|error| format!("serve Iris fixture: {error}", error = Chain(&error)))?;

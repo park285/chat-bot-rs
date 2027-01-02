@@ -1,5 +1,6 @@
-use super::decode::{MAX_DECODED_CANDIDATE_LEN, Span};
+use super::decode::MAX_DECODED_CANDIDATE_LEN;
 use super::normalize::is_join_separator;
+use super::scan::Span;
 
 const ADMISSION_CONTEXT_UNITS: usize = 256;
 pub(super) const ADMISSION_SEPARATOR_KEEP: usize = 8;
