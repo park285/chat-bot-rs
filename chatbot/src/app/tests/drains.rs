@@ -254,7 +254,6 @@ async fn failed_refunds_survive_close_retries_without_blocking_cleanup() {
                 "{error}"
             );
             assert!(harness.clients.iris.closed.load(Ordering::SeqCst));
-            assert!(harness.clients.valkey.closed.load(Ordering::SeqCst));
         }
         assert_eq!(harness.dispatched.ids(), ["message:child-1"]);
         assert_eq!(
@@ -569,14 +568,12 @@ async fn cancelled_reader_bounds_close_until_a_retry_reaps_it() {
         .expect("bounded shutdown");
     let error = result.expect_err("a detached reader is still using the state database");
     assert!(error.to_string().contains("state database"), "{error}");
-    assert!(!harness.clients.valkey.closed.load(Ordering::SeqCst));
     release.send(()).expect("release reader");
     harness
         .app
         .close(Instant::now() + PATIENCE)
         .await
         .expect("retry joins state close");
-    assert!(harness.clients.valkey.closed.load(Ordering::SeqCst));
 }
 
 #[tokio::test]

@@ -12,14 +12,14 @@
 | 웹훅과 멘션 수신 | `webhook-inbox`, `mention-inbox` |
 | 미디어와 이미지 생성 | `media`, `draw` |
 | 모델 설정과 연동, 입력 검사 | `provider`, `claude`, `openai-compat`, `vertex-ai`, `guard` |
-| 세션과 사용량, 저장소 | `session`, `quota`, `state`, `valkey` |
+| 세션과 사용량, 저장소 | `session`, `quota`, `state` |
 | 공통 타입과 관측 | `platform`, `observability` |
 
 공유하는 의존성의 버전과 내부 경로는 루트 `Cargo.toml`에 선언하고 각 패키지에서 필요한 기능을 선택합니다. 실제 빌드 버전은 `Cargo.lock`에 고정합니다. 봇은 `iris-client-rs`를 `iris-client`로 참조합니다. 외부 공통 크레이트는 환경 읽기(`envutil`), SQLite 상태 DB(`sqlitedb`), H3(`iris-h3`), 상태 확인(`healthprobe`), 작업자 계약(`workercontract`), 카카오 평문 서식(`kakaoformat`), 로깅(`logging`)을 맡습니다.
 
 `chatbot-platform`의 `iris` 기능은 요청 ID와 채팅방 판정에, `sqlite` 기능은 상태 DB와 멘션 레이블을 읽을 때 사용합니다. `chatbot-guard`와 `chatbot-market`은 둘 다 요청하지 않습니다. 패키지별 의존성은 `cargo tree --locked -p chatbot-market -e normal`처럼 하나씩 확인하십시오. 여러 패키지를 함께 빌드하면 Cargo가 각 패키지에서 요청한 기능을 합칩니다.
 
-`chatbot-observability`의 `reports` 기능은 분석 기록과 조회에 필요한 SQLite를 연결합니다. 앱과 관리자 도구에서 이 기능을 선택합니다. 관측값을 전달만 하는 공급자 패키지는 일반 빌드에서 사용하지 않습니다. 도움말 카드의 전송 제한은 `chatbot-service`에서 Valkey로 관리합니다.
+`chatbot-observability`의 `reports` 기능은 분석 기록과 조회에 필요한 SQLite를 연결합니다. 앱과 관리자 도구에서 이 기능을 선택합니다. 관측값을 전달만 하는 공급자 패키지는 일반 빌드에서 사용하지 않습니다. 도움말 카드의 전송 제한은 `chatbot-service`가 프로세스 메모리에서 관리합니다.
 
 분석 기록을 종료할 때는 새 관측을 받지 않고 진행 중인 쓰기가 끝날 때까지 기다립니다. 대기자가 취소되면 다음 호출이 같은 작업을 이어서 기다립니다. 기한이 지나면 대기열에 남은 관측과 저장을 확인하지 못한 관측을 기록 오류로 집계합니다. `Writer::close`는 대기 기한 만료(`Expired`), 작업 패닉(`Panicked`), 작업 취소(`Canceled`)를 구분합니다.
 
@@ -108,7 +108,7 @@ HTTP 관리자·adminchat·사용자 reset은 같은 관리형 session target re
 
 bot은 `<경로>.lock` 파일에 flock을 잡은 뒤 쓰기 연결 하나와 `query_only` 읽기 연결 풀을 엽니다. 모든 쓰기는 `BEGIN IMMEDIATE` transaction으로 직렬 실행됩니다. 설정은 WAL, `synchronous=FULL`, `foreign_keys=ON`, busy timeout 5초입니다. 상태 디렉터리는 소유자 전용이어야 하며, 그룹·기타 권한이 있으면 기동을 거절합니다. 다른 bot 프로세스는 같은 파일을 열 수 없으므로 writer 프로세스는 항상 하나이며 HA 구성은 지원하지 않습니다. 운영 명령 `resolve-webhook-inbox-dead`는 잠금 파일 없이 붙고, 쓰기는 SQLite 파일 잠금과 busy timeout으로 bot과 직렬화됩니다. 쓰기 처리량은 이 단일 연결이 상한입니다.
 
-시각은 INTEGER 밀리초, KST 날짜는 TEXT로 저장합니다. 기동하면 schema migration(`sqlitedb_migrations` 원장)을 적용한 뒤 `chatbot_state_origin` 영수증을 확인합니다. 영수증이 `fresh` 또는 `imported`가 아니면 `state database has no origin receipt; writer cannot start`로 기동을 거절합니다. 상태 DB를 읽지 못했다고 빈 상태로 처리하지 않습니다. `/ready/runtime`의 의존성 필드는 `valkey`·`stateDB`·`iris`이며, `stateDB`는 영수증 조회 성공 여부입니다.
+시각은 INTEGER 밀리초, KST 날짜는 TEXT로 저장합니다. 기동하면 schema migration(`sqlitedb_migrations` 원장)을 적용한 뒤 `chatbot_state_origin` 영수증을 확인합니다. 영수증이 `fresh` 또는 `imported`가 아니면 `state database has no origin receipt; writer cannot start`로 기동을 거절합니다. 상태 DB를 읽지 못했다고 빈 상태로 처리하지 않습니다. `/ready/runtime`의 의존성 필드는 `stateDB`·`iris`이며, `stateDB`는 영수증 조회 성공 여부입니다.
 
 ### 데이터베이스 배포
 
@@ -176,7 +176,7 @@ Iris 웹훅(Webhook) 기반의 카카오톡 챗봇 애플리케이션입니다.
 # 환경 변수 설정 복사 및 수정
 cp .env.example .env
 
-# VALKEY_URL은 개발 전용 Valkey endpoint로, STATE_DB_PATH는 로컬 파일 경로로 수정
+# STATE_DB_PATH를 로컬 파일 경로로 수정
 # 운영 static-secret mirror는 로컬 dependency provider가 아님
 
 export STATE_DB_PATH="$PWD/.chatbotrs-state/chatbotrs-state.db"
@@ -192,7 +192,7 @@ CHATBOTRS_LOAD_DOTENV=true cargo run --locked -p chat-bot --bin chat-bot
 
 ### 2. 운영 Quadlet 배포 구성
 
-운영 host는 rootful Podman과 Quadlet을 사용합니다. `sudo scripts/chatbotrs-redeploy.sh`가 `deploy/quadlet/chat-bot-rs/` 정의를 dry-run한 뒤 `/etc/containers/systemd/chat-bot-rs/`에 설치합니다. bot은 호스트 `/var/lib/chat-bot-rs/state`를 `/app/state`에 마운트한 SQLite 상태 DB를 쓰고 중앙 TLS Valkey에 연결합니다. 호스트 값과 이미지 ID는 `/var/lib/chat-bot-rs/quadlet.env`, 보간 값은 `bot-interpolated.env`에 두며 두 파일은 0600입니다. `common.env`를 컨테이너에 전달하지 않습니다. 기존 writer를 멈출 때와 첫 설치 전 모두 writer를 mask합니다. 상태 초기화 결과가 불명이면 mask를 유지합니다. `quadlet.env`가 손상됐을 때 삭제하여 새 설치로 처리하지 않습니다. 후보 사전 검사는 후보 env를 사용하며, 현재 env는 기존 writer 정지 후에만 교체합니다. 정지 전 거절 및 설치 복구 절차는 [배포 계약](deploy/README.md)을 따릅니다.
+운영 host는 rootful Podman과 Quadlet을 사용합니다. `sudo scripts/chatbotrs-redeploy.sh`가 `deploy/quadlet/chat-bot-rs/` 정의를 dry-run한 뒤 `/etc/containers/systemd/chat-bot-rs/`에 설치합니다. bot은 호스트 `/var/lib/chat-bot-rs/state`를 `/app/state`에 마운트한 SQLite 상태 DB를 씁니다. 호스트 값과 이미지 ID는 `/var/lib/chat-bot-rs/quadlet.env`, 보간 값은 `bot-interpolated.env`에 두며 두 파일은 0600입니다. `common.env`를 컨테이너에 전달하지 않습니다. 기존 writer를 멈출 때와 첫 설치 전 모두 writer를 mask합니다. 상태 초기화 결과가 불명이면 mask를 유지합니다. `quadlet.env`가 손상됐을 때 삭제하여 새 설치로 처리하지 않습니다. 후보 사전 검사는 후보 env를 사용하며, 현재 env는 기존 writer 정지 후에만 교체합니다. 정지 전 거절 및 설치 복구 절차는 [배포 계약](deploy/README.md)을 따릅니다.
 
 기동과 정기 점검은 모두 `/app/healthcheck --container https://127.0.0.1:31001/health`를 실행합니다. PID 1의 봇이 매번 CA 파일을 읽고 새 HTTP/3 연결로 확인합니다. 외부 Iris와 저장소 상태를 포함하는 `/ready`는 별도로 확인합니다. 수동으로 독립 점검할 때는 `--container`를 생략합니다. 이전 이미지로 복구할 때는 짝이 맞는 Quadlet도 함께 복원합니다.
 
@@ -302,11 +302,9 @@ mute 중 해당 명령은 다운로드·모델 호출·안내 전송·outbox 변
 
 ## 개발 및 테스트 (Development & Tests)
 
-`iris-shared-llm` 0.1.0은 게시 전까지 `crates/iris-shared-llm`에 포함합니다. 별도의 `shared-rs` 체크아웃 없이 빌드할 수 있습니다. 사본은 직접 편집하지 않고 `shared-rs`의 `make llm-snapshot`으로 갱신합니다.
-
 동시 실행, 정산 기한과 복구 판단은 [실행 계약](docs/current/architecture/execution-partitions.md)과 [웹훅 운영 절차](docs/current/runbooks/webhook-inbox.md)를 참조하십시오. 특히 0009 적용 전에 이전 버전에서 처리 중이던 행을 점검하십시오. 전송 여부를 판별할 영수증이 없는 일부 행은 수동 검토로 전환되며 종단 처리와 함께 본문이 지워집니다.
 
-저장소 루트에서 다음 명령을 실행하면 `cargo fmt --check`, 패키지별 기본 기능과 전체 기능의 `cargo clippy --all-targets --locked -- -D warnings`, 일회용 Valkey를 쓰는 `cargo test --workspace --locked`를 실행합니다. 패키지 목록은 `jq`로 Cargo metadata에서 읽습니다. 단독 검사에서도 해당 시험이 빠지지 않도록 `chatbot-platform`을 고르면 `iris`와 `sqlite`를, `chatbot-observability`를 고르면 `reports`를 시험할 때 켭니다.
+저장소 루트에서 다음 명령을 실행하면 `cargo fmt --check`, 패키지별 기본 기능과 전체 기능의 `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`를 실행합니다. 패키지 목록은 `jq`로 Cargo metadata에서 읽습니다. 단독 검사에서도 해당 시험이 빠지지 않도록 `chatbot-platform`을 고르면 `iris`와 `sqlite`를, `chatbot-observability`를 고르면 `reports`를 시험할 때 켭니다.
 
 ```bash
 bash scripts/ci/rust-gate.sh
@@ -314,8 +312,7 @@ bash scripts/ci/rust-gate.sh
 
 GitHub Actions의 `ci`는 PR에서 변경된 크레이트와 경로 의존성으로 연결된 소비자를 `cargo metadata`로 찾습니다. `chatbot/`·`crates/` 변경에는 작업공간 전체를 읽는 `chat-bot`과 `chatbot-tools`도 포함하고, SQL 계약과 형식 검증을 실행합니다. 배포 스크립트로 실제 `VERSION`과 커밋 정보를 확인합니다. 릴리스 번호만 바뀐 PR은 배포 스크립트를 검증하는 `chatbot-tools`를 선택합니다. 공통 Rust 입력, 소유자가 불확실한 경로, `main` push와 수동 실행은 Rust 전체를 검사합니다. 셸·평가 JavaScript 검사도 변경 경로로 선택하며 `fast-gate`는 선택한 작업의 성공을 요구합니다. `security`는 `main` push, 매주, 수동 실행에서 `cargo audit`·`cargo deny`를 실행합니다.
 
-로컬 `scripts/ci/pre-push-gate.sh`는 기본 푸시에서 주석 금지 스캔을 실행하고 Rust 입력이 바뀌거나 범위를 확정할 수 없으면 `cargo fmt --check`도 실행합니다. `configs/skills/`와 시험 데이터의 Markdown도 제품 입력으로 분류합니다. 전체 로컬 검증(형식 검증·SQL 계약·Rust 게이트·`cargo audit`/`cargo deny`)은 `FULL_PRE_PUSH=true bash scripts/ci/pre-push-gate.sh`로 실행합니다. Rust 게이트는 자체 일회용 Valkey를 띄우므로 전체 pre-push는 상속된 `TEST_VALKEY_ADDR`를 거절합니다.
-
+로컬 `scripts/ci/pre-push-gate.sh`는 기본 푸시에서 주석 금지 스캔을 실행하고 Rust 입력이 바뀌거나 범위를 확정할 수 없으면 `cargo fmt --check`도 실행합니다. `configs/skills/`와 시험 데이터의 Markdown도 제품 입력으로 분류합니다. 전체 로컬 검증(형식 검증·SQL 계약·Rust 게이트·`cargo audit`/`cargo deny`)은 `FULL_PRE_PUSH=true bash scripts/ci/pre-push-gate.sh`로 실행합니다.
 ```bash
 # 운영 이미지가 담는 두 바이너리 빌드
 cargo build --locked --release -p chat-bot --bin chat-bot --bin healthcheck
@@ -343,36 +340,14 @@ bash scripts/ci/manual-smokes.sh --help
 
 `estimatedCostUsd`는 비용 합계의 정확한 USD 값을 10진 문자열로 씁니다. 지수와 소수점 뒤 끝자리 0이 없고, 0은 `"0"`입니다. 내부 합계는 0.5 nanodollar 단위 정수이므로 소수는 최대 10자리입니다. 비용을 계산하지 못한 집합은 `null`입니다.
 
-### SQLite 정본과 Valkey 캐시
+### SQLite 정본과 안내 억제 창
 
-Valkey가 비워져도 사라져도 되는 상태는 **질문 도움말 카드와 큐 포화 안내의 중복 억제 창**입니다. 캐시 초기화 직후 안내가 한 번 더 나갈 수 있습니다. 운영 앱은 `VALKEY_URL=rediss://100.100.1.8:16380/0`, `VALKEY_USERNAME`, `VALKEY_PASSWORD_FILE`, `VALKEY_TLS_CA_FILE`로 직접 연결합니다. 인증된 평문 TCP와 URL 자격 증명은 거절합니다.
+질문 도움말 카드와 큐 포화 안내의 1분 중복 억제 창은 프로세스 메모리에 둡니다. 봇을 재시작하면 창이 비므로 직후에 안내가 한 번 더 나갈 수 있습니다. 외부 캐시에는 연결하지 않으며, 환경에 남은 `VALKEY_*` 값은 읽지 않습니다.
 
-대화 문맥·고정·활성 세션, 그림 편집 및 관찰 이미지 참조, 감사·제재, 웹훅 nonce는 SQLite 상태 DB가 정본입니다. 상태 DB를 읽지 못했다고 빈 대화로 처리하지 않습니다. 과금·inbox/outbox·결과 불명의 기존 원장도 그대로 옮겨 유지합니다. 단일 writer는 상태 파일의 flock이 보장하며 Valkey lease를 쓰지 않습니다.
+대화 문맥·고정·활성 세션, 그림 편집 및 관찰 이미지 참조, 감사·제재, 웹훅 nonce는 SQLite 상태 DB가 정본입니다. 상태 DB를 읽지 못했다고 빈 대화로 처리하지 않습니다. 과금·inbox/outbox·결과 불명의 기존 원장도 그대로 옮겨 유지합니다. 단일 writer는 상태 파일의 flock이 보장합니다.
 
-SQLite 상태 DB는 이전 PostgreSQL 상태를 이관해 `imported` 영수증을 받았으며, writer는 origin 영수증 없이 시작하지 않습니다. 최종 Valkey 캐시는 `noeviction`, AOF off, 자동 RDB 저장 off로 운영합니다.
+SQLite 상태 DB는 이전 PostgreSQL 상태를 이관해 `imported` 영수증을 받았으며, writer는 origin 영수증 없이 시작하지 않습니다.
+### 주기 작업 종료
 
-### Valkey 메모리·영속성 관측
-
-기존 인증된 `/metrics`에 Valkey 숫자 관측을 함께 노출합니다. App이 소유한 sampler는 시작 직후 비동기 1회, 이후 15초마다 `VALKEY_URL`이 가리키는 단일 노드의 공유 연결로 `INFO memory stats errorstats persistence`를 읽습니다. 각 조회 제한은 2초이며 공유 node wrapper를 닫지 않습니다. scrape는 숫자 캐시만 읽습니다.
-
-| 메트릭 | 의미 |
-|---|---|
-| `chat_bot_valkey_memory_used_bytes` | 실제 `used_memory` |
-| `chat_bot_valkey_memory_rss_bytes` | 실제 프로세스 `used_memory_rss` |
-| `chat_bot_valkey_memory_limit_bytes` | 실제 `maxmemory`; 0이면 제한 없음 |
-| `chat_bot_valkey_evicted_keys_total{valkey_endpoint}` | 해당 노드의 `evicted_keys` counter |
-| `chat_bot_valkey_oom_errors_total{valkey_endpoint}` | 해당 노드의 `errorstat_OOM` count counter |
-| `chat_bot_valkey_noeviction` | 실제 `maxmemory_policy`가 `noeviction`이면 1, 그 외 0 |
-| `chat_bot_valkey_observation_success` | 최신 조회가 성공했고 마지막 성공 후 32초 이내이면 1, 그 외 0 |
-| `chat_bot_valkey_observation_last_success_timestamp_seconds` | 마지막 성공의 Unix 초; 성공 이력이 없으면 0 |
-| `chat_bot_valkey_node_info{valkey_endpoint}` | 실제 INFO 조회 endpoint; 값 1 |
-| `chat_bot_valkey_aof_enabled` | 실제 AOF 설정. 캐시 전용 단독 노드의 기대값은 0, 1은 예기치 않은 활성화 |
-
-`job`/`instance`는 기존 scrape 라벨을 유지합니다. 두 counter는 `valkey_endpoint`별로 누적합니다. 최신 조회 실패, 필수 섹션·필드 누락, 잘못된 값 또는 32초 초과 정체 시 success는 0이고 현재 메모리·counter·정책·node·AOF 값은 **생략**합니다. 마지막 성공 시각만 보존하며 새 정상 조회가 오면 복원합니다. `aof_enabled`는 필수지만 AOF off에서는 마지막 쓰기·rewrite 상태가 없어도 정상입니다. 원문 INFO와 서버 오류 문자열은 로그에 남기지 않습니다. Errorstats 섹션이 있을 때만 OOM 행 부재를 0건으로 해석하며, 섹션 누락·비활성 통계는 정상 0으로 바꾸지 않습니다.
-
-sampler는 기동 성공 조건·readiness 의미·worker attempt/outcome 계상과 독립적입니다. 종료 시 취소 후 join하고 공유 Valkey client를 닫습니다. join이 종료 예산 안에 끝나지 않으면 sampler를 중단하고 오류를 반환하며, 중단한 sampler가 끝나지 않으면 client를 보존합니다. 종료된 sampler는 현재 관측을 unavailable로 전환합니다.
-
-종료는 worker profile 확인·상태 DB 만료 정리·ready cache warmer·Valkey sampler·mention inbox prune·analytics prune 루프를 모두 먼저 취소한 뒤 같은 종료 예산 안에서 기다립니다. 예산 안에 멈추지 않은 루프는 중단(abort)하고 종료는 `stop <루프>: deadline exceeded` 오류를 반환합니다. 중단한 루프가 HTTP 종료 예산 안에 끝나면 자원을 닫고, 동기 작업에 묶여 끝나지 않으면 그 루프가 쓸 수 있는 자원을 닫지 않습니다. 중단한 루프가 이미 시작한 상태 DB 쓰기는 끝까지 진행되고, 상태 DB 닫기는 그 쓰기가 끝난 뒤 checkpoint합니다. durable inbox의 queue sampler도 종료 때 join합니다.
-
-사용량 비율은 양수인 maxmemory에서만 계산합니다. RSS/컨테이너 한도는 `valkey_endpoint`가 같은 노드끼리만 결합하며, 다른 호스트나 봇 컨테이너의 한도를 차용하지 않습니다. high-memory, OOM 쓰기 거절, 예상 밖 eviction, AOF 활성화, missing/stale 관측을 구분합니다.
+종료는 worker profile 확인·상태 DB 만료 정리·ready cache warmer·mention inbox prune·analytics prune 루프를 모두 먼저 취소한 뒤 같은 종료 예산 안에서 기다립니다. 예산 안에 멈추지 않은 루프는 중단(abort)하고 종료는 `stop <루프>: deadline exceeded` 오류를 반환합니다. 중단한 루프가 HTTP 종료 예산 안에 끝나면 자원을 닫고, 동기 작업에 묶여 끝나지 않으면 그 루프가 쓸 수 있는 자원을 닫지 않습니다. 중단한 루프가 이미 시작한 상태 DB 쓰기는 끝까지 진행되고, 상태 DB 닫기는 그 쓰기가 끝난 뒤 checkpoint합니다. durable inbox의 queue sampler도 종료 때 join합니다.
 

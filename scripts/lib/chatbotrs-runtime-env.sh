@@ -120,24 +120,6 @@ validate_effective_env_keys() {
   done
 }
 
-require_runtime_infra_endpoints() {
-  local valkey_url username password_file ca_file key
-  valkey_url="$(read_env_assignment_from_files VALKEY_URL "$@" || true)"
-  username="$(read_env_assignment_from_files VALKEY_USERNAME "$@" || true)"
-  password_file="$(read_env_assignment_from_files VALKEY_PASSWORD_FILE "$@" || true)"
-  ca_file="$(read_env_assignment_from_files VALKEY_TLS_CA_FILE "$@" || true)"
-  [[ $username == chatbotrs-cache && $password_file == /run/chatbotrs/secrets/valkey-cache-password && $ca_file == /run/chatbotrs/certs/iris-ca.pem ]] || {
-    echo '[chatbotrs-redeploy] 안내 캐시 전용 principal, 암호 파일, CA가 필요합니다.' >&2; exit 1;
-  }
-  case "$valkey_url" in
-    rediss://100.100.1.8:16380|rediss://100.100.1.8:16380/0) ;;
-    *) echo "[chatbotrs-redeploy] VALKEY_URL must select the central TLS endpoint and database 0" >&2; exit 1 ;;
-  esac
-  for key in VALKEY_PASSWORD VALKEY_URL_FILE VALKEY_SENTINEL_MASTER_SET VALKEY_SENTINEL_ADDRS VALKEY_SENTINEL_USERNAME VALKEY_SENTINEL_PASSWORD VALKEY_SENTINEL_PASSWORD_FILE; do
-    [[ -z "$(read_env_assignment_from_files "$key" "$@" || true)" ]] || { echo "[chatbotrs-redeploy] remove $key from the direct Valkey configuration" >&2; exit 1; }
-  done
-}
-
 CHATBOTRS_METRICS_AUTH_TOKEN_FILE_DEFAULT="/etc/stack-secrets/chatbotrs/certs/metrics-auth-token"
 CHATBOTRS_CONTAINER_CERTS_DIR="/run/chatbotrs/certs"
 CHATBOTRS_HOST_CERTS_DIR="/etc/stack-secrets/chatbotrs/certs"

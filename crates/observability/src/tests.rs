@@ -4,7 +4,6 @@ mod exposition;
 mod golden;
 mod process;
 mod signals;
-mod valkey;
 
 use iris_client::webhook::SignatureVersionDiagnostics;
 

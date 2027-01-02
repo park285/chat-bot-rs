@@ -29,7 +29,6 @@ use chatbot_platform::mention_digest::{
 };
 
 const EPOCH_SECONDS: u64 = 1_700_000_000;
-const VALKEY_INFO: &str = "# Memory\r\nused_memory:1024\r\nused_memory_rss:2048\r\nmaxmemory:4096\r\nmaxmemory_policy:allkeys-lru\r\n# Stats\r\nevicted_keys:3\r\n# Persistence\r\naof_enabled:1\r\n# Errorstats\r\nerrorstat_OOM:count=2\r\n";
 
 fn sample_moment(offset: Duration) -> Moment {
     Moment {
@@ -38,12 +37,12 @@ fn sample_moment(offset: Duration) -> Moment {
     }
 }
 
-fn populated_metrics(at: Moment) -> Arc<Metrics> {
+fn populated_metrics() -> Arc<Metrics> {
     let metrics = Arc::new(Metrics::default());
     observe_webhook_and_events(&metrics);
     observe_answer_and_guards(&metrics);
     observe_mentions_and_emoticon(&metrics);
-    observe_llm_and_valkey(&metrics, at);
+    observe_llm(&metrics);
     metrics
 }
 
@@ -132,7 +131,7 @@ fn observe_mentions_and_emoticon(metrics: &Metrics) {
     metrics.set_mention_digest_pending(2);
 }
 
-fn observe_llm_and_valkey(metrics: &Metrics, at: Moment) {
+fn observe_llm(metrics: &Metrics) {
     metrics.observe_llm_generation(
         Duration::from_secs(1),
         &TokenUsage {
@@ -157,9 +156,6 @@ fn observe_llm_and_valkey(metrics: &Metrics, at: Moment) {
         first_event: Some(Duration::from_millis(250)),
         total: Duration::from_secs(1),
     });
-    metrics
-        .observe_valkey_info(VALKEY_INFO, "127.0.0.1:6379", at)
-        .expect("valid valkey info");
 }
 
 fn sample_diagnostics() -> Diagnostics {
@@ -198,7 +194,6 @@ const EXPECTED_FAMILIES: &[&str] = &[
     "chat_bot_llm_attempts_total",
     "chat_bot_llm_attempt_first_event_seconds",
     "chat_bot_worker_inbox_dead_total",
-    "chat_bot_valkey_node_info",
     "iris_stack_logging_stdout_dropped_total",
     "process_resident_memory_bytes",
     "process_cpu_seconds_total",
@@ -218,14 +213,12 @@ const EXPECTED_LINES: &[&str] = &[
     "chat_bot_worker_inbox_oldest_dead_age_seconds 12",
     "chat_bot_worker_inbox_local_buffer_depth 1",
     "chat_bot_worker_inbox_local_buffer_oldest_age_seconds 0.25",
-    "chat_bot_valkey_memory_used_bytes 1024",
-    "chat_bot_valkey_memory_limit_bytes 4096",
 ];
 
 #[test]
 fn full_exposition_includes_all_rust_metric_families_without_exclusions() {
     let at = sample_moment(Duration::ZERO);
-    let metrics = populated_metrics(at);
+    let metrics = populated_metrics();
     let inbox = sample_diagnostics();
     let scrape = Scrape {
         signatures: SignatureVersionDiagnostics {

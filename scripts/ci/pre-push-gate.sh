@@ -44,11 +44,6 @@ if [[ "${FULL_PRE_PUSH:-false}" != "true" ]]; then
   exit 0
 fi
 
-if [[ -n "${TEST_VALKEY_ADDR:-}" ]]; then
-  echo "[pre-push] inherited TEST_VALKEY_ADDR rejected; the Rust gate provisions its own disposable Valkey" >&2
-  exit 1
-fi
-
 echo "[pre-push] formal verification (TLC, Lean)"
 bash scripts/ci/verify-tools.sh formal --require tla/DrawQuota --require tla/WebhookInbox --require tla/WebhookInboxRecovery --require tla/EmoticonReceipt --require tla/ReplyOwnership
 echo "[pre-push] SQL contract check"

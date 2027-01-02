@@ -42,7 +42,6 @@ impl Fixture {
             ("OPENAI_API_KEY", "fixture-openai-key"),
             ("GEMINI_API_KEY", "fixture-gemini-key"),
             ("IMAGE_QUOTA_DAILY", "9"),
-            ("VALKEY_URL", "redis://127.0.0.1:6379/1"),
             (
                 "CHATBOTRS_H3_CERT_FILE",
                 "/run/chatbotrs/certs/chatbotrs-h3.crt",

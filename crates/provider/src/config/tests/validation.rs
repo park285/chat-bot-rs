@@ -18,7 +18,6 @@ fn reports_every_shared_problem_together() {
         ("ADMIN_AUDIT_RETENTION", "0s"),
         ("ADMIN_USER_IDS", ""),
         ("ADMIN_USER_ROLES", ""),
-        ("VALKEY_USERNAME", "bot"),
     ] {
         fixture.set(key, value);
     }
@@ -35,7 +34,6 @@ fn reports_every_shared_problem_together() {
         "ADMIN_AUDIT_MAX_ENTRIES must be >= 1",
         "ADMIN_AUDIT_RETENTION must be > 0",
         "ADMIN_USER_IDS is required when ADMIN_ENABLED is true",
-        "VALKEY_USERNAME and VALKEY_PASSWORD_FILE must be configured together",
         "STATE_DB_PATH is required",
     ] {
         assert_contains(&problems, wanted);
@@ -63,32 +61,11 @@ fn admin_token_strength_is_required_when_enabled() {
 }
 
 #[test]
-fn valkey_endpoint_is_required() {
-    let problems = Fixture::new().unset("VALKEY_URL").problems();
-    assert_eq!(problems, ["VALKEY_URL is required"]);
-}
-
-#[test]
-fn valkey_settings_borrow_the_config_and_redact_connection_details() {
-    let mut fixture = Fixture::new();
-    let password_file = fixture.secret_file("valkey", "test-password", 0o600);
-    let config = fixture
-        .set("VALKEY_URL", "rediss://cache.example:6380/2")
-        .set("VALKEY_USERNAME", "bot")
-        .set("VALKEY_PASSWORD_FILE", &password_file)
-        .set("VALKEY_TLS_CA_FILE", "certs/ca.pem")
+fn retired_valkey_settings_are_ignored() {
+    Fixture::new()
+        .set("VALKEY_URL", "http://retired.invalid")
+        .set("VALKEY_USERNAME", "retired")
         .config();
-    let settings = chatbot_platform::valkey::Settings::from(&config.valkey);
-    assert_eq!(settings.url, "rediss://cache.example:6380/2");
-    assert_eq!(settings.username, "bot");
-    assert_eq!(settings.password, "test-password");
-    assert_eq!(
-        settings.tls_ca_file,
-        Some(std::path::Path::new("certs/ca.pem"))
-    );
-    let debug = format!("{settings:?}");
-    assert!(!debug.contains(settings.url));
-    assert!(!debug.contains(settings.password));
 }
 
 #[test]

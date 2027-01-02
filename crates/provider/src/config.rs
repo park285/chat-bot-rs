@@ -22,9 +22,7 @@ pub use self::runtime::{
     AiUsage, H3Server, Hangang, Image, ImageProvider, ImageQuota, ImageThinkingLevel, Iris,
     IrisClient, MentionInbox, Session, StreamNotify, TossInvest, WebSearch,
 };
-pub use self::shared::{
-    Assets, Guard, GuardEscalation, HttpTimeouts, Listener, Metrics, Ready, Valkey,
-};
+pub use self::shared::{Assets, Guard, GuardEscalation, HttpTimeouts, Listener, Metrics, Ready};
 pub use self::workers::{Command, Draw, Inbox, Pool, SUMMARY, Workers, identity};
 
 use chatbot_platform::errorchain::Chain;
@@ -51,7 +49,6 @@ pub struct Config {
     pub ready: Ready,
     pub admin: Admin,
     pub access: Access,
-    pub valkey: Valkey,
     pub assets: Assets,
     pub guard: Guard,
     pub http: HttpTimeouts,
@@ -103,7 +100,6 @@ impl Config {
             ready: Ready::read(reader),
             admin: Admin::read(reader),
             access: Access::read(reader),
-            valkey: Valkey::read(reader),
             assets: Assets::read(reader),
             guard: Guard::read(reader),
             http: HttpTimeouts::read(reader),
@@ -127,7 +123,6 @@ impl Config {
     fn problems(&self) -> Vec<String> {
         let mut problems = self.ready.problems();
         problems.extend(self.http.problems());
-        problems.extend(self.valkey.problems());
         problems.extend(self.guard.problems());
         problems.extend(self.admin.problems());
         problems.extend(self.state_db_problems());

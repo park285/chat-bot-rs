@@ -1,5 +1,5 @@
 # hololive-seoul의 rhel-host-security firewalld 'podman' zone이 InterfaceName(pm-cbrs)을 참조한다.
-# Subnet/Gateway는 방화벽·Valkey HA 허용 범위가 참조하는 고정값이다.
+# Subnet/Gateway는 방화벽이 참조하는 고정값이다.
 [Network]
 NetworkName=chat-bot-rs_default
 Subnet=172.24.0.0/16

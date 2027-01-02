@@ -29,7 +29,7 @@ use chatbot_state::testsupport::{TempState, guard};
 use iris_client::webhook::decode_message;
 
 use crate::command::{CommandStage, Settlement};
-use crate::commands::help::{CardGate, HelpCards, QuestionHelp};
+use crate::commands::help::{HelpCards, QuestionHelp};
 use crate::commands::longtext::{CommandShape, LongText, Restored};
 use crate::commands::persona::{persona_set, persona_status};
 use crate::commands::preferences::{ImageQuota, Preferences, StatusBoard};
@@ -38,6 +38,7 @@ use crate::escalation::{Escalation, Tracker};
 use crate::routing::{Feed, Routed, observe_feed, route_job};
 use crate::scope::Attribution;
 use crate::staged::deliverable_file;
+use crate::windows::Windows;
 use iris_client::webhook::SignatureVersionDiagnostics;
 use iris_client::{RoomEventRecord, RoomEventsQuery};
 
@@ -261,28 +262,24 @@ async fn thread_reply_toggle_writes_the_preference_row() {
     state.close().await;
 }
 
-struct Gate(bool);
-
-impl CardGate for Gate {
-    type Error = std::convert::Infallible;
-
-    fn allow(
-        &self,
-        _room_id: &str,
-        _user_id: &str,
-    ) -> impl Future<Output = Result<bool, std::convert::Infallible>> + Send {
-        ready(Ok(self.0))
-    }
+fn exhausted() -> Windows {
+    let windows = Windows::default();
+    let cards = HelpCards {
+        cards: &[],
+        windows: &windows,
+    };
+    assert!(cards.allow(&meta()));
+    windows
 }
 
 async fn ask_usage(
     transport: Transport,
-    gate: Option<&Gate>,
+    windows: Option<&Windows>,
     text_only: bool,
 ) -> (Outcome, Vec<super::Sent>, u64) {
     let state = TempState::open().await;
     let replies = replies(transport);
-    let outcome = deliver_help(&state, &replies, gate, &mut meta(), text_only).await;
+    let outcome = deliver_help(&state, &replies, windows, &mut meta(), text_only).await;
     let sent = sent(&replies);
     let counted = counter(replies.metrics(), "chat_bot_bot_usage_replies_total");
     state.close().await;
@@ -292,7 +289,7 @@ async fn ask_usage(
 async fn deliver_help(
     state: &TempState,
     replies: &super::Replies<Transport>,
-    gate: Option<&impl CardGate>,
+    windows: Option<&Windows>,
     meta: &mut MessageContext,
     text_only: bool,
 ) -> Outcome {
@@ -311,9 +308,9 @@ async fn deliver_help(
                 exempt: false,
             },
         },
-        cards: gate.map(|gate| HelpCards {
+        cards: windows.map(|windows| HelpCards {
             cards: help.cards(),
-            gate,
+            windows,
         }),
     };
     help_flow.ask_usage(meta, text_only).await
@@ -329,7 +326,8 @@ async fn usage_help_sends_status_then_cards_or_falls_back_to_text() {
         image: "비활성".to_owned(),
         usage: "0 토큰".to_owned(),
     };
-    let (outcome, sent, counted) = ask_usage(Transport::default(), Some(&Gate(true)), false).await;
+    let (outcome, sent, counted) =
+        ask_usage(Transport::default(), Some(&Windows::default()), false).await;
     assert_eq!((outcome, counted), (Outcome::Success, 1));
     assert_eq!(
         sent[0].body,
@@ -337,7 +335,7 @@ async fn usage_help_sends_status_then_cards_or_falls_back_to_text() {
     );
     assert!(sent[1..].iter().all(|sent| sent.kind == "image"));
     assert!(sent.len() >= 2);
-    let (outcome, sent, counted) = ask_usage(Transport::default(), Some(&Gate(false)), false).await;
+    let (outcome, sent, counted) = ask_usage(Transport::default(), Some(&exhausted()), false).await;
     assert_eq!((outcome, counted), (Outcome::Success, 1));
     assert_eq!(
         sent.iter().map(|sent| sent.kind).collect::<Vec<_>>(),
@@ -347,7 +345,7 @@ async fn usage_help_sends_status_then_cards_or_falls_back_to_text() {
         sent[0].body,
         dashboard.render("보낸이", Layout::WithHelp, &status)
     );
-    let (_, sent, counted) = ask_usage(Transport::default(), Some(&Gate(true)), true).await;
+    let (_, sent, counted) = ask_usage(Transport::default(), Some(&Windows::default()), true).await;
     assert_eq!((sent.len(), counted), (1, 1));
     let (_, sent, counted) = ask_usage(Transport::default(), None, false).await;
     assert_eq!((sent.len(), counted), (1, 1));
@@ -357,8 +355,8 @@ async fn usage_help_sends_status_then_cards_or_falls_back_to_text() {
 async fn usage_reply_is_not_counted_until_the_whole_help_is_delivered() {
     for (failures, gate, attempts) in [
         (vec![true], None, 1),
-        (vec![true], Some(&Gate(true)), 1),
-        (vec![false, true], Some(&Gate(true)), 2),
+        (vec![true], Some(&Windows::default()), 1),
+        (vec![false, true], Some(&Windows::default()), 2),
     ] {
         let (outcome, sent, counted) =
             ask_usage(Transport::failing(failures.clone()), gate, false).await;

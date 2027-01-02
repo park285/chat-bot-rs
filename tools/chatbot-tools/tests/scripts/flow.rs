@@ -303,7 +303,7 @@ fn install_program(root: &Path, secrets: &Path) -> PathBuf {
 
 fn write_inputs(root: &Path, secrets: &Path) {
     let bot_env = format!(
-        "DATABASE_URL=postgres://chatbot_runtime@postgres:5432/chatbot?sslmode=verify-full\nIRIS_BASE_URL=https://iris.example.test\nIRIS_BOT_TOKEN={}\nIRIS_WEBHOOK_TOKEN={}\nSERVER_PORT=31001\nVALKEY_USERNAME=chatbotrs-cache\nVALKEY_PASSWORD_FILE=/run/chatbotrs/secrets/valkey-cache-password\nVALKEY_TLS_CA_FILE=/run/chatbotrs/certs/iris-ca.pem\nVALKEY_URL=rediss://100.100.1.8:16380\n",
+        "DATABASE_URL=postgres://chatbot_runtime@postgres:5432/chatbot?sslmode=verify-full\nIRIS_BASE_URL=https://iris.example.test\nIRIS_BOT_TOKEN={}\nIRIS_WEBHOOK_TOKEN={}\nSERVER_PORT=31001\nVALKEY_URL=rediss://retired.invalid:16380\nVALKEY_PASSWORD_FILE=/run/chatbotrs/secrets/retired\n",
         canary("IRIS_BOT_TOKEN"),
         canary("IRIS_WEBHOOK_TOKEN")
     );

@@ -1,4 +1,3 @@
-use std::future::Future;
 use std::time::Duration;
 
 use chatbot_features::irisreply::{ReplyTransport, client_request_id, image_reply_command};
@@ -6,56 +5,42 @@ use chatbot_features::questionhelp::Card;
 use chatbot_features::types::{MessageContext, ReplyPolicy};
 use chatbot_inbox::Outcome;
 use chatbot_observability::Event;
-use chatbot_platform::digest::log_ref;
-use chatbot_valkey::ttlwindow::{self, ValkeyStore};
 
 use crate::reply::{Replies, ReplyError, reply_command};
 
 use super::preferences::StatusBoard;
 use crate::scope::ReplyGuard;
+use crate::windows::{Reservation, Windows};
 
 const CARD_MIME_TYPE: &str = "image/png";
 const CARD_WINDOW: Duration = Duration::from_mins(1);
-
-pub trait CardGate: Sync {
-    type Error: std::error::Error + Send + 'static;
-
-    fn allow(
-        &self,
-        room_id: &str,
-        user_id: &str,
-    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
-}
-
-impl CardGate for ValkeyStore {
-    type Error = ttlwindow::Error;
-
-    async fn allow(&self, room_id: &str, user_id: &str) -> Result<bool, ttlwindow::Error> {
-        let key = format!(
-            "chatbot:question-help-cards:{{{}}}:{}",
-            room_id.trim(),
-            user_id.trim()
-        );
-        self.reserve(&key, "1", CARD_WINDOW).await
-    }
-}
 
 pub fn help_client_request_id(meta: &MessageContext, part: &str) -> String {
     client_request_id(meta, &format!("question-help-{part}"), 0).unwrap_or_default()
 }
 
-pub struct HelpCards<'a, G> {
+#[derive(Clone, Copy)]
+pub struct HelpCards<'a> {
     pub cards: &'a [Card],
-    pub gate: &'a G,
+    pub windows: &'a Windows,
 }
 
-pub struct QuestionHelp<'a, T, G> {
+impl HelpCards<'_> {
+    pub fn allow(self, meta: &MessageContext) -> bool {
+        self.windows
+            .reserve(meta.room_id.trim(), meta.user_id.trim(), CARD_WINDOW)
+            .map(Reservation::keep)
+            .is_some()
+    }
+}
+
+pub struct QuestionHelp<'a, T> {
     pub replies: &'a Replies<T>,
     pub board: StatusBoard<'a>,
-    pub cards: Option<HelpCards<'a, G>>,
+    pub cards: Option<HelpCards<'a>>,
 }
 
-impl<T: ReplyTransport, G: CardGate> QuestionHelp<'_, T, G> {
+impl<T: ReplyTransport> QuestionHelp<'_, T> {
     pub async fn ask_usage(self, meta: &mut MessageContext, text_only: bool) -> Outcome {
         self.replies.metrics().count(Event::BotAskAccepted);
         let outcome = self.deliver(meta, text_only).await;
@@ -66,12 +51,10 @@ impl<T: ReplyTransport, G: CardGate> QuestionHelp<'_, T, G> {
     }
 
     async fn deliver(&self, meta: &mut MessageContext, text_only: bool) -> Outcome {
-        let cards = match &self.cards {
-            Some(cards) if !text_only && self.allow_cards(cards.gate, meta).await => {
-                Some(cards.cards)
-            }
-            _ => None,
-        };
+        let cards = self
+            .cards
+            .filter(|cards| !text_only && self.allow_cards(*cards, meta))
+            .map(|cards| cards.cards);
         let text = self.board.render(meta, cards.is_none()).await;
         let phase = if cards.is_some() {
             "status"
@@ -101,25 +84,14 @@ impl<T: ReplyTransport, G: CardGate> QuestionHelp<'_, T, G> {
         outcome
     }
 
-    async fn allow_cards(&self, gate: &G, meta: &MessageContext) -> bool {
-        match gate.allow(&meta.room_id, &meta.user_id).await {
-            Ok(true) => true,
-            Ok(false) => {
-                self.replies
-                    .metrics()
-                    .count(Event::QuestionHelpCardsThrottled);
-                false
-            }
-            Err(error) => {
-                tracing::warn!(
-                    room = %meta.room_id,
-                    user_id = %log_ref(&meta.user_id),
-                    error = &error as &(dyn std::error::Error + 'static),
-                    "question_help_card_limit_failed"
-                );
-                false
-            }
+    fn allow_cards(&self, cards: HelpCards<'_>, meta: &MessageContext) -> bool {
+        let allowed = cards.allow(meta);
+        if !allowed {
+            self.replies
+                .metrics()
+                .count(Event::QuestionHelpCardsThrottled);
         }
+        allowed
     }
 
     async fn send_text(

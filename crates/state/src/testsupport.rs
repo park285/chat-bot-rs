@@ -1,5 +1,4 @@
 pub mod logs;
-pub mod valkey;
 
 use std::future::ready;
 use std::num::NonZeroUsize;

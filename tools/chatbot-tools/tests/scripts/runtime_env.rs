@@ -3,9 +3,6 @@ use std::path::{Path, PathBuf};
 
 use crate::support::{Outcome, bash, combined, quote_path, script, temp_dir, write_file};
 
-const VALKEY_CACHE_ACCOUNT: &str = "chatbotrs-cache";
-const VALKEY_DATA_FILE: &str = "/run/chatbotrs/secrets/valkey-cache-password";
-
 pub fn env_lib(body: &str) -> Outcome {
     let lib = quote_path(&script("scripts/lib/chatbotrs-runtime-env.sh"));
     combined(bash(&format!("set -euo pipefail; source {lib}; {body}")))
@@ -41,44 +38,31 @@ fn accepts_valid_fixture() {
             ("IRIS_BOT_TOKEN", "botfixture"),
             ("IRIS_WEBHOOK_TOKEN", "webhookfixture"),
             ("SERVER_PORT", "31001"),
-            ("VALKEY_USERNAME", VALKEY_CACHE_ACCOUNT),
-            ("VALKEY_PASSWORD_FILE", VALKEY_DATA_FILE),
-            ("VALKEY_TLS_CA_FILE", "/run/chatbotrs/certs/iris-ca.pem"),
-            ("VALKEY_URL", "rediss://100.100.1.8:16380/0"),
         ],
     ));
-    for body in [
-        format!(
-            "validate_rendered_env_file {valid} IRIS_BASE_URL IRIS_BOT_TOKEN IRIS_WEBHOOK_TOKEN SERVER_PORT VALKEY_URL"
-        ),
-        format!("require_runtime_infra_endpoints {valid}"),
-    ] {
-        let outcome = env_lib(&body);
-        assert!(outcome.ok(), "{body}: {}", outcome.output);
-    }
+    let outcome = env_lib(&format!(
+        "validate_rendered_env_file {valid} IRIS_BASE_URL IRIS_BOT_TOKEN IRIS_WEBHOOK_TOKEN SERVER_PORT"
+    ));
+    assert!(outcome.ok(), "{}", outcome.output);
 }
 
 #[test]
 fn rejects_invalid_fixtures_without_leaking() {
     let cases = [
         (
-            "IRIS_BASE_URL=https://iris.example.test\nIRIS_BOT_TOKEN=botfixture\nVALKEY_URL=redis://valkey:6379/0\n".to_owned(),
-            "validate_rendered_env_file {} IRIS_BASE_URL IRIS_BOT_TOKEN IRIS_WEBHOOK_TOKEN VALKEY_URL",
+            "IRIS_BASE_URL=https://iris.example.test\nIRIS_BOT_TOKEN=botfixture\n",
+            "IRIS_BASE_URL IRIS_BOT_TOKEN IRIS_WEBHOOK_TOKEN",
         ),
         (
-            "IRIS_BASE_URL=https://iris.example.test\nbad key=value\nVALKEY_URL=redis://valkey:6379/0\n".to_owned(),
-            "validate_rendered_env_file {} IRIS_BASE_URL VALKEY_URL",
-        ),
-        (
-            format!("VALKEY_URL=rediss://host.docker.internal:16380/0\nVALKEY_USERNAME={VALKEY_CACHE_ACCOUNT}\nVALKEY_PASSWORD_FILE={VALKEY_DATA_FILE}\nVALKEY_TLS_CA_FILE=/run/chatbotrs/certs/iris-ca.pem\n"),
-            "require_runtime_infra_endpoints {}",
+            "IRIS_BASE_URL=https://iris.example.test\nbad key=value\nIRIS_WEBHOOK_TOKEN=webhookfixture\n",
+            "IRIS_BASE_URL IRIS_WEBHOOK_TOKEN",
         ),
     ];
-    for (content, template) in cases {
+    for (content, required) in cases {
         let dir = temp_dir();
-        let path = env_file(dir.path(), "runtime.env", &content);
-        let outcome = env_lib(&template.replacen("{}", &quote_path(&path), 1));
-        assert!(!outcome.ok(), "{template}: {}", outcome.output);
+        let path = quote_path(&env_file(dir.path(), "runtime.env", content));
+        let outcome = env_lib(&format!("validate_rendered_env_file {path} {required}"));
+        assert!(!outcome.ok(), "{required}: {}", outcome.output);
         for value in ["botfixture", "webhookfixture"] {
             assert!(
                 !outcome.contains(value),
@@ -116,84 +100,6 @@ fn later_file_overrides_earlier_value() {
         effective_addr("CHATBOTRS_H3_ADDR=:9999\n", "CHATBOTRS_H3_ADDR=:31001\n"),
         ":31001"
     );
-}
-
-type EndpointCase = (&'static str, &'static [(&'static str, &'static str)], bool);
-
-const ENDPOINT_CASES: [EndpointCase; 10] = [
-    ("authenticated direct TLS endpoint", &[], false),
-    (
-        "retired PostgreSQL endpoint ignored",
-        &[(
-            "DATABASE_URL",
-            "postgres://chatbot_runtime@evil.example:6432/chatbot",
-        )],
-        false,
-    ),
-    (
-        "plaintext",
-        &[("VALKEY_URL", "redis://100.100.1.8:16380/0")],
-        true,
-    ),
-    (
-        "foreign node",
-        &[("VALKEY_URL", "rediss://100.100.1.5:16380/0")],
-        true,
-    ),
-    (
-        "wrong database",
-        &[("VALKEY_URL", "rediss://100.100.1.8:16380/1")],
-        true,
-    ),
-    (
-        "mixed discovery",
-        &[("VALKEY_SENTINEL_ADDRS", "100.100.1.3:26379")],
-        true,
-    ),
-    ("missing CA", &[("VALKEY_TLS_CA_FILE", "")], true),
-    (
-        "wrong account",
-        &[("VALKEY_USERNAME", "chatbotrs-other")],
-        true,
-    ),
-    (
-        "wrong credential file",
-        &[(
-            "VALKEY_PASSWORD_FILE",
-            "/run/chatbotrs/secrets/valkey-other-password",
-        )],
-        true,
-    ),
-    (
-        "ambiguous endpoint",
-        &[("VALKEY_URL_FILE", "/run/chatbotrs/secrets/old-url")],
-        true,
-    ),
-];
-
-#[test]
-fn requires_central_endpoints() {
-    for (name, overrides, rejected) in ENDPOINT_CASES {
-        let mut values = vec![
-            ("VALKEY_USERNAME", VALKEY_CACHE_ACCOUNT),
-            ("VALKEY_PASSWORD_FILE", VALKEY_DATA_FILE),
-            ("VALKEY_TLS_CA_FILE", "/run/chatbotrs/certs/iris-ca.pem"),
-            ("VALKEY_URL", "rediss://100.100.1.8:16380"),
-        ];
-        for (key, value) in overrides {
-            match values.iter_mut().find(|(existing, _)| existing == key) {
-                Some(slot) => slot.1 = value,
-                None => values.push((key, value)),
-            }
-        }
-        let dir = temp_dir();
-        let path = fixture(dir.path(), &values);
-        let outcome = env_lib(&format!(
-            "require_runtime_infra_endpoints {}",
-            quote_path(&path)
-        ));
-        assert_eq!(!outcome.ok(), rejected, "{name}: {}", outcome.output);
-    }
 }
 
 #[test]

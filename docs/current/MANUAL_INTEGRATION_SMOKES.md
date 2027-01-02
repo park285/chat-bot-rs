@@ -23,7 +23,7 @@ bash scripts/ci/manual-smokes.sh <claude-live|openai-live|vertex-live|gemini-liv
 
 - 실제 외부 provider를 호출하므로 네트워크 사용, 과금, rate limit이 발생할 수 있습니다. 실행 전 비용 승인이 필요합니다.
 - 비밀값을 명령행 인자나 로그에 출력하지 않습니다. 가능하면 secret file을 사용합니다.
-- 일회용 Valkey·SQLite·Iris 대역으로 webhook부터 답장까지 확인하는 검사는 `scripts/verify/chatbotrs-runtime.sh`가 맡습니다.
+- 일회용 SQLite와 Iris 대역으로 webhook부터 답장까지 확인하는 검사는 `scripts/verify/chatbotrs-runtime.sh`가 맡습니다.
 
 ## Iris 연결 도구
 

@@ -41,11 +41,4 @@ for pkg in "${packages[@]}"; do
 done
 cargo clippy --locked --all-targets "${selection[@]}" --all-features -- -D warnings
 
-if [[ "${packages[*]}" != chatbot-tools ]]; then
-  source scripts/ci/lib/ephemeral-valkey.sh
-  trap ephemeral_valkey_trap_exit EXIT
-  trap ephemeral_valkey_trap_int INT
-  trap ephemeral_valkey_trap_term TERM
-  start_ephemeral_valkey "${VALKEY_TEST_IMAGE:-}" "chatbotrs-rusttest" "${VALKEY_TEST_READY_TIMEOUT:-60}"
-fi
 cargo test --locked "${selection[@]}" "${test_args[@]}"

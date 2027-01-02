@@ -15,11 +15,11 @@ mod inbox;
 mod llm;
 mod logging;
 mod mention;
+mod moment;
 mod process;
 #[cfg(test)]
 mod tests;
 mod text;
-mod valkeyinfo;
 mod webhook;
 mod websearch;
 
@@ -40,9 +40,7 @@ use chatbot_platform::inbox_status::Diagnostics;
 
 pub use self::attempts::{MAX_OPERATION_BYTES, MAX_OPERATIONS, bounded_operation};
 pub use self::counters::{DrawCounters, DrawOutcome, Event};
-pub use self::valkeyinfo::{
-    InfoError, MAX_INFO_BYTES, Moment, NodeInfo, OBSERVATION_MAX_AGE, bounded_endpoint, parse_info,
-};
+pub use self::moment::Moment;
 pub use self::webhook::WebhookObserver;
 
 pub struct Scrape<'a> {
@@ -64,7 +62,6 @@ pub struct Metrics {
     thread_binding: CounterVec<(ThreadBindingCode,)>,
     llm: llm::Llm,
     attempts: attempts::Attempts,
-    valkey: valkeyinfo::ValkeyState,
 }
 
 impl Default for Metrics {
@@ -87,7 +84,6 @@ impl Default for Metrics {
             ),
             llm: llm::Llm::default(),
             attempts: attempts::Attempts::default(),
-            valkey: valkeyinfo::ValkeyState::default(),
         }
     }
 }
@@ -150,19 +146,6 @@ impl Metrics {
         self.llm.preflight(preflight);
     }
 
-    pub fn observe_valkey_info(
-        &self,
-        info: &str,
-        endpoint: &str,
-        at: Moment,
-    ) -> Result<(), InfoError> {
-        self.valkey.observe(info, endpoint, at)
-    }
-
-    pub fn observe_valkey_unavailable(&self) {
-        self.valkey.unavailable();
-    }
-
     pub async fn render_async(&self, scrape: &Scrape<'_>) -> Vec<u8> {
         let process = process::collect().await;
         self.render_with_process(scrape, process)
@@ -188,7 +171,6 @@ impl Metrics {
         if let Some(diagnostics) = scrape.inbox {
             inbox::write(&mut out, diagnostics);
         }
-        self.valkey.write(&mut out, scrape.at);
         if let Some(registry) = scrape.workers {
             registry
                 .write_prometheus(

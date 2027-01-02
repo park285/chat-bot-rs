@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2154
 
-source_run_id() { vcli info server | awk -F: '$1=="run_id" {sub(/\r$/, "", $2); print $2}'; }
 origin_row() { state_sql "SELECT json_object('disposition', disposition, 'source_target_id', source_target_id, 'recorded_at', recorded_at, 'counts', json(counts)) FROM chatbot_state_origin WHERE singleton = 1"; }
 
 initialize_state() {
@@ -17,30 +16,6 @@ initialize_state() {
   podman exec "${bot_env[@]}" "$sandbox" /work/bot --fresh-install >"$evidence/fresh-install.log" 2>&1
   origin_row >"$evidence/origin.after.json"
   jq -e '.disposition=="fresh" and .source_target_id==null and .recorded_at>0 and .counts=={}' "$evidence/origin.after.json" >/dev/null
-}
-
-replace_valkey() {
-  local old_id old_password new_id deadline proof=${1:-$evidence}
-  old_id=$(source_run_id)
-  old_password=$vk_password
-  podman rm -fv "$vk" >"$proof/removed-valkey.id"
-  rm -f -- "$work/vk.cid"
-  vk_password=$(openssl rand -hex 24)
-  printf %s "$vk_password" >"$work/valkey-password"
-  # shellcheck disable=SC2034
-  vk_user=default vk_auth=$vk_password
-  start_valkey no
-  deadline=$((SECONDS+30))
-  until vcli ping | grep -qx PONG; do (( SECONDS < deadline )) || return 1; sleep .25; done
-  configure_cache_acl
-  new_id=$(source_run_id)
-  [[ $old_id =~ ^[0-9a-f]{40}$ && $new_id =~ ^[0-9a-f]{40}$ && $old_id != "$new_id" ]]
-  vcli dbsize >"$proof/cold-dbsize"
-  grep -qx 0 "$proof/cold-dbsize"
-  printf '%s\n%s\n' "$old_id" "$new_id" >"$proof/valkey-generations"
-  if VALKEYCLI_AUTH=$old_password podman exec -e VALKEYCLI_AUTH "$vk" "${valkey_command[@]}" SET chatbot:writer-guard c1-obsolete NX >"$proof/obsolete-writer-refusal" 2>&1; then return 1; fi
-  grep -Eq 'WRONGPASS|NOAUTH' "$proof/obsolete-writer-refusal"
-  [[ $(vcli exists chatbot:writer-guard) == 0 ]]
 }
 
 stop_writer() {

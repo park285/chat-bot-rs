@@ -23,10 +23,10 @@ use chatbot_service::access::AccessLists;
 use chatbot_service::assembly::{self as service, Extras, MentionInbox, Parts, Service};
 use chatbot_service::core::{Stores, Wiring};
 use chatbot_service::options::Options;
+use chatbot_service::windows::Windows;
 use chatbot_session::{Catalog as SessionCatalog, CompactionSettings, MemoryOptions, MetadataRepo};
 use chatbot_state::storage::statedb::StateDb;
 use chatbot_state::storage::userprefs;
-use chatbot_valkey::ttlwindow::ValkeyStore;
 use serde_json::{Map, Value};
 
 use super::loaded::Loaded;
@@ -44,8 +44,6 @@ impl Ports for Bot {
     type Iris = iris_client::Client;
     type Hangang = Reporter;
     type Stock = Arc<StockCards>;
-    type Windows = ValkeyStore;
-    type Cards = ValkeyStore;
 }
 const GUARD_PERMIT_WAIT: Duration = Duration::from_secs(10);
 
@@ -233,7 +231,6 @@ impl<'a> Builder<'a> {
             audit: self.foundation.audit.clone(),
             status: Arc::new(Probes::new(
                 Dependencies {
-                    valkey: Arc::new(self.foundation.valkey.clone()),
                     iris: self.clients.iris.clone(),
                     state: Arc::new(Origin(self.db())),
                 },
@@ -241,10 +238,6 @@ impl<'a> Builder<'a> {
                 config.ready.cache_ttl,
             )),
         }
-    }
-
-    fn windows(&self) -> ValkeyStore {
-        ValkeyStore::new(self.foundation.valkey.connection())
     }
 
     fn wiring(&self, stores: Stores) -> Result<Wiring<Bot>, StageError> {
@@ -265,7 +258,6 @@ impl<'a> Builder<'a> {
                 &quota.exempt_room_ids,
                 &quota.exempt_user_ids,
             ),
-            windows: self.windows(),
             messages: Arc::clone(&self.assets().messages),
             metrics: Arc::clone(&self.foundation.metrics),
             guard: self.guard.clone(),
@@ -322,7 +314,7 @@ impl<'a> Builder<'a> {
             stock: self.clients.stock.clone(),
             help: Some(service::Help {
                 cards,
-                gate: self.windows(),
+                windows: Windows::default(),
             }),
             help_text,
         }

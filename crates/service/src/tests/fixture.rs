@@ -58,12 +58,11 @@ use super::{Sent, Transport};
 use crate::access::AccessLists;
 use crate::assembly::{Extras, Help, MentionInbox, Parts, Service};
 use crate::commands::hangang::HangangReport;
-use crate::commands::help::CardGate;
 use crate::commands::stock::StockCards;
 use crate::core::{Stores, Wiring};
 use crate::options::Options;
 use crate::ports::Ports;
-use crate::queuefull::Windows;
+use crate::windows::Windows;
 
 const PROMPTS: &str = include_str!("../../../../configs/prompts.ko.yml");
 const PERSONAS: &str = include_str!("../../../../configs/personas.yml");
@@ -300,39 +299,6 @@ impl StockCards for Unused {
     }
 }
 
-impl CardGate for Unused {
-    type Error = Infallible;
-
-    fn allow(
-        &self,
-        _room_id: &str,
-        _user_id: &str,
-    ) -> impl Future<Output = Result<bool, Infallible>> + Send {
-        ready(Ok(true))
-    }
-}
-
-impl Windows for Unused {
-    type Error = Infallible;
-
-    fn reserve(
-        &self,
-        _key: &str,
-        _token: &str,
-        _ttl: Duration,
-    ) -> impl Future<Output = Result<bool, Infallible>> + Send {
-        ready(Ok(true))
-    }
-
-    fn release(
-        &self,
-        _key: &str,
-        _token: &str,
-    ) -> impl Future<Output = Result<(), Infallible>> + Send {
-        ready(Ok(()))
-    }
-}
-
 struct Up;
 
 impl Dependency for Up {
@@ -351,8 +317,6 @@ impl Ports for TestPorts {
     type Iris = FakeIris;
     type Hangang = Unused;
     type Stock = Unused;
-    type Windows = Unused;
-    type Cards = Unused;
 }
 
 const fn secs(value: u64) -> Duration {
@@ -445,7 +409,6 @@ fn stores(state: &TempState) -> Stores {
         max_mute: Duration::from_hours(1),
     };
     let dependencies = Dependencies {
-        valkey: Arc::new(Up),
         iris: Arc::new(Up),
         state: Arc::new(Up),
     };
@@ -494,7 +457,6 @@ impl Common {
             iris: self.iris.clone(),
             stores: stores(&self.state),
             access,
-            windows: Unused,
             messages: Arc::clone(&self.messages),
             metrics: Arc::clone(&self.metrics),
             guard: shared_guard(),
@@ -584,7 +546,7 @@ impl Common {
                     .map_or_else(String::new, |help| help.plaintext().to_owned()),
                 help: help.map(|help| Help {
                     cards: help.cards().to_vec(),
-                    gate: Unused,
+                    windows: Windows::default(),
                 }),
             },
         }

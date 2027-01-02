@@ -30,7 +30,7 @@ fn configs(path: &str) -> String {
     format!("{}/../../configs/{path}", env!("CARGO_MANIFEST_DIR"))
 }
 
-const FIXED_VARS: [(&str, &str); 51] = [
+const FIXED_VARS: [(&str, &str); 50] = [
     ("LOG_LEVEL", "warn"),
     ("LOG_DIR", "test-logs"),
     ("LOG_FILE", "test.log"),
@@ -77,7 +77,6 @@ const FIXED_VARS: [(&str, &str); 51] = [
     ("AI_BREAKER_OPEN_TIMEOUT", "25s"),
     ("AI_BREAKER_FAILURE_COUNT", "7"),
     ("AI_BREAKER_HALF_OPEN_MAX_REQUESTS", "2"),
-    ("VALKEY_URL", "redis://127.0.0.1:6379/1"),
     ("SESSION_TTL", "2h"),
     ("SESSION_MAX_COUNT", "40"),
     ("SESSION_MAX_PINNED", "8"),
@@ -596,10 +595,10 @@ fn secret_files_fail_closed() {
         &both,
         "load IRIS_BOT_TOKEN: envutil: IRIS_BOT_TOKEN and IRIS_BOT_TOKEN_FILE are both set",
     );
-    let inline = Fixture::new().set("VALKEY_PASSWORD", "inline").failures();
+    let inline = Fixture::new().set("ADMIN_TOKEN", "inline").failures();
     assert_contains(
         &inline,
-        "VALKEY_PASSWORD must be provided through VALKEY_PASSWORD_FILE",
+        "ADMIN_TOKEN must be provided through ADMIN_TOKEN_FILE",
     );
 }
 

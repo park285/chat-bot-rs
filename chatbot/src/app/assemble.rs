@@ -23,7 +23,7 @@ use super::background::BackgroundLoop;
 use super::close::{Budgets, Plan, Step, StepError, StepFuture};
 use super::console::{Mounted, Shared};
 use super::ingress::{self, Ingress, WebhookHandler};
-use super::inputs::{Drain, MentionPrune, Quiesce, Sampler};
+use super::inputs::{Drain, MentionPrune, Quiesce};
 use super::listener::Diagnostics;
 use super::loops::{self, EXPIRY_INTERVAL, Pruning};
 use super::metrics::Exposition;
@@ -43,22 +43,16 @@ struct Core {
     readiness: Arc<Readiness>,
     exposition: Arc<Exposition>,
     writer: Arc<analytics::Writer>,
-    clients: Clients,
+    iris: Arc<dyn Dependency>,
     budgets: Budgets,
     warmer_failed: CancellationToken,
     runtime: CancellationToken,
-}
-
-struct Clients {
-    iris: Arc<dyn Dependency>,
-    valkey: Arc<dyn Dependency>,
 }
 
 struct Maintenance {
     checker: Arc<ProfileFileChecker>,
     analytics: Arc<analytics::Repository>,
     audit: AuditLog,
-    sampler: Option<Sampler>,
     mention_prune: Option<MentionPrune>,
     session_locker: Option<InMemoryLocker>,
 }
@@ -69,7 +63,6 @@ impl Maintenance {
             checker: Arc::clone(&parts.checker),
             analytics: Arc::clone(&parts.analytics),
             audit: parts.audit.clone(),
-            sampler: None,
             mention_prune: None,
             session_locker: parts.session_locker.clone(),
         }
@@ -211,15 +204,12 @@ fn assemble<D>(
         writer,
         registry,
         iris,
-        valkey,
         metrics,
         admin,
-        sampler,
         mention_prune,
         drains,
         ..
     } = parts;
-    maintenance.sampler = sampler;
     maintenance.mention_prune = mention_prune;
     let prepared = ingress::webhook_handler(inbox.clone(), Arc::clone(&db), &settings, &metrics)
         .map_err(StartFailure::WebhookHandler)
@@ -228,22 +218,15 @@ fn assemble<D>(
         Ok(prepared) => prepared,
         Err(failure) => return Err(Abandoned::new(failure, drains)),
     };
-    let clients = Clients { iris, valkey };
     let core = Core {
-        readiness: Arc::new(readiness(
-            &db,
-            &clients,
-            &inbox,
-            cache,
-            settings.ready.timeout,
-        )),
+        readiness: Arc::new(readiness(&db, &iris, &inbox, cache, settings.ready.timeout)),
         exposition: Arc::new(exposition(Arc::clone(&metrics), &handler, &inbox, registry)),
         db,
         metrics,
         inbox,
         handler,
         writer,
-        clients,
+        iris,
         budgets: budgets(&settings),
         warmer_failed: CancellationToken::new(),
         runtime,
@@ -294,15 +277,14 @@ fn finish(core: &Core, loops: Loops, settings: Settings, extensions: Extensions)
 
 fn readiness(
     db: &Arc<StateDb>,
-    clients: &Clients,
+    iris: &Arc<dyn Dependency>,
     inbox: &Inbox,
     cache: Arc<ReadyCache>,
     timeout: Duration,
 ) -> Readiness {
     let checks = Checks {
         dependencies: Dependencies {
-            valkey: Arc::clone(&clients.valkey),
-            iris: Arc::clone(&clients.iris),
+            iris: Arc::clone(iris),
             state: Checks::state(Arc::clone(db)),
         },
         runtime_failed: runtime_failure(inbox),
@@ -354,7 +336,6 @@ fn start_loops(core: &Core, settings: &Settings, maintenance: Maintenance) -> Lo
         checker,
         analytics,
         audit,
-        sampler,
         mention_prune,
         session_locker,
     } = maintenance;
@@ -380,8 +361,13 @@ fn start_loops(core: &Core, settings: &Settings, maintenance: Maintenance) -> Lo
             loops::run_warmer(interval, || readiness.warm(), cancel).await;
         },
     );
+    let mention_prune = mention_prune.map(|prune| {
+        BackgroundLoop::start(runtime, "mention_inbox_prune_loop", |cancel| {
+            prune.run(cancel)
+        })
+    });
     let mut maintenance = vec![Arc::new(expiry), Arc::new(warmer)];
-    maintenance.extend(optional_loops(core, sampler, mention_prune));
+    maintenance.extend(mention_prune.map(Arc::new));
     let analytics_pruning = Pruning {
         interval: PRUNE_INTERVAL,
         failed: "admin_analytics_prune_failed",
@@ -394,30 +380,6 @@ fn start_loops(core: &Core, settings: &Settings, maintenance: Maintenance) -> Lo
         profile: Arc::new(profile),
         maintenance,
     }
-}
-
-fn optional_loops(
-    core: &Core,
-    sampler: Option<Sampler>,
-    mention_prune: Option<MentionPrune>,
-) -> Vec<Arc<BackgroundLoop>> {
-    let runtime = &core.runtime;
-    let metrics = Arc::clone(&core.metrics);
-    let sampler = sampler.map(|sampler| {
-        BackgroundLoop::start(runtime, "valkey_observation_sampler", |cancel| {
-            sampler.run(metrics, cancel)
-        })
-    });
-    let mention_prune = mention_prune.map(|prune| {
-        BackgroundLoop::start(runtime, "mention_inbox_prune_loop", |cancel| {
-            prune.run(cancel)
-        })
-    });
-    sampler
-        .into_iter()
-        .chain(mention_prune)
-        .map(Arc::new)
-        .collect()
 }
 
 fn plan(core: &Core, loops: Loops, servers: &Arc<Servers>, drains: Vec<Drain>) -> Plan {
@@ -462,12 +424,11 @@ fn plan(core: &Core, loops: Loops, servers: &Arc<Servers>, drains: Vec<Drain>) -
 
 fn resource_steps(core: &Core, servers: &Arc<Servers>) -> Vec<Step> {
     vec![
-        client_step("iris client", &core.clients.iris),
+        client_step("iris client", &core.iris),
         step("state database", &core.db, |db, _| async move {
             db.close().await.map_err(StepError::from)
         }),
         Servers::listener_step(servers, core.budgets.http),
-        client_step("valkey client", &core.clients.valkey),
     ]
 }
 

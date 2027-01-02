@@ -44,7 +44,6 @@ chatbot-quota.workspace = true
 chatbot-service.workspace = true
 chatbot-session.workspace = true
 chatbot-state.workspace = true
-chatbot-valkey.workspace = true
 chatbot-vertexai.workspace = true
 envutil.workspace = true
 healthprobe = { package = "iris-shared-healthprobe", version = "0.3.7" }
@@ -80,7 +79,6 @@ chatbot-provider = { workspace = true, features = ["test-support"] }
 chatbot-session = { workspace = true, features = ["test-support"] }
 chatbot-state = { workspace = true, features = ["test-support"] }
 proc-macro2 = "1.0.113"
-redis = { workspace = true, features = ["connection-manager", "tokio-rustls-comp"] }
 socket2 = "0.6.7"
 syn = { version = "3.0.15", features = ["full", "visit"] }
 tempfile.workspace = true

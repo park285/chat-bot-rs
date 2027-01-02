@@ -83,7 +83,6 @@ resolve_inventory_addresses() {
 validate_chatbotrs_runtime_inputs() {
   resolve_inventory_addresses
   validate_effective_env_keys "$CHATBOTRS_COMMON_ENV_FILE" "$CHATBOTRS_BOT_ENV_FILE" -- "${CHATBOTRS_EFFECTIVE_REQUIRED_KEYS[@]}"
-  require_runtime_infra_endpoints "$CHATBOTRS_BOT_ENV_FILE"
   require_runtime_secret_files "$CHATBOTRS_COMMON_ENV_FILE" "$CHATBOTRS_BOT_ENV_FILE"
 }
 

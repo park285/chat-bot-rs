@@ -1,6 +1,5 @@
 # ChatBotRs bot. 이미지·호스트 값은 scripts/chatbotrs-redeploy.sh가 쓰는 /var/lib/chat-bot-rs/quadlet.env에서 온다.
 # 공통 runtime 설정은 chatbotrs-bot.container.d/10-runtime.conf(chatbotrs-runtime.conf)에 있다.
-# Valkey는 자체 컨테이너 없이 hololive-seoul 중앙 TLS Valkey에 직접 연결한다.
 [Unit]
 Description=ChatBotRs bot
 After=tailscaled.service
@@ -23,7 +22,7 @@ PublishPort=${TAILSCALE_BIND_IP}:31091:31091
 # 진행 중 대화 응답을 끝까지 보내도록 2시간 종료 유예를 유지한다.
 StopTimeout=7200
 # h3-only라 호스트 TCP로 검사할 수 없어 컨테이너 내부 H3 healthcheck를 쓴다.
-# /health는 H3 서버 응답만 보는 정적 생존 확인이라 Valkey 장애로는 실패하지 않는다.
+# /health는 H3 서버 응답만 보는 정적 생존 확인이라 의존성 장애로는 실패하지 않는다.
 # /ready는 외부 Iris /ready까지 보므로 기동 판정(HealthStartupCmd)에 쓰지 않는다.
 HealthCmd=["/app/healthcheck","--container","https://127.0.0.1:31001/health"]
 HealthInterval=30s

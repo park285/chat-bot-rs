@@ -13,7 +13,6 @@ struct Fixture {
     readiness: Readiness,
     cache: Arc<ReadyCache>,
     wakes: Arc<AtomicUsize>,
-    valkey: Arc<Probe>,
     iris: Arc<Probe>,
     state: Arc<Probe>,
     inbox_failed: Arc<AtomicBool>,
@@ -27,14 +26,12 @@ fn with_timing(ttl: Duration, timeout: Duration) -> Fixture {
     let cache = Arc::new(ReadyCache::new(ttl));
     let wakes = Arc::new(AtomicUsize::new(0));
     let notified = Arc::clone(&wakes);
-    let valkey = Arc::new(Probe::default());
     let iris = Arc::new(Probe::default());
     let state = Arc::new(Probe::default());
     let inbox_failed = Arc::new(AtomicBool::new(false));
     let failed = Arc::clone(&inbox_failed);
     let checks = Checks {
         dependencies: Dependencies {
-            valkey: valkey.clone(),
             iris: iris.clone(),
             state: state.clone(),
         },
@@ -47,7 +44,6 @@ fn with_timing(ttl: Duration, timeout: Duration) -> Fixture {
         readiness: Readiness::new(checks, Arc::clone(&cache), timeout),
         cache,
         wakes,
-        valkey,
         iris,
         state,
         inbox_failed,
@@ -84,7 +80,7 @@ async fn ready_cache_expires_after_its_ttl() {
 #[tokio::test(start_paused = true)]
 async fn dispatch_wakes_only_on_cold_expired_or_failed_to_fresh_iris() {
     let f = fixture();
-    f.valkey.failing.store(true, Ordering::SeqCst);
+    f.state.failing.store(true, Ordering::SeqCst);
     assert!(!f.cache.dispatch.is_ready());
     f.readiness.warm().await;
     assert!(f.cache.dispatch.is_ready());
@@ -131,14 +127,10 @@ async fn cached_status_probes_once_and_reuses_the_snapshot() {
 #[tokio::test]
 async fn problems_are_reported_in_check_order() {
     let fixture = fixture();
-    fixture.valkey.failing.store(true, Ordering::SeqCst);
     fixture.iris.failing.store(true, Ordering::SeqCst);
     fixture.state.failing.store(true, Ordering::SeqCst);
-    assert_eq!(
-        fixture.readiness.cached().await,
-        ["valkey", "iris", "state-db"]
-    );
-    assert_eq!(ready_status_text(&["valkey"]), "degraded");
+    assert_eq!(fixture.readiness.cached().await, ["iris", "state-db"]);
+    assert_eq!(ready_status_text(&["iris"]), "degraded");
     assert_eq!(ready_status_text(&[]), "ready");
 }
 
@@ -156,18 +148,18 @@ async fn inbox_failure_reaches_cached_and_public_readiness_once() {
 #[tokio::test(start_paused = true)]
 async fn public_cache_starts_at_join_but_dispatch_expires_from_iris_completion() {
     let f = with_timing(Duration::from_secs(1), Duration::from_secs(2));
-    f.valkey.stalled.store(true, Ordering::SeqCst);
+    f.state.stalled.store(true, Ordering::SeqCst);
     let mut probe = std::pin::pin!(f.readiness.cached());
     tokio::select! {
         biased;
-        _ = &mut probe => panic!("valkey should still be pending"),
+        _ = &mut probe => panic!("state should still be pending"),
         () = std::future::ready(()) => {}
     }
     assert!(f.cache.dispatch.is_ready());
     assert_eq!(f.readiness.public(), ["ready-cache"]);
     f.iris.failing.store(true, Ordering::SeqCst);
-    assert_eq!(probe.await, ["valkey"]);
-    assert_eq!(f.readiness.public(), ["valkey"]);
+    assert_eq!(probe.await, ["state-db"]);
+    assert_eq!(f.readiness.public(), ["state-db"]);
     assert!(!f.cache.dispatch.is_ready());
     assert_eq!(f.iris.pings.load(Ordering::SeqCst), 1);
 }
@@ -235,7 +227,6 @@ async fn diagnostic_http1_client_keeps_sdk_ping_but_cannot_report_reply_readines
     let readiness = Readiness::new(
         Checks {
             dependencies: Dependencies {
-                valkey: Arc::new(Probe::default()),
                 iris: Arc::new(client.clone()),
                 state: Arc::new(Probe::default()),
             },

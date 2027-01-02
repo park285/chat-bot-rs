@@ -26,6 +26,7 @@ pub mod scope;
 pub mod split;
 pub mod staged;
 pub mod userlock;
+pub mod windows;
 
 #[cfg(test)]
 mod tests;

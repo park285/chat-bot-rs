@@ -26,7 +26,7 @@ cat "$run/replay.admission" "$run/replay.before.json" "$run/replay.after.json" "
 200 뒤 같은 ID의 inbox가 `completed|1|{}|`인지 확인한다. 첫 200만으로는 처리 성공을 알 수 없다.
 
 `cold-start`는 종료된 첫 질문의 본문과 `messageId`를 그대로 두고 새 서명 nonce로 재전송한다.
-빈 Valkey에서 새 writer가 이를 200으로 수락해도 같은 상태 DB 행의 ID·시도 횟수·종단 시각은 바뀌면 안 된다.
+재시작한 writer가 이를 200으로 수락해도 같은 상태 DB 행의 ID·시도 횟수·종단 시각은 바뀌면 안 된다.
 바로 이어서 같은 스레드의 **다른** 질문을 보낸다.
 원래 Iris 답장 ID가 재사용되지 않고, 처음과 후속 질문을 합해 생성 호출이 두 번뿐이며, 후속 답변이 한 번만 기록되는지 비교한다.
 ### Iris 응답을 확인할 수 없는 경우

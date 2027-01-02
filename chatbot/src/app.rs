@@ -36,7 +36,7 @@ use workercontract::{ProfileFileChecker, RegistryBuilder};
 pub use close::{CloseError, CloseFailure};
 pub use console::Admin;
 pub use error::{BindError, CleanupFailure, RunError, RunFailure, StartError, StartFailure};
-pub use inputs::{Drain, MentionPrune, Sampler};
+pub use inputs::{Drain, MentionPrune};
 pub use readiness::Origin;
 pub use settings::{Metrics as MetricsSettings, Settings};
 
@@ -50,10 +50,8 @@ pub struct Parts<D> {
     pub checker: Arc<ProfileFileChecker>,
     pub audit: AuditLog,
     pub iris: Arc<dyn Dependency>,
-    pub valkey: Arc<dyn Dependency>,
     pub metrics: Arc<Metrics>,
     pub admin: Option<Admin>,
-    pub sampler: Option<Sampler>,
     pub mention_prune: Option<MentionPrune>,
     pub admission: Option<Arc<dyn AdmissionRecorder>>,
     pub session_locker: Option<InMemoryLocker>,

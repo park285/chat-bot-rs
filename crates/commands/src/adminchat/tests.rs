@@ -203,7 +203,7 @@ async fn status_renders_dependency_snapshot() {
     assert_eq!(
         replies,
         [
-            "관리자 상태: ready\n권한: u1 (admin)\n의존성: valkey=false iris=false stateDB=false\n런타임: guard=true metrics=false transport=h3\n문제: 없음"
+            "관리자 상태: ready\n권한: u1 (admin)\n의존성: iris=false stateDB=false\n런타임: guard=true metrics=false transport=h3\n문제: 없음"
         ]
     );
 }

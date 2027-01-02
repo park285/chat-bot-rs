@@ -193,49 +193,6 @@ impl HttpTimeouts {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Valkey {
-    pub url: Secret,
-    pub username: String,
-    pub password: Secret,
-    pub tls_ca_file: Option<PathBuf>,
-}
-
-impl<'a> From<&'a Valkey> for chatbot_platform::valkey::Settings<'a> {
-    fn from(valkey: &'a Valkey) -> Self {
-        Self {
-            url: valkey.url.expose(),
-            username: &valkey.username,
-            password: valkey.password.expose(),
-            tls_ca_file: valkey.tls_ca_file.as_deref(),
-        }
-    }
-}
-
-impl Valkey {
-    pub(super) fn read(reader: &mut Reader<'_>) -> Self {
-        let url = reader.secret("VALKEY_URL");
-        let password = reader.file_only_secret("VALKEY_PASSWORD");
-        let tls_ca_file = reader.string("VALKEY_TLS_CA_FILE", "");
-        Self {
-            url,
-            username: reader.string("VALKEY_USERNAME", ""),
-            password,
-            tls_ca_file: (!tls_ca_file.is_empty()).then(|| PathBuf::from(tls_ca_file)),
-        }
-    }
-
-    pub(super) fn problems(&self) -> Vec<String> {
-        if self.url.is_empty() {
-            return vec!["VALKEY_URL is required".to_owned()];
-        }
-        failed(&[(
-            self.username.is_empty() == self.password.is_empty(),
-            "VALKEY_USERNAME and VALKEY_PASSWORD_FILE must be configured together",
-        )])
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Assets {
     pub prompts: PathBuf,
     pub personas: PathBuf,
