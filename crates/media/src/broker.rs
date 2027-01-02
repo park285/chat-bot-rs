@@ -12,7 +12,7 @@ use super::error::{FetchError, MediaError};
 use super::limits::{BROKER_TIMEOUT, INLINE_MEDIA_WORK_BYTES};
 use super::media_ref::MediaRef;
 
-pub static MEDIA_WORK: Offload = Offload::new(INLINE_MEDIA_WORK_BYTES, 4);
+static MEDIA_WORK: Offload = Offload::new(INLINE_MEDIA_WORK_BYTES, 4);
 
 pub trait ChunkFetcher: Sync {
     fn fetch_chunk(

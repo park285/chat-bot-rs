@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
-use super::RoomNames;
 use super::controller::{Controller, Runtime, policy};
 use super::log_ref;
 use super::lookup::Lookup;
+use super::names::RoomNames;
 use super::render::{render_designated_list, render_designated_search};
 use chatbot_features::types::MessageContext;
 

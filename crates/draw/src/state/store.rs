@@ -16,15 +16,15 @@ use tokio_util::bytes::Bytes;
 
 pub const STATE_TTL: Duration = Duration::from_hours(24);
 
-pub(super) const MAX_STORE_KEYS: usize = 2;
+const MAX_STORE_KEYS: usize = 2;
 
-pub(super) const MAX_USER_RECORDS: usize = 8;
+const MAX_USER_RECORDS: usize = 8;
 
-pub(super) const MAX_USER_ENCODED_BYTES: usize = 112 << 20;
+const MAX_USER_ENCODED_BYTES: usize = 112 << 20;
 
-pub(super) const MAX_RECORDS: usize = 2000;
+const MAX_RECORDS: usize = 2000;
 
-pub(super) const MAX_TOTAL_ENCODED_BYTES: usize = 256 << 20;
+const MAX_TOTAL_ENCODED_BYTES: usize = 256 << 20;
 
 const INSERT_BLOB: &str = include_str!("queries/insert_draw_blob.sql");
 const UPSERT: &str = include_str!("queries/upsert_draw_state.sql");
@@ -109,7 +109,7 @@ impl StateStore {
         operation: &DrawOperation,
     ) -> Result<(), StateError> {
         let now = (self.clock)();
-        let deadline = tokio::time::Instant::now() + super::super::limits::DEPENDENCY_TIMEOUT;
+        let deadline = tokio::time::Instant::now() + crate::limits::DEPENDENCY_TIMEOUT;
         let prepared = Prepared::encode(state, meta, now).await?;
         let (meta, operation, clock) = (meta.clone(), operation.clone(), self.clock);
         let options = WriteOptions {

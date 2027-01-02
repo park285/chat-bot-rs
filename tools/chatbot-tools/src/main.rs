@@ -12,9 +12,6 @@ mod wire;
 #[cfg(test)]
 mod tests;
 
-pub use console::{finish, print_line};
-pub use flags::parse_flags;
-pub use input::{read_bounded, read_bounded_file};
 use std::process::ExitCode;
 
 const COMMANDS: &str = "check-sql, http3-control-smoke, http3-webhook-smoke, iris-profile-media-smoke, http3-loadtest, wire";

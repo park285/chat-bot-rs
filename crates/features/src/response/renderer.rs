@@ -8,7 +8,6 @@ use serde::Deserialize;
 
 use super::citations::compact_sources;
 use super::locale::normalize_locale;
-use super::normalize::text;
 use super::{
     error::Error,
     labels::{LabelCatalog, Labels},
@@ -69,7 +68,8 @@ impl Config {
         let raw: Option<RawConfig> = first_document(raw)
             .map_err(|error| Error::Yaml("new renderer: unmarshal renderer config", error))?;
         let raw = raw.unwrap_or_default();
-        let fallback_locale = normalize_locale(text(raw.fallback_locale).trim()).into_owned();
+        let fallback_locale =
+            normalize_locale(raw.fallback_locale.unwrap_or_default().trim()).into_owned();
         if fallback_locale.is_empty() {
             return Err(Error::FallbackLocaleRequired);
         }

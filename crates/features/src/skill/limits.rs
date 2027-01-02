@@ -25,12 +25,12 @@ pub(super) const ENTRY_INSTRUCTIONS_PREFIX: &str = "\nInstructions:\n";
 
 pub(super) const ENTRY_SUFFIX: &str = "\n";
 
-pub(super) const ENTRY_OVERHEAD_BYTES: usize = ENTRY_NAME_PREFIX.len()
+const ENTRY_OVERHEAD_BYTES: usize = ENTRY_NAME_PREFIX.len()
     + ENTRY_DESCRIPTION_PREFIX.len()
     + ENTRY_INSTRUCTIONS_PREFIX.len()
     + ENTRY_SUFFIX.len();
 
-pub(super) const MAX_SKILL_ENTRY_BYTES: usize =
+const MAX_SKILL_ENTRY_BYTES: usize =
     (MAX_DEVELOPER_PROMPT_BYTES - DEVELOPER_PROMPT_HEADER.len()) / MAX_SKILL_COUNT;
 
 pub(super) const MAX_SKILL_INSTRUCTION_BYTES: usize = MAX_SKILL_ENTRY_BYTES

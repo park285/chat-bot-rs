@@ -4,7 +4,7 @@ pub(super) const GPT56_PREFIX: &str = "gpt-5.6";
 
 pub(super) const CLAUDE_PREFIX: &str = "claude-";
 
-pub(super) const REASONING_HINTS: [&str; 3] = ["thinking", "reasoning", "codex"];
+const REASONING_HINTS: [&str; 3] = ["thinking", "reasoning", "codex"];
 
 pub fn is_gpt56_family(model: &str) -> bool {
     normalized_model(model).starts_with(GPT56_PREFIX)
