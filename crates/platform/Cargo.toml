@@ -17,7 +17,7 @@ iris-client = { workspace = true, optional = true }
 jsonv = { package = "iris-shared-jsonv", version = "0.2.2" }
 kakaoformat.workspace = true
 regex.workspace = true
-ryu = "1.0.23"
+ryu = "1.0.24"
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 sqlitedb = { workspace = true, optional = true }
