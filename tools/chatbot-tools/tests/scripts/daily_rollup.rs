@@ -322,3 +322,29 @@ fn rollup_loses_nothing_when_writes_are_short() {
     assert_eq!(archived_text(&dir.path().join(ARCHIVE)), content);
     assert_eq!(read_text(&log), "late-line\n");
 }
+
+#[test]
+fn rollup_keeps_lines_written_while_the_tail_is_being_saved() {
+    let dir = temp_dir();
+    let log = dir.path().join("logs/bot.log");
+    write_file(&log, "before\n", 0o600);
+    let patch = r#"import os
+
+real_fsync = os.fsync
+late = [b"third\n", b"second\n", b"first\n"]
+
+
+def fsync(fd):
+    real_fsync(fd)
+    if late:
+        with open(os.environ["ROLLUP_TEST_LOG"], "ab") as log:
+            log.write(late.pop())
+
+
+os.fsync = fsync
+"#;
+    let outcome = rollup_with_patched_writes(dir.path(), &log, patch);
+    assert!(outcome.ok(), "{}", outcome.output);
+    assert_eq!(archived_text(&dir.path().join(ARCHIVE)), "before\n");
+    assert_eq!(read_text(&log), "first\nsecond\nthird\n");
+}

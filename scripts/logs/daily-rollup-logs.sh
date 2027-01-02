@@ -76,6 +76,7 @@ skip = 75
 empty = 76
 unsafe_links = 77
 source_may_be_truncated = 78
+tail_attempts = 100
 
 
 def write_all(fd, data):
@@ -133,37 +134,42 @@ try:
     current = os.fstat(log_fd)
     if current.st_nlink != 1:
         sys.exit(unsafe_links)
-    if not os.path.samestat(current, os.stat(log_file, follow_symlinks=False)):
-        sys.exit(skip)
-    remaining = current.st_size - st.st_size
-    if remaining < 0:
-        raise OSError(errno.EIO, "log shortened during rollup")
-
-    tail_fd = None
     try:
-        if remaining:
-            tail_fd = os.open(tmp_file + ".tail", os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
-            copy_exact(log_fd, tail_fd, remaining)
-            os.fsync(tail_fd)
-            os.lseek(tail_fd, 0, os.SEEK_SET)
+        named = os.stat(log_file, follow_symlinks=False)
+    except FileNotFoundError:
+        sys.exit(skip)
+    if not os.path.samestat(current, named):
+        sys.exit(skip)
+
+    tail_fd = os.open(tmp_file + ".tail", os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
         directory = os.open(os.path.dirname(tmp_file), os.O_RDONLY | os.O_DIRECTORY)
         try:
             os.fsync(directory)
         finally:
             os.close(directory)
-        if os.fstat(log_fd).st_size != current.st_size:
-            raise OSError(errno.EBUSY, "log changed while locked")
+        remaining = 0
+        for _ in range(tail_attempts):
+            grown = os.fstat(log_fd).st_size - st.st_size - remaining
+            if grown < 0:
+                raise OSError(errno.EIO, "log shortened during rollup")
+            if grown == 0:
+                break
+            copy_exact(log_fd, tail_fd, grown)
+            os.fsync(tail_fd)
+            remaining += grown
+        else:
+            raise OSError(errno.EBUSY, "log kept growing during rollup")
+        os.lseek(tail_fd, 0, os.SEEK_SET)
         try:
             os.ftruncate(log_fd, 0)
-            if tail_fd is not None:
-                copy_exact(tail_fd, log_fd, remaining)
+            copy_exact(tail_fd, log_fd, remaining)
             os.fsync(log_fd)
         except OSError as exc:
             print(f"{log_file}: {exc}", file=sys.stderr)
             sys.exit(source_may_be_truncated)
     finally:
-        if tail_fd is not None:
-            os.close(tail_fd)
+        os.close(tail_fd)
 finally:
     os.close(log_fd)
 PY
@@ -255,7 +261,9 @@ archive_one_log() {
   tar -C "${tmp_dir}" -czf "${archive_tmp}" -- "${base}" || die "archive compression failed; preserved staging at ${tmp_dir}"
   chown --no-dereference --reference="${tmp_file}" "${archive_tmp}" || true
   chmod 0640 "${archive_tmp}" || true
+  sync "${archive_tmp}" || die "archive sync failed; preserved staging at ${tmp_dir}"
   publish_archive "${archive_tmp}" "${archive_path}" || die "archive publish failed; preserved staging at ${tmp_dir}"
+  sync "${ARCHIVE_DIR}" || die "archive directory sync failed; preserved staging at ${tmp_dir}"
   rm -rf "${tmp_dir}"
   echo "archived: ${log_file} -> ${archive_path}"
 }
