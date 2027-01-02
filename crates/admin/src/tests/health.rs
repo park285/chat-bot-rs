@@ -58,9 +58,8 @@ impl Dependency for Probe {
 const TIMEOUT: Duration = Duration::from_secs(2);
 const TTL: Duration = Duration::from_mins(1);
 
-fn others_down(state: &Arc<Probe>) -> Dependencies {
+fn iris_down(state: &Arc<Probe>) -> Dependencies {
     Dependencies {
-        valkey: Probe::new(Answer::Down),
         iris: Probe::new(Answer::Down),
         state: state.clone(),
     }
@@ -69,17 +68,15 @@ fn others_down(state: &Arc<Probe>) -> Dependencies {
 #[tokio::test(start_paused = true)]
 async fn failed_checks_are_problems() {
     let dependencies = Dependencies {
-        valkey: Probe::new(Answer::Down),
         iris: Probe::new(Answer::Down),
         state: Probe::new(Answer::Up),
     };
     let probes = Probes::new(dependencies, TIMEOUT, TTL);
     let snapshot = probes.dependency_status().await;
-    assert_eq!(snapshot.problems, ["valkey", "iris"]);
+    assert_eq!(snapshot.problems, ["iris"]);
     assert_eq!(
         snapshot.dependencies,
         DependencyStatus {
-            valkey: false,
             state_db: true,
             iris: false
         }
@@ -90,7 +87,6 @@ async fn failed_checks_are_problems() {
 #[tokio::test(start_paused = true)]
 async fn healthy_dependencies_are_ready() {
     let dependencies = Dependencies {
-        valkey: Probe::new(Answer::Up),
         iris: Probe::new(Answer::Up),
         state: Probe::new(Answer::Up),
     };
@@ -104,31 +100,29 @@ async fn healthy_dependencies_are_ready() {
 async fn hanging_probes_fail_at_the_shared_deadline() {
     let started = tokio::time::Instant::now();
     let dependencies = Dependencies {
-        valkey: Probe::new(Answer::Hang),
         iris: Probe::new(Answer::Hang),
         state: Probe::new(Answer::Hang),
     };
     let probes = Probes::new(dependencies, TIMEOUT, TTL);
     let snapshot = probes.dependency_status().await;
-    assert_eq!(snapshot.problems, ["valkey", "iris", "state-db"]);
+    assert_eq!(snapshot.problems, ["iris", "state-db"]);
     assert_eq!(started.elapsed(), TIMEOUT);
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_hanging_valkey_does_not_fail_the_other_probes() {
+async fn a_hanging_iris_does_not_fail_the_state_probe() {
     let dependencies = Dependencies {
-        valkey: Probe::new(Answer::Hang),
-        iris: Probe::new(Answer::Slow(Duration::from_millis(1))),
-        state: Probe::new(Answer::Up),
+        iris: Probe::new(Answer::Hang),
+        state: Probe::new(Answer::Slow(Duration::from_millis(1))),
     };
     let probes = Probes::new(dependencies, TIMEOUT, TTL);
-    assert_eq!(probes.dependency_status().await.problems, ["valkey"]);
+    assert_eq!(probes.dependency_status().await.problems, ["iris"]);
 }
 
 #[tokio::test(start_paused = true)]
 async fn the_snapshot_ages_from_the_end_of_the_evaluation() {
     let state = Probe::new(Answer::Slow(Duration::from_secs(1)));
-    let probes = Probes::new(others_down(&state), TIMEOUT, TTL);
+    let probes = Probes::new(iris_down(&state), TIMEOUT, TTL);
     probes.dependency_status().await;
     tokio::time::advance(TTL).await;
     probes.dependency_status().await;
@@ -139,7 +133,6 @@ async fn the_snapshot_ages_from_the_end_of_the_evaluation() {
 async fn every_manual_iris_failure_is_logged() {
     let (logs, _guard) = Logs::capture();
     let dependencies = Dependencies {
-        valkey: Probe::new(Answer::Down),
         iris: Probe::new(Answer::Down),
         state: Probe::new(Answer::Up),
     };
@@ -157,7 +150,7 @@ async fn every_manual_iris_failure_is_logged() {
 #[tokio::test(start_paused = true)]
 async fn snapshots_are_cached_for_the_ttl() {
     let state = Probe::new(Answer::Up);
-    let probes = Probes::new(others_down(&state), TIMEOUT, TTL);
+    let probes = Probes::new(iris_down(&state), TIMEOUT, TTL);
     let first = probes.dependency_status().await;
     tokio::time::advance(TTL).await;
     assert_eq!(probes.dependency_status().await, first);
@@ -170,7 +163,7 @@ async fn snapshots_are_cached_for_the_ttl() {
 #[tokio::test(start_paused = true)]
 async fn concurrent_callers_share_one_evaluation() {
     let state = Probe::new(Answer::Slow(Duration::from_secs(1)));
-    let probes = Probes::new(others_down(&state), TIMEOUT, TTL);
+    let probes = Probes::new(iris_down(&state), TIMEOUT, TTL);
     let (first, second, third) = tokio::join!(
         probes.dependency_status(),
         probes.dependency_status(),
@@ -187,7 +180,6 @@ fn problems_decide_flags_and_status_text() {
     assert_eq!(
         snapshot.dependencies,
         DependencyStatus {
-            valkey: true,
             state_db: false,
             iris: true
         }

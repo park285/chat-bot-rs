@@ -20,6 +20,7 @@ use super::lane::CloseError;
 use super::options::{Attached, Options};
 use super::ports::Ports;
 use super::reply::Replies;
+use super::windows::Windows;
 
 pub type Lookup<P> = IrisLookup<<P as Ports>::Iris>;
 pub type Chats<P> = chatstats::Controller<Handle<P>, <P as Ports>::Iris, Lookup<P>>;
@@ -30,16 +31,16 @@ type Drawn<P> = Result<Option<Arc<Draws<P>>>, StartError>;
 pub type Profiles<P> = profile::Controller<Handle<P>, Lookup<P>>;
 pub type Identities<P> = memberidentity::Controller<Handle<P>, NicknameProjection>;
 
-pub struct Help<G> {
+pub struct Help {
     pub cards: Vec<Card>,
-    pub gate: G,
+    pub windows: Windows,
 }
 
 pub struct Extras<P: Ports> {
     pub hangang: Option<P::Hangang>,
     pub emoticons: Arc<Emoticons>,
     pub stock: Option<P::Stock>,
-    pub help: Option<Help<P::Cards>>,
+    pub help: Option<Help>,
     pub help_text: String,
 }
 

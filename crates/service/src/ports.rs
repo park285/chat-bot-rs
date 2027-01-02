@@ -5,9 +5,7 @@ use chatbot_media::longtext::EventReader;
 use chatbot_media::profile::RoomDirectory;
 
 use super::commands::hangang::HangangReport;
-use super::commands::help::CardGate;
 use super::commands::stock::StockCards;
-use super::queuefull::Windows;
 
 pub trait Iris:
     ReplyTransport
@@ -39,6 +37,4 @@ pub trait Ports: Send + Sync + 'static {
     type Iris: Iris;
     type Hangang: HangangReport + Send + Sync + 'static;
     type Stock: StockCards + Send + Sync + 'static;
-    type Windows: Windows + Clone + Send + Sync + 'static;
-    type Cards: CardGate + Send + Sync + 'static;
 }

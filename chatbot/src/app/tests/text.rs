@@ -92,7 +92,7 @@ async fn inbox_diagnostics_render_in_a_fixed_order() {
     let end = start + INBOX_TEXT.len();
     assert_eq!(&text[start..end], INBOX_TEXT);
     assert!(
-        text[end..].starts_with("# HELP chat_bot_valkey_observation_success "),
+        text[end..].starts_with("# HELP iris_stack_logging_stdout_dropped_total "),
         "{text}"
     );
 }

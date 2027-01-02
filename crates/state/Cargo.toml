@@ -15,7 +15,6 @@ aws-lc-rs = { workspace = true, features = ["aws-lc-sys"] }
 chatbot-guard = { workspace = true, optional = true }
 chatbot-platform = { workspace = true, features = ["iris", "sqlite"] }
 iris-client.workspace = true
-redis = { workspace = true, features = ["connection-manager", "tokio-rustls-comp"], optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 sqlitedb.workspace = true
@@ -29,11 +28,10 @@ tracing.workspace = true
 workercontract.workspace = true
 
 [features]
-test-support = ["chatbot-platform/test-support", "dep:redis", "dep:tempfile", "dep:chatbot-guard"]
+test-support = ["chatbot-platform/test-support", "dep:tempfile", "dep:chatbot-guard"]
 
 [dev-dependencies]
 chatbot-guard.workspace = true
-redis = { workspace = true, features = ["connection-manager", "tokio-rustls-comp"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
 

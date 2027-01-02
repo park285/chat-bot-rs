@@ -192,7 +192,7 @@ jobs:
           if [[ "$RUST_PACKAGES" == none ]]; then
             [[ "$RUST_RESULT/$SQL_REQUIRED/$SQL_RESULT" == skipped/false/ ]]
           else
-            package='(chatbot-[a-z0-9-]+|iris-shared-llm)'
+            package='chatbot-[a-z0-9-]+'
             [[ "$RUST_PACKAGES" == all || "$RUST_PACKAGES" =~ ^(chat-bot|$package)([[:space:]]$package)*$ ]]
             test "$RUST_RESULT" = success
             case "$SQL_REQUIRED/$SQL_RESULT" in

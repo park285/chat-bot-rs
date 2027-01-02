@@ -1,12 +1,9 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::pin::Pin;
 use std::sync::Arc;
 
 use chatbot_mentioninbox::{PruneSettings, StateRepository};
-use chatbot_observability::Metrics;
 use chatbot_observability::health::ProbeError;
 use chatbot_platform::background::panic_message;
-use chatbot_valkey::{InfoSource, run_sampler};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -80,23 +77,6 @@ impl Drain {
                 .map_err(|panic| format!("quiesce child jobs: {}", panic_message(panic)))?;
         }
         Ok(())
-    }
-}
-
-pub(super) type SamplerFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
-type Sample = Box<dyn FnOnce(Arc<Metrics>, CancellationToken) -> SamplerFuture + Send>;
-
-pub struct Sampler(Sample);
-
-impl Sampler {
-    pub fn new<S: InfoSource + 'static>(source: Arc<S>) -> Self {
-        Self(Box::new(move |metrics, cancel| {
-            Box::pin(async move { run_sampler(&*source, &metrics, &cancel).await })
-        }))
-    }
-
-    pub(super) fn run(self, metrics: Arc<Metrics>, cancel: CancellationToken) -> SamplerFuture {
-        (self.0)(metrics, cancel)
     }
 }
 

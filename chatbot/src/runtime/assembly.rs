@@ -14,7 +14,6 @@ use chatbot_observability::analytics::Recorder;
 use chatbot_provider::config::Config;
 use chatbot_state::storage::statedb::StateDb;
 use chatbot_state::storage::webhook_inbox::RecoveryReconciler;
-use chatbot_valkey::Valkey;
 use envutil::Env;
 use workercontract::Registration;
 
@@ -46,7 +45,6 @@ pub struct Core<D> {
 pub struct Foundation {
     pub config: Arc<Config>,
     pub db: Arc<StateDb>,
-    pub valkey: Valkey,
     pub metrics: Arc<Metrics>,
     pub analytics: Arc<analytics::Repository>,
     pub writer: Arc<analytics::Writer>,
@@ -60,7 +58,6 @@ pub struct Foundation {
 pub(super) struct Base {
     pub config: Arc<Config>,
     pub db: Arc<StateDb>,
-    pub valkey: Valkey,
     pub metrics: Arc<Metrics>,
 }
 
@@ -92,7 +89,6 @@ impl Foundation {
         let Base {
             config,
             db,
-            valkey,
             metrics,
         } = base;
         let admin = &config.admin;
@@ -107,7 +103,6 @@ impl Foundation {
             mentions: Arc::new(StateRepository::new(Arc::clone(&db), mention_metrics)),
             config,
             db,
-            valkey,
             metrics,
             analytics,
             writer,

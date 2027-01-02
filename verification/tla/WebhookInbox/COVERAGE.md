@@ -23,7 +23,7 @@
 `chatbot/src/app/tests/settings.rs`가 15개 필드를 대조합니다.
 `Repository`의 임대와 보존 기간, 영속 커밋 후 수락 응답, 파티션 순서 및 수락 기한은 동일합니다.
 `crates/state/src/storage/statedb.rs`의 0013 이관은 별도 테이블에 요약 안내의 해시를 보관하며 수신함 수락과 파티션 선두의 처리권, HTTP 응답 시점을 변경하지 않습니다.
-`iris-client-rs` `399cf4974c84525d0da5912206d6c1a6b65d64ff`와 `iris-shared-h3` 0.4.1에서도 서명과 본문 해시를 검증한 뒤 nonce를 기록합니다. 본문을 해석하고 헤더와 메시지 ID가 일치하는지 확인한 뒤에만 수신함에 요청을 넘깁니다.
+`iris-client-rs` 0.5.0(`399cf4974c84525d0da5912206d6c1a6b65d64ff`)과 `iris-shared-h3` 0.4.1에서도 서명과 본문 해시를 검증한 뒤 nonce를 기록합니다. 본문을 해석하고 헤더와 메시지 ID가 일치하는지 확인한 뒤에만 수신함에 요청을 넘깁니다.
 본문 처리 중 다른 작업으로 전환해도 저장 성공·중복은 200, 저장 실패·커밋 결과 불명은 503입니다.
 `chatbot/src/app/ingress.rs`의 HTTP/3 서버는 전체 연결 128개 가운데 한 주소에 32개까지만 허용합니다. 초과한 연결은 요청을 읽기 전에 거절하므로 수락 트랜잭션과 응답 순서에 영향을 주지 않습니다.
 
@@ -166,6 +166,7 @@ main `d55af9de0` 동기화(2026-12-09)에서도 네 변이를 다시 넣어 모�
 ## r1.0.46 구현 대조
 
 `chatbot/src/app/assemble.rs`의 변경은 `Parts`·`Maintenance`를 통해 `session_locker`와 `settings.session`을 `start_loops`의 `loops::expiry_domains`로 전달하는 경로뿐이며, `start_inbox`·`ordering_partition_key`·`with_admission_recorder`·`webhook_handler` 및 `iris_webhook_inbox` SQL·트랜잭션 경계는 변경되지 않았습니다.
+같은 파일과 `inputs.rs`, `crates/observability/src/health.rs`에서 Valkey 확인과 관측 루프, 종료 단계를 없앤 변경도 위 경로와 Iris 준비 확인, 자식 작업 차단 순서를 바꾸지 않습니다.
 `state_expiry`의 `session` 도메인도 기존과 동일하게 `StateDb::write` 단일 writer 경계를 따르며 `iris_webhook_inbox`를 읽거나 쓰지 않습니다.
 
 ## 1a76e37e 기준 작업 트리의 선두 선택

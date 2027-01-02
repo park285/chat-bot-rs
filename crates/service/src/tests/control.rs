@@ -1,9 +1,5 @@
-mod reserve;
-
-use std::collections::VecDeque;
 use std::future::{Future, pending, ready};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use chatbot_commands::answer::{Runtime as _, Staging};
@@ -31,7 +27,7 @@ use crate::command::{CommandStage, Settlement};
 use crate::escalation::{Escalation, Tracker, escalation_key};
 use crate::failure::{FailureNotice, ReplyLedger};
 use crate::paidwork::{Limiter, Limits, Refusal};
-use crate::queuefull::{Notice, QueueFullNotices, Windows, queue_full_notice_key};
+use crate::queuefull::{Notice, QueueFullNotices, SUPPRESS_WINDOW};
 use crate::routing::feed_type;
 use crate::scope::Attribution;
 use crate::userlock::{UserLocks, user_lock_key};
@@ -63,10 +59,6 @@ fn lock_and_escalation_keys_follow_the_stored_formats() {
     };
     assert_eq!(user_lock_key(&anonymous, LockScope::Ask), None);
     assert_eq!(escalation_key(&anonymous), None);
-    assert_eq!(
-        queue_full_notice_key("505", "bot.errors.command_queue_full"),
-        "chatbot:queue-full-notice:{505}:bot.errors.command_queue_full"
-    );
 }
 
 fn locks() -> UserLocks<Transport> {
@@ -266,118 +258,68 @@ async fn timeout_notice_stops_retries_only_after_a_delivered_notice() {
     assert_eq!(logs.count("command_timeout_reply_lookup_failed"), 1);
 }
 
-#[derive(Default)]
-struct FakeWindows {
-    reserves: Mutex<VecDeque<Reserved>>,
-    released: Mutex<Vec<Released>>,
-    stalled_releases: AtomicUsize,
-}
-
-type Reserved = Result<bool, std::io::Error>;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Released {
-    key: String,
-    token: String,
-}
-
-impl Windows for Arc<FakeWindows> {
-    type Error = std::io::Error;
-
-    fn reserve(
-        &self,
-        _key: &str,
-        _token: &str,
-        _ttl: Duration,
-    ) -> impl Future<Output = Result<bool, std::io::Error>> + Send {
-        let next = self
-            .reserves
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .pop_front();
-        ready(next.unwrap_or(Ok(true)))
-    }
-
-    fn release(
-        &self,
-        key: &str,
-        token: &str,
-    ) -> impl Future<Output = Result<(), std::io::Error>> + Send {
-        self.released
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(Released {
-                key: key.to_owned(),
-                token: token.to_owned(),
-            });
-        let stalled = self
-            .stalled_releases
-            .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
-                left.checked_sub(1)
-            })
-            .is_ok();
-        async move {
-            if stalled {
-                pending::<()>().await;
-            }
-            Ok(())
-        }
-    }
-}
-
 const QUEUE_FULL: Notice = Notice {
     message_key: "bot.errors.command_queue_full",
     failure_log: "send_command_queue_full_failed",
 };
 
-fn windows(reserves: impl IntoIterator<Item = Result<bool, std::io::Error>>) -> Arc<FakeWindows> {
-    Arc::new(FakeWindows {
-        reserves: Mutex::new(reserves.into_iter().collect()),
-        released: Mutex::default(),
-        stalled_releases: AtomicUsize::new(0),
-    })
-}
-
-fn released(windows: &FakeWindows) -> Vec<Released> {
-    windows
-        .released
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone()
-}
-
-#[tokio::test]
-async fn queue_full_notice_is_suppressed_inside_the_window() {
-    let windows = windows([Ok(true), Ok(false)]);
-    let notices = QueueFullNotices::new(Arc::clone(&windows));
+#[tokio::test(start_paused = true)]
+async fn queue_full_notice_is_sent_once_per_window() {
+    let notices = QueueFullNotices::default();
     let replies = replies(Transport::default());
     notices.notify(&replies, &meta(), QUEUE_FULL).await;
-    assert_eq!(bodies(&replies).len(), 1);
     notices.notify(&replies, &meta(), QUEUE_FULL).await;
     assert_eq!(
         bodies(&replies),
         [replies.message("bot.errors.command_queue_full", &[])]
     );
-    assert_eq!(released(&windows), Vec::<Released>::new());
+    tokio::time::advance(SUPPRESS_WINDOW).await;
+    notices.notify(&replies, &meta(), QUEUE_FULL).await;
+    assert_eq!(bodies(&replies).len(), 2);
 }
 
 #[tokio::test]
-async fn failed_queue_full_notice_reopens_the_window_and_gate_errors_fail_open() {
-    let (logs, _guard) = Logs::capture();
-    let windows = windows([Ok(true), Err(std::io::Error::other("valkey down"))]);
-    let notices = QueueFullNotices::new(Arc::clone(&windows));
+async fn queue_full_windows_are_separate_per_room_and_notice() {
+    let notices = QueueFullNotices::default();
+    let replies = replies(Transport::default());
+    let other_room = MessageContext {
+        room_id: "506".to_owned(),
+        ..meta()
+    };
+    let other_notice = Notice {
+        message_key: "bot.errors.queue_full",
+        ..QUEUE_FULL
+    };
+    notices.notify(&replies, &meta(), QUEUE_FULL).await;
+    notices.notify(&replies, &other_room, QUEUE_FULL).await;
+    notices.notify(&replies, &meta(), other_notice).await;
+    assert_eq!(bodies(&replies).len(), 3);
+}
+
+#[tokio::test]
+async fn failed_queue_full_notice_reopens_the_window() {
+    let notices = QueueFullNotices::default();
     let replies = replies(Transport::failing([true]));
-    notices.notify(&replies, &meta(), QUEUE_FULL).await;
-    let released = released(&windows);
-    assert_eq!(released.len(), 1);
-    assert_eq!(
-        released[0].key,
-        queue_full_notice_key("505", QUEUE_FULL.message_key)
-    );
-    assert_eq!(released[0].token.len(), 32);
-    notices.notify(&replies, &meta(), QUEUE_FULL).await;
+    for _ in 0..3 {
+        notices.notify(&replies, &meta(), QUEUE_FULL).await;
+    }
     assert_eq!(bodies(&replies).len(), 2);
-    assert_eq!(logs.count("queue_full_notice_gate_failed"), 1);
+}
+
+#[tokio::test]
+async fn aborted_queue_full_notice_reopens_the_window() {
+    let notices = QueueFullNotices::default();
+    let transport = Transport::default();
+    let paused = transport.pause_send(1);
+    let replies = replies(transport);
+    let context = meta();
+    let mut notify = Box::pin(notices.notify(&replies, &context, QUEUE_FULL));
+    let stalled = tokio::time::timeout(Duration::from_millis(50), &mut notify).await;
+    assert!(stalled.is_err(), "the send must still be pending");
+    drop(notify);
+    assert!(paused.is_closed());
+    notices.notify(&replies, &context, QUEUE_FULL).await;
+    assert_eq!(bodies(&replies).len(), 2);
 }
 
 #[tokio::test]
@@ -414,57 +356,8 @@ async fn service_close_reports_an_unsettled_queue_notice_and_can_drain_again() {
 }
 
 #[tokio::test]
-async fn aborted_queue_full_notice_releases_its_window() {
-    let windows = windows([Ok(true)]);
-    let notices = QueueFullNotices::new(Arc::clone(&windows));
-    let replies = replies(Transport::hanging());
-    let context = meta();
-    let mut notify = Box::pin(notices.notify(&replies, &context, QUEUE_FULL));
-    let stalled = tokio::time::timeout(Duration::from_millis(50), &mut notify).await;
-    assert!(stalled.is_err(), "the send must still be pending");
-    drop(notify);
-    let waited = tokio::time::timeout(Duration::from_secs(5), async {
-        while released(&windows).is_empty() {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await;
-    assert!(
-        waited.is_ok(),
-        "the window must be released after the abort"
-    );
-    assert_eq!(
-        released(&windows)[0].key,
-        queue_full_notice_key("505", QUEUE_FULL.message_key)
-    );
-}
-
-#[tokio::test]
-async fn release_cut_short_by_an_abort_is_sent_again() {
-    let windows = windows([Ok(true)]);
-    windows.stalled_releases.store(1, Ordering::SeqCst);
-    let notices = QueueFullNotices::new(Arc::clone(&windows));
-    let replies = replies(Transport::failing([true]));
-    let context = meta();
-    let mut notify = Box::pin(notices.notify(&replies, &context, QUEUE_FULL));
-    let stalled = tokio::time::timeout(Duration::from_millis(50), &mut notify).await;
-    assert!(stalled.is_err(), "the first release must still be pending");
-    assert_eq!(released(&windows).len(), 1);
-    drop(notify);
-    let waited = tokio::time::timeout(Duration::from_secs(5), async {
-        while released(&windows).len() < 2 {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await;
-    assert!(waited.is_ok(), "the abort must send the release again");
-    let released = released(&windows);
-    assert_eq!(released[0], released[1]);
-}
-
-#[tokio::test]
 async fn queue_full_notice_leaves_the_reply_request_id_to_the_command() {
-    let notices = QueueFullNotices::new(windows([Ok(true)]));
+    let notices = QueueFullNotices::default();
     let replies = replies(Transport::default());
     let context = meta();
     notices.notify(&replies, &context, QUEUE_FULL).await;

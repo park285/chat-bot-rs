@@ -10,10 +10,10 @@ Usage: scripts/verify/chatbotrs-runtime.sh preference|cold-start|iris-failure
        scripts/verify/chatbotrs-runtime.sh --help
 
 Every mode starts a new SQLite state DB. cold-start pins a real conversation, replaces the
-writer and its Valkey with an empty authenticated instance, and resends an event.
-Build the bot, launch an owned Valkey and a sandbox container on an internal bridge,
+writer process on the same state DB, and resends an event.
+Build the bot, launch a sandbox container on an internal bridge,
 check admin status, drive a signed H3 webhook, compare reply and inbox read-back,
-remove the containers and print the private evidence directory. preference also
+remove the container and print the private evidence directory. preference also
 checks that thread replies were disabled for user 42, not merely acknowledged.
 message uses one DirectChat message from 42 in room 81, without attachments.
 scenario takes one JSON object per line: {"event":{"text":"!내아이디"},"expect":"42"}.
@@ -48,21 +48,18 @@ evidence=$(mktemp -d /tmp/c1-chatbotrs-evidence.XXXXXXXX)
 work=$(mktemp -d /tmp/c1-chatbotrs-work.XXXXXXXX)
 prefix="c1-chatbotrs-$(openssl rand -hex 10)"
 network=''
-vk_image='docker.io/valkey/valkey:9.2.2-alpine3.25@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c'
 rust_image='docker.io/library/rust:1.101.0-alpine3.25@sha256:8d4d01b8a90fa378730b35ca7a07c6dae02c95a3b4ca5e4905807206f26ae997'
 cleanup() {
-  local rc=$? cleanup_rc=0 id kind file
+  local rc=$? cleanup_rc=0 id file
   trap - EXIT INT TERM
   set +e
   for file in bot.log iris.log replies.jsonl provider.log; do
     if [[ -f $work/$file ]]; then cp "$work/$file" "$evidence/" || cleanup_rc=1; fi
   done
-  for kind in vk sandbox; do
-    if [[ -s $work/$kind.cid ]]; then
-      id=$(cat "$work/$kind.cid")
-      podman rm -f -v "$id" >>"$evidence/cleanup.log" 2>&1 || cleanup_rc=1
-    fi
-  done
+  if [[ -s $work/sandbox.cid ]]; then
+    id=$(cat "$work/sandbox.cid")
+    podman rm -f -v "$id" >>"$evidence/cleanup.log" 2>&1 || cleanup_rc=1
+  fi
   if [[ -n $network ]]; then podman network rm "$network" >>"$evidence/cleanup.log" 2>&1 || cleanup_rc=1; fi
   rm -rf -- "$work" || cleanup_rc=1
   printf 'drive=%d\ncleanup=%d\n' "$rc" "$cleanup_rc" >"$evidence/exit-codes.txt"
@@ -74,28 +71,6 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 exec 2> >(tee "$evidence/stderr.log" >&2)
-
-dependency_refusal() (
-  set +e
-  local kind id state
-  for kind do
-    id=$(<"$work/$kind.cid")
-    [[ $id =~ ^[0-9a-f]{64}$ ]] || continue
-    state=$(timeout -k 1 3 podman inspect --format '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}' "$id" 2>/dev/null)
-    [[ $state =~ ^[a-z]+[[:space:]][0-9]+[[:space:]](true|false)$ ]] || state=unknown
-    printf '%s state=%s\n' "$kind" "$state"
-    timeout -k 1 3 podman logs --tail 64 "$id" 2>&1 | head -c 65536 |
-      awk -v kind="$kind" '
-        /evdns_base_new failed/{reason["dns-init"]=1}
-        /[Pp]ermission denied/{reason["permission-denied"]=1}
-        /[Aa]ddress already in use|[Cc]annot bind/{reason["bind"]=1}
-        /[Aa]uthentication failed|[Ll]ogin failed/{reason["authentication"]=1}
-        /[Cc]ertificate verify failed|TLS handshake failed/{reason["tls"]=1}
-        /[Ii]nvalid configuration|[Cc]annot load config/{reason["configuration"]=1}
-        END{if (!length(reason)) print kind " log-reason=unclassified"; for (r in reason) print kind " log-reason=" r}'
-    if (( PIPESTATUS[0] != 0 )); then printf '%s log-sample=incomplete\n' "$kind"; fi
-  done >"$evidence/dependency-refusal.txt"
-)
 
 build_static() {
   local toolchain
@@ -134,45 +109,14 @@ network_id=$(podman network inspect --format '{{.ID}}' "$network")
 [[ $network_id =~ ^[0-9a-f]{64}$ ]]
 network=$network_id
 podman run --platform "$platform" --pull=never --http-proxy=false -d --stop-signal=KILL --name "$prefix-sandbox" --cidfile "$work/sandbox.cid" --network "$network" --add-host api.openai.com:127.0.0.1 --dns 127.0.0.1 --dns-search . \
-  -v "$work:/work:Z" --entrypoint tail "$vk_image" -f /dev/null >"$evidence/sandbox.id"
+  -v "$work:/work:Z" --entrypoint tail "$rust_image" -f /dev/null >"$evidence/sandbox.id"
 sandbox=$(cat "$work/sandbox.cid")
-vk_password=$(openssl rand -hex 24)
-printf %s "$vk_password" >"$work/valkey-password"
-vk_user=default vk_auth=$vk_password
-mkdir -m 0755 "$work/valkey-tls"
-cp "$work"/{ca,cert,key}.pem "$work/valkey-tls/"
-chmod 0444 "$work/valkey-tls"/{ca,cert,key}.pem
-start_valkey() {
-  local aof=$1
-  podman run --platform "$platform" --pull=never --http-proxy=false -d --name "$prefix-vk" --cidfile "$work/vk.cid" --network "container:$sandbox" \
-    -v "$work/valkey-tls:/fixture:ro,Z" "$vk_image" valkey-server --bind 127.0.0.1 --port 0 --tls-port 6379 \
-    --tls-cert-file /fixture/cert.pem --tls-key-file /fixture/key.pem --tls-ca-cert-file /fixture/ca.pem \
-    --tls-auth-clients no --appendonly "$aof" --save '' --requirepass "$vk_password" >>"$evidence/vk.id"
-  vk=$(<"$work/vk.cid")
-}
-valkey_command=(valkey-cli --tls --cacert /fixture/ca.pem -h 127.0.0.1 -e --raw)
-vcli() { VALKEYCLI_AUTH=$vk_auth podman exec -e VALKEYCLI_AUTH "$vk" "${valkey_command[@]}" --user "$vk_user" "$@"; }
-configure_cache_acl() {
-  local digest
-  digest=$(sha256sum "$work/valkey-cache-password")
-  vcli acl setuser chatbotrs-cache on "#${digest%% *}" '~chatbot:question-help-cards:*' '~chatbot:queue-full-notice:*' \
-    +auth +hello +ping +select +role '+client|setinfo' '+client|tracking' +set +delifeq +info >/dev/null
-}
-start_valkey no
-deadline=$((SECONDS+60))
-until vcli ping | grep -x PONG >/dev/null; do
-  if (( SECONDS >= deadline )); then dependency_refusal sandbox vk; echo 'Disposable dependencies not ready' >&2; exit 1; fi
-  sleep 0.25
-done
-openssl rand -hex 24 | tr -d '\n' >"$work/valkey-cache-password"
-configure_cache_acl
 podman exec -d "$sandbox" sh -c 'exec /work/chatbot-tools wire iris >/work/replies.jsonl 2>/work/iris.log' >"$evidence/iris-exec.id"
 podman exec -d "$sandbox" sh -c 'exec /work/chatbot-tools wire provider >/work/provider.log 2>&1' >"$evidence/provider-exec.id"
 mkdir -m 0700 "$work/state"
 state_db=/work/state/chatbotrs-state.db
 state_sql() { podman exec "$sandbox" /work/chatbot-tools wire state-sql "$state_db" "$1"; }
-bot_env=(--workdir /work -e STACK_WORKER_PROFILE_FILE=/work/profile.json -e "STATE_DB_PATH=$state_db" -e LOG_DIR=/tmp/bot-logs -e VALKEY_URL=rediss://127.0.0.1:6379/0 -e VALKEY_TLS_CA_FILE=/work/ca.pem
-  -e VALKEY_USERNAME=chatbotrs-cache -e VALKEY_PASSWORD_FILE=/work/valkey-cache-password
+bot_env=(--workdir /work -e STACK_WORKER_PROFILE_FILE=/work/profile.json -e "STATE_DB_PATH=$state_db" -e LOG_DIR=/tmp/bot-logs
   -e CHAT_PROVIDER=openai -e CHAT_MODEL=gpt-5.6-terra -e IMAGE_PROVIDER=openai
   -e "OPENAI_API_KEY=$(openssl rand -hex 20)" -e SSL_CERT_FILE=/work/ca.pem -e WEB_SEARCH_MODE=disabled -e IRIS_BASE_URL=https://127.0.0.1:3001
   -e IRIS_TRANSPORT=h3 -e IRIS_H3_CA_FILE=/work/ca.pem -e "IRIS_WEBHOOK_TOKEN=$sign" -e "IRIS_BOT_TOKEN=$(openssl rand -hex 32)"
@@ -238,11 +182,10 @@ if [[ $mode == cold-start ]]; then
   seed_conversation
   stop_writer bot
   cp "$evidence/doctor.json" "$evidence/doctor.before-restart.json"
-  replace_valkey
   start_bot
   continue_conversation
 fi
-printf 'network=%s\nsandbox=%s\nvalkey=%s\n' "$network" "$sandbox" "$vk" >"$evidence/identity.txt"
+printf 'network=%s\nsandbox=%s\n' "$network" "$sandbox" >"$evidence/identity.txt"
 if [[ $mode == cold-start ]]; then exit 0; fi
 if [[ $mode == iris-failure ]]; then
   : >"$work/iris-reject-replies"

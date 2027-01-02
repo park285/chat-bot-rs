@@ -116,7 +116,7 @@ fn mount(config: &Config) -> Admin {
     Admin::new(authorizer, super::super::admin::summary(config), NoSessions)
 }
 
-async fn probe(failing_valkey: bool, admin: bool) -> Report {
+async fn probe(failing_iris: bool, admin: bool) -> Report {
     let config = admin_config(":31001");
     let harness = Harness::start_with(
         |settings| settings.ready_runtime_withheld = admin,
@@ -125,9 +125,9 @@ async fn probe(failing_valkey: bool, admin: bool) -> Report {
     .await;
     harness
         .clients
-        .valkey
+        .iris
         .failing
-        .store(failing_valkey, Ordering::SeqCst);
+        .store(failing_iris, Ordering::SeqCst);
     let addresses = harness.app.listen().await.expect("listen");
     let target = Target {
         host: addresses.h3.ip().to_string(),
@@ -148,7 +148,6 @@ async fn probe(failing_valkey: bool, admin: bool) -> Report {
 }
 
 const HEALTHY: Dependencies = Dependencies {
-    valkey: true,
     state_db: true,
     iris: true,
 };

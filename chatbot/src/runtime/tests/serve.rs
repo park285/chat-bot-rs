@@ -5,7 +5,6 @@ use std::time::Duration;
 
 use chatbot_state::storage::statedb::{self, Tx};
 use chatbot_state::storage::webhook_inbox::{BoxError, DrawEvidence, RecoveryReconciler};
-use chatbot_state::testsupport::valkey;
 use http::Request;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -85,7 +84,7 @@ struct Listener {
 }
 
 impl Listener {
-    async fn prepare(valkey: &str) -> Self {
+    async fn prepare() -> Self {
         let mut fixture = Fixture::new();
         let identity = cert::localhost(fixture.directory.path());
         let port = UdpSocket::bind("127.0.0.1:0")
@@ -95,7 +94,6 @@ impl Listener {
         let ca = identity.ca_file.to_str().expect("ca path");
         let cert = identity.cert_file.to_str().expect("cert path");
         fixture
-            .set("VALKEY_URL", &format!("redis://{valkey}/0"))
             .set("IRIS_WEBHOOK_TOKEN", WEBHOOK_TOKEN)
             .set("IRIS_BASE_URL", "https://127.0.0.1:9")
             .set("IRIS_H3_CA_FILE", ca)
@@ -143,14 +141,10 @@ impl Listener {
 
 #[tokio::test]
 async fn serving_delivers_webhooks_to_the_assembled_dispatcher_and_drains_on_shutdown() {
-    if valkey::connect().await.is_none() {
-        return;
-    }
-    let address = std::env::var("TEST_VALKEY_ADDR").expect("valkey address");
     let directory = tempfile::tempdir().expect("Iris fixture directory");
     let identity = cert::localhost(directory.path());
     let iris = FakeIris::start(&identity);
-    let mut listener = Listener::prepare(&address).await;
+    let mut listener = Listener::prepare().await;
     listener
         .fixture
         .set("IRIS_BASE_URL", &iris.base_url())
@@ -195,25 +189,23 @@ async fn serving_delivers_webhooks_to_the_assembled_dispatcher_and_drains_on_shu
 }
 
 #[tokio::test]
-async fn cancelled_bootstrap_names_the_failed_stage_once() {
-    let fixture = Fixture::new();
+async fn a_shutdown_requested_before_start_still_drains_and_releases_state() {
+    let listener = Listener::prepare().await;
+    let drained = Arc::new(AtomicBool::new(false));
+    let bot = Arc::clone(&drained);
+    let assembly = Recording {
+        dispatched: Arc::new(Dispatched::default()),
+        drains: vec![Drain::new("bot", move |_deadline| {
+            bot.store(true, Ordering::SeqCst);
+            std::future::ready(Ok(()))
+        })],
+    };
     let shutdown = CancellationToken::new();
     shutdown.cancel();
-    let outcome = run(fixture.env(), &["chat-bot"], Production, shutdown).await;
-    assert_eq!(outcome.code, 1, "{}", outcome.stderr);
-    assert_eq!(
-        outcome.stderr.matches("build runtime bootstrap").count(),
-        1,
-        "{}",
-        outcome.stderr
-    );
-    assert!(
-        outcome
-            .stderr
-            .contains("\"error\":\"build app: build runtime bootstrap: bootstrap valkey: "),
-        "{}",
-        outcome.stderr
-    );
+    let outcome = run(listener.fixture.env(), &["chat-bot"], assembly, shutdown).await;
+    assert_eq!((outcome.code, outcome.stderr.as_str()), (0, ""));
+    assert!(drained.load(Ordering::SeqCst));
+    assert_state_reopens(&listener).await;
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -247,12 +239,8 @@ impl Assembly for InspectMentions {
 
 #[tokio::test]
 async fn mention_inbox_switch_decides_whether_recorder_and_delivery_are_wired() {
-    if valkey::connect().await.is_none() {
-        return;
-    }
-    let address = std::env::var("TEST_VALKEY_ADDR").expect("valkey address");
     for enabled in [false, true] {
-        let mut listener = Listener::prepare(&address).await;
+        let mut listener = Listener::prepare().await;
         listener
             .fixture
             .set("MENTION_INBOX_ENABLED", &enabled.to_string());
@@ -351,11 +339,7 @@ fn assert_drain_report(outcome: &Outcome, original: &[&str]) {
 }
 
 async fn assert_rejected_registration(worker: &'static str, original: &[&str]) {
-    if valkey::connect().await.is_none() {
-        return;
-    }
-    let address = std::env::var("TEST_VALKEY_ADDR").expect("valkey address");
-    let listener = Listener::prepare(&address).await;
+    let listener = Listener::prepare().await;
     let successor = Arc::new(AtomicUsize::new(0));
     let assembly = InvalidRegistration {
         worker,
@@ -399,11 +383,7 @@ async fn duplicate_inbox_registration_reports_all_drain_failures_and_releases_st
 
 #[tokio::test]
 async fn runtime_bind_failure_reports_all_shutdown_failures() {
-    if valkey::connect().await.is_none() {
-        return;
-    }
-    let address = std::env::var("TEST_VALKEY_ADDR").expect("valkey address");
-    let mut listener = Listener::prepare(&address).await;
+    let mut listener = Listener::prepare().await;
     let occupied = UdpSocket::bind("127.0.0.1:0").expect("reserve H3 address");
     listener.fixture.set(
         "CHATBOTRS_H3_ADDR",
@@ -433,11 +413,7 @@ async fn runtime_bind_failure_reports_all_shutdown_failures() {
 
 #[tokio::test]
 async fn failed_assembly_releases_the_state_database() {
-    if valkey::connect().await.is_none() {
-        return;
-    }
-    let address = std::env::var("TEST_VALKEY_ADDR").expect("valkey address");
-    let mut listener = Listener::prepare(&address).await;
+    let mut listener = Listener::prepare().await;
     let empty = listener.fixture.directory.path().join("no-schemas");
     std::fs::create_dir(&empty).expect("create empty schema directory");
     listener
@@ -468,11 +444,7 @@ async fn assert_state_reopens(listener: &Listener) {
 
 #[tokio::test]
 async fn serving_requires_a_recorded_state_origin() {
-    if valkey::connect().await.is_none() {
-        return;
-    }
-    let address = std::env::var("TEST_VALKEY_ADDR").expect("valkey address");
-    let listener = Listener::prepare(&address).await;
+    let listener = Listener::prepare().await;
     std::fs::remove_dir_all(listener.fixture.directory.path().join("state")).expect("clear state");
     std::fs::create_dir(listener.fixture.directory.path().join("state")).expect("recreate state");
     std::fs::set_permissions(

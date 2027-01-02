@@ -1,10 +1,8 @@
 use chatbot_media::validate_image_download_url;
-use chatbot_platform::valkey::Settings;
 use chatbot_platform::weburl::http_endpoint;
 use chatbot_provider::ai::Citation;
 use chatbot_provider::websearch::{normalize_sources, valid_source_url};
 use chatbot_provider::youtube::{Error, canonical_url};
-use chatbot_valkey::Target;
 
 #[test]
 fn youtube_canonical_urls_enforce_host_and_id_boundaries() {
@@ -45,26 +43,6 @@ fn media_urls_enforce_https_and_host_allowlist() {
     ] {
         assert!(validate_image_download_url(invalid).is_err(), "{invalid}");
     }
-}
-
-#[test]
-fn valkey_urls_parse_tls_database_and_reject_http() {
-    let target = Target::parse(&Settings {
-        url: "rediss://valkey.example:6380/2",
-        ..Settings::default()
-    })
-    .expect("valid rediss");
-    assert_eq!(target.endpoint(), "valkey.example:6380");
-    assert_eq!(target.database(), 2);
-    assert!(target.uses_tls());
-    assert_eq!(target.server_name(), Some("valkey.example"));
-    assert!(
-        Target::parse(&Settings {
-            url: "http://valkey.example:6379/0",
-            ..Settings::default()
-        })
-        .is_err()
-    );
 }
 
 #[test]

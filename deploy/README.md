@@ -2,7 +2,7 @@
 
 ## Image
 
-- `docker/Dockerfile`: 운영 target `bot`은 Docker build context의 Rust workspace를 `cargo auditable build --locked --release`로 빌드해 `/app/chat-bot`과 `/app/healthcheck`를 담습니다. 공용 crate는 `Cargo.lock`이 고정한 git revision으로만 받습니다. 빌드는 `$BUILDPLATFORM`에서 `linux/arm64`·`linux/amd64`로 교차 컴파일하며, C 부분(bundled SQLite, aws-lc-sys, 공용 crate가 아직 쓰는 ring)용 교차 gcc는 base image가 기록한 Debian snapshot에서 설치합니다(`docker/cross-toolchain.sh`). 모든 base image는 digest로 고정합니다. 빌드 이미지의 rustup으로 `rust-toolchain.toml`의 채널과 대상 표준 라이브러리를 설치하고 실제 rustc 버전이 다르면 중단합니다. 실행 image는 `gcr.io/distroless/cc-debian13`(glibc, libgcc)이며 uid/gid 1000으로 돌고, `TZ=Asia/Seoul`은 봇이 고정 오프셋으로 해석하므로 tzdata를 요구하지 않습니다.
+- `docker/Dockerfile`: 운영 target `bot`은 Docker build context의 Rust workspace를 `cargo auditable build --locked --release`로 빌드해 `/app/chat-bot`과 `/app/healthcheck`를 담습니다. 공용 crate는 `Cargo.lock`이 고정한 crates.io 버전으로만 받습니다. 빌드는 `$BUILDPLATFORM`에서 `linux/arm64`·`linux/amd64`로 교차 컴파일하며, C 부분(bundled SQLite, aws-lc-sys, 공용 crate가 아직 쓰는 ring)용 교차 gcc는 base image가 기록한 Debian snapshot에서 설치합니다(`docker/cross-toolchain.sh`). 모든 base image는 digest로 고정합니다. 빌드 이미지의 rustup으로 `rust-toolchain.toml`의 채널과 대상 표준 라이브러리를 설치하고 실제 rustc 버전이 다르면 중단합니다. 실행 image는 `gcr.io/distroless/cc-debian13`(glibc, libgcc)이며 uid/gid 1000으로 돌고, `TZ=Asia/Seoul`은 봇이 고정 오프셋으로 해석하므로 tzdata를 요구하지 않습니다.
 - 각 바이너리에는 cargo-auditable 의존성 목록(`.dep-v0`)과 빌드에 쓴 `Cargo.lock`의 SHA-256(`.chatbotrs.cargo-lock`)이 들어 있습니다. helper는 후보 이미지를 바인딩한 직후, 호스트를 바꾸기 전에 멈춘 probe 컨테이너에서 두 바이너리를 꺼내 `scripts/lib/chatbotrs-binary-provenance.py`로 checkout의 `Cargo.lock`과 대조합니다. 목록에 `Cargo.lock`에 없는 이름·버전·출처 종류가 있거나 digest가 다르면 거절합니다. 빌드 context는 `docker/Dockerfile.dockerignore`가 정합니다.
 
 ## Quadlet
@@ -13,9 +13,9 @@
 - The bot joins only `chatbotrs.network` (`chat-bot-rs_default`, `172.24.0.0/16`, interface `pm-cbrs`).
 - Every read-only unit sets `ReadOnlyTmpfs=false`; the only writable paths are the explicit `Tmpfs=` mounts (`noexec,nosuid,nodev`) and bind mounts.
 
-## Valkey
+## 상태와 템플릿
 
-ChatBotRs는 자체 Valkey를 띄우지 않습니다. 후보 앱 입력은 `VALKEY_URL=rediss://100.100.1.8:16380/0`, `VALKEY_USERNAME=chatbotrs-cache`, `VALKEY_PASSWORD_FILE=/run/chatbotrs/secrets/valkey-cache-password`, `VALKEY_TLS_CA_FILE=/run/chatbotrs/certs/iris-ca.pem`입니다. 새 principal은 도움말·큐 포화 안내에만 접근합니다. 구 `chatbotrs` 자격을 재사용하지 않습니다. Sentinel 입력, 다른 호스트·DB 번호, 평문 연결은 허용하지 않습니다. 직접 연결 전환 자체로는 복제·AOF·데이터를 해제하지 않습니다.
+봇은 외부 캐시에 연결하지 않습니다. `bot.env`에 남은 `VALKEY_*` 값은 배포 검사와 봇이 모두 무시합니다. 이전 이미지는 이 값과 중앙 Valkey가 있어야 기동하므로, 새 버전의 운영을 확인하고 되돌릴 필요가 없어진 뒤에 함께 정리합니다. Iris Console이 `/ready/runtime`의 `valkey` 항목을 요구하지 않는 버전으로 먼저 배포돼 있어야 합니다.
 
 ### 메시지 템플릿
 
@@ -45,7 +45,7 @@ printf '%s' '답장을 이 방의 채팅창으로 보냅니다.' > /tmp/disabled
 bot은 SQLite 상태 DB(`/var/lib/chat-bot-rs/state/chatbotrs-state.db`, 컨테이너 `/app/state/chatbotrs-state.db`)의 origin 영수증이 `fresh` 또는 `imported`일 때만 기동합니다. `imported`는 PostgreSQL에서 한 번 이관한 운영 상태의 영수증입니다. PostgreSQL은 퇴역했으며 bot과 helper 모두 연결하지 않습니다.
 
 1. **일반 재배포**는 상태 DB와 템플릿 DB 파일이 모두 있어야 합니다. 파일이 없거나 후보 이미지의 `templates check`가 실패하면 기존 writer를 그대로 둡니다. origin 영수증은 bot이 기동할 때 검사합니다.
-2. **새 호스트**는 `--fresh-install`을 사용합니다. 상태 DB나 템플릿 DB 파일이 이미 있으면 writer를 멈추기 전에 거절합니다. helper는 writer를 정지한 뒤 후보 이미지의 `/app/chat-bot --fresh-install`을 bot과 같은 runtime 자격·마운트·MCS level로 한 번 실행해 빈 상태 DB에 `fresh` 영수증을 기록합니다. 기존 설치·빈 Valkey·미해결 시도의 재시작은 신규 초기화 근거가 아닙니다.
+2. **새 호스트**는 `--fresh-install`을 사용합니다. 상태 DB나 템플릿 DB 파일이 이미 있으면 writer를 멈추기 전에 거절합니다. helper는 writer를 정지한 뒤 후보 이미지의 `/app/chat-bot --fresh-install`을 bot과 같은 runtime 자격·마운트·MCS level로 한 번 실행해 빈 상태 DB에 `fresh` 영수증을 기록합니다. 기존 설치와 미해결 시도의 재시작은 신규 초기화 근거가 아닙니다.
 3. 초기화 전에 helper는 `/var/lib/chat-bot-rs/fresh-install.pending`에 후보 이미지 ID와 초기화 선택(`fresh`)을 기록합니다. 초기화 또는 초기화 직후의 `templates check`가 실패하거나 결과를 확인하지 못하면 이 파일을 남기고 writer를 기동하지 않습니다. 이 파일이 있으면 helper는 실행을 거절합니다. 상태 DB의 `chatbot_state_origin`과 writer 차단 상태를 독립 확인한 뒤 운영자가 정리합니다.
 
 운영자는 `sudo` 전에 후보 checkout의 게시 출처를 확인합니다. 후보는 신뢰할 수 있는 위치에 준비한 root 소유·타 사용자 쓰기 불가의 독립 clone이며, 외부 worktree·object alternates·config include 없이 공식 annotated tag의 detached HEAD여야 합니다. 기존 서비스 사용자 소유 checkout의 `.git`을 후보에 복사하거나 그 위치에서 root로 Git·hook·filter·스크립트를 실행하지 않습니다.
@@ -93,18 +93,6 @@ Before using this unit layout, the secrets owner must prepare the following appr
 - In `/home/kapu/work/stack-secrets/hosts/hololive-seoul/manifest`, replace the old file row with the new relative file path and add the `chatbotrs/worker-profile` directory row. Prepared metadata is directory `0750 root:chatbotrs-runtime`, file `0640 root:chatbotrs-runtime`; encode the verified numeric runtime group GID in the manifest's `<mode> <uid> <gid> <relative-path>` format. Do not guess a GID or change existing credential rows. The wrapper already resolves this runtime group.
 - This directory contains only the profile, not env files, credentials, symlinks to credentials, or private keys. Preserve the directory inode when atomically replacing its profile file. Separately approve master/manifest edits and scoped sync; none were performed here.
 - Validate the selected image with the new path and a compatible profile, and rehearse atomic file replacement in a disposable bind mount. Rollback must select the prior compatible image/profile/layout together; an old image alone is insufficient. Remove the obsolete source/manifest path only as part of the approved paired cutover.
-
-### Valkey 메모리 정책과 과거 HA 관측
-
-아래는 구 상태 그룹의 측정과 HA 시험 기록입니다. 현재 전환의 수용 조건은 위의 chat-bot-rs 전용 primary 확인·상태 승계·영수증 확인입니다. 측정 기록만으로 AOF를 끄거나 복구 볼륨을 폐기할 수 없습니다.
-
-Before rollout, retain dated evidence covering representative peaks and TTL/retry cycles: used_memory/peak/dataset/overhead, used_memory_rss and fragmentation, client/output buffers, key count and expiration rates, evicted_keys, rejected/OOM commands, container memory peak/OOM/restarts, workload/concurrency and collection coverage. Demonstrate that these fit both caps with a reviewed reserve; do not blindly raise either cap. Prove existing-stack alert coverage for memory-to-maxmemory **and** container/RSS headroom, absent/stale exporter data and OOM/write errors, with owner, labels, thresholds, pending duration, delivery route and a delivered test alert recorded. Alert deployment/coverage evidence is a rollout prerequisite, not claimed by this repository.
-
-**Activation blocked — 2026-10-18 supplied parent inspection:** Prometheus queries for `redis_memory_used_bytes`, max-memory and RSS metrics, and the 30-day `evicted_keys` window returned empty vectors. A bounded existing-rule search found `HostOOMKilled` but no Redis/Valkey memory/noeviction alert owner. Empty vectors do not prove low memory usage or zero eviction; a host OOM alert does not prove advance warning or write-failure coverage. Establish actual target coverage and the memory/alert evidence above before activation. This evidence was supplied by the coordinating inspection; no production probe was run by this source change.
-
-Local preparation now includes the bounded in-process numeric sampler and existing-stack Prometheus/Grafana rules. A real 4MiB Valkey smoke verified OOM write rejection without losing the existing coordination lease, RESP3 INFO handling, HTTP metric omission on a 2s query timeout, recovery, and sampler-before-client shutdown. The 17 source and generated-query PromQL timelines cover thresholds, initial positive counters, resets, observation outages and recovery; generated healthy samples are explicit zeroes. This is not production peak/RSS headroom evidence, a live Grafana evaluation, or a delivered alert. Those activation prerequisites remain.
-
-한도에서는 조정 상태를 퇴거시키지 않고 새 쓰기가 실패할 수 있습니다. 격리 native Valkey에서 OOM과 기존 marker 보존, AOF rewrite 오류·공간 부족 쓰기 오류의 `1 0` 관측, 공간 회복 후 같은 프로세스의 `1 1`·쓰기 재개를 확인했습니다. HA fixture는 replica 부족의 `NOREPLICAS`, 실제 failover·알림 유실 후 재조회, AOF cold start의 값·TTL·역할 보존을 검증했습니다. 운영 peak/알림 전달 수용은 별개이며 PING만으로 쓰기 가능성을 판정하지 않습니다. eviction fallback이나 결과 불명 쓰기의 재시도는 추가하지 않습니다.
 
 ### Historical pricing and index retirement (D-24)
 

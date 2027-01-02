@@ -124,7 +124,6 @@ impl RecoveryReconciler for NoDraws {
 #[derive(Default)]
 pub struct Clients {
     pub iris: Arc<Probe>,
-    pub valkey: Arc<Probe>,
 }
 
 #[derive(Default)]
@@ -316,10 +315,8 @@ pub fn parts(
         checker,
         audit: AuditLog::new(Arc::clone(db), 500, Duration::from_hours(720)),
         iris: clients.iris.clone(),
-        valkey: clients.valkey.clone(),
         metrics: Arc::new(Metrics::default()),
         admin: None,
-        sampler: None,
         mention_prune: None,
         admission: None,
         session_locker: None,

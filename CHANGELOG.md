@@ -6,6 +6,11 @@
 
 ## 미출시
 
+- Valkey를 더는 쓰지 않습니다. 질문 도움말 카드와 대기열 포화 안내의 1분 중복 억제는 프로세스 메모리에서 처리하며, 재시작 직후에는 같은 안내가 한 번 더 나갈 수 있습니다. `VALKEY_*` 환경 변수는 무시합니다.
+- `/ready/runtime`의 `dependencies.valkey` 항목, `chat_bot_valkey_*` 지표, 로그 이벤트 `queue_full_notice_*`와 `question_help_card_limit_failed`가 없어졌습니다. 이 항목을 요구하지 않는 Iris Console을 먼저 배포해야 합니다.
+- `iris-client-rs`를 Git 커밋 대신 crates.io의 0.5.0으로 받습니다. 소스는 같습니다.
+- `iris-shared-llm`을 저장소 안의 사본 대신 crates.io의 0.1.0으로 받습니다. 소스는 같습니다.
+
 ## r1.0.70 - 2027-01-02
 
 - 이모티콘 이미지를 고르다 실패하거나 취소되면 발송 전 이미지 슬롯을 바로 돌려줍니다.

@@ -107,7 +107,7 @@ fn failure_report_renders_utc_json_line() {
 
 #[test]
 fn ready_probe_report_decodes_valid_and_rejects_malformed_payloads() {
-    let body = br#"{"status":"ready","startedAt":"","uptimeSeconds":0,"dependencies":{"valkey":true,"stateDB":true,"iris":true},"runtime":{"metricsEnabled":true,"stackWorkerProfile":{"contractVersion":1,"profileId":"chatbotrs-test","profileHash":"abc"}}}"#;
+    let body = br#"{"status":"ready","startedAt":"","uptimeSeconds":0,"dependencies":{"stateDB":true,"iris":true},"runtime":{"metricsEnabled":true,"stackWorkerProfile":{"contractVersion":1,"profileId":"chatbotrs-test","profileHash":"abc"}}}"#;
     let decoded = Report::decode(StatusCode::OK, body).expect("valid report");
     let encoded: serde_json::Value =
         serde_json::from_str(&serde_json::to_string(&decoded).expect("encode")).expect("json");

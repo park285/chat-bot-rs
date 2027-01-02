@@ -41,14 +41,11 @@ Iris 응답을 받은 시점부터 준비 결과를 사용합니다. 최초 성�
 기존 두 digest의 입력과 encoding은 보존합니다.
 user identity가 없으면 기존 canonical builder의 room/thread partition을 사용합니다.
 Queue rejection remains retryable so a durably admitted command is not lost.
-The overload notice says the command will be retried automatically; `queueFullNoticeSuppressWindow` suppresses repeated notices while the same durable row is retried.
-억제 창은 Valkey `chatbot:queue-full-notice:{<room>}:<message key>`의 `SET NX PX 60000`이라 재시작과 writer 인계 뒤에도 이어지고, 안내 전송이 실패하면 `DELIFEQ`로 자기 창만 지워 다음 재시도가 다시 알립니다.
-이 해제마저 Valkey 오류로 실패하면 `queue_full_notice_release_failed` 경고 로그를 남기고, 창이 60초 TTL로 만료될 때까지 같은 방·안내 종류의 재알림이 억제될 수 있습니다.
-창 확인이 Valkey 오류로 실패하면 안내를 보내고(fail-open) `queue_full_notice_gate_failed` 경고 로그를 남기므로, 장애 중에는 재시도마다 안내가 중복될 수 있습니다.
-오류여도 `SET NX`가 서버에 적용됐을 수 있으므로, 그 뒤 안내 전송이 실패하면 같은 token으로 `DELIFEQ`를 보내 그 창을 닫습니다.
-예약 중 취소되면 응답을 기다린 뒤 자기 token만 해제합니다. 안내를 종료할 때는 새 예약을 받지 않고, 진행 중인 예약·전송·해제를 기존 작업자 종료 기한까지 기다립니다.
-기한을 넘기면 서비스는 `queue-full notice` 종료 실패를 반환합니다. 앱이 먼저 대기를 끝내면 CLI에는 `deadline exceeded`만 표시될 수 있습니다. 정리를 마치기 전에 프로세스가 종료되면 창이 만료될 때까지 안내가 억제될 수 있습니다.
-Command timeout은 cancellation-independent cleanup context로 실패 안내 전송에 성공하면 terminal 처리하고, 안내 전송도 실패한 경우에만 retry합니다.
+The overload notice says the command will be retried automatically; `SUPPRESS_WINDOW` suppresses repeated notices while the same durable row is retried.
+억제 창은 봇 프로세스 메모리에 방과 안내 종류별로 60초 동안 둡니다. 재시작하면 창이 비므로 같은 안내가 한 번 더 나갈 수 있습니다.
+안내 전송이 실패하거나 취소되면 그 창을 바로 닫아 다음 재시도가 다시 알립니다.
+안내를 종료할 때는 진행 중인 전송을 기존 작업자 종료 기한까지 기다립니다.
+기한을 넘기면 서비스는 `queue-full notice` 종료 실패를 반환합니다. 앱이 먼저 대기를 끝내면 CLI에는 `deadline exceeded`만 표시될 수 있습니다.Command timeout은 cancellation-independent cleanup context로 실패 안내 전송에 성공하면 terminal 처리하고, 안내 전송도 실패한 경우에만 retry합니다.
 `command.ask_timeout_ms`는 항상 `AI_STREAM_TIMEOUT + command.cleanup_timeout_ms` 이상이어야 합니다.
 `command.image_timeout_ms`는 `30s cumulative referenced image download + IMAGE_VISION_TIMEOUT + 15s execution margin` 이상이어야 하며 cancellation-independent cleanup은 별도 processing lease 예산으로 계산합니다.
 Shutdown/panic/cancellation은 retryable입니다.

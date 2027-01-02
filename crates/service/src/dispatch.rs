@@ -152,7 +152,7 @@ impl<P: Ports> Service<P> {
         };
         let cards = self.extras.help.as_ref().map(|help| HelpCards {
             cards: &help.cards,
-            gate: &help.gate,
+            windows: &help.windows,
         });
         let help = QuestionHelp {
             replies: &handle.replies,

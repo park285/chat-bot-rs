@@ -6,7 +6,6 @@ use chatbot_observability::Metrics;
 use chatbot_provider::config::Config;
 use chatbot_state::storage::statedb::{self, StateDb};
 use chatbot_state::storage::webhook_inbox::AdmissionRecorder;
-use chatbot_valkey::{Retry, Target};
 use envutil::Env;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -17,7 +16,7 @@ use super::assets::Assets;
 use super::environment::Loaded;
 use super::error::StageError;
 use super::workers;
-use crate::app::{App, MentionPrune, Parts, RunError, Sampler, Settings};
+use crate::app::{App, MentionPrune, Parts, RunError, Settings};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Logging {
@@ -50,19 +49,14 @@ pub(super) async fn run<A: Assembly>(
     #[cfg(target_os = "linux")]
     let _probe = healthprobe::ContainerProbe::start(&env, &["https://127.0.0.1:31001/health"])
         .map_err(|error| Failure::Build(StageError::wrap("start container healthcheck", error)))?;
-    let app = start(config, &env, &shutdown, assembly)
+    let app = start(config, &env, assembly)
         .await
         .map_err(Failure::Build)?;
     app.run(shutdown.cancelled()).await.map_err(Failure::Run)
 }
 
-async fn start<A: Assembly>(
-    config: Config,
-    env: &Env,
-    shutdown: &CancellationToken,
-    assembly: A,
-) -> Result<App, StageError> {
-    let foundation = foundation(config, env, shutdown).await?;
+async fn start<A: Assembly>(config: Config, env: &Env, assembly: A) -> Result<App, StageError> {
+    let foundation = foundation(config, env).await?;
     match assembly.assemble(&foundation).await {
         Ok(core) => launch(foundation, core).await,
         Err(error) => {
@@ -72,13 +66,8 @@ async fn start<A: Assembly>(
     }
 }
 
-async fn foundation(
-    config: Config,
-    env: &Env,
-    shutdown: &CancellationToken,
-) -> Result<Foundation, StageError> {
+async fn foundation(config: Config, env: &Env) -> Result<Foundation, StageError> {
     let config = Arc::new(config);
-    let valkey = bootstrap_valkey(&config, shutdown).await?;
     let assets = Assets::load(&config)
         .await
         .map_err(|error| StageError::wrap("prepare bot init", error))?;
@@ -86,31 +75,12 @@ async fn foundation(
     let base = Base {
         config,
         db,
-        valkey,
         metrics: Arc::new(Metrics::default()),
     };
     match Foundation::build(base, assets, env).await {
         Ok(foundation) => Ok(foundation),
         Err((base, error)) => Err(close_state(&base.db, error).await),
     }
-}
-
-async fn bootstrap_valkey(
-    config: &Config,
-    shutdown: &CancellationToken,
-) -> Result<chatbot_valkey::Valkey, StageError> {
-    let target = Target::parse(&chatbot_platform::valkey::Settings::from(&config.valkey))
-        .map_err(bootstrap_valkey_failed)?;
-    chatbot_valkey::connect(&target, Retry::default(), shutdown)
-        .await
-        .map_err(bootstrap_valkey_failed)
-}
-
-fn bootstrap_valkey_failed<E: std::error::Error + Send + Sync + 'static>(error: E) -> StageError {
-    StageError::wrap(
-        "build runtime bootstrap",
-        StageError::wrap("bootstrap valkey", error),
-    )
 }
 
 async fn open_state(config: &Config) -> Result<Arc<StateDb>, StageError> {
@@ -177,10 +147,8 @@ async fn launch<D: chatbot_inbox::Dispatcher + 'static>(
         checker: prepared.checker,
         audit: foundation.audit.clone(),
         iris: foundation.clients.iris.clone(),
-        valkey: Arc::new(foundation.valkey.clone()),
         metrics: Arc::clone(&foundation.metrics),
         admin,
-        sampler: Some(Sampler::new(Arc::new(foundation.valkey.clone()))),
         mention_prune: Some(prepared.mention_prune),
         admission: prepared.admission,
         session_locker,

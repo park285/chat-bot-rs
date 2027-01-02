@@ -7,7 +7,6 @@ use chatbot_provider::ai::{
 };
 use chatbot_service::assembly::Service;
 use chatbot_state::storage::statedb;
-use chatbot_state::testsupport::valkey;
 use http::Request;
 use iris_client::webhook::{WebhookMention, WebhookRequest};
 use serde_json::{Value, json};
@@ -115,7 +114,7 @@ impl Booted {
         assert_eq!(result.code, 0, "{}", result.stderr);
     }
 
-    async fn prepare(valkey: &str) -> Self {
+    async fn prepare() -> Self {
         let mut fixture = Fixture::new();
         let identity = cert::localhost(fixture.directory.path());
         let iris = FakeIris::start(&identity);
@@ -126,7 +125,6 @@ impl Booted {
         let ca = identity.ca_file.to_str().expect("ca path");
         let cert = identity.cert_file.to_str().expect("cert path");
         fixture
-            .set("VALKEY_URL", &format!("redis://{valkey}/0"))
             .set("IRIS_WEBHOOK_TOKEN", WEBHOOK_TOKEN)
             .set("IRIS_BASE_URL", &iris.base_url())
             .set("IRIS_H3_CA_FILE", ca)
@@ -398,11 +396,7 @@ impl Booted {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_production_assembly_answers_real_webhooks_and_drains_on_shutdown() {
-    if valkey::connect().await.is_none() {
-        return;
-    }
-    let address = std::env::var("TEST_VALKEY_ADDR").expect("valkey address");
-    let booted = Booted::prepare(&address).await;
+    let booted = Booted::prepare().await;
     let shutdown = CancellationToken::new();
     let serving = booted.serve(&shutdown);
     let client = booted.client();

@@ -1,6 +1,5 @@
 use std::os::unix::fs::PermissionsExt;
 
-use chatbot_state::testsupport::valkey;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -64,12 +63,6 @@ const REJECT_CASES: &[RejectCase] = &[
         unset: &[],
         set: &[("IMAGE_QUOTA_DAILY", "0")],
         needle: "IMAGE_QUOTA_DAILY",
-    },
-    RejectCase {
-        name: "invalid VALKEY_URL",
-        unset: &[],
-        set: &[("VALKEY_URL", "http://bad")],
-        needle: "invalid valkey connection configuration",
     },
     RejectCase {
         name: "invalid duration",
@@ -138,9 +131,8 @@ async fn startup_handles_worker_profile_provider_checks_and_cli_rejections() {
     );
 }
 
-fn configure_serve_tls(fixture: &mut Fixture, address: &str) {
+fn configure_serve_tls(fixture: &mut Fixture) {
     let identity = cert::localhost(fixture.directory.path());
-    fixture.set("VALKEY_URL", &format!("redis://{address}/0"));
     fixture.set("IRIS_BASE_URL", "https://127.0.0.1:9");
     fixture.set("IRIS_H3_CA_FILE", identity.ca_file.to_str().expect("utf-8"));
     fixture.set(
@@ -181,13 +173,8 @@ async fn startup_fresh_install_checks() {
 
 #[tokio::test]
 async fn startup_serve_directory_and_schema_checks() {
-    let Some(_) = valkey::connect().await else {
-        return;
-    };
-    let address = std::env::var("TEST_VALKEY_ADDR").expect("valkey address");
-
     let mut wide_dir = Fixture::new();
-    configure_serve_tls(&mut wide_dir, &address);
+    configure_serve_tls(&mut wide_dir);
     wide_dir.init_messages().await;
     std::fs::set_permissions(
         wide_dir.directory.path().join("state"),
@@ -201,7 +188,7 @@ async fn startup_serve_directory_and_schema_checks() {
     let mut empty_schema = Fixture::new();
     let empty = empty_schema.directory.path().join("empty");
     std::fs::create_dir(&empty).expect("create empty dir");
-    configure_serve_tls(&mut empty_schema, &address);
+    configure_serve_tls(&mut empty_schema);
     empty_schema.set("RESPONSE_SCHEMA_DIR", empty.to_str().expect("utf-8"));
     let seeded = invoke(&empty_schema, &["--fresh-install"]).await;
     assert_eq!(seeded.code, 0, "{}", seeded.stderr);

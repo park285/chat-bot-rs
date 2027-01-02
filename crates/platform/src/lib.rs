@@ -20,7 +20,6 @@ pub mod publicip;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
 pub mod useragent;
-pub mod valkey;
 pub mod weburl;
 pub mod workerbudget;
 pub mod yamldoc;

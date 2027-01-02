@@ -11,7 +11,7 @@
 
 ## 카드 전송 제한
 
-`crates/service/src/commands/help.rs`는 방과 사용자별로 1분에 한 번만 카드 묶음을 허용한다. 전송 실패나 취소 뒤에도 그 시간에는 텍스트만 보낸다. 예약 오류가 나면 텍스트만 보낸다. Valkey가 예약을 적용한 뒤 응답이 끊기면 만료 전까지 제한이 유지될 수 있다. 카드 내용과 PNG 검증은 `chatbot-features`가 맡는다. 제한과 만료는 일회용 Valkey를 사용하는 `chatbot/src/tests/platform/ttlwindow.rs`에서 확인한다.
+`crates/service/src/commands/help.rs`는 방과 사용자별로 1분에 한 번만 카드 묶음을 허용한다. 전송 실패나 취소 뒤에도 그 시간에는 텍스트만 보낸다. 제한은 프로세스 메모리에 두므로 재시작하면 풀린다. 카드 내용과 PNG 검증은 `chatbot-features`가 맡는다. 제한과 만료는 `crates/service/src/tests/windows.rs`에서, 전송 실패와 취소는 `crates/service/src/tests/handlers/help.rs`에서 확인한다.
 
 ## 카드 변경 절차
 

@@ -33,13 +33,11 @@ impl Dependency for iris_client::Client {
     }
 }
 
-pub const VALKEY: &str = "valkey";
 pub const IRIS: &str = "iris";
 pub const STATE_DB: &str = "state-db";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct DependencyStatus {
-    pub valkey: bool,
     #[serde(rename = "stateDB")]
     pub state_db: bool,
     pub iris: bool,
@@ -55,7 +53,6 @@ impl DependencySnapshot {
     pub fn from_problems(problems: Vec<&'static str>) -> Self {
         Self {
             dependencies: DependencyStatus {
-                valkey: !problems.contains(&VALKEY),
                 state_db: !problems.contains(&STATE_DB),
                 iris: !problems.contains(&IRIS),
             },
@@ -87,27 +84,21 @@ type Cached = Option<(Instant, DependencySnapshot)>;
 struct Expired;
 
 pub struct Probed {
-    pub valkey: Result<(), ProbeError>,
     pub iris: Result<(), ProbeError>,
     pub state: Result<(), ProbeError>,
 }
 
 impl Probed {
     pub fn problems(&self) -> Vec<&'static str> {
-        [
-            (VALKEY, &self.valkey),
-            (IRIS, &self.iris),
-            (STATE_DB, &self.state),
-        ]
-        .into_iter()
-        .filter(|(_, outcome)| outcome.is_err())
-        .map(|(name, _)| name)
-        .collect()
+        [(IRIS, &self.iris), (STATE_DB, &self.state)]
+            .into_iter()
+            .filter(|(_, outcome)| outcome.is_err())
+            .map(|(name, _)| name)
+            .collect()
     }
 }
 
 pub struct Dependencies {
-    pub valkey: Arc<dyn Dependency>,
     pub iris: Arc<dyn Dependency>,
     pub state: Arc<dyn Dependency>,
 }
@@ -121,8 +112,7 @@ pub async fn probe_dependencies_with_iris(
     dependencies: &Dependencies,
     observe: impl FnOnce(&Result<(), ProbeError>),
 ) -> Probed {
-    let (valkey, iris, state) = tokio::join!(
-        check(deadline, &*dependencies.valkey),
+    let (iris, state) = tokio::join!(
         async {
             let result = check(deadline, &*dependencies.iris).await;
             observe(&result);
@@ -130,11 +120,7 @@ pub async fn probe_dependencies_with_iris(
         },
         check(deadline, &*dependencies.state)
     );
-    Probed {
-        valkey,
-        iris,
-        state,
-    }
+    Probed { iris, state }
 }
 
 pub fn log_iris_failure(error: &(dyn std::error::Error + Send + Sync + 'static)) {

@@ -4,7 +4,7 @@
 
 ## 하위 기능
 
-목록·생성·명시적 불러오기, 고정·해제, 삭제와 현재 대상 초기화. 대화 턴과 세션 목록·고정 상태의 정본은 SQLite 상태 DB다. 임시 Valkey가 비어도 기존 대화를 이어야 한다.
+목록·생성·명시적 불러오기, 고정·해제, 삭제와 현재 대상 초기화. 대화 턴과 세션 목록·고정 상태의 정본은 SQLite 상태 DB다. 봇을 재시작해도 기존 대화를 이어야 한다.
 
 ## 사용자 경로
 
@@ -18,10 +18,9 @@ scripts/verify/chatbotrs-runtime.sh message '!세션' '세션이 없습니다'
 scripts/verify/chatbotrs-runtime.sh cold-start
 ```
 
-새 DB·Valkey에서 빈 목록을 확인한다. 여러 조작이 필요하면 `scenario`에 서로 다른 수신 순서로 넣어 같은 인스턴스에서 처리한다.
+새 DB에서 빈 목록을 확인한다. 여러 조작이 필요하면 `scenario`에 서로 다른 수신 순서로 넣어 같은 인스턴스에서 처리한다.
 
-`cold-start`는 42가 방 81의 스레드 701에 질문하고 1번 세션을 고정한 뒤 writer를 정지하고 Valkey를 교체한다.
-새 인스턴스의 `cold-dbsize`는 `0`이어야 한다.
+`cold-start`는 42가 방 81의 스레드 701에 질문하고 1번 세션을 고정한 뒤 writer를 정지하고 같은 상태 DB로 새 writer를 띄운다.
 `session.before.json`과 `session.restored.json`의 원래 두 턴, `pinned.before`의 세션 ID와 상태 DB 목록을 대조한다.
 후속 질문 후에는 `session.continued.json`에 네 턴이 있고 `provider.log`의 같은 생성 입력에 원래 질문과 후속 질문의 서로 다른 표식이 모두 있어야 한다.
 대역의 고정 답변만으로는 이어진 대화를 판정하지 않는다.

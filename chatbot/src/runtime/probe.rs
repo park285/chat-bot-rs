@@ -27,8 +27,6 @@ const LOOPBACK: &str = "127.0.0.1";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub(super) struct Dependencies {
-    #[serde(default)]
-    pub valkey: bool,
     #[serde(default, rename = "stateDB")]
     pub state_db: bool,
     #[serde(default)]

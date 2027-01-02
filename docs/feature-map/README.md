@@ -9,11 +9,11 @@
 저장소 루트에서 [드라이버](../../scripts/verify/chatbotrs-runtime.sh)를 실행한다.
 사용 가능한 로컬 Podman, `openssl`, `jq`가 필요하다.
 드라이버는 `chat-bot`과 `chatbot-tools`를 고정된 Rust Alpine 이미지 안에서 정적 musl 바이너리로 빌드하며, Cargo registry와 target 캐시는 Podman volume에 남는다.
-Podman 저장소에 드라이버가 digest로 고정한 Valkey 9.2.2 이미지가 있어야 한다.
+Podman 저장소에 드라이버가 digest로 고정한 Rust Alpine 이미지가 있어야 한다.
 없으면 실패하며 다른 이미지를 선택하지 않는다.
 
-매번 비공개 `/tmp` 작업 영역, `c1-chatbotrs-`로 시작하는 새 내부 브리지와 두 컨테이너, 새 토큰·TLS 인증서를 만든다.
-Valkey·봇·대역은 그 실행의 sandbox 컨테이너 네트워크 네임스페이스에서만 loopback을 사용한다.
+매번 비공개 `/tmp` 작업 영역, `c1-chatbotrs-`로 시작하는 새 내부 브리지와 sandbox 컨테이너, 새 토큰·TLS 인증서를 만든다.
+봇과 대역은 그 실행의 sandbox 컨테이너 네트워크 네임스페이스에서만 loopback을 사용한다.
 호스트에 포트를 공개하지 않는다.
 SQLite 상태 DB 재조회는 `wire state-sql`의 읽기 전용 연결로 한다.
 `.env`, `kimi.env`, 운영 CA·키·세션을 넘기지 않는다.

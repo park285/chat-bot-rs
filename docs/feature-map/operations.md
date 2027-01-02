@@ -29,19 +29,19 @@
 scripts/verify/chatbotrs-runtime.sh cold-start
 ```
 
-명령은 전용 상태 DB·캐시·암호·CA를 만들며 원격 Podman·운영 자격·환경 파일을 사용하지 않는다.
+명령은 전용 상태 DB·암호·CA를 만들며 원격 Podman·운영 자격·환경 파일을 사용하지 않는다.
 `cold-start`는 빈 SQLite 상태 디렉터리를 준비한다.
 origin 영수증 없는 writer 기동 거절을 확인하고 실제 `chat-bot --fresh-install`로 `fresh` 영수증을 받아야 한다.
 상태 DB는 `wire state-sql`의 읽기 전용 연결로만 대조한다.
 실행 중인 bot 옆에서 없는 ID로 `resolve-webhook-inbox-dead`를 실행해 쓰기 잠금 오류가 아닌 검사 거절(`dead-resolution-refusal.log`)과 이후 질문 처리를 확인한다.
-`missing-origin-refusal.log`·`origin.after.json`, `valkey-generations`의 서로 다른 두 run ID, [스레드 문맥](sessions.md), [중복 영수증](admission.md)까지 확인한다.
+`missing-origin-refusal.log`·`origin.after.json`, [스레드 문맥](sessions.md), [중복 영수증](admission.md)까지 확인한다.
 
 ## 함정
 
 성공은 `exit-codes.txt`의 `drive=0`과 `cleanup=0` 모두가 있어야 한다.
 `/health`나 컨테이너 기동만으로 판정하지 않는다.
 표본은 한 방·사용자·스레드의 질문 두 개와 고정 하나다.
-전체 데이터량, TTL 경계·압축 세그먼트·대용량 첨부, 실제 모델/카카오 전달, 다중 writer 장애, 운영 ACL·직접 TLS Valkey·백업·systemd 배포는 이 명령이 검증하지 않는다.
+전체 데이터량, TTL 경계·압축 세그먼트·대용량 첨부, 실제 모델/카카오 전달, 다중 writer 장애, 백업·systemd 배포는 이 명령이 검증하지 않는다.
 원본이나 이미지가 없거나 검사가 실패하면 해당 경로는 미검증이다.
 
 0007까지 적용된 상태에서 새 바이너리를 시작할 때는 [이행 전 점검](../current/runbooks/webhook-inbox.md)을 먼저 확인하십시오.

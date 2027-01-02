@@ -90,7 +90,6 @@ async fn h3_admits_during_iris_outage_and_recovery_wakes_long_poll_once() {
     let age =
         "UPDATE iris_webhook_inbox SET created_at=created_at-60000 WHERE message_id='message:old'";
     assert_eq!(harness.state.exec(age, vec![]).await.expect("age row"), 1);
-    harness.clients.valkey.failing.store(true, Ordering::SeqCst);
     iris.failing.store(false, Ordering::SeqCst);
     assert_eq!(harness.dispatched.wait_for(1).await, ["message:queued"]);
     client.close().await;
@@ -468,7 +467,6 @@ async fn listener_failure_closes_workers_and_resources() {
     );
     assert!(error.close().is_none(), "{error}");
     assert!(harness.clients.iris.closed.load(Ordering::SeqCst));
-    assert!(harness.clients.valkey.closed.load(Ordering::SeqCst));
 }
 
 #[tokio::test]
@@ -486,7 +484,6 @@ async fn shutdown_signal_closes_the_running_app() {
     stop.send(()).expect("signal shutdown");
     running.await.expect("run task").expect("run");
     assert!(harness.clients.iris.closed.load(Ordering::SeqCst));
-    assert!(harness.clients.valkey.closed.load(Ordering::SeqCst));
 }
 
 #[tokio::test]
@@ -503,12 +500,7 @@ async fn assembled_close_plan_follows_the_stage_order() {
     );
     assert_eq!(
         names(&plan.resources),
-        [
-            "iris client",
-            "state database",
-            "metrics server",
-            "valkey client"
-        ]
+        ["iris client", "state database", "metrics server"]
     );
     harness
         .app

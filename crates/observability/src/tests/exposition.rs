@@ -15,8 +15,6 @@ use chatbot_platform::inbox_status::DeadReason;
 use chatbot_platform::inbox_status::{Diagnostics, TransitionLabel};
 use chatbot_platform::mention_digest::{AdmissionMetrics, PolicyPhase, PolicyScope};
 
-const INFO: &str = "# Memory\r\nused_memory:1\r\nused_memory_rss:2\r\nmaxmemory:3\r\nmaxmemory_policy:noeviction\r\n# Stats\r\nevicted_keys:4\r\n# Persistence\r\naof_enabled:0\r\n# Errorstats\r\nerrorstat_OOM:count=5\r\n";
-
 fn busy() -> std::sync::Arc<Metrics> {
     let metrics = std::sync::Arc::new(Metrics::default());
     let observer = WebhookObserver(std::sync::Arc::clone(&metrics));
@@ -38,9 +36,6 @@ fn busy() -> std::sync::Arc<Metrics> {
         first_event: Some(Duration::from_millis(300)),
         total: Duration::from_secs(2),
     });
-    metrics
-        .observe_valkey_info(INFO, "127.0.0.1:6379", Moment::now())
-        .expect("valid INFO");
     metrics
 }
 
@@ -124,7 +119,6 @@ fn every_family_has_one_header_pair_and_contiguous_samples() {
     assert!(helps.iter().all(|name| families.contains_key(name)));
     assert_samples_follow_their_type(&text, &families);
     for name in [
-        "chat_bot_valkey_node_info",
         "chat_bot_worker_inbox_dead_total",
         "process_resident_memory_bytes",
         "chat_bot_llm_attempts_total",
